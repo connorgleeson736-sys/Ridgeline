@@ -39,7 +39,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         const val TA_FONT="te-araroa/IMFellEnglishSC-Regular.ttf"
         const val TA_ORDER=1_000_000
         /** The painted Te Araroa name's height (dp) at the middle of its zoom band. */
-        const val NAME_PX=17.0
+        const val NAME_PX=12.0
         /** Large DOC walks (Great Walks, circuits, multi-day walks) named from here, one
          * zoom before the map's own track names start (zoom 12, as Capacitor). */
         const val FAR_NAMES_ZOOM=11.0

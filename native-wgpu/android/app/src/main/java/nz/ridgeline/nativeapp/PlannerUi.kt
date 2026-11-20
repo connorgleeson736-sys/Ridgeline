@@ -448,6 +448,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         routesContent=listOf(heading,importButton,gap,createButton,drawerList!!,regions,offlineButton)
         loadSearch()
         overlay.addView(sidebar,FrameLayout.LayoutParams(minOf(dp(300),activity.resources.displayMetrics.widthPixels-dp(64)),-1,Gravity.START).apply{setMargins(dp(10),dp(10),0,dp(10))})
+        // Above any bottom bar (they are raised 12 dp), as the layers panel: the menu
+        // and its shade open in front of the route bar and summaries.
+        overlay.elevation=dp(30).toFloat()
         root.addView(overlay,FrameLayout.LayoutParams(-1,-1));drawer=overlay;drawerStamp=null;renderDrawer();if(searchQuery.isNotBlank())runSearch()
     }
     private fun renderDrawer(){
