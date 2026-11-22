@@ -44,6 +44,7 @@ targets:
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         OTHER_LDFLAGS:
           - -lridgeline_renderer
+          - -lsqlite3
           - -framework
           - Metal
           - -framework
