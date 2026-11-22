@@ -133,6 +133,21 @@ final class TerrainView: UIView {
         let (w, h) = pixelSize
         rl_prepare_frame(handle, 4_000_000, cameraChanged ? 0 : 1)
         guard rl_acquire(handle, w, h) > 0 else { return }
+        // Keep the eye clear of the terrain (TerrainView.kt): the renderer reports the
+        // floor under the camera; out of a gesture the camera is lifted above it.
+        if !gestures.active {
+            for _ in 0..<2 {
+                var out = [UInt8](repeating: 0, count: 12)
+                let p = pose
+                let ok = out.withUnsafeMutableBufferPointer { b in
+                    rl_camera_safety(handle, w, h, p.longitude, p.latitude, p.zoom + log2(pixelScale), p.bearing, p.pitch, p.elevation, b.baseAddress, b.count)
+                }
+                guard ok != 0 else { break }
+                let floor = out.withUnsafeBytes { Float(bitPattern: UInt32(littleEndian: $0.load(fromByteOffset: 0, as: UInt32.self))) }
+                if !floor.isFinite || floor <= p.elevation + 0.01 { break }
+                pose = CameraMath.clearTerrain(p, Int(h), pixelScale, Double(floor - p.elevation))
+            }
+        }
         revision += 1
         if revision == 1 || revision % 300 == 0 { NSLog("Razorback: frame %lld, %d tiles resident", revision, resident.count) }
         _ = rl_render(handle, w, h, pose.longitude, pose.latitude, pose.zoom + log2(pixelScale), pose.zoom, pose.bearing, pose.pitch, pose.elevation, revision, 0, 0)

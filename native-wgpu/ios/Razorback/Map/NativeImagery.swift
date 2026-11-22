@@ -201,7 +201,7 @@ final class NativeImagery {
     private func esri(_ z: Int, _ x: Int, _ y: Int) -> String { "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/\(z)/\(y)/\(x)" }
     private func alternateZoom(_ z: Int) -> Int { min(z, settings().base == .TOPO ? TOPO_MAX_ZOOM : 18) }
     /// NZ Topo's tile at zoom [z]: Topo250 or Topo50 by the chosen switch (TopoLayers).
-    func topoUrl(_ z: Int, _ x: Int, _ y: Int) -> String { linz(z, x, y).replacingOccurrences(of: "/aerial/", with: "/\(TopoLayers.layer(z, Double(settings().topoSwitch), density))/") }
+    func topoUrl(_ z: Int, _ x: Int, _ y: Int) -> String { linz(z, x, y).replacingOccurrences(of: "/aerial/", with: "/\(TopoLayers.layer(z, settings().topoSwitch, density))/") }
     private func alternate(_ z: Int, _ x: Int, _ y: Int) -> String? {
         let mode = settings().base
         if mode == .LINZ { return nil }
