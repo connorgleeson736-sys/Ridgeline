@@ -8,10 +8,168 @@ extension Comparable {
     @inline(__always) func coerceIn(_ lo: Self, _ hi: Self) -> Self { min(max(self, lo), hi) }
 }
 extension Double {
-    /// Degrees to radians (Math.toRadians).
-    @inline(__always) var radians: Double { self * .pi / 180 }
-    /// Radians to degrees (Math.toDegrees).
-    @inline(__always) var degrees: Double { self * 180 / .pi }
+    /// Degrees to radians, as Java's Math.toRadians (one multiplication by its constant).
+    @inline(__always) var radians: Double { self * 0.017453292519943295 }
+    /// Radians to degrees, as Java's Math.toDegrees.
+    @inline(__always) var degrees: Double { self * 57.29577951308232 }
+}
+
+/// Kotlin's toLong() on a Double: toward zero, saturating, NaN as 0.
+@inline(__always) func jlong(_ x: Double) -> Int64 {
+    if x.isNaN { return 0 }
+    if x >= 9.223372036854775807e18 { return Int64.max }
+    if x <= -9.223372036854775808e18 { return Int64.min }
+    return Int64(x)
+}
+/// URLEncoder.encode(s, "UTF-8"): letters, digits and .-*_ kept, space as +, the rest %XX.
+func javaUrlEncode(_ s: String) -> String {
+    var out = ""
+    for b in s.utf8 {
+        switch b {
+        case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x2E, 0x2D, 0x2A, 0x5F: out.unicodeScalars.append(UnicodeScalar(b))
+        case 0x20: out += "+"
+        default: out += String(format: "%%%02X", b)
+        }
+    }
+    return out
+}
+/// The iteration order of a java.util.HashMap/HashSet of small Int keys inserted in
+/// [keys] order: by bucket (the key's spread hash in the final table), then insertion.
+func javaHashOrder(_ keys: [Int]) -> [Int] {
+    var capacity = 16
+    while Double(keys.count) > 0.75 * Double(capacity) { capacity *= 2 }
+    func bucket(_ k: Int) -> Int { let h = Int32(truncatingIfNeeded: k); return Int(h ^ Int32(bitPattern: UInt32(bitPattern: h) >> 16)) & (capacity - 1) }
+    return keys.enumerated().sorted { a, b in let x = bucket(a.element), y = bucket(b.element); return x < y || (x == y && a.offset < b.offset) }.map { $0.element }
+}
+
+/// Java's Math.round / Kotlin's roundToLong: the nearest integer, halves up (toward +∞).
+@inline(__always) func jround(_ x: Double) -> Int64 {
+    if x.isNaN { return 0 }
+    if x >= 9.223372036854775807e18 { return Int64.max }
+    if x <= -9.223372036854775808e18 { return Int64.min }
+    let f = x.rounded(.down)
+    return Int64(x - f >= 0.5 ? f + 1 : f)
+}
+/// Kotlin's roundToInt (saturating, halves up).
+@inline(__always) func jroundInt(_ x: Double) -> Int {
+    if x.isNaN { return 0 }
+    return Int(max(Int64(Int32.min), min(Int64(Int32.max), jround(x))))
+}
+/// Kotlin's toInt() on a Double: toward zero, saturating, NaN as 0.
+@inline(__always) func jint(_ x: Double) -> Int {
+    if x.isNaN { return 0 }
+    if x >= 2147483647 { return Int(Int32.max) }
+    if x <= -2147483648 { return Int(Int32.min) }
+    return Int(x)
+}
+
+/// String.format(Locale.ROOT, "%.Nf", v) as Java writes it: the shortest decimal for v,
+/// rounded half up to [places] decimals.
+func javaFixed(_ v: Double, _ places: Int) -> String {
+    if v.isNaN { return "NaN" }
+    if v.isInfinite { return v < 0 ? "-Infinity" : "Infinity" }
+    let negative = v < 0 || (v == 0 && v.sign == .minus)
+    // Digits and decimal exponent of the shortest representation.
+    var text = "\(abs(v))"
+    var exponent = 0
+    if let e = text.firstIndex(where: { $0 == "e" || $0 == "E" }) {
+        exponent = Int(text[text.index(after: e)...]) ?? 0
+        text = String(text[..<e])
+    }
+    var digits = text.replacingOccurrences(of: ".", with: "")
+    let point = (text.firstIndex(of: ".").map { text.distance(from: text.startIndex, to: $0) } ?? text.count) + exponent
+    // digits[0..<point] is the integer part (padded as needed).
+    var d = Array(digits.utf8).map { Int($0) - 48 }
+    var intLen = point
+    if intLen <= 0 { d = Array(repeating: 0, count: 1 - intLen) + d; intLen = 1 }
+    while d.count < intLen + places + 1 { d.append(0) }
+    let keep = intLen + places
+    var kept = Array(d[0..<keep])
+    if d[keep] >= 5 {
+        var i = keep - 1
+        while i >= 0 { if kept[i] == 9 { kept[i] = 0; i -= 1 } else { kept[i] += 1; break } }
+        if i < 0 { kept.insert(1, at: 0); intLen += 1 }
+    }
+    var intPart = kept[0..<intLen].map(String.init).joined()
+    while intPart.count > 1 && intPart.hasPrefix("0") { intPart.removeFirst() }
+    let frac = kept[intLen...].map(String.init).joined()
+    digits = places > 0 ? intPart + "." + frac : intPart
+    return (negative ? "-" : "") + digits
+}
+
+/// A Java/Kotlin regular expression (ICU's syntax is the same for what the app uses).
+/// Named JRegex: Swift's own Regex is another thing.
+final class JRegex {
+    let re: NSRegularExpression
+    init(_ pattern: String, ignoreCase: Bool = false) {
+        re = try! NSRegularExpression(pattern: pattern, options: ignoreCase ? [.caseInsensitive] : [])
+    }
+    private func all(_ s: String) -> NSRange { NSRange(location: 0, length: (s as NSString).length) }
+    func containsMatchIn(_ s: String) -> Bool { re.firstMatch(in: s, range: all(s)) != nil }
+    func matches(_ s: String) -> Bool {
+        guard let m = re.firstMatch(in: s, options: [.anchored], range: all(s)) else { return false }
+        return m.range.length == (s as NSString).length
+    }
+    /// The first match's groups (0: the whole match; nil for a group that did not take part).
+    func find(_ s: String) -> [String?]? {
+        guard let m = re.firstMatch(in: s, range: all(s)) else { return nil }
+        let ns = s as NSString
+        return (0..<m.numberOfRanges).map { i in let r = m.range(at: i); return r.location == NSNotFound ? nil : ns.substring(with: r) }
+    }
+    /// Every match's groups, in order.
+    func findAll(_ s: String) -> [[String?]] {
+        let ns = s as NSString
+        return re.matches(in: s, range: all(s)).map { m in (0..<m.numberOfRanges).map { i in let r = m.range(at: i); return r.location == NSNotFound ? nil : ns.substring(with: r) } }
+    }
+    /// Every match's range (UTF-16).
+    func ranges(_ s: String) -> [NSRange] { re.matches(in: s, range: all(s)).map { $0.range } }
+    /// Kotlin's replace(Regex, String) ($1 for a group, as Java).
+    func replace(_ s: String, _ template: String) -> String {
+        re.stringByReplacingMatches(in: s, range: all(s), withTemplate: template)
+    }
+    /// Kotlin's replace(Regex) { … }.
+    func replace(_ s: String, _ transform: ([String?]) -> String) -> String {
+        let ns = s as NSString
+        var out = "", at = 0
+        for m in re.matches(in: s, range: all(s)) {
+            out += ns.substring(with: NSRange(location: at, length: m.range.location - at))
+            out += transform((0..<m.numberOfRanges).map { i in let r = m.range(at: i); return r.location == NSNotFound ? nil : ns.substring(with: r) })
+            at = m.range.location + m.range.length
+        }
+        return out + ns.substring(from: at)
+    }
+    /// Kotlin's split(Regex): every piece, empty ones kept.
+    func split(_ s: String) -> [String] {
+        let ns = s as NSString
+        var out: [String] = [], at = 0
+        for m in re.matches(in: s, range: all(s)) where m.range.length > 0 || m.range.location > at {
+            out.append(ns.substring(with: NSRange(location: at, length: m.range.location - at)))
+            at = m.range.location + m.range.length
+        }
+        out.append(ns.substring(from: at))
+        return out
+    }
+}
+extension String {
+    func replace(_ r: JRegex, _ template: String) -> String { r.replace(self, template) }
+    func contains(_ r: JRegex) -> Bool { r.containsMatchIn(self) }
+    /// Kotlin's split(char): every piece, empty ones kept.
+    func ksplit(_ c: Character) -> [String] { split(separator: c, omittingEmptySubsequences: false).map(String.init) }
+    /// Kotlin's trim() (whitespace and control characters ≤ U+0020 and Unicode spaces).
+    var ktrim: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Kotlin's take(n) on UTF-16 units.
+    func take(_ n: Int) -> String {
+        let u = Array(utf16); return u.count <= n ? self : String(decoding: u[0..<max(0, n)], as: UTF16.self)
+    }
+    /// Kotlin's String.lowercase()/uppercase() (Locale.ROOT).
+    var lower: String { lowercased() }
+    var upper: String { uppercased() }
+    /// Kotlin's replaceFirstChar { it.uppercase() }.
+    var capitalizedFirst: String { isEmpty ? self : prefix(1).uppercased() + dropFirst() }
+    /// Kotlin's ifEmpty.
+    func ifEmpty(_ other: @autoclosure () -> String) -> String { isEmpty ? other() : self }
+    /// Kotlin's isBlank.
+    var isBlank: Bool { allSatisfy { $0.isWhitespace } }
 }
 extension Sequence {
     func sumOf(_ f: (Element) throws -> Double) rethrows -> Double { var s: Double = 0; for e in self { s += try f(e) }; return s }

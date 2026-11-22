@@ -376,11 +376,3 @@ final class TopographyStyle {
         return path[0]
     }
 }
-
-/// DocWalks' constants used by the style (the rest of DocWalks.kt is ported in DocWalks.swift).
-enum DocWalks {
-    /// A section of a large walk shows its walk's name until this zoom.
-    static let CHILD_NAMES = 15.0
-    static let WALK = "ridgeline:walk"
-    static let WALK_ID = "ridgeline:walkId"
-}

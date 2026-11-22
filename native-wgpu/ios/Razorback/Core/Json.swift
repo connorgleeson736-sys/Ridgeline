@@ -66,16 +66,16 @@ final class JSONObject {
 
     func getString(_ key: String) throws -> String { guard let s = map[key] as? String else { throw JSONError(description: "\(key) is not a string") }; return s }
     func getDouble(_ key: String) throws -> Double { guard let d = number(map[key]) else { throw JSONError(description: "\(key) is not a number") }; return d }
-    func getInt(_ key: String) throws -> Int { Int(try getDouble(key)) }
-    func getLong(_ key: String) throws -> Int64 { Int64(try getDouble(key)) }
+    func getInt(_ key: String) throws -> Int { jint(try getDouble(key)) }
+    func getLong(_ key: String) throws -> Int64 { jlong(try getDouble(key)) }
     func getBoolean(_ key: String) throws -> Bool { guard let b = boolean(map[key]) else { throw JSONError(description: "\(key) is not a boolean") }; return b }
     func getJSONArray(_ key: String) throws -> JSONArray { guard let a = map[key] as? [Any] else { throw JSONError(description: "\(key) is not an array") }; return JSONArray(a) }
     func getJSONObject(_ key: String) throws -> JSONObject { guard let o = map[key] as? [String: Any] else { throw JSONError(description: "\(key) is not an object") }; return JSONObject(o) }
 
     func optString(_ key: String, _ fallback: String = "") -> String { string(map[key]) ?? fallback }
     func optDouble(_ key: String, _ fallback: Double = .nan) -> Double { number(map[key]) ?? fallback }
-    func optInt(_ key: String, _ fallback: Int = 0) -> Int { number(map[key]).map { Int($0) } ?? fallback }
-    func optLong(_ key: String, _ fallback: Int64 = 0) -> Int64 { number(map[key]).map { Int64($0) } ?? fallback }
+    func optInt(_ key: String, _ fallback: Int = 0) -> Int { number(map[key]).map(jint) ?? fallback }
+    func optLong(_ key: String, _ fallback: Int64 = 0) -> Int64 { number(map[key]).map(jlong) ?? fallback }
     func optBoolean(_ key: String, _ fallback: Bool = false) -> Bool { boolean(map[key]) ?? fallback }
     func optJSONArray(_ key: String) -> JSONArray? { (map[key] as? [Any]).map(JSONArray.init) }
     func optJSONObject(_ key: String) -> JSONObject? { (map[key] as? [String: Any]).map(JSONObject.init) }
@@ -94,14 +94,14 @@ final class JSONArray {
     func opt(_ i: Int) -> Any? { isNull(i) ? nil : at(i) }
     func getString(_ i: Int) throws -> String { guard let s = at(i) as? String else { throw JSONError(description: "[\(i)] is not a string") }; return s }
     func getDouble(_ i: Int) throws -> Double { guard let d = number(at(i)) else { throw JSONError(description: "[\(i)] is not a number") }; return d }
-    func getInt(_ i: Int) throws -> Int { Int(try getDouble(i)) }
-    func getLong(_ i: Int) throws -> Int64 { Int64(try getDouble(i)) }
+    func getInt(_ i: Int) throws -> Int { jint(try getDouble(i)) }
+    func getLong(_ i: Int) throws -> Int64 { jlong(try getDouble(i)) }
     func getBoolean(_ i: Int) throws -> Bool { guard let b = boolean(at(i)) else { throw JSONError(description: "[\(i)] is not a boolean") }; return b }
     func getJSONArray(_ i: Int) throws -> JSONArray { guard let a = at(i) as? [Any] else { throw JSONError(description: "[\(i)] is not an array") }; return JSONArray(a) }
     func getJSONObject(_ i: Int) throws -> JSONObject { guard let o = at(i) as? [String: Any] else { throw JSONError(description: "[\(i)] is not an object") }; return JSONObject(o) }
     func optString(_ i: Int, _ fallback: String = "") -> String { string(at(i)) ?? fallback }
     func optDouble(_ i: Int, _ fallback: Double = .nan) -> Double { number(at(i)) ?? fallback }
-    func optInt(_ i: Int, _ fallback: Int = 0) -> Int { number(at(i)).map { Int($0) } ?? fallback }
+    func optInt(_ i: Int, _ fallback: Int = 0) -> Int { number(at(i)).map(jint) ?? fallback }
     func optBoolean(_ i: Int, _ fallback: Bool = false) -> Bool { boolean(at(i)) ?? fallback }
     func optJSONArray(_ i: Int) -> JSONArray? { (at(i) as? [Any]).map(JSONArray.init) }
     func optJSONObject(_ i: Int) -> JSONObject? { (at(i) as? [String: Any]).map(JSONObject.init) }
