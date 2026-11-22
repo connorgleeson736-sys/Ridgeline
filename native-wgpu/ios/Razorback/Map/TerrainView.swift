@@ -23,6 +23,8 @@ final class TerrainView: UIView {
     init(_ assets: AssetSource) {
         loader = TileLoader(assets)
         super.init(frame: .zero)
+        loader.density = Double(UIScreen.main.scale)
+        loader.prepare()
         backgroundColor = .black
         metalLayer.contentsScale = UIScreen.main.scale
         metalLayer.isOpaque = true

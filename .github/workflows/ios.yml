@@ -59,6 +59,11 @@ jobs:
             ~/.cargo/git
             native-wgpu/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: The app's data (as the Android build packages it)
+        run: |
+          RIDGELINE_BUNDLE_OVERVIEWS=0 node native-wgpu/tools/package-assets.mjs
+          git checkout -- native-wgpu/android/app/src/main/assets/imagery-boundary.geojson
+          ls native-wgpu/android/app/src/main/assets
       - name: Project
         working-directory: native-wgpu/ios
         run: |

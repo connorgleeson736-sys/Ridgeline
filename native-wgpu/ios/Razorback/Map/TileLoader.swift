@@ -14,6 +14,13 @@ final class TileLoader {
 
     private let assets: AssetSource
     private let key: String
+    private let overviewBase: String
+    private lazy var imagery = NativeImagery(assets, fetch: { [unowned self] url in
+        let (data, status) = try self.fetch(URL(string: url)!)
+        guard (200...299).contains(status) else { throw HttpError(status: status) }
+        return data
+    }, linz: { [unowned self] z, x, y in self.linz("aerial", TileId(z, x, y), "webp").absoluteString }, settings: { [unowned self] in self.settings }, overviewBase: overviewBase, density: density)
+    var density = 3.0
     private let session: URLSession
     private let work = OperationQueue()
     private let lock = NSLock()
@@ -28,7 +35,9 @@ final class TileLoader {
     static let imageLimit = 96, geometryLimit = 48
     init(_ assets: AssetSource) {
         self.assets = assets
-        key = assets.data("map-defaults.json").flatMap { try? JSONObject(String(decoding: $0, as: UTF8.self)).optString("linzApiKey") } ?? ""
+        let defaults = assets.data("map-defaults.json").flatMap { try? JSONObject(String(decoding: $0, as: UTF8.self)) }
+        key = defaults?.optString("linzApiKey") ?? ""
+        overviewBase = defaults?.optString("overviewUrl") ?? ""
         let config = URLSessionConfiguration.default
         config.urlCache = URLCache(memoryCapacity: 32 << 20, diskCapacity: 512 << 20, diskPath: "native-tiles")
         config.requestCachePolicy = .useProtocolCachePolicy
@@ -51,7 +60,7 @@ final class TileLoader {
             let budget = max(16, limit * 3 / 4)
             var buffer = [UInt8](repeating: 0, count: 512 * 12)
             let target = DetailPolicy.target(geometry, DetailPolicy.DEFAULT)
-            let maxZoom: Int32 = geometry ? 22 : 19
+            let maxZoom: Int32 = geometry ? 22 : (settings.base == .LINZ ? 19 : settings.base == .TOPO ? Int32(TOPO_MAX_ZOOM) : 18)
             let count = buffer.withUnsafeMutableBufferPointer { b in
                 rl_plan_focused(Int32(width), Int32(height), pose.longitude, pose.latitude, pose.zoom, pose.bearing, pose.pitch, pose.elevation,
                                 Int32(budget), target, maxZoom, 1.0, .nan, .nan, .nan, b.baseAddress, b.count)
@@ -158,7 +167,6 @@ final class TileLoader {
         lock.unlock()
         return result
     }
-    struct Cancelled: Error {}
     private func geometry(_ id: TileId, _ op: Operation) throws -> Data {
         if !settings.needsElevation() { return Data(count: 129 * 129 * 4) }
         let heights = try DemSampling.terrainMesh(id.z, id.x, id.y, { if op.isCancelled { throw Cancelled() } }) { try self.raster($0) }
@@ -172,12 +180,9 @@ final class TileLoader {
     }
 
     // ---- Imagery ----
-    private func image(_ id: TileId) throws -> Data {
-        let z = min(id.z, 19)
-        let (body, status) = try fetch(linz("aerial", TileId(z, id.x >> (id.z - z), id.y >> (id.z - z)), "webp"))
-        guard status == 200 else { throw HttpError(status: status) }
-        return Data(try ImageDecoder.rgba(body, 256))
-    }
+    private func image(_ id: TileId) throws -> Data { Data(try imagery.loadRgba(id.z, id.x, id.y)) }
+    /// Reads the imagery catalogues in the background (Android's imageryReady).
+    func prepare() { work.addOperation { [weak self] in self?.imagery.initialize() } }
 }
 
 /// Image bytes to 256×256 RGBA with premultiplied alpha (PixelPacking.rgbaOwned's layout).
