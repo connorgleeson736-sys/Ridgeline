@@ -27,7 +27,22 @@ Legend: ☐ to do · ◐ in progress · ☑ ported and tested
 
 | Kotlin | Swift | Status |
 |---|---|---|
-| NativeBridge.kt | Bridge/ridgeline.h + Map/Native.swift | ◐ |
+| NativeBridge.kt | Bridge/ridgeline.h (generated) | ☑ |
+| RouteDomain, CameraMath, TopoLayers, MapSettings | Core/ (same names) | ☑ |
+| VectorTile, TopographyStyle | Core/ — exact parity with Kotlin goldens (SwiftGoldens.kt) | ☑ |
+| WalkRecords, WalkLines, WalkRecordStore | Core/WalkRecords.swift | ☑ |
+| DocTracks, DocWalks, DocPages, DocRoute, WalkRoutes | Core/ (same names) | ☑ |
+| WalkOptions, WalkDirections, TrackFollow | Core/ (same names) | ☑ |
+| PlaceSearch, GpxCodec, MagneticModel, RouteHuts, TrackHits, BoundaryIndex | Core/ | ☑ |
+| TeAraroa, HuntingAreas | Core/ (same names) | ☑ |
+| DemSampling, RouteProfile, RouteController, RouteDatabase (RouteBlob) | Core/ (SQLite store: app) | ◐ |
+| GestureMotion (and TwoFingerGesture) | Core/GestureMotion.swift | ☑ |
 | MainActivity.kt | App/MapViewController.swift | ◐ |
-| TerrainView.kt | Map/TerrainView.swift | ◐ |
-| (all others) | | ☐ |
+| TerrainView.kt | Map/TerrainView.swift (draws; no uploads yet) | ◐ |
+| TileLoader, TileTransport, HttpTileBackend, NativeImagery, caches | Map/ | ☐ |
+| MapLayers, NativeLabels, PaintedName, PaintedArea | Map/ | ☐ |
+| NativeUi, MapControls, NativeSheet, LayersUi, PlannerUi, TrackSheet, OfflineUi, ElevationProfileView, LocationUi, HuntingDetails | UI/ | ☐ |
+| OfflineStore, PrintMap, PdfLayout, RegionFrame | | ☐ |
+
+Each ported file's Kotlin tests are ported too (CoreTests/, run with `swift test
+--build-system native` on Linux and by CI in the iOS Simulator).
