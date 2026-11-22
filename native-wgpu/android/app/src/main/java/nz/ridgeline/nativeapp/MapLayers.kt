@@ -435,7 +435,9 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         }
         val known=docLine(guid)?:doc?.takeIf{it.isNotEmpty()}
         if(known!=null)withLine(known)
-        else get(DocTracks.lineUrl(guid)){bytes->withLine(bytes?.let{runCatching{DocTracks.parseLines(String(it,Charsets.UTF_8))}.getOrNull()}.orEmpty())}
+        // DOC's line, live; where DOC's service no longer has it (or cannot be reached),
+        // the copy bundled with the app (WalkLines).
+        else get(DocTracks.lineUrl(guid)){bytes->withLine(bytes?.let{runCatching{DocTracks.parseLines(String(it,Charsets.UTF_8))}.getOrNull()}.orEmpty().ifEmpty{runCatching{WalkLines.get(view.context.assets,guid)}.getOrDefault(emptyList())})}
     }}}
     /** Walks on DOC's lines but not in DOC's walk list (the Milford Track):
      * their name, difficulty and time from their DOC page. */

@@ -5,6 +5,9 @@
 import { tilesFor, lonToX, latToY } from '../core/geo.js';
 import { large } from '../core/walks.js';
 import * as doc from './doc.js';
+import { decodePolyline } from '../core/share.js';
+import { length } from '../core/geo.js';
+import { dataUrl } from './data-url.js';
 
 const WALK_ZOOM = 10, WALK_MIN = 9, WALK_TILES = 240;
 const HUNT_MIN = 7, HUNT_TILES = 120;
@@ -66,6 +69,33 @@ function anchor(geometry) {
   return best;
 }
 
+// ---- DOC's walk lines ----
+// DOC's line service has dropped some walks' lines (the Kepler and Routeburn tracks
+// among them); their shorter section walks remain, so a tap on the Great Walk found
+// only a section. The lines shipped with the site (build.mjs) fill in any walk the
+// live answer for a tile lacks.
+let shipped = null;
+const shippedLines = () => shipped || (shipped = fetch(dataUrl('/data/walk-lines.json')).then((r) => (r.ok ? r.json() : {})).catch(() => { shipped = null; return {}; }));
+const decoded = new Map();
+async function walkLinesIn(box, signal) {
+  const [live, all] = await Promise.all([doc.linesNear(box, signal).catch((e) => { if (e.name === 'AbortError') throw e; return null; }), shippedLines()]);
+  const out = live ? [...live] : [];
+  const have = new Set(out.map((l) => l.guid));
+  for (const [guid, entry] of Object.entries(all)) {
+    const b = entry[0];
+    if (have.has(guid) || b[0] > box[2] || b[2] < box[0] || b[1] > box[3] || b[3] < box[1]) continue;
+    if (!decoded.has(guid)) {
+      const paths = entry.slice(1).map((p) => { try { return decodePolyline(p); } catch { return []; } }).filter((p) => p.length >= 2);
+      decoded.set(guid, { guid, meters: paths.reduce((s, p) => s + length(p), 0), paths });
+    }
+    const l = decoded.get(guid);
+    if (l.paths.length) out.push(l);
+  }
+  // Neither DOC nor the shipped lines: let the tile try again later.
+  if (!live && !out.length) throw new Error('DOC lines unavailable');
+  return out;
+}
+
 export function attach(map, settings) {
   let infos = {};
   let walkDirty = false, huntDirty = false, frame = 0, huntZ = 8, lastHuntZ = null, shownHuntZ = 8;
@@ -101,7 +131,7 @@ export function attach(map, settings) {
     }
   };
   const schedule = () => { if (!frame) frame = requestAnimationFrame(flush); };
-  const walkSet = new TileSet({ max: WALK_TILES, load: ([z, x, y], signal) => doc.linesNear(tileBox(z, x, y), signal), changed: () => { walkDirty = true; schedule(); } });
+  const walkSet = new TileSet({ max: WALK_TILES, load: ([z, x, y], signal) => walkLinesIn(tileBox(z, x, y), signal), changed: () => { walkDirty = true; schedule(); } });
   const huntSet = new TileSet({ max: HUNT_TILES, load: ([z, x, y], signal) => doc.huntingIn(tileBox(z, x, y), (tileBox(z, x, y)[2] - tileBox(z, x, y)[0]) / 1024, signal), changed: () => { huntDirty = true; schedule(); } });
 
   doc.walks().then((w) => { infos = w; walkDirty = true; schedule(); }).catch(() => {});

@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { buildSeoPages } from './lib/seo-pages.mjs';
+import { encodePolyline } from './src/js/core/share.js';
 import vm from 'node:vm';
 import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -217,6 +218,20 @@ if (existsSync(pagesFile)) {
     if (!pages[guid] && !h.length && !l.length) continue;
     writeFileSync(join(data, 'walks', `${guid}.json`), JSON.stringify({ ...(pages[guid] || {}), ...(h.length ? { h } : {}), ...(l.length ? { l } : {}) }));
   }
+  // The same lines for the map's DOC walks (js/map/overlays.js): a walk DOC's line
+  // service no longer has is still drawn and tappable there (else a tap on the Kepler
+  // Track found only its shorter section walks). { guid: [[w, s, e, n], piece, …] },
+  // each piece an encoded polyline (precision 5).
+  const allLines = {};
+  for (const guid of new Set([...Object.keys(walks), ...Object.keys(seoWalks)])) {
+    if (!/^[0-9a-f-]{36}$/.test(guid)) continue;
+    const l = lineOf(guid);
+    if (!l.length) continue;
+    const box = [180, 90, -180, -90];
+    for (const p of l) for (const [x, y] of p) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); }
+    allLines[guid] = [box.map((v) => Math.round(v * 1e5) / 1e5), ...l.map(encodePolyline)];
+  }
+  writeFileSync(join(data, 'walk-lines.json'), JSON.stringify(allLines));
 }
 // Overview imagery (zooms 0-12, averaged from LINZ's zoom-13 aerial photography):
 // the same tiles as the app, served from the overview host, coarse ones with the site.

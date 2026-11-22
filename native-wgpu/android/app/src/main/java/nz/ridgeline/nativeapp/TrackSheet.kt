@@ -317,7 +317,14 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
             else fetch(DocTracks.lineUrl(guid),{DocTracks.chain(DocTracks.parseLines(text(it)),at)}){found->
                 val line=found.orEmpty()
                 // The walk's own line, unless it is somewhere else (a different walk of the same name).
-                if(line.size>=2&&line.minOf{DocTracks.meters(it,at)}<2000)geometry(line)else fallback()
+                fun near(l:List<Coordinate>)=l.size>=2&&l.minOf{DocTracks.meters(it,at)}<2000
+                if(near(line))geometry(line)
+                // DOC's service no longer has some walks' lines (the Routeburn Track): the copy
+                // bundled with the app (read off the main thread), else the track's own pieces.
+                else runCatching{parse.execute{
+                    val kept=runCatching{DocTracks.chain(WalkLines.get(activity.assets,guid),at)}.getOrDefault(emptyList())
+                    main.post{if(near(kept))geometry(kept)else fallback()}
+                }}.onFailure{fallback()}
             }
         }
         fun walkFound(w:DocTracks.Walk?,fromName:Boolean){
