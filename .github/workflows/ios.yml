@@ -101,11 +101,9 @@ jobs:
           xcrun simctl bootstatus "$DEVICE" -b || true
           APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Razorback.app"
           xcrun simctl install "$DEVICE" "$APP"
-          xcrun simctl launch --console-pty "$DEVICE" nz.razorbackmaps.app > "$RUNNER_TEMP/launch.log" 2>&1 &
-          LAUNCH=$!
+          xcrun simctl launch "$DEVICE" nz.razorbackmaps.app > "$RUNNER_TEMP/launch.log" 2>&1 || cat "$RUNNER_TEMP/launch.log"
           sleep 25; xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/shots/launch-25s.png" || true
           sleep 35; xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/shots/launch-60s.png" || true
-          kill $LAUNCH 2>/dev/null || true
           xcrun simctl terminate "$DEVICE" nz.razorbackmaps.app || true
           {
             echo "== console"; tail -100 "$RUNNER_TEMP/launch.log"
@@ -144,7 +142,18 @@ jobs:
           mkdir -p "$RUNNER_TEMP/shots"
           for r in Unit UI; do
             if [ -d "$RUNNER_TEMP/$r.xcresult" ]; then
-              xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$r.xcresult" --output-path "$RUNNER_TEMP/shots" || true
+              mkdir -p "$RUNNER_TEMP/shots/$r"
+              xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$r.xcresult" --output-path "$RUNNER_TEMP/shots/$r" || true
+              # Name each screenshot after the test's attachment ("01-map-20s.png").
+              python3 - "$RUNNER_TEMP/shots/$r" <<'PY' || true
+          import json, os, sys
+          d = sys.argv[1]
+          for t in json.load(open(os.path.join(d, "manifest.json"))):
+              for a in t.get("attachments", []):
+                  src = os.path.join(d, a["exportedFileName"])
+                  name = a.get("suggestedHumanReadableName", "").split("_")[0]
+                  if name and os.path.exists(src): os.rename(src, os.path.join(d, name + os.path.splitext(src)[1]))
+          PY
             fi
           done
           ls -la "$RUNNER_TEMP/shots"
