@@ -1,0 +1,143 @@
+import UIKit
+
+/// The map's touch handling (TerrainView.kt's mapTouch): one finger pans with the
+/// ground under it; two fingers pinch, rotate, or (both moving the same way up or
+/// down) tilt about the map centre; release coasts as MapLibre's inertia; a double
+/// tap zooms in. The camera is anchored to the ground point touched (picked from
+/// the drawn terrain), in pixels as on Android.
+final class TerrainGestures {
+    unowned let view: TerrainView
+    private let motion = GestureMotion()
+    private let twoFingers = TwoFingerGesture()
+    private var touches: [UITouch] = []
+    private var anchor: CameraMath.Anchor?
+    private var touchX = 0.0, touchY = 0.0, touchZoom = 0.0
+    private var touchBearing: Float = 0, touchPitch: Float = 0
+    private var tilting = false
+    private var coast: (start: CFTimeInterval, coast: GestureMotion.Coast, x: Double, y: Double, zoom: Double, bearing: Float, pitch: Float, curve: (Double, Double, Double, Double))?
+    private var lastTap: (time: CFTimeInterval, x: Double, y: Double)?
+    private var downAt: (time: CFTimeInterval, x: Double, y: Double)?
+    var maxZoom = 19.0
+    private(set) var active = false
+    init(_ view: TerrainView) { self.view = view }
+
+    private var scale: Double { view.pixelScaleValue }
+    private func pixels(_ t: UITouch) -> (Double, Double) { let p = t.location(in: view); return (Double(p.x) * scale, Double(p.y) * scale) }
+    private func now() -> Int64 { Int64(CACurrentMediaTime() * 1000) }
+    private func record() { motion.record(.init(time: now(), x: touchX / scale, y: touchY / scale, zoom: touchZoom, bearing: Double(touchBearing), pitch: Double(touchPitch))) }
+
+    private func begin(_ x: Double, _ y: Double, keepMotion: Bool = false) {
+        coast = nil
+        if !keepMotion { motion.clear() }
+        active = true
+        let pose = view.pose
+        touchX = x; touchY = y; touchZoom = pose.zoom; touchBearing = pose.bearing; touchPitch = pose.pitch
+        let (w, h) = view.pixelDimensions
+        anchor = CameraMath.anchor(pose, w, h, scale, x, y)
+        // The ground actually drawn under the finger (terrain height), as Android's pickSnapshot.
+        if let height = view.pickHeight(x, y), let real = CameraMath.anchor(pose, w, h, scale, x, y, height) { anchor = real }
+        record()
+    }
+    private func apply() {
+        guard let a = anchor else { return }
+        let (w, h) = view.pixelDimensions
+        let pose = view.pose.copy(zoom: touchZoom, bearing: touchBearing, pitch: touchPitch)
+        if let next = CameraMath.anchored(pose, a, w, h, scale, touchX, touchY), next != view.pose { view.pose = next }
+    }
+    private func focus(excluding skip: UITouch? = nil) -> (Double, Double) {
+        var x = 0.0, y = 0.0, n = 0.0
+        for t in touches where t !== skip { let p = pixels(t); x += p.0; y += p.1; n += 1 }
+        return n > 0 ? (x / n, y / n) : (touchX, touchY)
+    }
+
+    func began(_ new: Set<UITouch>) {
+        for t in new where !touches.contains(where: { $0 === t }) { touches.append(t) }
+        if touches.count == 1 {
+            let (x, y) = pixels(touches[0])
+            tilting = false
+            downAt = (CACurrentMediaTime(), x, y)
+            begin(x, y)
+        } else if touches.count >= 2 {
+            tilting = false; downAt = nil
+            let f = focus(); begin(f.0, f.1, keepMotion: true)
+            let a = pixels(touches[0]), b = pixels(touches[1])
+            twoFingers.start(a.0 / scale, a.1 / scale, b.0 / scale, b.1 / scale)
+        }
+    }
+    func moved(_ changed: Set<UITouch>) {
+        if touches.count == 1 {
+            let (x, y) = pixels(touches[0])
+            if let d = downAt, hypot(x - d.x, y - d.y) > 10 * scale { downAt = nil }
+            touchX = x; touchY = y; apply(); record()
+        } else if touches.count >= 2 {
+            let a = pixels(touches[0]), b = pixels(touches[1])
+            let delta = twoFingers.move(a.0 / scale, a.1 / scale, b.0 / scale, b.1 / scale, now())
+            if delta.tilting && !tilting {
+                // Tilt pivots about the map centre, not the finger centroid (MapLibre's touchPitch).
+                tilting = true; motion.clear()
+                let (w, h) = view.pixelDimensions
+                touchX = Double(w) * 0.5; touchY = Double(h) * 0.5 * (1 - CameraMath.shift)
+                let pose = view.pose
+                anchor = CameraMath.Anchor(mx: (pose.longitude + 180) / 360, my: CameraMath.mercatorY(pose.latitude), elevation: Double(pose.elevation))
+                record()
+            }
+            touchZoom = (touchZoom + delta.zoom).coerceIn(4.0, maxZoom)
+            touchBearing += Float(delta.bearing); touchPitch = (touchPitch + Float(delta.pitch)).coerceIn(0, 85)
+            if !delta.tilting { let f = focus(); touchX = f.0; touchY = f.1 }
+            apply(); record()
+        }
+    }
+    func ended(_ gone: Set<UITouch>, cancelled: Bool) {
+        let remaining = touches.filter { t in !gone.contains(where: { $0 === t }) }
+        if remaining.isEmpty {
+            touches = []
+            if cancelled { motion.clear(); end(); return }
+            // A tap: a double tap zooms in about the tapped point.
+            if let d = downAt, CACurrentMediaTime() - d.time < 0.3 {
+                if let last = lastTap, d.time - last.time < 0.3, hypot(d.x - last.x, d.y - last.y) < 40 * scale {
+                    lastTap = nil; motion.clear()
+                    ease(zoom: (view.pose.zoom + 1).coerceIn(4.0, maxZoom), d.x, d.y); return
+                }
+                lastTap = (d.time, d.x, d.y)
+            }
+            if let c = motion.finish(now()) { startCoast(c, inertia: true) } else { end() }
+            return
+        }
+        touches = remaining
+        // A finger lifted: carry on from the others as if they had just gone down.
+        let f = focus(); begin(f.0, f.1, keepMotion: true)
+        if touches.count >= 2 { let a = pixels(touches[0]), b = pixels(touches[1]); twoFingers.start(a.0 / scale, a.1 / scale, b.0 / scale, b.1 / scale) }
+    }
+    private func end() { active = false; anchor = nil; view.gestureEnded() }
+
+    // ---- Animation (coast, eased zoom) ----
+    private func startCoast(_ c: GestureMotion.Coast, inertia: Bool) {
+        coast = (CACurrentMediaTime(), c, touchX, touchY, touchZoom, touchBearing, touchPitch, inertia ? (0, 0, 0.3, 1) : (0.25, 0.1, 0.25, 1))
+    }
+    /// Zoom (and turn) to [zoom] about a point, over 300 ms (Android's easeControls).
+    func ease(zoom: Double, bearing: Float? = nil, _ x: Double, _ y: Double) {
+        let pose = view.pose
+        if zoom == pose.zoom && (bearing ?? pose.bearing) == pose.bearing { return }
+        begin(x, y)
+        startCoast(GestureMotion.Coast(duration: 300, x: 0, y: 0, zoom: zoom - pose.zoom, bearing: Double((bearing ?? pose.bearing) - pose.bearing), pitch: 0), inertia: false)
+    }
+    /// Advances a coast; called every frame. True while animating.
+    @discardableResult func step() -> Bool {
+        guard let c = coast else { return false }
+        let elapsed = (CACurrentMediaTime() - c.start) * 1000
+        let f = min(1, elapsed / Double(c.coast.duration)), t = TerrainGestures.bezier(c.curve, f)
+        touchX = c.x + c.coast.x * scale * t; touchY = c.y + c.coast.y * scale * t
+        touchZoom = (c.zoom + c.coast.zoom * t).coerceIn(4.0, maxZoom)
+        touchBearing = c.bearing + Float(c.coast.bearing * t); touchPitch = (c.pitch + Float(c.coast.pitch * t)).coerceIn(0, 85)
+        apply()
+        if f >= 1 { coast = nil; end() }
+        return true
+    }
+    /// A CSS cubic-bezier easing (Android's PathInterpolator) at time [x].
+    static func bezier(_ c: (Double, Double, Double, Double), _ x: Double) -> Double {
+        func at(_ a: Double, _ b: Double, _ t: Double) -> Double { let u = 1 - t; return 3 * u * u * t * a + 3 * u * t * t * b + t * t * t }
+        var lo = 0.0, hi = 1.0, t = x
+        for _ in 0..<40 { t = (lo + hi) / 2; if at(c.0, c.2, t) < x { lo = t } else { hi = t } }
+        return at(c.1, c.3, t)
+    }
+}

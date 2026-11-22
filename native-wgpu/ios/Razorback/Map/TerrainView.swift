@@ -18,6 +18,7 @@ final class TerrainView: UIView {
     private var styleApplied = false
     private var demandPacket: [UInt8]?
     private var planned = 0.0
+    private(set) lazy var gestures = TerrainGestures(self)
 
     init(_ assets: AssetSource) {
         loader = TileLoader(assets)
@@ -25,10 +26,32 @@ final class TerrainView: UIView {
         backgroundColor = .black
         metalLayer.contentsScale = UIScreen.main.scale
         metalLayer.isOpaque = true
+        isMultipleTouchEnabled = true
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private var pixelScale: Double { Double(metalLayer.contentsScale) }
+    var pixelScaleValue: Double { pixelScale }
+    var pixelDimensions: (Int, Int) { let (w, h) = pixelSize; return (Int(w), Int(h)) }
+
+    // ---- Touch (TerrainGestures) ----
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { gestures.began(touches) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { gestures.moved(touches) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { gestures.ended(touches, cancelled: false) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { gestures.ended(touches, cancelled: true) }
+    func gestureEnded() { cameraChanged = true }
+    /// The drawn ground's height under pixel ([x], [y]), or nil (the renderer's pick snapshot).
+    func pickHeight(_ x: Double, _ y: Double) -> Double? {
+        guard handle != 0 else { return nil }
+        let (w, h) = pixelSize, s = loader.settings
+        var out = [UInt8](repeating: 0, count: 24)
+        let ok = out.withUnsafeMutableBufferPointer { b in
+            rl_pick_snapshot(handle, x, y, w, h, pose.longitude, pose.latitude, pose.zoom + log2(pixelScale), pose.bearing, pose.pitch, pose.elevation, s.threeD ? 1 : 0, s.relief, b.baseAddress, b.count)
+        }
+        guard ok != 0 else { return nil }
+        let v = out.withUnsafeBytes { Double(bitPattern: UInt64(littleEndian: $0.load(fromByteOffset: 16, as: UInt64.self))) }
+        return v.isFinite ? v : nil
+    }
     private var pixelSize: (Int32, Int32) {
         let s = metalLayer.contentsScale
         return (Int32(max(1, (bounds.width * s).rounded())), Int32(max(1, (bounds.height * s).rounded())))
@@ -81,12 +104,13 @@ final class TerrainView: UIView {
     @objc private func frame(_ link: CADisplayLink) {
         guard handle != 0 else { return }
         let started = CACurrentMediaTime()
+        gestures.step()
         if !styleApplied {
             var packet = stylePacket(loader.settings)
             styleApplied = packet.withUnsafeMutableBufferPointer { rl_configure(handle, $0.baseAddress, $0.count) } != 0
         }
-        // Replan when the camera moved, and now and then until everything is in.
-        if cameraChanged || started - planned > 1.0 { plan() }
+        // Replan when the camera moved (at most every 100 ms during a gesture), and now and then.
+        if cameraChanged && (!gestures.active || started - planned > 0.1) || started - planned > 1.0 { plan() }
         if var packet = demandPacket {
             if packet.withUnsafeMutableBufferPointer({ rl_demand(handle, $0.baseAddress, $0.count) }) != 0 { demandPacket = nil }
         }

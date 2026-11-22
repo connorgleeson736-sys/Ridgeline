@@ -17,5 +17,13 @@ final class ScreenshotTests: XCTestCase {
         keep("01-map-20s", app)
         sleep(25)
         keep("02-map-45s", app)
+        // Gestures: a pan, then a pinch to zoom in.
+        let map = app.otherElements["map"]
+        map.swipeLeft()
+        sleep(8)
+        keep("03-after-pan", app)
+        map.pinch(withScale: 2.5, velocity: 2)
+        sleep(12)
+        keep("04-after-zoom", app)
     }
 }
