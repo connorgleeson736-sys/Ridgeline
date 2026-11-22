@@ -140,7 +140,12 @@ final class RouteProfileTests: XCTestCase {
         return 1000.0 + (gx - (mx * size).rounded(.down)) * 0.05 - (gy - (my * size).rounded(.down)) * 0.03
     }
     private func raster(_ id: TileId) -> DemSampling.Raster {
-        DemSampling.Raster(id, (0..<(256 * 256)).map { i in Float(plane(id.z, Double(id.x * 256 + i % 256), Double(id.y * 256 + i / 256))) })
+        var samples = [Float](repeating: 0, count: 256 * 256)
+        for i in 0..<(256 * 256) {
+            let gx = Double(id.x * 256 + i % 256), gy = Double(id.y * 256 + i / 256)
+            samples[i] = Float(plane(id.z, gx, gy))
+        }
+        return DemSampling.Raster(id, samples)
     }
     private func exact(_ p: Coordinate, _ z: Int) -> Double { let (mx, my) = mercator(p), size = Double(1 << z) * 256.0; return plane(z, mx * size - 0.5, my * size - 0.5) }
     func testAShortRouteIsSampledEveryFiveMetresFromZ17() {
