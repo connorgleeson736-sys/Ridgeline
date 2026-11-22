@@ -38,8 +38,9 @@ Legend: ☐ to do · ◐ in progress · ☑ ported and tested
 | DemSampling, RouteProfile, RouteController, RouteDatabase (RouteBlob) | Core/ (SQLite store: app) | ◐ |
 | GestureMotion (and TwoFingerGesture) | Core/GestureMotion.swift | ☑ |
 | MainActivity.kt | App/MapViewController.swift | ◐ |
-| TerrainView.kt | Map/TerrainView.swift (draws; no uploads yet) | ◐ |
-| TileLoader, TileTransport, HttpTileBackend, NativeImagery, caches | Map/ | ☐ |
+| TerrainView.kt | Map/TerrainView.swift, Map/TerrainGestures.swift (uploads, demand, style, gestures) | ◐ |
+| DetailPolicy, SourceDemand | Core/TilePlanning.swift | ☑ |
+| TileLoader, TileTransport, HttpTileBackend, NativeImagery, caches | Map/TileLoader.swift: LINZ terrain and aerial (no corrected overview, shading correction or prepared caches yet) | ◐ |
 | MapLayers, NativeLabels, PaintedName, PaintedArea | Map/ | ☐ |
 | NativeUi, MapControls, NativeSheet, LayersUi, PlannerUi, TrackSheet, OfflineUi, ElevationProfileView, LocationUi, HuntingDetails | UI/ | ☐ |
 | OfflineStore, PrintMap, PdfLayout, RegionFrame | | ☐ |
