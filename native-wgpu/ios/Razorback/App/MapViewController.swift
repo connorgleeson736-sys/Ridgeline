@@ -91,9 +91,9 @@ final class MapViewController: UIViewController {
         // of perspective moves to the map above it.
         sheet.onCover = { cover in
             for v in [scale, info, attribution] { v.transform = CGAffineTransform(translationX: 0, y: -cover) }
-            terrain.cover(Int(cover * terrain.pixelScaleValue))
+            terrain.cover(Int(Double(cover) * terrain.pixelScaleValue))
         }
-        sheet.onInset = { terrain.bottomInset = Int($0 * terrain.pixelScaleValue) }
+        sheet.onInset = { terrain.bottomInset = Int(Double($0) * terrain.pixelScaleValue) }
         if let layers = terrain.layers {
             sheet.mapLine = { name, at, cb in layers.trackLine(name, at, cb) }
             sheet.walkRoute = { guid, page, cb in layers.walkRoute(guid, page, cb) }
