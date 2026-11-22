@@ -28,7 +28,19 @@ final class TileLoader {
     private var failures: [Source: Date] = [:]
     private var decoded: [TileId: DemSampling.Raster] = [:], decodedOrder: [TileId] = []
     private var ready: [Ready] = []
-    var settings = MapSettings.State()
+    /// The map's style and overlays, saved on this device (MapSettings).
+    let mapSettings = MapSettings()
+    var settings: MapSettings.State { mapSettings.state }
+    private let preferences = UserDefaults(suiteName: "tile-loader") ?? .standard
+    /// Detail steps (DetailPolicy): terrain and imagery, saved as Android's preferences.
+    private(set) lazy var terrainDetail = (preferences.object(forKey: "terrainDetail") as? Int ?? DetailPolicy.DEFAULT).coerceIn(0, DetailPolicy.MAX)
+    private(set) lazy var imageryDetail = (preferences.object(forKey: "imageryDetail") as? Int ?? DetailPolicy.DEFAULT).coerceIn(0, DetailPolicy.MAX)
+    func detail(_ geometry: Bool, _ value: Int) {
+        let step = value.coerceIn(0, DetailPolicy.MAX)
+        if geometry { terrainDetail = step } else { imageryDetail = step }
+        preferences.set(step, forKey: geometry ? "terrainDetail" : "imageryDetail")
+        onReady()
+    }
     /// Called (on any thread) when tiles are ready to upload.
     var onReady: () -> Void = {}
 
@@ -58,17 +70,21 @@ final class TileLoader {
         for geometry in [true, false] {
             let limit = geometry ? TileLoader.geometryLimit : TileLoader.imageLimit
             let budget = max(16, limit * 3 / 4)
-            var buffer = [UInt8](repeating: 0, count: 512 * 12)
-            let target = DetailPolicy.target(geometry, DetailPolicy.DEFAULT)
-            let maxZoom: Int32 = geometry ? 22 : (settings.base == .LINZ ? 19 : settings.base == .TOPO ? Int32(TOPO_MAX_ZOOM) : 18)
-            let count = buffer.withUnsafeMutableBufferPointer { b in
-                rl_plan_focused(Int32(width), Int32(height), pose.longitude, pose.latitude, pose.zoom, pose.bearing, pose.pitch, pose.elevation,
-                                Int32(budget), target, maxZoom, 1.0, .nan, .nan, .nan, b.baseAddress, b.count)
-            }
+            let state = settings
+            let topo = !geometry && state.base == .TOPO
+            let target = topo ? TOPO_TARGET_PX / max(1.0, density) : DetailPolicy.target(geometry, geometry ? terrainDetail : imageryDetail)
+            let maxZoom = geometry ? 22 : (state.base == .LINZ ? 19 : state.base == .TOPO ? TOPO_MAX_ZOOM : 18)
             var ids: [TileId] = []
-            for i in 0..<Int(max(0, count)) {
-                func int(_ at: Int) -> Int { Int(Int32(bitPattern: UInt32(buffer[at]) | UInt32(buffer[at + 1]) << 8 | UInt32(buffer[at + 2]) << 16 | UInt32(buffer[at + 3]) << 24)) }
-                ids.append(TileId(int(i * 12), int(i * 12 + 4), int(i * 12 + 8)))
+            // A flat map: MapLibre's plane coverage (raster sources round the tile zoom).
+            if !state.threeD, let flat = FlatSelection.plan(width, height, pose, target, topo ? max(budget, limit) : budget, maxZoom, roundZoom: !geometry) { ids = flat }
+            else {
+                var buffer = [UInt8](repeating: 0, count: 512 * 12)
+                let count = buffer.withUnsafeMutableBufferPointer { b in
+                    rl_plan_focused(Int32(width), Int32(height), pose.longitude, pose.latitude, pose.zoom, pose.bearing, pose.pitch, pose.elevation,
+                                    Int32(budget), target, Int32(maxZoom), 1.0, .nan, .nan, .nan, b.baseAddress, b.count)
+                }
+                let r = ByteReader(buffer)
+                for i in 0..<Int(max(0, count)) { ids.append(TileId(Int(r.int(at: i * 12)), Int(r.int(at: i * 12 + 4)), Int(r.int(at: i * 12 + 8)))) }
             }
             if ids.isEmpty { continue }
             let ranked = SourceDemand.bounded(ids, limit)
@@ -107,6 +123,18 @@ final class TileLoader {
             lock.lock(); jobs[source] = nil; failures[source] = Date().addingTimeInterval(5); lock.unlock()
             NSLog("Razorback: tile %@ %@ failed: %@", source.geometry ? "terrain" : "image", source.id.description, "\(error)")
         }
+    }
+    /// The map's style changed (TileLoader.changeMapStyle): work for the old terrain or
+    /// imagery is dropped. Returns whether the terrain and the imagery start again.
+    func changeMapStyle(_ before: MapSettings.State, _ after: MapSettings.State) -> (geometry: Bool, images: Bool) {
+        let geometry = before.threeD != after.threeD || before.needsElevation() != after.needsElevation()
+        let images = before.base != after.base || before.natural != after.natural || (after.base == .TOPO && before.topoSwitch.bitPattern != after.topoSwitch.bitPattern)
+        lock.lock()
+        for (source, op) in jobs where source.geometry ? geometry : images { op.cancel(); jobs[source] = nil }
+        ready.removeAll { $0.source.geometry ? geometry : images }
+        failures.removeAll()
+        lock.unlock()
+        return (geometry, images)
     }
     /// Finished tiles, oldest first.
     func take(_ limit: Int) -> [Ready] {

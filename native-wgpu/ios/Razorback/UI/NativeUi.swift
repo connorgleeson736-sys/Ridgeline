@@ -1,0 +1,141 @@
+import UIKit
+
+/// The app's colours and basic controls (NativeUi.kt): Android's paper, ink and orange,
+/// light and dark following the phone. Sizes are Android's (1 dp = 1 pt).
+enum NativeUi {
+    static func rgb(_ r: Int, _ g: Int, _ b: Int, _ a: Int = 255) -> UIColor {
+        UIColor(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: CGFloat(a) / 255)
+    }
+    /// An Android ARGB colour.
+    static func argb(_ v: Int32) -> UIColor {
+        let u = UInt32(bitPattern: v)
+        return rgb(Int((u >> 16) & 255), Int((u >> 8) & 255), Int(u & 255), Int(u >> 24))
+    }
+    private static func dynamic(_ light: UIColor, _ dark: UIColor) -> UIColor { UIColor { $0.userInterfaceStyle == .dark ? dark : light } }
+    static let paper = dynamic(rgb(250, 250, 245), rgb(27, 31, 29))
+    static let ink = dynamic(rgb(35, 61, 52), rgb(226, 233, 228))
+    static let muted = dynamic(rgb(101, 115, 105), rgb(152, 165, 157))
+    static let orange = rgb(232, 121, 68)
+    static let line = dynamic(rgb(214, 221, 210), rgb(64, 73, 68))
+    /// Buttons, fields and map controls.
+    static let surface = dynamic(.white, rgb(41, 47, 44))
+    /// Chips, tabs, the search field and thumbnails.
+    static let chip = dynamic(rgb(236, 240, 232), rgb(48, 56, 52))
+    /// Notes over the map (status, credits, hints).
+    static let glass = dynamic(rgb(255, 255, 255, 235), rgb(30, 35, 33, 235))
+    /// Text on a filled (ink) control.
+    static let onInk = dynamic(.white, rgb(22, 26, 24))
+    /// Orange text links.
+    static let link = dynamic(rgb(196, 104, 46), rgb(238, 146, 98))
+    /// Green text links (DOC alerts, resets).
+    static let greenLink = dynamic(rgb(58, 110, 76), rgb(126, 196, 146))
+    static let hint = dynamic(rgb(132, 142, 136), rgb(128, 140, 133))
+    static let detail = dynamic(rgb(120, 132, 124), rgb(150, 162, 155))
+
+    static func font(_ size: CGFloat, bold: Bool = false) -> UIFont { .systemFont(ofSize: size, weight: bold ? .bold : .regular) }
+    static func text(_ value: String, _ size: CGFloat = 13, color: UIColor = ink, bold: Bool = false) -> UILabel {
+        let l = UILabel(); l.text = value; l.font = font(size, bold: bold); l.textColor = color; l.numberOfLines = 0
+        return l
+    }
+    static func heading(_ value: String) -> UILabel { text(value, 19, bold: true) }
+    /// Android's rounded button: white (or ink when [primary]) with a thin line, 44 tall.
+    static func button(_ title: String, primary: Bool = false, _ action: @escaping () -> Void) -> UIButton {
+        let b = ActionButton(type: .system)
+        b.setTitle(title, for: .normal); b.titleLabel?.font = font(12)
+        b.setTitleColor(primary ? onInk : ink, for: .normal)
+        b.backgroundColor = primary ? ink : surface
+        b.layer.cornerRadius = 7; b.layer.borderWidth = 1; b.layer.borderColor = line.cgColor
+        b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 9, bottom: 0, right: 9)
+        b.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        b.action = action
+        return b
+    }
+    static func column(spacing: CGFloat = 0) -> UIStackView {
+        let s = UIStackView(); s.axis = .vertical; s.spacing = spacing; s.alignment = .fill
+        return s
+    }
+    static func row(spacing: CGFloat = 0) -> UIStackView {
+        let s = UIStackView(); s.axis = .horizontal; s.spacing = spacing; s.alignment = .center
+        return s
+    }
+    static func space(_ height: CGFloat) -> UIView { let v = UIView(); v.heightAnchor.constraint(equalToConstant: height).isActive = true; return v }
+    static func divider() -> UIView {
+        let wrap = UIView(), lineView = UIView()
+        lineView.backgroundColor = line; lineView.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(lineView)
+        NSLayoutConstraint.activate([lineView.leadingAnchor.constraint(equalTo: wrap.leadingAnchor), lineView.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+                                     lineView.heightAnchor.constraint(equalToConstant: 1), lineView.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 10),
+                                     lineView.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -10)])
+        return wrap
+    }
+}
+
+/// A button running a closure (Android's setOnClickListener).
+class ActionButton: UIButton {
+    var action: () -> Void = {} { didSet { removeTarget(self, action: #selector(run), for: .touchUpInside); addTarget(self, action: #selector(run), for: .touchUpInside) } }
+    @objc private func run() { action() }
+    /// Visible touch feedback on every control (Android's ripple).
+    override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.6 : 1 } }
+}
+
+/// Android's checkbox: an ink-outlined square, filled with a tick when checked.
+final class CheckBox: UIControl {
+    var isChecked = false { didSet { setNeedsDisplay(); accessibilityValue = isChecked ? "checked" : "not checked" } }
+    var onChange: (Bool) -> Void = { _ in }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear; isAccessibilityElement = true; accessibilityTraits = .button
+        addTarget(self, action: #selector(tap), for: .touchUpInside)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var intrinsicContentSize: CGSize { CGSize(width: 48, height: 42) }
+    @objc private func tap() { toggle() }
+    func toggle() { isChecked.toggle(); onChange(isChecked) }
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) { super.traitCollectionDidChange(previous); setNeedsDisplay() }
+    override func draw(_ rect: CGRect) {
+        let box = CGRect(x: bounds.midX - 9, y: bounds.midY - 9, width: 18, height: 18)
+        let path = UIBezierPath(roundedRect: box.insetBy(dx: 1, dy: 1), cornerRadius: 2)
+        NativeUi.ink.setStroke(); NativeUi.ink.setFill()
+        if isChecked {
+            path.fill()
+            let tick = UIBezierPath()
+            tick.move(to: CGPoint(x: box.minX + 4, y: box.midY)); tick.addLine(to: CGPoint(x: box.minX + 7.5, y: box.maxY - 4.5)); tick.addLine(to: CGPoint(x: box.maxX - 3.5, y: box.minY + 4.5))
+            tick.lineWidth = 2; tick.lineCapStyle = .round; tick.lineJoinStyle = .round
+            NativeUi.onInk.setStroke(); tick.stroke()
+        } else { path.lineWidth = 2; path.stroke() }
+    }
+}
+
+/// A view drawn by a closure (Android's custom Drawables).
+final class DrawnView: UIView {
+    private let paint: (CGContext, CGRect) -> Void
+    init(_ paint: @escaping (CGContext, CGRect) -> Void) { self.paint = paint; super.init(frame: .zero); backgroundColor = .clear; isOpaque = false }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ rect: CGRect) { if let c = UIGraphicsGetCurrentContext() { paint(c, bounds) } }
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) { super.traitCollectionDidChange(previous); setNeedsDisplay() }
+}
+
+extension UIView {
+    /// Adds [child] pinned by the given edges (Android's FrameLayout gravity and margins).
+    @discardableResult func pin(_ child: UIView, top: CGFloat? = nil, leading: CGFloat? = nil, bottom: CGFloat? = nil, trailing: CGFloat? = nil,
+                                width: CGFloat? = nil, height: CGFloat? = nil, centerX: Bool = false, guide: UILayoutGuide? = nil) -> UIView {
+        child.translatesAutoresizingMaskIntoConstraints = false
+        if child.superview !== self { addSubview(child) }
+        let g = guide
+        var c: [NSLayoutConstraint] = []
+        if let v = top { c.append(child.topAnchor.constraint(equalTo: g?.topAnchor ?? topAnchor, constant: v)) }
+        if let v = leading { c.append(child.leadingAnchor.constraint(equalTo: g?.leadingAnchor ?? leadingAnchor, constant: v)) }
+        if let v = bottom { c.append(child.bottomAnchor.constraint(equalTo: g?.bottomAnchor ?? bottomAnchor, constant: -v)) }
+        if let v = trailing { c.append(child.trailingAnchor.constraint(equalTo: g?.trailingAnchor ?? trailingAnchor, constant: -v)) }
+        if let v = width { c.append(child.widthAnchor.constraint(equalToConstant: v)) }
+        if let v = height { c.append(child.heightAnchor.constraint(equalToConstant: v)) }
+        if centerX { c.append(child.centerXAnchor.constraint(equalTo: g?.centerXAnchor ?? centerXAnchor)) }
+        NSLayoutConstraint.activate(c)
+        return child
+    }
+    /// Android's elevation: a soft shadow under the control.
+    func elevate(_ dp: CGFloat) {
+        layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.22
+        layer.shadowRadius = dp; layer.shadowOffset = CGSize(width: 0, height: dp * 0.5)
+    }
+}

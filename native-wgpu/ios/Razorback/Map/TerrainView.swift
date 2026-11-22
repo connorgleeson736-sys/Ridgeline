@@ -11,7 +11,7 @@ final class TerrainView: UIView {
     private var link: CADisplayLink?
     private var revision: Int64 = 0
     /// The camera (CameraPose's default: Aoraki/Mount Cook, as the Android app first opens).
-    var pose = CameraPose() { didSet { if pose != oldValue { cameraChanged = true } } }
+    var pose = CameraPose() { didSet { if pose != oldValue { cameraChanged = true; onCamera() } } }
     private var cameraChanged = true
     let loader: TileLoader
     private var resident = Set<TileLoader.Source>()
@@ -42,6 +42,9 @@ final class TerrainView: UIView {
         do { layers = try MapLayers(deps) } catch { NSLog("Razorback: map layers unavailable: %@", "\(error)") }
         layers?.onBatch = { [weak self] batch in self?.mapLayers(batch) }
         layers?.onPlacement = { [weak self] atlas, selection in self?.placeMapLabels(atlas, selection) }
+        loader.mapSettings.onChange = { [weak self] before, after in DispatchQueue.main.async { self?.styleChanged(before, after) } }
+        if !loader.settings.threeD { pose = pose.copy(pitch: 0, elevation: 0) }
+        gestures.maxZoom = loader.settings.base == .TOPO ? 16 : 19
         // The trail, read in the background (MainActivity).
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let data = assets.data("te-araroa/te-araroa.json"), let trail = try? TeAraroa.parse(String(decoding: data, as: UTF8.self)) else { return }
@@ -53,6 +56,44 @@ final class TerrainView: UIView {
         isMultipleTouchEnabled = true
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    /// Settings changed (MainActivity's mapSettings.onChange): the renderer's style,
+    /// what it must load again, the 2D/3D camera and the overlays.
+    var onStyle: (MapSettings.State) -> Void = { _ in }
+    private func styleChanged(_ before: MapSettings.State, _ after: MapSettings.State) {
+        let reset = loader.changeMapStyle(before, after)
+        if handle != 0 {
+            if reset.images { rl_clear_images(handle); resident = resident.filter { $0.geometry } }
+            if reset.geometry { rl_clear_geometry(handle); resident = resident.filter { !$0.geometry } }
+        }
+        styleApplied = false
+        gestures.maxZoom = after.base == .TOPO ? 16 : 19
+        if before.threeD != after.threeD { dimension(after.threeD) }
+        if pose.zoom > gestures.maxZoom { pose = pose.copy(zoom: gestures.maxZoom) }
+        cameraChanged = true
+        layers?.refresh()
+        onStyle(after)
+    }
+    /// The camera tilted (3D) or flat (2D), as Android's dimension.
+    func dimension(_ threeD: Bool) { pose = pose.copy(pitch: threeD ? 58 : 0, elevation: threeD ? pose.elevation : 0) }
+    /// Eases the map back to north up (the compass).
+    func northUp() {
+        let b = pose.bearing, difference = ((b + 180).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) - 180
+        let (w, h) = pixelDimensions
+        if abs(difference) > 0.001 { gestures.ease(zoom: pose.zoom, bearing: b - difference, Double(w) * 0.5, Double(h) * 0.5 * (1 - CameraMath.shift)) }
+    }
+    /// The GPS position dot (nil hides it), applied on the next frame.
+    private var gpsPoint: (Int, Coordinate?) = (0, nil)
+    private var appliedGps = -1
+    func locationPoint(_ point: Coordinate?) { if gpsPoint.1 != point { gpsPoint = (gpsPoint.0 + 1, point) } }
+    /// Centres the map on [point], at least [minimumZoom] in.
+    func goTo(_ point: Coordinate, _ minimumZoom: Double = 4) {
+        pose = pose.copy(longitude: point.longitude, latitude: point.latitude, zoom: max(pose.zoom, minimumZoom).coerceIn(4.0, gestures.maxZoom))
+    }
+    /// Status notes for the top of the map ("" hides it): loading until the first tiles are drawn.
+    var onStatus: (String) -> Void = { _ in }
+    private var loaded = false
+    /// Called each time the camera moves (the map's chrome follows it).
+    var onCamera: () -> Void = {}
     /// The trail once loaded (for its sheets).
     private(set) var teAraroa: TeAraroa?
 
@@ -309,10 +350,14 @@ final class TerrainView: UIView {
                 tile.source.geometry ? rl_upload_geometry_result(handle, Int32(id.z), Int32(id.x), Int32(id.y), b.baseAddress, b.count)
                     : rl_upload_image_result(handle, Int32(id.z), Int32(id.x), Int32(id.y), b.baseAddress, b.count)
             }
-            if result == 1 { resident.insert(tile.source); uploaded += 1 }
+            if result == 1 { resident.insert(tile.source); uploaded += 1; if !loaded { loaded = true; onStatus("") } }
             else { NSLog("Razorback: upload %@ %@: %d", tile.source.geometry ? "terrain" : "image", id.description, result) }
         }
         applyLayers()
+        if gpsPoint.0 != appliedGps {
+            let p = gpsPoint.1
+            if rl_location(handle, p?.longitude ?? 0, p?.latitude ?? 0, p != nil ? 1 : 0) != 0 { appliedGps = gpsPoint.0 }
+        }
         let (w, h) = pixelSize
         rl_prepare_frame(handle, 4_000_000, cameraChanged ? 0 : 1)
         guard rl_acquire(handle, w, h) > 0 else { return }
