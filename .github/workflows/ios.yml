@@ -1,5 +1,6 @@
-# The iOS app, built and tested on GitHub's Mac machines (no Mac needed locally).
-# Runs when the iOS app, the shared renderer or this workflow changes on the branch.
+# The iOS app, built and tested on GitHub's Mac machines (no Mac needed locally):
+# the Rust renderer as static libraries, the app (XcodeGen), its unit tests and UI
+# tests in the iPhone Simulator, whose screenshots are kept as an artifact.
 name: iOS
 on:
   push:
@@ -10,56 +11,84 @@ on:
       - 'native-wgpu/core/**'
       - 'native-wgpu/Cargo.toml'
       - 'native-wgpu/Cargo.lock'
+      - 'native-wgpu/android/app/src/main/assets/**'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  build:
+  app:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
-      - name: Machine and tools
+      - name: Xcode
         run: |
-          sw_vers
-          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
-          xcodebuild -version
           ls -d /Applications/Xcode*.app
-          xcrun simctl list runtimes | head -20
-          xcrun simctl list devicetypes | grep -E "iPhone 1[5-7]" | head -8
-          rustup --version; rustc --version
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-      - name: Metal on this machine
-        run: |
-          cat > "$RUNNER_TEMP/metal.swift" <<'SWIFT'
-          import Metal
-          if let d = MTLCreateSystemDefaultDevice() { print("Metal device:", d.name, "| unified memory:", d.hasUnifiedMemory, "| max buffer MB:", d.maxBufferLength / 1_048_576) } else { print("Metal device: none") }
-          SWIFT
-          swift "$RUNNER_TEMP/metal.swift"
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             native-wgpu/target
-          key: rust-ios-${{ hashFiles('native-wgpu/Cargo.lock') }}
-          restore-keys: rust-ios-
+          key: rust-ios-${{ hashFiles('native-wgpu/Cargo.lock') }}-${{ hashFiles('native-wgpu/renderer/**', 'native-wgpu/core/**') }}
+          restore-keys: rust-ios-${{ hashFiles('native-wgpu/Cargo.lock') }}-
       - name: The iOS bridge matches the engine calls
         working-directory: native-wgpu
         run: |
           python3 tools/ios-bridge.py
           git diff --exit-code renderer/src/ios_calls.rs ios/Razorback/Bridge/ridgeline.h
-      - name: Renderer for iPhone and the iOS Simulator (static libraries)
+      - name: Renderer (static libraries for iPhone and the Simulator)
         working-directory: native-wgpu
         run: |
           for t in aarch64-apple-ios-sim aarch64-apple-ios; do
-            time cargo rustc --locked -p ridgeline-renderer --lib --release --target $t --crate-type staticlib
+            cargo rustc --locked -p ridgeline-renderer --lib --release --target $t --crate-type staticlib
           done
-          ls -la target/aarch64-apple-ios*/release/*.a
-          nm -gU target/aarch64-apple-ios-sim/release/libridgeline_renderer.a 2>/dev/null | grep -c " _rl_" 
-      - name: XcodeGen
+          ls -la target/aarch64-apple-ios*/release/libridgeline_renderer.a
+      - name: Project
+        working-directory: native-wgpu/ios
         run: |
-          brew install xcodegen
-          xcodegen --version
+          brew install xcodegen >/dev/null
+          xcodegen generate
+      - name: Build and test in the Simulator
+        working-directory: native-wgpu/ios
+        run: |
+          set -o pipefail
+          DEVICE=$(xcrun simctl list devices available | grep -E "iPhone 17 Pro \(" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "Simulator: $DEVICE"
+          xcodebuild test -project Razorback.xcodeproj -scheme Razorback \
+            -destination "id=$DEVICE" -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
+            2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|\*\* (BUILD|TEST)|Test Case .*(passed|failed)|Executed" || true
+          grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
+      - name: Summary (errors and test results)
+        if: always()
+        run: |
+          {
+            echo "== errors"; grep -E "error:" "$RUNNER_TEMP/xcodebuild.log" | sed -E 's#^.*/native-wgpu/##' | sort -u | head -80
+            echo "== warnings (Swift)"; grep -E "\.swift:[0-9]+:[0-9]+: warning:" "$RUNNER_TEMP/xcodebuild.log" | sed -E 's#^.*/native-wgpu/##' | sort -u | head -40
+            echo "== tests"; grep -E "Test Case .*(passed|failed)|error: -\[|XCTAssert|Executed" "$RUNNER_TEMP/xcodebuild.log" | head -60
+            echo "== result"; grep -E "\*\* (BUILD|TEST) [A-Z]+ \*\*" "$RUNNER_TEMP/xcodebuild.log" | tail -3
+          } > "$RUNNER_TEMP/summary.txt" 2>/dev/null || true
+          cat "$RUNNER_TEMP/summary.txt"
+      - name: Screenshots
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          if [ -d "$RUNNER_TEMP/Tests.xcresult" ]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Tests.xcresult" --output-path "$RUNNER_TEMP/shots" || true
+          fi
+          ls -la "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-results
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/summary.txt
+            ${{ runner.temp }}/xcodebuild.log

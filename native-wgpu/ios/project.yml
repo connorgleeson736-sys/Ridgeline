@@ -1,0 +1,79 @@
+# XcodeGen project for the iOS app (generated into Razorback.xcodeproj on the build
+# machine: `xcodegen generate`). The renderer is linked as a static library built by
+# cargo (see .github/workflows/ios.yml); the bundled data is Android's assets folder.
+name: Razorback
+options:
+  bundleIdPrefix: nz.razorbackmaps
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+targets:
+  Razorback:
+    type: application
+    platform: iOS
+    sources:
+      - path: Razorback
+      - path: ../android/app/src/main/assets
+        type: folder
+        buildPhase: resources
+    info:
+      path: Razorback/Info.plist
+      properties:
+        CFBundleDisplayName: Razorback Maps
+        CFBundleName: Razorback
+        UILaunchScreen:
+          UIColorName: ""
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIRequiresFullScreen: true
+        NSLocationWhenInUseUsageDescription: Razorback Maps shows where you are on the map and follows you along your route.
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: nz.razorbackmaps.app
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_OBJC_BRIDGING_HEADER: Razorback/Bridge/Razorback-Bridging-Header.h
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/../target/aarch64-apple-ios-sim/release
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/../target/aarch64-apple-ios/release
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        OTHER_LDFLAGS:
+          - -lridgeline_renderer
+          - -framework
+          - Metal
+          - -framework
+          - QuartzCore
+  RazorbackTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [RazorbackTests]
+    dependencies:
+      - target: Razorback
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+  RazorbackUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [RazorbackUITests]
+    dependencies:
+      - target: Razorback
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+schemes:
+  Razorback:
+    build:
+      targets:
+        Razorback: all
+    test:
+      targets:
+        - RazorbackTests
+        - RazorbackUITests
