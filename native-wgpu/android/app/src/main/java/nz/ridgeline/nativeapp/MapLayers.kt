@@ -537,7 +537,12 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
             docLeases[id]=owned
             body.whenComplete{r,e->runCatching{worker.execute{
                 if(docLeases[id]!==owned){owned.close();return@execute};docLeases.remove(id);owned.close()
-                val index=if(e==null&&r!=null&&r.status in 200..299)runCatching{DocWalks.Index(DocWalks.lines(DocTracks.parseWalkLines(String(r.bytes,Charsets.UTF_8))))}.getOrNull()else null
+                val index=if(e==null&&r!=null&&r.status in 200..299)runCatching{
+                    val live=DocTracks.parseWalkLines(String(r.bytes,Charsets.UTF_8))
+                    // Walks DOC's service has dropped (the Kepler and Routeburn tracks): the
+                    // lines bundled with the app, so a tap on one opens it, not a section of it.
+                    val kept=runCatching{WalkLines.crossing(view.context.assets,DocWalks.tileBox(id.z,id.x,id.y),live.map{it.guid}.toSet())}.getOrDefault(emptyList())
+                    DocWalks.Index(DocWalks.lines(live+kept))}.getOrNull()else null
                 if(index==null)docRetry[id]=System.currentTimeMillis()+30_000 else{docTiles[id]=index;docRevision++;lastKey=null;schedulePublication()}
                 pumpDocWalks()
             }}.onFailure{owned.close()}}

@@ -20,6 +20,18 @@ class WalkLinesTest {
         // DOC's pieces (as the walk summary takes them), together about 30 km.
         assertTrue(pieces.sumOf{DocTracks.length(it)}>25_000)
     }
+    @Test fun aKeplerTileGetsTheGreatWalkBack(){
+        // A data tile over the Kepler's Luxmore ridge, where DOC's live answer has only
+        // the Kepler's section walks: the Great Walk (dropped by DOC) is added, the
+        // sections DOC still serves are not duplicated.
+        val kepler="f7da33e0-50a6-43e2-b253-65e2a5cd3413";val brodBay="5f3e0065-5e22-4752-b887-9529dd762f36"
+        val box=doubleArrayOf(167.55,-45.50,167.72,-45.38)
+        val added=WalkLines.crossing(lines,box,setOf(brodBay))
+        assertTrue(added.any{it.guid==kepler&&it.meters>40_000})
+        assertTrue(added.none{it.guid==brodBay})
+        // Nothing from elsewhere in the country.
+        assertTrue(added.all{w->w.paths.flatten().any{it.longitude in 167.4..167.9&&it.latitude in -45.6..-45.3}})
+    }
     @Test fun almostEveryWalkHasALine(){
         assertTrue(lines.size>1300)
         for((guid,pieces) in lines){

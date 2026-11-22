@@ -50,11 +50,13 @@ internal object DocWalks {
         return out
     }
     /** Walk lines crossing a data tile, generalised to about 10 m, in WGS84. */
-    fun linesUrl(z:Int,x:Int,y:Int):String{
+    fun linesUrl(z:Int,x:Int,y:Int)=DocTracks.linesNearUrl(tileBox(z,x,y))
+    /** A tile's [west, south, east, north] in degrees. */
+    fun tileBox(z:Int,x:Int,y:Int):DoubleArray{
         val n=(1 shl z).toDouble()
         fun lon(v:Double)=v/n*360-180
         fun lat(v:Double)=CameraMath.latitude(v/n)
-        return DocTracks.linesNearUrl(doubleArrayOf(lon(x.toDouble()),lat(y+1.0),lon(x+1.0),lat(y.toDouble())))
+        return doubleArrayOf(lon(x.toDouble()),lat(y+1.0),lon(x+1.0),lat(y.toDouble()))
     }
 
     /** A walk line in Web Mercator world units (0..1). */

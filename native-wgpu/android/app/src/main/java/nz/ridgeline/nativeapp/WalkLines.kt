@@ -11,9 +11,33 @@ import java.util.zip.GZIPInputStream
 internal object WalkLines {
     const val ASSET="walks/lines.json.gz"
     @Volatile private var pieces:Map<String,List<String>>?=null
+    /** Each walk's extent [west, south, east, north], worked out once. */
+    @Volatile private var boxes:Map<String,DoubleArray>?=null
     /** The walk's pieces (lon/lat), or none. Blocks on the first read: call off the main thread. */
     fun get(assets:AssetManager,guid:String):List<List<Coordinate>> =
         map(assets)[guid.lowercase()].orEmpty().map{WalkRecords.decode(it)}.filter{it.size>=2}
+    /** The bundled walks crossing [box] (degrees, [west, south, east, north]), but for
+     * those in [except] (DOC's live answer has them): DOC's map tiles of walk lines
+     * lack the walks its service dropped, so a tap on the Kepler Track found only its
+     * shorter section walks. Blocks on the first read: call off the main thread. */
+    fun crossing(assets:AssetManager,box:DoubleArray,except:Set<String>)=crossing(map(assets),box,except)
+    internal fun crossing(all:Map<String,List<String>>,box:DoubleArray,except:Set<String>):List<DocTracks.WalkLine>{
+        val extents=boxes(all)
+        return extents.mapNotNull{(guid,b)->
+            if(guid in except||b[0]>box[2]||b[2]<box[0]||b[1]>box[3]||b[3]<box[1])return@mapNotNull null
+            val paths=all[guid].orEmpty().map{WalkRecords.decode(it)}.filter{it.size>=2}
+            if(paths.isEmpty())null else DocTracks.WalkLine(guid,paths.sumOf{DocTracks.length(it)},paths)
+        }
+    }
+    @Synchronized private fun boxes(all:Map<String,List<String>>):Map<String,DoubleArray>{
+        boxes?.takeIf{all===pieces}?.let{return it}
+        val out=HashMap<String,DoubleArray>(all.size*2)
+        for((guid,list) in all){val b=doubleArrayOf(180.0,90.0,-180.0,-90.0)
+            for(p in list)for(c in WalkRecords.decode(p)){b[0]=minOf(b[0],c.longitude);b[1]=minOf(b[1],c.latitude);b[2]=maxOf(b[2],c.longitude);b[3]=maxOf(b[3],c.latitude)}
+            if(b[0]<=b[2])out[guid]=b}
+        if(all===pieces)boxes=out
+        return out
+    }
     @Synchronized private fun map(assets:AssetManager):Map<String,List<String>>{
         pieces?.let{return it}
         val read=runCatching{
