@@ -196,11 +196,26 @@ if (existsSync(pagesFile)) {
   // A compiled walk's huts (exactly those DOC's page links as on it, as the app lists
   // them) go with its page: h = [[name, lon, lat], …].
   const compiledHuts = (guid) => (walks[guid]?.huts || []).filter((h) => Number.isFinite(h.lon) && Number.isFinite(h.lat)).map((h) => [h.name, h.lon, h.lat]);
-  for (const guid of new Set([...Object.keys(pages), ...Object.keys(walks)])) {
+  // Each walk's line, for when DOC's live line service has none (it has dropped some,
+  // the Routeburn Track among them): l = [[[lon, lat], …], …]. DOC's own pieces as
+  // last downloaded (tools/seo-data.mjs), else the app's compiled main way.
+  const seoFile = join(here, 'data/seo-data.json.gz');
+  const seoWalks = existsSync(seoFile) ? JSON.parse(gunzipSync(readFileSync(seoFile))).walks : {};
+  const appLine = (guid) => {
+    const way = (walks[guid]?.ways || []).find((w) => w.main) || (walks[guid]?.ways || [])[0];
+    if (!way?.line) return [];
+    // The app's encoding (WalkRecords.kt): latitude then longitude, 1e-6 degrees.
+    const s = way.line, out = []; let i = 0, x = 0, y = 0;
+    const next = () => { let r = 0, shift = 0, c; do { c = s.charCodeAt(i++) - 63; r |= (c & 0x1f) << shift; shift += 5; } while (c >= 0x20 && i <= s.length); return r & 1 ? ~(r >>> 1) : r >>> 1; };
+    while (i < s.length) { y += next(); x += next(); out.push([Math.round(x / 10) / 1e5, Math.round(y / 10) / 1e5]); }
+    return out.length >= 2 ? [out] : [];
+  };
+  const lineOf = (guid) => { const l = (seoWalks[guid]?.lines || []).filter((p) => p.length >= 2); return l.length ? l : appLine(guid); };
+  for (const guid of new Set([...Object.keys(pages), ...Object.keys(walks), ...Object.keys(seoWalks)])) {
     if (!/^[0-9a-f-]{36}$/.test(guid)) continue;
-    const h = compiledHuts(guid);
-    if (!pages[guid] && !h.length) continue;
-    writeFileSync(join(data, 'walks', `${guid}.json`), JSON.stringify(h.length ? { ...(pages[guid] || {}), h } : (pages[guid] || {})));
+    const h = compiledHuts(guid), l = lineOf(guid);
+    if (!pages[guid] && !h.length && !l.length) continue;
+    writeFileSync(join(data, 'walks', `${guid}.json`), JSON.stringify({ ...(pages[guid] || {}), ...(h.length ? { h } : {}), ...(l.length ? { l } : {}) }));
   }
 }
 // Overview imagery (zooms 0-12, averaged from LINZ's zoom-13 aerial photography):

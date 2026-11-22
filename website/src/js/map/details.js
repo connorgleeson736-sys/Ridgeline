@@ -162,8 +162,11 @@ export function openWalk(ctx, guid, { push = false } = {}) {
       const controller = new AbortController();
       body.append(busy());
       (async () => {
-        const [info, paths, f, page] = await Promise.all([doc.walkByGuid(guid, controller.signal), doc.walkLine(guid, controller.signal), walkFacts(), walkPage(guid)]);
+        const [info, live, f, page] = await Promise.all([doc.walkByGuid(guid, controller.signal), doc.walkLine(guid, controller.signal).catch((e) => { if (e.name === 'AbortError') throw e; return []; }), walkFacts(), walkPage(guid)]);
         if (!alive()) return;
+        // DOC's line, live; where DOC's service no longer has it (the Routeburn Track,
+        // among others), the line shipped with the walk's page (build.mjs).
+        const paths = live.length ? live : (page?.l || []).filter((p) => Array.isArray(p) && p.length >= 2);
         const fact = f[guid] || [], o = page?.o || {};
         const target = stated(o.distance || fact[0] || '');
         const line = paths.length ? docRoute(paths, target) : [];
