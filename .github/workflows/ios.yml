@@ -1,0 +1,56 @@
+# The iOS app, built and tested on GitHub's Mac machines (no Mac needed locally).
+# Runs when the iOS app, the shared renderer or this workflow changes on the branch.
+name: iOS
+on:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths:
+      - 'native-wgpu/ios/**'
+      - 'native-wgpu/renderer/**'
+      - 'native-wgpu/core/**'
+      - 'native-wgpu/Cargo.toml'
+      - 'native-wgpu/Cargo.lock'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Machine and tools
+        run: |
+          sw_vers
+          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
+          xcodebuild -version
+          xcrun simctl list runtimes | head -20
+          xcrun simctl list devicetypes | grep -E "iPhone 1[5-7]" | head -8
+          rustup --version; rustc --version
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - name: Metal on this machine
+        run: |
+          cat > "$RUNNER_TEMP/metal.swift" <<'SWIFT'
+          import Metal
+          if let d = MTLCreateSystemDefaultDevice() { print("Metal device:", d.name, "| unified memory:", d.hasUnifiedMemory, "| max buffer MB:", d.maxBufferLength / 1_048_576) } else { print("Metal device: none") }
+          SWIFT
+          swift "$RUNNER_TEMP/metal.swift"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native-wgpu/target
+          key: rust-ios-${{ hashFiles('native-wgpu/Cargo.lock') }}
+          restore-keys: rust-ios-
+      - name: Renderer for the iOS Simulator (static library)
+        working-directory: native-wgpu
+        run: |
+          time cargo rustc --locked -p ridgeline-renderer --lib --release --target aarch64-apple-ios-sim --crate-type staticlib
+          ls -la target/aarch64-apple-ios-sim/release/*.a
+      - name: XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version

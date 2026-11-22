@@ -10,6 +10,10 @@ wgpu = { version = "=30.0.1", default-features = false, features = ["vulkan", "g
 glam = "=0.34.1"
 pollster = "=1.0.1"
 bytemuck = { version = "=1.25.2", features = ["derive"] }
+# iPhone and iPad (and the Simulator): Metal.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { version = "=30.0.1", default-features = false, features = ["metal", "wgsl"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
 ash = "=0.38.0"
 ndk = { version = "=0.9.0", features = ["rwh_06", "nativewindow"] }
