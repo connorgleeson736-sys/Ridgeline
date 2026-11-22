@@ -1,0 +1,204 @@
+import Foundation
+import ImageIO
+import CoreGraphics
+
+/// Loads the map's tiles (TileLoader.kt, first stage): plans the view's terrain and
+/// imagery with the renderer, downloads LINZ elevation and aerial imagery (HTTP cache
+/// on disk), decodes them, builds each terrain tile's 129×129 heights as Android does
+/// (DemSampling.terrainMesh, missing pixels from the parent) and hands finished tiles
+/// to the map view for upload.
+final class TileLoader {
+    struct Source: Hashable { let id: TileId; let geometry: Bool }
+    /// A finished tile: heights (129×129 f32 + 16 bytes) or RGBA (256×256×4).
+    struct Ready { let source: Source; let bytes: Data }
+
+    private let assets: AssetSource
+    private let key: String
+    private let session: URLSession
+    private let work = OperationQueue()
+    private let lock = NSLock()
+    private var jobs: [Source: Operation] = [:]
+    private var failures: [Source: Date] = [:]
+    private var decoded: [TileId: DemSampling.Raster] = [:], decodedOrder: [TileId] = []
+    private var ready: [Ready] = []
+    var settings = MapSettings.State()
+    /// Called (on any thread) when tiles are ready to upload.
+    var onReady: () -> Void = {}
+
+    static let imageLimit = 96, geometryLimit = 48
+    init(_ assets: AssetSource) {
+        self.assets = assets
+        key = assets.data("map-defaults.json").flatMap { try? JSONObject(String(decoding: $0, as: UTF8.self)).optString("linzApiKey") } ?? ""
+        let config = URLSessionConfiguration.default
+        config.urlCache = URLCache(memoryCapacity: 32 << 20, diskCapacity: 512 << 20, diskPath: "native-tiles")
+        config.requestCachePolicy = .useProtocolCachePolicy
+        config.httpMaximumConnectionsPerHost = 6
+        config.timeoutIntervalForRequest = 20
+        session = URLSession(configuration: config)
+        work.maxConcurrentOperationCount = 4
+        work.qualityOfService = .userInitiated
+    }
+    private func linz(_ kind: String, _ id: TileId, _ ext: String) -> URL {
+        URL(string: "https://basemaps.linz.govt.nz/v1/tiles/\(kind)/WebMercatorQuad/\(id.z)/\(id.x)/\(id.y).\(ext)?" + (kind == "elevation" ? "pipeline=terrain-rgb&" : "") + "api=\(key)")!
+    }
+
+    // ---- Planning (main thread) ----
+    /// The view's wanted tiles, ranked, from the renderer's plan.
+    func plan(_ pose: CameraPose, _ width: Int, _ height: Int) -> [(Source, Int)] {
+        var out: [(Source, Int)] = []
+        for geometry in [true, false] {
+            let limit = geometry ? TileLoader.geometryLimit : TileLoader.imageLimit
+            let budget = max(16, limit * 3 / 4)
+            var buffer = [UInt8](repeating: 0, count: 512 * 12)
+            let target = DetailPolicy.target(geometry, DetailPolicy.DEFAULT)
+            let maxZoom: Int32 = geometry ? 22 : 19
+            let count = buffer.withUnsafeMutableBufferPointer { b in
+                rl_plan_focused(Int32(width), Int32(height), pose.longitude, pose.latitude, pose.zoom, pose.bearing, pose.pitch, pose.elevation,
+                                Int32(budget), target, maxZoom, 1.0, .nan, .nan, .nan, b.baseAddress, b.count)
+            }
+            var ids: [TileId] = []
+            for i in 0..<Int(max(0, count)) {
+                func int(_ at: Int) -> Int { Int(Int32(bitPattern: UInt32(buffer[at]) | UInt32(buffer[at + 1]) << 8 | UInt32(buffer[at + 2]) << 16 | UInt32(buffer[at + 3]) << 24)) }
+                ids.append(TileId(int(i * 12), int(i * 12 + 4), int(i * 12 + 8)))
+            }
+            if ids.isEmpty { continue }
+            let ranked = SourceDemand.bounded(ids, limit)
+            for (id, rank) in ranked { out.append((Source(id: id, geometry: geometry), rank)) }
+            for id in SourceDemand.backdrop(ranked) where !out.contains(where: { $0.0 == Source(id: id, geometry: geometry) }) { out.append((Source(id: id, geometry: geometry), 0)) }
+        }
+        return out
+    }
+    /// Starts the wanted tiles not resident or loading; cancels the rest.
+    func request(_ wanted: [(Source, Int)], resident: (Source) -> Bool) {
+        let wantedSet = Set(wanted.map { $0.0 })
+        lock.lock(); defer { lock.unlock() }
+        for (source, op) in jobs where !wantedSet.contains(source) { op.cancel(); jobs[source] = nil }
+        let now = Date()
+        for (source, rank) in wanted.sortedBy({ $0.1 }) {
+            if jobs[source] != nil || resident(source) { continue }
+            if let retry = failures[source], retry > now { continue }
+            let op = BlockOperation()
+            op.queuePriority = rank < 8 ? .veryHigh : rank < 64 ? .high : .normal
+            op.addExecutionBlock { [weak self, weak op] in
+                guard let self = self, let op = op, !op.isCancelled else { return }
+                self.load(source, op)
+            }
+            jobs[source] = op
+            work.addOperation(op)
+        }
+    }
+    private func load(_ source: Source, _ op: Operation) {
+        do {
+            let bytes = source.geometry ? try geometry(source.id, op) : try image(source.id)
+            lock.lock(); jobs[source] = nil; failures[source] = nil
+            if !op.isCancelled { ready.append(Ready(source: source, bytes: bytes)) }
+            lock.unlock()
+            onReady()
+        } catch {
+            lock.lock(); jobs[source] = nil; failures[source] = Date().addingTimeInterval(5); lock.unlock()
+            NSLog("Razorback: tile %@ %@ failed: %@", source.geometry ? "terrain" : "image", source.id.description, "\(error)")
+        }
+    }
+    /// Finished tiles, oldest first.
+    func take(_ limit: Int) -> [Ready] {
+        lock.lock(); defer { lock.unlock() }
+        let n = min(limit, ready.count)
+        let out = Array(ready.prefix(n)); ready.removeFirst(n)
+        return out
+    }
+
+    // ---- Downloading ----
+    struct HttpError: Error { let status: Int }
+    private func fetch(_ url: URL) throws -> (Data, Int) {
+        let done = DispatchSemaphore(value: 0)
+        var result: (Data, Int)?, failure: Error?
+        session.dataTask(with: url) { data, response, error in
+            if let e = error { failure = e } else { result = (data ?? Data(), (response as? HTTPURLResponse)?.statusCode ?? 0) }
+            done.signal()
+        }.resume()
+        done.wait()
+        if let f = failure { throw f }
+        return result!
+    }
+
+    // ---- Terrain ----
+    /// LINZ terrain-RGB: height = -10000 + (R·65536 + G·256 + B)·0.1 m; transparent: none.
+    private func demPixels(_ data: Data) throws -> [Float] {
+        let rgba = try ImageDecoder.rgba(data, 256, exact: true)
+        var out = [Float](repeating: .nan, count: 65536)
+        for i in 0..<65536 {
+            let a = rgba[i * 4 + 3]
+            if a == 0 { continue }
+            let v = Int(rgba[i * 4]) << 16 | Int(rgba[i * 4 + 1]) << 8 | Int(rgba[i * 4 + 2])
+            out[i] = Float(-10000 + Double(v) * 0.1)
+        }
+        return out
+    }
+    private func raster(_ id: TileId) throws -> DemSampling.Raster {
+        lock.lock(); let old = decoded[id]; lock.unlock()
+        if let o = old { return o }
+        let (body, status) = try fetch(linz("elevation", id, "png"))
+        if status != 200 && status != 404 { throw HttpError(status: status) }
+        if status == 404 && id.z == 0 { throw HttpError(status: 404) }
+        let result: DemSampling.Raster
+        if status == 404 { result = try raster(TileId(id.z - 1, id.x / 2, id.y / 2)) }
+        else {
+            var pixels = try demPixels(body)
+            if pixels.contains(where: { !$0.isFinite }) {
+                precondition(id.z > 0)
+                let coarse = try raster(TileId(id.z - 1, id.x / 2, id.y / 2))
+                for y in 0..<256 { for x in 0..<256 where !pixels[y * 256 + x].isFinite {
+                    pixels[y * 256 + x] = DemSampling.sample(coarse, Double(id.x * 256 + x), Double(id.y * 256 + y), id.z)
+                } }
+            }
+            result = DemSampling.Raster(id, pixels)
+        }
+        lock.lock(); decoded[id] = result; decodedOrder.append(id)
+        while decodedOrder.count > 96 { decoded[decodedOrder.removeFirst()] = nil }
+        lock.unlock()
+        return result
+    }
+    struct Cancelled: Error {}
+    private func geometry(_ id: TileId, _ op: Operation) throws -> Data {
+        if !settings.needsElevation() { return Data(count: 129 * 129 * 4) }
+        let heights = try DemSampling.terrainMesh(id.z, id.x, id.y, { if op.isCancelled { throw Cancelled() } }) { try self.raster($0) }
+        var data = Data(capacity: 129 * 129 * 4 + 16)
+        heights.withUnsafeBufferPointer { data.append(UnsafeBufferPointer(start: UnsafeRawPointer($0.baseAddress!).assumingMemoryBound(to: UInt8.self), count: $0.count * 4)) }
+        var nan = Double.nan.bitPattern.littleEndian
+        withUnsafeBytes(of: &nan) { data.append(contentsOf: $0) }
+        withUnsafeBytes(of: &nan) { data.append(contentsOf: $0) }
+        _ = data.withUnsafeMutableBytes { b in rl_terrain_profile(b.baseAddress!.assumingMemoryBound(to: UInt8.self), b.count) }
+        return data
+    }
+
+    // ---- Imagery ----
+    private func image(_ id: TileId) throws -> Data {
+        let z = min(id.z, 19)
+        let (body, status) = try fetch(linz("aerial", TileId(z, id.x >> (id.z - z), id.y >> (id.z - z)), "webp"))
+        guard status == 200 else { throw HttpError(status: status) }
+        return Data(try ImageDecoder.rgba(body, 256))
+    }
+}
+
+/// Image bytes to 256×256 RGBA with premultiplied alpha (PixelPacking.rgbaOwned's layout).
+enum ImageDecoder {
+    struct Failure: Error { let reason: String }
+    /// [exact]: no colour conversion (elevation encoded in the colours): drawn in the
+    /// image's own colour space.
+    static func rgba(_ data: Data, _ size: Int, exact: Bool = false) throws -> [UInt8] {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, options), let image = CGImageSourceCreateImageAtIndex(source, 0, options) else { throw Failure(reason: "undecodable image") }
+        let space = exact && image.colorSpace?.model == .rgb ? image.colorSpace! : CGColorSpace(name: CGColorSpace.sRGB)!
+        var out = [UInt8](repeating: 0, count: size * size * 4)
+        let ok = out.withUnsafeMutableBytes { b -> Bool in
+            guard let ctx = CGContext(data: b.baseAddress, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
+            ctx.interpolationQuality = .none
+            ctx.setBlendMode(.copy)
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+            return true
+        }
+        if !ok { throw Failure(reason: "no drawing context") }
+        return out
+    }
+}

@@ -13,7 +13,9 @@ final class ScreenshotTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         XCTAssertTrue(app.otherElements["map"].waitForExistence(timeout: 20))
-        sleep(8)
-        keep("01-map", app)
+        sleep(20)
+        keep("01-map-20s", app)
+        sleep(25)
+        keep("02-map-45s", app)
     }
 }
