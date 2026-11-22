@@ -51,7 +51,8 @@ targets:
   RazorbackTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [RazorbackTests]
+    # The app's own tests, and the Core tests that also run on Linux (Package.swift).
+    sources: [RazorbackTests, CoreTests]
     dependencies:
       - target: Razorback
     settings:
