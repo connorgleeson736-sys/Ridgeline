@@ -19,18 +19,195 @@ final class TerrainView: UIView {
     private var demandPacket: [UInt8]?
     private var planned = 0.0
     private(set) lazy var gestures = TerrainGestures(self)
+    /// The map's overlays: topographic tiles, DOC walks, hunting areas, Te Araroa (MapLayers).
+    private(set) var layers: MapLayers?
+    private let raster: LabelRaster
 
     init(_ assets: AssetSource) {
         loader = TileLoader(assets)
+        raster = LabelRaster(assets)
         super.init(frame: .zero)
         loader.density = Double(UIScreen.main.scale)
         loader.prepare()
+        let raster = self.raster, loader = self.loader
+        let deps = MapLayers.Dependencies(
+            fetch: { url, rank, done in loader.layerFetch(url, rank, done) },
+            vectorUrl: { loader.vectorUrl($0, $1, $2) },
+            warm: { loader.warm($0) },
+            settings: { loader.settings },
+            plan: { state, budget, target, maxZoom in TerrainView.planFocused(state, budget, target, maxZoom) },
+            atlas: { raster.atlas($0) },
+            nameFont: { assets.data(MapLayerRules.TA_FONT).flatMap { PaintedNameFont.font($0, "Te Araroa") } },
+            assets: assets)
+        do { layers = try MapLayers(deps) } catch { NSLog("Razorback: map layers unavailable: %@", "\(error)") }
+        layers?.onBatch = { [weak self] batch in self?.mapLayers(batch) }
+        layers?.onPlacement = { [weak self] atlas, selection in self?.placeMapLabels(atlas, selection) }
+        // The trail, read in the background (MainActivity).
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let data = assets.data("te-araroa/te-araroa.json"), let trail = try? TeAraroa.parse(String(decoding: data, as: UTF8.self)) else { return }
+            DispatchQueue.main.async { self?.layers?.teAraroa = trail; self?.teAraroa = trail }
+        }
         backgroundColor = .black
         metalLayer.contentsScale = UIScreen.main.scale
         metalLayer.isOpaque = true
         isMultipleTouchEnabled = true
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    /// The trail once loaded (for its sheets).
+    private(set) var teAraroa: TeAraroa?
+
+    /// The renderer's overlay tiles for a tilted view (MapLayers' 3D selection), in points.
+    private static func planFocused(_ state: MapLayers.ViewState, _ budget: Int, _ target: Double, _ maxZoom: Int) -> [TileId] {
+        let w = Int32(max(1, (Double(state.width) / state.scale).rounded())), h = Int32(max(1, (Double(state.height) / state.scale).rounded()))
+        var buffer = [UInt8](repeating: 0, count: 32 * 12)
+        let p = state.pose
+        let n = buffer.withUnsafeMutableBufferPointer { b in
+            rl_plan_focused(w, h, p.longitude, p.latitude, p.zoom, p.bearing, p.pitch, p.elevation, Int32(budget), target, Int32(maxZoom), 1.0, .nan, .nan, .nan, b.baseAddress, b.count)
+        }
+        let r = ByteReader(buffer)
+        return (0..<Int(max(0, n))).map { TileId(Int(r.int(at: $0 * 12)), Int(r.int(at: $0 * 12 + 4)), Int(r.int(at: $0 * 12 + 8))) }
+    }
+
+    // ---- Overlays: line groups, the label atlas and placement (TerrainView.kt) ----
+    private var layerBatch: MapLayers.Batch?
+    private var appliedLayers: MapLayers.Batch?
+    /// Line group ids the renderer holds and the batch whose lines it has.
+    private var heldLines: (Int64, Set<Int64>)?
+    private var parsedLines: (Int64, [Int64])?
+    private let lineQueue = DispatchQueue(label: "RazorbackLinePackets", qos: .userInitiated)
+    private var parsingLines = false
+    private var refusedLines: ([Int64], Double)?
+    private var lineRefusals = 0
+    private var labelPlacement: (LabelAtlas, [UInt8])?
+    private var appliedPlacement: (LabelAtlas, [UInt8])?
+    private var curveAtlas: LabelAtlas?, curveSet: LabelPlacement.Curves?, curvePose: (CameraPose, Int32, Int32)?
+    private var labelPose: CameraPose?, labelSize: (Int32, Int32) = (0, 0), labelTime = 0.0
+    private var labelVisible: [UInt8]?, labelVisiblePrevious: [UInt8]?, labelVisibilityRevision: Int64 = -1
+    private var submittedPose: CameraPose?
+    private var layerView = MapLayers.ViewState()
+    /// Names further than this many screen widths from the view's centre are not shown.
+    private static let FAR_LABEL_SCREENS = 2.5
+    private func mapLayers(_ batch: MapLayers.Batch) { layerBatch = batch; prepareMapLines() }
+    private func placeMapLabels(_ atlas: LabelAtlas, _ selection: [UInt8]) {
+        if let p = labelPlacement, p.0 === atlas && p.1 == selection { return }
+        labelPlacement = (atlas, selection)
+    }
+    /// Sends the batch's line groups to the renderer off the main thread (bodies only
+    /// for groups it does not hold); a refused packet backs off.
+    private func prepareMapLines() {
+        guard handle != 0, !parsingLines, let batch = layerBatch else { return }
+        let scene = handle, ids = batch.lines.map { $0.id }
+        if let p = parsedLines, p.0 == scene && p.1 == ids { return }
+        if let r = refusedLines, r.0 == ids && CACurrentMediaTime() < r.1 { return }
+        parsingLines = true
+        let held = heldLines.flatMap { $0.0 == scene ? $0.1 : nil } ?? []
+        let lines = batch.lines
+        lineQueue.async { [weak self] in
+            var packet = LineGroup.packet(lines, held)
+            var result = packet.withUnsafeMutableBufferPointer { rl_cartography(scene, $0.baseAddress, $0.count) }
+            if result == 2 { packet = LineGroup.packet(lines, []); result = packet.withUnsafeMutableBufferPointer { rl_cartography(scene, $0.baseAddress, $0.count) } }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.parsingLines = false
+                if result != 1 {
+                    let wait = min(30.0, 0.25 * Double(1 << min(self.lineRefusals, 7))); self.lineRefusals += 1
+                    self.refusedLines = (ids, CACurrentMediaTime() + wait)
+                    NSLog("Razorback: overlay lines refused (%d)", result)
+                    return
+                }
+                self.lineRefusals = 0; self.refusedLines = nil
+                self.heldLines = (scene, Set(ids)); self.parsedLines = (scene, ids)
+                if let b = self.layerBatch, b.lines.map({ $0.id }) != ids { self.prepareMapLines() }
+            }
+        }
+    }
+    /// Uploads a newly published batch's atlas (whole, changed rows, or metadata only)
+    /// once its lines are in the renderer; then the names' placement.
+    private func applyLayers() {
+        if let batch = layerBatch, batch !== appliedLayers {
+            prepareMapLines()
+            let ids = batch.lines.map { $0.id }
+            if let p = parsedLines, p.0 == handle && p.1 == ids {
+                let atlas = batch.atlas, old = appliedLayers?.atlas
+                let changedAtlas = atlas !== old
+                let band: [Int]? = changedAtlas && old != nil && atlas.rgba === old!.rgba && atlas.height == old!.height ? raster.changedRows(old!.revision, atlas.revision) : nil
+                var metadata = atlas.metadata
+                func whole() -> Bool {
+                    atlas.rgba.read { px in metadata.withUnsafeMutableBufferPointer { m in
+                        rl_label_atlas(handle, Int32(atlas.width), Int32(atlas.height), UnsafeMutablePointer(mutating: px.baseAddress), px.count, m.baseAddress, m.count) != 0 } }
+                }
+                let ready: Bool
+                if !changedAtlas { ready = true }
+                else if let b = band {
+                    if b.isEmpty { ready = metadata.withUnsafeMutableBufferPointer { rl_label_metadata(handle, $0.baseAddress, $0.count) } != 0 }
+                    else {
+                        let rows = atlas.rgba.read { px in metadata.withUnsafeMutableBufferPointer { m in
+                            rl_label_atlas_rows(handle, Int32(atlas.width), Int32(atlas.height), Int32(b[0]), UnsafeMutablePointer(mutating: px.baseAddress! + b[0] * atlas.width * 4), (b[1] - b[0]) * atlas.width * 4, m.baseAddress, m.count) } }
+                        ready = rows == 1 ? true : whole()
+                    }
+                } else { ready = whole() }
+                if ready { appliedLayers = batch; if changedAtlas { labelPose = nil; appliedPlacement = nil } }
+            }
+        }
+        guard let placement = labelPlacement, placement.0 === appliedLayers?.atlas else { return }
+        let atlas = placement.0
+        if curveAtlas !== atlas { curveAtlas = atlas; curveSet = LabelPlacement.curves(atlas) }
+        let (w, h) = pixelSize
+        if let curves = curveSet, let drawn = submittedPose, let layers = layers {
+            if !(appliedPlacement.map { $0.0 === placement.0 && $0.1 == placement.1 } ?? false) || !(curvePose.map { $0.0 == drawn && $0.1 == w && $0.2 == h } ?? false) {
+                let scene = handle
+                var merged = layers.placement.withCurves(atlas, curves, placement.1, { input, output in
+                    var i = input
+                    return Int(i.withUnsafeMutableBufferPointer { a in output.withUnsafeMutableBufferPointer { o in rl_project_curve(scene, a.baseAddress, a.count, o.baseAddress, o.count) } })
+                }, Int(w), Int(h), Float(pixelScale), drawn.zoom)
+                if merged.withUnsafeMutableBufferPointer({ rl_place_labels(handle, $0.baseAddress, $0.count) }) != 0 { appliedPlacement = placement; curvePose = (drawn, w, h) }
+            }
+        } else if !(appliedPlacement.map { $0.0 === placement.0 && $0.1 == placement.1 } ?? false) {
+            var bytes = placement.1
+            if bytes.withUnsafeMutableBufferPointer({ rl_place_labels(handle, $0.baseAddress, $0.count) }) != 0 { appliedPlacement = placement }
+        }
+    }
+    /// After a frame: the names projected for the camera drawn (terrain-hidden ones left
+    /// out once two readings agree, far ones dropped), for background placement.
+    private func projectLabels(_ pose: CameraPose, _ w: Int32, _ h: Int32) {
+        guard let atlas = appliedLayers?.atlas, !atlas.labels.isEmpty, let layers = layers else { return }
+        let count = atlas.labels.count
+        var visible = [UInt8](repeating: 0, count: count)
+        let revision = visible.withUnsafeMutableBufferPointer { rl_label_visibility(handle, $0.baseAddress, $0.count, Int32(count)) }
+        if revision != labelVisibilityRevision {
+            labelVisibilityRevision = revision; labelVisiblePrevious = labelVisible
+            labelVisible = revision < 0 ? nil : visible; labelPose = nil
+        }
+        let now = CACurrentMediaTime()
+        if labelPose == pose && labelSize == (w, h) || now - labelTime < (gestures.active ? 0.1 : 0.033) { return }
+        var points = atlas.points
+        var output = [UInt8](repeating: 0, count: count * 12)
+        let n = Int(points.withUnsafeMutableBufferPointer { p in output.withUnsafeMutableBufferPointer { o in rl_project(handle, p.baseAddress, p.count, o.baseAddress, o.count) } })
+        let r = ByteReader(output)
+        var positions = (0..<(max(0, n) * 3)).map { r.float(at: $0 * 4) }
+        if let v = labelVisible, v.count == n {
+            let before = labelVisiblePrevious.flatMap { $0.count == n ? $0 : nil }
+            for i in 0..<n where v[i] == 0 && (before == nil || before![i] == 0) { positions[i * 3 + 2] = 0 }
+        }
+        // Far beyond the view (towards the horizon when tilted): not shown.
+        let span = Double(max(w, h)) / pixelScale / (512.0 * pow(2.0, pose.zoom))
+        let limit = span * TerrainView.FAR_LABEL_SCREENS, cx = (pose.longitude + 180) / 360, cy = CameraMath.mercatorY(pose.latitude)
+        let pr = ByteReader(atlas.points)
+        for i in 0..<min(n, count) where (i + 1) * 16 <= atlas.points.count && atlas.labels[i].label.path.isEmpty {
+            var c = pr; c.at = i * 16
+            let x = c.double(), y = c.double()
+            if hypot(x - cx, y - cy) > limit { positions[i * 3 + 2] = 0 }
+        }
+        if curveAtlas === atlas && positions.count == count * 3, let set = curveSet {
+            let scene = handle
+            LabelPlacement.project(atlas, set, &positions) { input, output in
+                var i = input
+                return Int(i.withUnsafeMutableBufferPointer { a in output.withUnsafeMutableBufferPointer { o in rl_project_curve(scene, a.baseAddress, a.count, o.baseAddress, o.count) } })
+            }
+        }
+        labelPose = pose; labelSize = (w, h); labelTime = now
+        layers.projected(atlas, positions, Int(w), Int(h), Float(pixelScale))
+    }
 
     private var pixelScale: Double { Double(metalLayer.contentsScale) }
     var pixelScaleValue: Double { pixelScale }
@@ -113,6 +290,11 @@ final class TerrainView: UIView {
         }
         // Replan when the camera moved (at most every 100 ms during a gesture), and now and then.
         if cameraChanged && (!gestures.active || started - planned > 0.1) || started - planned > 1.0 { plan() }
+        if let layers = layers {
+            let (w, h) = pixelDimensions
+            let state = MapLayers.ViewState(pose: pose, width: w, height: h, scale: pixelScale, gesture: gestures.active, powerSaving: false)
+            if state != layerView { layerView = state; layers.update(state); layers.refresh() }
+        }
         if var packet = demandPacket {
             if packet.withUnsafeMutableBufferPointer({ rl_demand(handle, $0.baseAddress, $0.count) }) != 0 { demandPacket = nil }
         }
@@ -130,6 +312,7 @@ final class TerrainView: UIView {
             if result == 1 { resident.insert(tile.source); uploaded += 1 }
             else { NSLog("Razorback: upload %@ %@: %d", tile.source.geometry ? "terrain" : "image", id.description, result) }
         }
+        applyLayers()
         let (w, h) = pixelSize
         rl_prepare_frame(handle, 4_000_000, cameraChanged ? 0 : 1)
         guard rl_acquire(handle, w, h) > 0 else { return }
@@ -150,9 +333,11 @@ final class TerrainView: UIView {
         }
         revision += 1
         if revision == 1 || revision % 300 == 0 { NSLog("Razorback: frame %lld, %d tiles resident", revision, resident.count) }
-        _ = rl_render(handle, w, h, pose.longitude, pose.latitude, pose.zoom + log2(pixelScale), pose.zoom, pose.bearing, pose.pitch, pose.elevation, revision, 0, 0)
+        let shown = rl_render(handle, w, h, pose.longitude, pose.latitude, pose.zoom + log2(pixelScale), pose.zoom, pose.bearing, pose.pitch, pose.elevation, revision, 0, 0)
+        if shown > 0 { submittedPose = pose; projectLabels(pose, w, h) }
     }
     deinit {
+        layers?.close()
         link?.invalidate()
         if handle != 0 { rl_destroy(handle) }
     }

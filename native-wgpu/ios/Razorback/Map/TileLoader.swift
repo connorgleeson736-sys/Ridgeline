@@ -130,6 +130,29 @@ final class TileLoader {
         return result!
     }
 
+    // ---- Overlay downloads (TileLoader.layerBody, vectorUrl, warm) ----
+    /// LINZ's topographic vector tiles (the map's own tracks, huts, names...).
+    func vectorUrl(_ z: Int, _ x: Int, _ y: Int) -> String { "https://basemaps.linz.govt.nz/v1/tiles/topographic-v2/3857/\(z)/\(x)/\(y).pbf?api=\(key)" }
+    /// An overlay download through the map's HTTP cache: [done] (on any thread) with the
+    /// body of a 2xx answer, else nil. [rank]: lower first (map tiles in view order, then
+    /// DOC's pages). Returns its cancel.
+    func layerFetch(_ url: String, _ rank: Int, _ done: @escaping (Data?) -> Void) -> () -> Void {
+        guard let u = URL(string: url) else { done(nil); return {} }
+        let task = session.dataTask(with: u) { data, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            done(error == nil && (200...299).contains(status) ? data : nil)
+        }
+        task.priority = rank < 2 ? URLSessionTask.highPriority : rank < 64 ? URLSessionTask.defaultPriority : URLSessionTask.lowPriority
+        task.resume()
+        return { task.cancel() }
+    }
+    /// Opens connections to [origins] ahead of a tap's request (a HEAD each).
+    func warm(_ origins: [String]) {
+        for o in origins { guard let u = URL(string: o) else { continue }
+            var r = URLRequest(url: u); r.httpMethod = "HEAD"; r.timeoutInterval = 10
+            session.dataTask(with: r) { _, _, _ in }.resume() }
+    }
+
     // ---- Terrain ----
     /// LINZ terrain-RGB: height = -10000 + (R·65536 + G·256 + B)·0.1 m; transparent: none.
     private func demPixels(_ data: Data) throws -> [Float] {

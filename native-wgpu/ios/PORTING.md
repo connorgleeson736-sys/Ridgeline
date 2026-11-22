@@ -41,7 +41,9 @@ Legend: ☐ to do · ◐ in progress · ☑ ported and tested
 | TerrainView.kt | Map/TerrainView.swift, Map/TerrainGestures.swift (uploads, demand, style, gestures) | ◐ |
 | DetailPolicy, SourceDemand | Core/TilePlanning.swift | ☑ |
 | TileLoader, TileTransport, HttpTileBackend, NativeImagery, caches | Map/TileLoader.swift: LINZ terrain and aerial (no corrected overview, shading correction or prepared caches yet) | ◐ |
-| MapLayers, NativeLabels, PaintedName, PaintedArea | Map/ | ☐ |
+| MapLayers, LayerCover, FlatSelection, NativeLabels (placement, line packets), PaintedName (layout) | Core/MapLayers.swift, Core/MapLabels.swift, Core/MapLayerRules.swift, Core/PaintedName.swift — tested on Linux against real LINZ tiles | ☑ |
+| NativeLabels (atlas drawing), PaintedName (letter outlines) | Map/LabelRaster.swift (Core Text) | ◐ (CI) |
+| PaintedArea | | ☐ |
 | NativeUi, MapControls, NativeSheet, LayersUi, PlannerUi, TrackSheet, OfflineUi, ElevationProfileView, LocationUi, HuntingDetails | UI/ | ☐ |
 | OfflineStore, PrintMap, PdfLayout, RegionFrame | | ☐ |
 

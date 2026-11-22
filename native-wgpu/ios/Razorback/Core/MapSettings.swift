@@ -8,7 +8,7 @@ let CLEAR_SKY: Int32 = 0x0078b5fe
 /// (MapSettings.kt). Stored in the same keys as the Android app's preferences.
 final class MapSettings {
     enum Base: String { case LINZ, SATELLITE, TOPO }
-    struct State: Equatable {
+    struct State: Hashable {
         var base: Base = .LINZ
         var natural = true, names = true, peaks = true, roads = true, tracks = true, huts = true, contours = false
         var borders = true, hillshade = false
@@ -36,6 +36,12 @@ final class MapSettings {
                 && a.huts == b.huts && a.contours == b.contours && a.borders == b.borders && a.hillshade == b.hillshade && same(a.relief, b.relief)
                 && a.sky == b.sky && a.threeD == b.threeD && a.lastPhoto == b.lastPhoto && a.hunting == b.hunting && a.teAraroa == b.teAraroa
                 && same(a.topoSwitch, b.topoSwitch)
+        }
+        /// Consistent with [==] (NaN hashes as NaN).
+        func hash(into h: inout Hasher) {
+            func f(_ x: Float) -> UInt32 { x.isNaN ? Float.nan.bitPattern : (x == 0 ? 0 : x.bitPattern) }
+            h.combine(base); h.combine(natural); h.combine(names); h.combine(peaks); h.combine(roads); h.combine(tracks); h.combine(huts); h.combine(contours)
+            h.combine(borders); h.combine(hillshade); h.combine(f(relief)); h.combine(sky); h.combine(threeD); h.combine(lastPhoto); h.combine(hunting); h.combine(teAraroa); h.combine(f(topoSwitch))
         }
     }
     private let prefs: UserDefaults
