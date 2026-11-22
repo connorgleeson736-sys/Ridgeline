@@ -55,16 +55,43 @@ jobs:
         run: |
           brew install xcodegen >/dev/null
           xcodegen generate
-      - name: Build and test in the Simulator
+      - name: Build (app and tests, for the Simulator)
         working-directory: native-wgpu/ios
+        timeout-minutes: 30
         run: |
           set -o pipefail
           DEVICE=$(xcrun simctl list devices available | grep -E "iPhone 17 Pro \(" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
           echo "Simulator: $DEVICE"
-          xcodebuild test -project Razorback.xcodeproj -scheme Razorback \
-            -destination "id=$DEVICE" -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
-            2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|\*\* (BUILD|TEST)|Test Case .*(passed|failed)|Executed" || true
-          grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
+          xcrun simctl boot "$DEVICE" || true
+          xcodebuild build-for-testing -project Razorback.xcodeproj -scheme Razorback \
+            -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" \
+            2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|\*\* (BUILD|TEST)" || true
+          grep -q "\*\* TEST BUILD SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
+      - name: Unit tests (core parity and renderer)
+        working-directory: native-wgpu/ios
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project Razorback.xcodeproj -scheme Razorback \
+            -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:RazorbackTests \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+            -resultBundlePath "$RUNNER_TEMP/Unit.xcresult" \
+            2>&1 | tee -a "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|\*\* TEST|Test Case .*(passed|failed)|Executed" || true
+          grep -q "\*\* TEST EXECUTE SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
+      - name: UI tests (screenshots)
+        if: always()
+        working-directory: native-wgpu/ios
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project Razorback.xcodeproj -scheme Razorback \
+            -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:RazorbackUITests \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+            -resultBundlePath "$RUNNER_TEMP/UI.xcresult" \
+            2>&1 | tee "$RUNNER_TEMP/ui.log" | grep -E "error:|\*\* TEST|Test Case .*(passed|failed)|Executed|t = " | head -200 || true
+          cat "$RUNNER_TEMP/ui.log" >> "$RUNNER_TEMP/xcodebuild.log"
+          grep -q "\*\* TEST EXECUTE SUCCEEDED \*\*" "$RUNNER_TEMP/ui.log"
       - name: Summary (errors and test results)
         if: always()
         run: |
@@ -72,16 +99,19 @@ jobs:
             echo "== errors"; grep -E "error:" "$RUNNER_TEMP/xcodebuild.log" | sed -E 's#^.*/native-wgpu/##' | sort -u | head -80
             echo "== warnings (Swift)"; grep -E "\.swift:[0-9]+:[0-9]+: warning:" "$RUNNER_TEMP/xcodebuild.log" | sed -E 's#^.*/native-wgpu/##' | sort -u | head -40
             echo "== tests"; grep -E "Test Case .*(passed|failed)|error: -\[|XCTAssert|Executed" "$RUNNER_TEMP/xcodebuild.log" | head -60
-            echo "== result"; grep -E "\*\* (BUILD|TEST) [A-Z]+ \*\*" "$RUNNER_TEMP/xcodebuild.log" | tail -3
+            echo "== result"; grep -E "\*\* [A-Z ]+ \*\*" "$RUNNER_TEMP/xcodebuild.log" | tail -5
+            echo "== app log (simulator)"; xcrun simctl spawn "$DEVICE" log show --last 15m --style compact --predicate 'process == "Razorback"' 2>/dev/null | tail -60
           } > "$RUNNER_TEMP/summary.txt" 2>/dev/null || true
           cat "$RUNNER_TEMP/summary.txt"
       - name: Screenshots
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/shots"
-          if [ -d "$RUNNER_TEMP/Tests.xcresult" ]; then
-            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Tests.xcresult" --output-path "$RUNNER_TEMP/shots" || true
-          fi
+          for r in Unit UI; do
+            if [ -d "$RUNNER_TEMP/$r.xcresult" ]; then
+              xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$r.xcresult" --output-path "$RUNNER_TEMP/shots" || true
+            fi
+          done
           ls -la "$RUNNER_TEMP/shots"
       - uses: actions/upload-artifact@v4
         if: always()
