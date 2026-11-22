@@ -9,7 +9,10 @@ import java.util.zip.GZIPInputStream
  * them), and their summaries then had no line, profile or huts. Read once, on first
  * use (off the main thread); each walk's pieces decoded only when asked for. */
 internal object WalkLines {
+    /** In the source tree (gzipped); the Android build stores it unpacked, as [PACKED]. */
     const val ASSET="walks/lines.json.gz"
+    /** The name it has in the APK: aapt unpacks .gz assets and drops the suffix. */
+    const val PACKED="walks/lines.json"
     @Volatile private var pieces:Map<String,List<String>>?=null
     /** Each walk's extent [west, south, east, north], worked out once. */
     @Volatile private var boxes:Map<String,DoubleArray>?=null
@@ -41,7 +44,9 @@ internal object WalkLines {
     @Synchronized private fun map(assets:AssetManager):Map<String,List<String>>{
         pieces?.let{return it}
         val read=runCatching{
-            val json=GZIPInputStream(assets.open(ASSET)).use{String(it.readBytes(),Charsets.UTF_8)}
+            // As packaged (unpacked by aapt); the gzipped name only if a build kept it.
+            val json=runCatching{assets.open(PACKED).use{String(it.readBytes(),Charsets.UTF_8)}}
+                .getOrElse{GZIPInputStream(assets.open(ASSET)).use{String(it.readBytes(),Charsets.UTF_8)}}
             parse(json)
         }.getOrElse{emptyMap()}
         pieces=read
