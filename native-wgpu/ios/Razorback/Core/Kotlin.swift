@@ -33,14 +33,84 @@ func javaUrlEncode(_ s: String) -> String {
     }
     return out
 }
-/// The iteration order of a java.util.HashMap/HashSet of small Int keys inserted in
-/// [keys] order: by bucket (the key's spread hash in the final table), then insertion.
-func javaHashOrder(_ keys: [Int]) -> [Int] {
-    var capacity = 16
-    while Double(keys.count) > 0.75 * Double(capacity) { capacity *= 2 }
-    func bucket(_ k: Int) -> Int { let h = Int32(truncatingIfNeeded: k); return Int(h ^ Int32(bitPattern: UInt32(bitPattern: h) >> 16)) & (capacity - 1) }
-    return keys.enumerated().sorted { a, b in let x = bucket(a.element), y = bucket(b.element); return x < y || (x == y && a.offset < b.offset) }.map { $0.element }
+/// The iteration order of a java.util.HashMap/HashSet of Int keys inserted in [keys]
+/// order: by bucket (the key's spread hash in the final table), then insertion.
+func javaHashOrder(_ keys: [Int], initialCapacity: Int = 16) -> [Int] {
+    javaHashOrder(keys, hash: { Int32(truncatingIfNeeded: $0) }, initialCapacity: initialCapacity)
 }
+/// As above for any keys, with their Java hashCode.
+func javaHashOrder<K>(_ keys: [K], hash: (K) -> Int32, initialCapacity: Int = 16) -> [K] {
+    var capacity = 1
+    while capacity < max(1, initialCapacity) { capacity *= 2 }
+    while Double(keys.count) > 0.75 * Double(capacity) { capacity *= 2 }
+    func bucket(_ h: Int32) -> Int { Int(h ^ Int32(bitPattern: UInt32(bitPattern: h) >> 16)) & (capacity - 1) }
+    var keyed: [(index: Int, key: K, bucket: Int)] = []
+    for (i, k) in keys.enumerated() { keyed.append((i, k, bucket(hash(k)))) }
+    keyed.sort { a, b in
+        if a.bucket != b.bucket { return a.bucket < b.bucket }
+        return a.index < b.index
+    }
+    return keyed.map { $0.key }
+}
+/// Java's String.hashCode.
+func javaHash(_ s: String) -> Int32 {
+    var h: Int32 = 0
+    for u in s.utf16 { h = h &* 31 &+ Int32(u) }
+    return h
+}
+
+/// java.util.PriorityQueue: the same binary heap, so equal keys come out in the same
+/// order as on Android (Dijkstra's ties decide which of two equal ways is taken).
+struct JavaPriorityQueue<T> {
+    private var heap: [T] = []
+    private let less: (T, T) -> Int
+    /// [compare]: negative, zero or positive, as a Java Comparator.
+    init(_ compare: @escaping (T, T) -> Int) { less = compare }
+    var isEmpty: Bool { heap.isEmpty }
+    var count: Int { heap.count }
+    mutating func add(_ x: T) {
+        var k = heap.count
+        heap.append(x)
+        while k > 0 {
+            let parent = (k - 1) >> 1
+            let e = heap[parent]
+            if less(x, e) >= 0 { break }
+            heap[k] = e; k = parent
+        }
+        heap[k] = x
+    }
+    mutating func poll() -> T? {
+        guard !heap.isEmpty else { return nil }
+        let result = heap[0]
+        let x = heap.removeLast()
+        let n = heap.count
+        if n > 0 {
+            var k = 0
+            let half = n >> 1
+            while k < half {
+                var child = (k << 1) + 1
+                var c = heap[child]
+                let right = child + 1
+                if right < n && less(c, heap[right]) > 0 { child = right; c = heap[child] }
+                if less(x, c) <= 0 { break }
+                heap[k] = c; k = child
+            }
+            heap[k] = x
+        }
+        return result
+    }
+}
+/// Java's Double.compare: -0 before 0, NaN after everything.
+@inline(__always) func javaCompare(_ a: Double, _ b: Double) -> Int {
+    if a < b { return -1 }
+    if a > b { return 1 }
+    let x = a.isNaN ? Int64(0x7ff8000000000000) : Int64(bitPattern: a.bitPattern)
+    let y = b.isNaN ? Int64(0x7ff8000000000000) : Int64(bitPattern: b.bitPattern)
+    return x == y ? 0 : (x < y ? -1 : 1)
+}
+/// Dijkstra's queue as the Kotlin code builds it: (distance, point), by distance only.
+typealias DistanceQueue = JavaPriorityQueue<(Double, Int)>
+func distanceQueue() -> DistanceQueue { JavaPriorityQueue { javaCompare($0.0, $1.0) } }
 
 /// Java's Math.round / Kotlin's roundToLong: the nearest integer, halves up (toward +∞).
 @inline(__always) func jround(_ x: Double) -> Int64 {
@@ -101,8 +171,23 @@ func javaFixed(_ v: Double, _ places: Int) -> String {
 /// Named JRegex: Swift's own Regex is another thing.
 final class JRegex {
     let re: NSRegularExpression
-    init(_ pattern: String, ignoreCase: Bool = false) {
-        re = try! NSRegularExpression(pattern: pattern, options: ignoreCase ? [.caseInsensitive] : [])
+    init(_ pattern: String, ignoreCase: Bool = false, dotAll: Bool = false) {
+        var options: NSRegularExpression.Options = []
+        if ignoreCase { options.insert(.caseInsensitive) }
+        if dotAll { options.insert(.dotMatchesLineSeparators) }
+        re = try! NSRegularExpression(pattern: JRegex.javaClasses(pattern), options: options)
+    }
+    /// Java's \s, \w and \d are ASCII-only (ICU's are Unicode): spelled out so both match the same.
+    static func javaClasses(_ pattern: String) -> String {
+        let classes: [Character: String] = ["s": "[ \\t\\n\\x0B\\f\\r]", "S": "[^ \\t\\n\\x0B\\f\\r]", "w": "[a-zA-Z0-9_]", "W": "[^a-zA-Z0-9_]", "d": "[0-9]", "D": "[^0-9]"]
+        var out = "", escaped = false
+        for c in pattern {
+            if escaped { if let r = classes[c] { out += r } else { out.append("\\"); out.append(c) }; escaped = false }
+            else if c == "\\" { escaped = true }
+            else { out.append(c) }
+        }
+        if escaped { out.append("\\") }
+        return out
     }
     private func all(_ s: String) -> NSRange { NSRange(location: 0, length: (s as NSString).length) }
     func containsMatchIn(_ s: String) -> Bool { re.firstMatch(in: s, range: all(s)) != nil }
@@ -170,6 +255,19 @@ extension String {
     func ifEmpty(_ other: @autoclosure () -> String) -> String { isEmpty ? other() : self }
     /// Kotlin's isBlank.
     var isBlank: Bool { allSatisfy { $0.isWhitespace } }
+    /// Kotlin's lines(): split at \r\n, \n and \r.
+    func klines() -> [String] {
+        var out: [String] = [], cur = String.UnicodeScalarView(), it = unicodeScalars.makeIterator(), pendingCR = false
+        while let c = it.next() {
+            if pendingCR { pendingCR = false; if c == "\n" { continue } }
+            if c == "\n" || c == "\r" { out.append(String(cur)); cur = String.UnicodeScalarView(); pendingCR = c == "\r"; continue }
+            cur.append(c)
+        }
+        out.append(String(cur))
+        return out
+    }
+    /// Kotlin's trimEnd(chars).
+    func trimEnd(_ chars: Set<Character>) -> String { var s = self; while let l = s.last, chars.contains(l) { s.removeLast() }; return s }
 }
 extension Sequence {
     func sumOf(_ f: (Element) throws -> Double) rethrows -> Double { var s: Double = 0; for e in self { s += try f(e) }; return s }
