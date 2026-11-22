@@ -111,7 +111,9 @@ final class TopographyGoldenTests: XCTestCase {
             }
             // Where lines cross the label grid.
             for c in tile["crossings"] as? [[String: Any]] ?? [] {
-                let path = (c["path"] as? [Any] ?? []).map(point), g = (c["g"] as? NSNumber)?.intValue ?? 0
+                let raw: [Any] = c["path"] as? [Any] ?? []
+                let path: [VectorTile.Point] = raw.map { point($0) }
+                let g = (c["g"] as? NSNumber)?.intValue ?? 0
                 let got = TopographyStyle.crossings(path, g), want = c["out"] as? [[String: Any]] ?? []
                 XCTAssertEqual(got.count, want.count, "\(file) crossings g\(g)")
                 for ((p, k), w) in zip(got, want) {
