@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 #if canImport(RazorbackCore)
 @testable import RazorbackCore
-#else
+#elseif !CORE_IN_TESTS
 @testable import Razorback
 #endif
 

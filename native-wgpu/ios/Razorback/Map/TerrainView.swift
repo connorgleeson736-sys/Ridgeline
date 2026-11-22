@@ -30,7 +30,9 @@ final class TerrainView: UIView {
         let (w, h) = pixelSize
         metalLayer.drawableSize = CGSize(width: CGFloat(w), height: CGFloat(h))
         if handle == 0 && w > 1 && h > 1 {
+            NSLog("Razorback: creating the renderer (%d x %d)", w, h)
             handle = rl_create(Unmanaged.passUnretained(metalLayer).toOpaque(), w, h)
+            NSLog("Razorback: renderer %lld", handle)
             if handle != 0 { start() } else { NSLog("Razorback: the renderer could not start") }
         }
     }
@@ -44,6 +46,7 @@ final class TerrainView: UIView {
         let (w, h) = pixelSize
         guard rl_acquire(handle, w, h) > 0 else { return }
         revision += 1
+        if revision == 1 || revision % 300 == 0 { NSLog("Razorback: frame %lld", revision) }
         _ = rl_render(handle, w, h, longitude, latitude, zoom + log2(Double(metalLayer.contentsScale)), zoom, bearing, pitch, elevation, revision, 0, 0)
     }
     deinit {

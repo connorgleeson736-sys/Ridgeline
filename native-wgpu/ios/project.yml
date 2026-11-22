@@ -51,14 +51,28 @@ targets:
   RazorbackTests:
     type: bundle.unit-test
     platform: iOS
-    # The app's own tests, and the Core tests that also run on Linux (Package.swift).
-    sources: [RazorbackTests, CoreTests]
-    dependencies:
-      - target: Razorback
+    # Without the app as host: the core logic (also run on Linux, Package.swift) and
+    # the renderer's C calls are compiled into the test bundle, so these tests run
+    # whether or not the app starts.
+    sources:
+      - RazorbackTests
+      - CoreTests
+      - path: Razorback/Core
+      - path: Razorback/Bridge
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) CORE_IN_TESTS
+        SWIFT_OBJC_BRIDGING_HEADER: Razorback/Bridge/Razorback-Bridging-Header.h
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/../target/aarch64-apple-ios-sim/release
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/../target/aarch64-apple-ios/release
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        OTHER_LDFLAGS:
+          - -lridgeline_renderer
+          - -framework
+          - Metal
+          - -framework
+          - QuartzCore
   RazorbackUITests:
     type: bundle.ui-testing
     platform: iOS

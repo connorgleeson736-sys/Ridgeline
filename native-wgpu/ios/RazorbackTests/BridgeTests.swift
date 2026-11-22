@@ -1,5 +1,7 @@
 import XCTest
+#if !CORE_IN_TESTS
 @testable import Razorback
+#endif
 
 /// The Rust renderer is linked and answers (without a drawing surface).
 final class BridgeTests: XCTestCase {
