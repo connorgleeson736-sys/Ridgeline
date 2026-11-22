@@ -14,6 +14,8 @@ final class MapViewController: UIViewController {
     private var compass: MapControls.Compass!
     private var perspective: MapControls.Perspective!
     private let status = PaddedLabel()
+    private var trackSheet: TrackSheet!
+    private var trackLine: [Coordinate]?, trackPart: [Coordinate]?
     private var scaleAt = 0.0
     private var settleScale: DispatchWorkItem?
 
@@ -68,9 +70,94 @@ final class MapViewController: UIViewController {
         let layersButton = MapControls.iconButton("Map layers", size: 20, MapControls.layersIcon) { [weak self] in self?.layersUi.show() }
         mapHost.pin(layersButton, top: 52, trailing: 10, width: 34, height: 34)
 
+        // Taps: a name or hut dot opens its summary; else the line under the tap.
+        trackSheet = TrackSheet(root, terrain.loader)
+        trackSheet.attach()
+        wireTrackSheet(attribution: attribution, info: info)
+        terrain.gestures.onTap = { [weak self] x, y in self?.mapTap(x, y) }
+        terrain.onTeAraroa = { [weak self] t in self?.trackSheet.teAraroa = t }
+
         terrain.onStyle = { [weak self] after in self?.perspective.set(after.threeD) }
         terrain.onCamera = { [weak self] in self?.updateChrome() }
         updateChrome()
+    }
+    private func wireTrackSheet(attribution: UIView, info: UIView) {
+        let sheet = trackSheet!, terrain = self.terrain, scale = self.scale
+        sheet.onLine = { [weak self] line, part in self?.highlightTrack(line, part) }
+        sheet.onPoint = { terrain.inspect($0) }
+        sheet.onRange = { _ in }
+        sheet.onFit = { line in DispatchQueue.main.async { terrain.focus(line, animate: true) } }
+        // The scale bar, "i" and credits ride on the sheet's top edge; the map's centre
+        // of perspective moves to the map above it.
+        sheet.onCover = { cover in
+            for v in [scale, info, attribution] { v.transform = CGAffineTransform(translationX: 0, y: -cover) }
+            terrain.cover(Int(cover * terrain.pixelScaleValue))
+        }
+        sheet.onInset = { terrain.bottomInset = Int($0 * terrain.pixelScaleValue) }
+        if let layers = terrain.layers {
+            sheet.mapLine = { name, at, cb in layers.trackLine(name, at, cb) }
+            sheet.walkRoute = { guid, page, cb in layers.walkRoute(guid, page, cb) }
+            sheet.alongLine = { corridor, cb in layers.alongLine(corridor, cb) }
+            sheet.walkOptions = { guid, legs, starts, walk, time, doc, cb in layers.walkOptions(guid, legs, starts, walk, time, doc, cb) }
+            sheet.extendWalk = { line, target, cb in layers.extendWalk(line, target, cb) }
+            sheet.closeWalk = { line, target, way, cb in layers.closeWalk(line, target, way, cb) }
+            sheet.followWalk = { sections, walk, distance, time, doc, current, cb in layers.followWalk(sections, walk, distance, time, doc, current, cb) }
+            sheet.walkInfo = { layers.walkInfo($0) }
+        }
+        sheet.saveRoute = { [weak self] _, _ in
+            guard let self = self else { return }
+            Toast.show(self.terrain, "Saving routes comes with the route planner, next in the iPhone app.")
+        }
+        if let t = terrain.teAraroa { sheet.teAraroa = t }
+    }
+    /// A tapped track drawn over the map while its summary is open: [part] brighter, the rest dimmed.
+    private func highlightTrack(_ points: [Coordinate]?, _ part: [Coordinate]?) {
+        let p = part.flatMap { $0.count >= 2 ? $0 : nil }
+        trackLine = points.flatMap { $0.count >= 2 ? $0 : nil }; trackPart = p
+        var paths: [([Coordinate], Int32, Int32)] = []
+        if let l = trackLine { paths.append((DocTracks.simplify(l), p != nil ? Int32(bitPattern: 0x96FFD678) : Int32(bitPattern: 0xFFFFC94A), -1)) }
+        if let l = p { paths.append((DocTracks.simplify(l), Int32(bitPattern: 0xFFFFC94A), -1)) }
+        terrain.routes(paths)
+    }
+    /// A tap on the map (MainActivity's onIdleTap): a track, hut or trail name or dot,
+    /// else the track or walk line under it, else Te Araroa's line, else hunting areas.
+    private func mapTap(_ x: Double, _ y: Double) {
+        guard let layers = terrain.layers else { return }
+        layersUi.dismiss()
+        let label = layers.labelAt(x, y)
+        let at = label.map { MapLayerRules.lonLat($0.point) }
+        let hut = label == nil ? layers.hutAt(x, y) : nil
+        let ta: String? = label.flatMap { $0.key.hasPrefix("te-araroa") ? $0.key : nil }
+        let taIndex = ta.flatMap { Int($0.components(separatedBy: ":").last ?? "") }
+        let sheet = trackSheet!
+        if let t = ta, t.hasPrefix(MapLayerRules.TA_NAME + ":") { sheet.showTeAraroa(); return }
+        if let t = ta, let i = taIndex {
+            if t.hasPrefix(MapLayerRules.TA_STOP) { sheet.showTaStop(i); return }
+            if t.hasPrefix(MapLayerRules.TA_SHOP) { sheet.showTaShop(i); return }
+            if t.hasPrefix(MapLayerRules.TA_PLACE) { sheet.showTaPlace(i); return }
+        }
+        if let h = hut { sheet.showHut(h.0, h.1); return }
+        if let l = label, let at = at {
+            if l.key.hasPrefix(TopographyStyle.HUT_LABELS + ":") { sheet.showHut(l.text, at); return }
+            if !l.ref.isEmpty && !l.section { sheet.showWalk(l.ref, l.text, at); return }
+            let name = l.text.hasSuffix(" (mapped closed)") ? String(l.text.dropLast(16)) : l.text
+            sheet.show(name, at, l.section ? l.ref : nil); return
+        }
+        guard let hit = terrain.pick(x, y) else { return }
+        let tapped = Coordinate(hit.0, hit.1), zoom = terrain.pose.zoom
+        let hunting = { [weak self] in
+            guard let self = self, self.terrain.loader.settings.hunting else { return }
+            layers.huntingAt(hit.0, hit.1) { areas in HuntingDetails.show(self.terrain, areas) }
+        }
+        func tracks(_ orElse: @escaping () -> Void) {
+            layers.trackAt(hit.0, hit.1, zoom) { track in
+                guard let t = track else { orElse(); return }
+                if t.walk { sheet.showWalk(t.ref, t.name, tapped) }
+                else { sheet.show(t.name.hasSuffix(" (mapped closed)") ? String(t.name.dropLast(16)) : t.name, tapped, t.section ? t.ref : nil) }
+            }
+        }
+        if sheet.inTeAraroa { layers.teAraroaAt(hit.0, hit.1, zoom) { slug in if let s = slug { sheet.showTaSection(s) } else { tracks(hunting) } } }
+        else { tracks { layers.teAraroaAt(hit.0, hit.1, zoom) { slug in if let s = slug { sheet.showTaSection(s) } else { hunting() } } } }
     }
     /// The compass follows the bearing; the scale bar updates at most 4 times a second
     /// while moving, plus once when the camera settles.

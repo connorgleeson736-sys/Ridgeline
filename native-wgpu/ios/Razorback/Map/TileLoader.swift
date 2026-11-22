@@ -12,7 +12,7 @@ final class TileLoader {
     /// A finished tile: heights (129×129 f32 + 16 bytes) or RGBA (256×256×4).
     struct Ready { let source: Source; let bytes: Data }
 
-    private let assets: AssetSource
+    let assets: AssetSource
     private let key: String
     private let overviewBase: String
     private lazy var imagery = NativeImagery(assets, fetch: { [unowned self] url in
@@ -180,6 +180,38 @@ final class TileLoader {
             var r = URLRequest(url: u); r.httpMethod = "HEAD"; r.timeoutInterval = 10
             session.dataTask(with: r) { _, _, _ in }.resume() }
     }
+
+    // ---- Track and route elevation (TileLoader.trackProfile) ----
+    private let trackQueue = DispatchQueue(label: "RazorbackTrackProfile", qos: .userInitiated)
+    private let trackLock = NSLock()
+    private var trackRevision = 0
+    private func sampleProfile(_ route: [Coordinate], _ fine: Bool, _ stale: @escaping () -> Bool) -> RouteProfile.Result? {
+        let plan = RouteProfile.plan(route, fine, nil)
+        var fetched: [TileId: DemSampling.Raster?] = [:]
+        let fetchedLock = NSLock()
+        let tiles = plan.tiles
+        DispatchQueue.concurrentPerform(iterations: tiles.count) { i in
+            if stale() { return }
+            let r = try? self.raster(tiles[i])
+            fetchedLock.lock(); fetched[tiles[i]] = .some(r); fetchedLock.unlock()
+        }
+        if stale() { return nil }
+        let result = RouteProfile.sample(plan, fetched, { id in try? self.raster(id) }, stale)
+        return stale() ? nil : result
+    }
+    /// A track's elevation: a quick pass, then 5 m samples ([callback]'s flag: final).
+    /// The callback runs on the main thread; a newer request replaces this one.
+    func trackProfile(_ points: [Coordinate], _ callback: @escaping ([NativeGeo.ProfilePoint], Bool) -> Void) {
+        trackLock.lock(); trackRevision += 1; let revision = trackRevision; trackLock.unlock()
+        let stale: () -> Bool = { [weak self] in guard let self = self else { return true }; self.trackLock.lock(); defer { self.trackLock.unlock() }; return self.trackRevision != revision }
+        trackQueue.async { [weak self] in
+            for fine in [false, true] {
+                guard let self = self, let result = self.sampleProfile(points, fine, stale) else { return }
+                DispatchQueue.main.async { if !stale() { callback(result.values, fine) } }
+            }
+        }
+    }
+    func cancelTrackProfile() { trackLock.lock(); trackRevision += 1; trackLock.unlock() }
 
     // ---- Terrain ----
     /// LINZ terrain-RGB: height = -10000 + (R·65536 + G·256 + B)·0.1 m; transparent: none.

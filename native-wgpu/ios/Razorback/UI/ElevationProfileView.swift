@@ -1,0 +1,300 @@
+import UIKit
+
+/// The elevation chart (ElevationProfileView.kt): inspect a point, drag a section
+/// (A to B, its ends draggable), pinch to zoom the distance axis, double-tap for the
+/// whole line, hut marks above the profile; missing elevation stays a gap. The static
+/// chart is drawn once into an image, so a drag only redraws the cursor and tooltip.
+final class ElevationProfileView: UIView {
+    static let START = NativeUi.rgb(72, 115, 88), END = NativeUi.rgb(186, 99, 53)
+    /// Narrowest zoomed window, in metres.
+    static let MIN_SPAN = 60.0
+    private var samples: [NativeGeo.ProfilePoint] = []
+    private var index = ProfileIndex([])
+    private var measured = false
+    private var low = 0.0, high = 1.0
+    private var cursor: NativeGeo.ProfilePoint?
+    private var start: Double?, range: (Double, Double)?, downX: CGFloat = 0, moved = false
+    private var grabEnd = -1, grabOther = 0.0
+    private var section: NativeGeo.Section?
+    private var base: UIImage?, highlight: UIImage?, dirty = true
+    private var fillPath = UIBezierPath(), linePath = UIBezierPath()
+    private var left: CGFloat { 46 }
+    private var right: CGFloat { max(left + 1, bounds.width - 12) }
+    private var top: CGFloat { 22 }
+    private var bottom: CGFloat { max(top + 1, bounds.height - 30) }
+    /// Shown in place of the chart while there is no elevation to draw.
+    var message = "Elevation will appear here" { didSet { if message != oldValue { dirty = true; setNeedsDisplay() } } }
+    /// Huts along the line (distance, name), drawn as small hut marks; tap one for its name.
+    var markers: [(Double, String)] = [] { didSet { picked = -1; dirty = true; setNeedsDisplay() } }
+    private var picked = -1
+    private var v0 = 0.0, v1 = 0.0
+    private var pinching = false, anchorA = 0.0, anchorB = 0.0
+    private var lastTapAt = 0.0, lastTapX: CGFloat = 0
+    private var touches: [UITouch] = []
+    private var total: Double { samples.last?.distance ?? 0 }
+    private var zoomed: Bool { v1 > v0 }
+    private var lo: Double { zoomed ? v0 : 0 }
+    private var hi: Double { zoomed ? v1 : max(1, total) }
+    private var bands: [(Double, Double)] = []
+    var onInspect: (NativeGeo.ProfilePoint, Bool) -> Void = { _, _ in }
+    var onRange: (NativeGeo.Section?) -> Void = { _ in }
+    var onLeave: () -> Void = {}
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = NativeUi.paper; isMultipleTouchEnabled = true; contentMode = .redraw
+        isAccessibilityElement = true
+        accessibilityLabel = "Route elevation profile. Drag for section statistics, pinch to zoom, double-tap to show all."
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layoutSubviews() { super.layoutSubviews(); dirty = true; setNeedsDisplay() }
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) { super.traitCollectionDidChange(previous); dirty = true; setNeedsDisplay() }
+
+    private func distanceAt(_ px: CGFloat) -> Double { lo + Double(((px - left) / (right - left)).coerceIn(0, 1)) * (hi - lo) }
+    func resetZoom() { if !zoomed { return }; v0 = 0; v1 = 0; dirty = true; setNeedsDisplay() }
+    /// Shaded spans (a section of a walk), zoomed to.
+    func focus(_ spans: [(Double, Double)]) {
+        bands = spans
+        guard let a = spans.map({ $0.0 }).min(), let b = spans.map({ $0.1 }).max() else { return }
+        let pad = (b - a) * 0.06
+        v0 = max(0, a - pad); v1 = min(total, b + pad)
+        if v1 - v0 >= total * 0.999 || v1 <= v0 { v0 = 0; v1 = 0 }
+        cursor = nil; range = nil; section = nil; picked = -1; dirty = true; setNeedsDisplay()
+    }
+    func showAll() { if bands.isEmpty && !zoomed { return }; bands = []; v0 = 0; v1 = 0; dirty = true; setNeedsDisplay() }
+    func sectionStats(_ a: Double, _ b: Double) -> NativeGeo.Section? { index.section(a, b) }
+    func highest(_ a: Double, _ b: Double) -> Double? { samples.filter { $0.distance >= a && $0.distance <= b }.compactMap { $0.height }.max() }
+    func data(_ value: [NativeGeo.ProfilePoint]) {
+        let same = samples.count == value.count && zip(samples, value).allSatisfy { $0.point == $1.point && $0.distance == $1.distance }
+        let distance = cursor?.distance
+        samples = value; index = ProfileIndex(value); measured = value.filter { $0.height != nil }.count >= 2
+        if same { cursor = distance.flatMap { NativeGeo.profileAt(value, $0) }; section = range.flatMap { directed($0.0, $0.1) } }
+        else { cursor = nil; range = nil; start = nil; section = nil; v0 = 0; v1 = 0; picked = -1; bands = [] }
+        dirty = true; setNeedsDisplay()
+    }
+    func clearInspection() { if cursor == nil && range == nil { return }; cursor = nil; range = nil; start = nil; section = nil; onRange(nil); onLeave(); setNeedsDisplay() }
+    func refreshInspection() { if let c = cursor { onInspect(c, false) }; if range != nil { onRange(section) } }
+    private func x(_ d: Double) -> CGFloat { left + CGFloat((d - lo) / max(1e-6, hi - lo)) * (right - left) }
+    private func y(_ h: Double) -> CGFloat { bottom - CGFloat((h - low) / (high - low)) * (bottom - top) }
+    private static func grouped(_ v: Int) -> String { let f = NumberFormatter(); f.numberStyle = .decimal; f.groupingSeparator = ","; return f.string(from: NSNumber(value: v)) ?? String(v) }
+    private func label(_ s: String, _ size: CGFloat, _ color: UIColor, bold: Bool = false) -> NSAttributedString {
+        NSAttributedString(string: s, attributes: [.font: NativeUi.font(size, bold: bold), .foregroundColor: color])
+    }
+    private func draw(_ s: NSAttributedString, x: CGFloat, baseline: CGFloat, align: NSTextAlignment) {
+        let size = s.size(), font = s.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+        let ox: CGFloat = align == .center ? x - size.width / 2 : align == .right ? x - size.width : x
+        s.draw(at: CGPoint(x: ox, y: baseline - (font?.ascender ?? size.height)))
+    }
+    private func rebuild() {
+        dirty = false
+        if bounds.width <= 0 || bounds.height <= 0 { return }
+        let first = max(0, (samples.firstIndex { $0.distance >= lo } ?? samples.count) - 1)
+        let last = min(samples.count - 1, (samples.lastIndex { $0.distance <= hi } ?? -1) + 1)
+        let visible = samples.isEmpty || last < first ? samples : Array(samples[first...last])
+        var hs = visible.filter { $0.distance >= lo && $0.distance <= hi }.compactMap { $0.height }
+        if hs.isEmpty { hs = visible.compactMap { $0.height } }
+        let mn = hs.min() ?? 0, mx = hs.max() ?? 1
+        let pad = max(15.0, (mx - mn) * 0.08)
+        low = floor((mn - pad) / 10) * 10; high = ceil((mx + pad) / 10) * 10
+        if high <= low { high = low + 30 }
+        let line = UIBezierPath(), fill = UIBezierPath()
+        var pen = false, lastX: CGFloat = 0
+        for p in RouteProfile.chartSamples(visible) {
+            guard let h = p.height else { if pen { fill.addLine(to: CGPoint(x: lastX, y: bottom)); fill.close() }; pen = false; continue }
+            let px = x(p.distance), py = y(h)
+            if pen { line.addLine(to: CGPoint(x: px, y: py)); fill.addLine(to: CGPoint(x: px, y: py)) }
+            else { line.move(to: CGPoint(x: px, y: py)); fill.move(to: CGPoint(x: px, y: bottom)); fill.addLine(to: CGPoint(x: px, y: py)) }
+            lastX = px; pen = true
+        }
+        if pen { fill.addLine(to: CGPoint(x: lastX, y: bottom)); fill.close() }
+        linePath = line; fillPath = fill
+        let format = UIGraphicsImageRendererFormat.default(); format.opaque = false
+        let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
+        base = renderer.image { r in
+            let c = r.cgContext
+            NativeUi.paper.setFill(); c.fill(bounds)
+            draw(label("Elevation (m)", 10, NativeUi.muted), x: left, baseline: 13, align: .left)
+            let total = self.total
+            draw(label(total >= 1000 ? "Distance (km)" : "Distance (m)", 10, NativeUi.muted), x: (left + right) / 2, baseline: bounds.height - 3, align: .center)
+            if !measured { draw(label(message, 12, NativeUi.muted), x: bounds.width / 2, baseline: bounds.height / 2, align: .center); return }
+            c.setLineWidth(0.7); c.setLineDash(phase: 0, lengths: [3, 4]); c.setStrokeColor(NativeUi.line.cgColor)
+            for i in 0...2 {
+                let h = low + (high - low) * Double(i) / 2, yy = y(h)
+                c.move(to: CGPoint(x: left, y: yy)); c.addLine(to: CGPoint(x: right, y: yy)); c.strokePath()
+                draw(label(ElevationProfileView.grouped(Int(h.rounded())), 10, NativeUi.muted), x: left - 6, baseline: yy + 3.5, align: .right)
+            }
+            c.setLineDash(phase: 0, lengths: [])
+            let span = hi - lo
+            for i in 0...2 {
+                let d = lo + span * Double(i) / 2
+                let text = total >= 1000 ? String(format: span >= 20000 ? "%.0f" : span >= 2000 ? "%.1f" : "%.2f", d / 1000) : String(Int(d.rounded()))
+                draw(label(text, 10, NativeUi.muted), x: x(d), baseline: bottom + 16, align: .center)
+            }
+            c.setStrokeColor(NativeUi.rgb(167, 178, 168).cgColor)
+            c.move(to: CGPoint(x: left, y: bottom)); c.addLine(to: CGPoint(x: right, y: bottom)); c.move(to: CGPoint(x: left, y: top)); c.addLine(to: CGPoint(x: left, y: bottom)); c.strokePath()
+            c.saveGState(); c.clip(to: CGRect(x: left, y: 0, width: right - left, height: bottom))
+            NativeUi.argb(0x1F587d62).setFill(); for (a, b) in bands { c.fill(CGRect(x: x(a), y: top, width: x(b) - x(a), height: bottom - top)) }
+            NativeUi.argb(0x22e87944).setFill(); fill.fill()
+            ElevationProfileView.END.setStroke(); line.lineWidth = 2; line.lineJoinStyle = .round; line.stroke()
+            c.restoreGState()
+        }
+        highlight = renderer.image { r in
+            r.cgContext.clip(to: CGRect(x: left, y: 0, width: right - left, height: bottom))
+            NativeUi.argb(0x52587d62).setFill(); fill.fill()
+        }
+    }
+    private func markerAt(_ i: Int) -> CGPoint? {
+        guard let d = markers.getOrNull(i)?.0, d >= lo, d <= hi, let h = NativeGeo.profileAt(samples, d)?.height else { return nil }
+        return CGPoint(x: x(d), y: y(h) - 7)
+    }
+    private func drawMarkers(_ c: CGContext) {
+        let r: CGFloat = 4.5
+        for i in markers.indices {
+            guard let at = markerAt(i) else { continue }
+            let s: CGFloat = i == picked ? 1.35 : 1, mx = at.x, my = at.y
+            let hut = UIBezierPath()
+            hut.move(to: CGPoint(x: mx - r * s, y: my)); hut.addLine(to: CGPoint(x: mx, y: my - r * s)); hut.addLine(to: CGPoint(x: mx + r * s, y: my))
+            hut.addLine(to: CGPoint(x: mx + r * 0.75 * s, y: my)); hut.addLine(to: CGPoint(x: mx + r * 0.75 * s, y: my + r * s)); hut.addLine(to: CGPoint(x: mx - r * 0.75 * s, y: my + r * s))
+            hut.addLine(to: CGPoint(x: mx - r * 0.75 * s, y: my)); hut.close()
+            (i == picked ? ElevationProfileView.END : NativeUi.ink).setFill(); hut.fill()
+            NativeUi.paper.setStroke(); hut.lineWidth = 1; hut.stroke()
+        }
+        guard let at = markerAt(picked) else { return }
+        let name = label(markers[picked].1, 11.5, .white, bold: true)
+        let w = name.size().width + 16, h: CGFloat = 21
+        let bx = (at.x - w / 2).coerceIn(left, max(left, right - w)), by = max(2, at.y - r * 1.4 - 6 - h)
+        NativeUi.ink.setFill(); UIBezierPath(roundedRect: CGRect(x: bx, y: by, width: w, height: h), cornerRadius: h / 2).fill()
+        name.draw(at: CGPoint(x: bx + 8, y: by + (h - name.size().height) / 2))
+    }
+    private func markerHit(_ px: CGFloat, _ py: CGFloat) -> Int {
+        var best = -1, bestD = CGFloat.greatestFiniteMagnitude
+        for i in markers.indices { guard let at = markerAt(i) else { continue }
+            let dx = abs(px - at.x), dy = abs(py - at.y)
+            if dx < 18 && dy < 26 && dx + dy < bestD { bestD = dx + dy; best = i } }
+        return best
+    }
+    override func draw(_ rect: CGRect) {
+        if dirty { rebuild() }
+        guard let c = UIGraphicsGetCurrentContext() else { return }
+        if let b = base { b.draw(at: .zero) } else { NativeUi.paper.setFill(); c.fill(bounds) }
+        if !measured { return }
+        if let selected = range {
+            let a = x(min(selected.0, selected.1)), b = x(max(selected.0, selected.1))
+            if let h = highlight { c.saveGState(); c.clip(to: CGRect(x: floor(a), y: 0, width: ceil(b) - floor(a), height: bounds.height)); h.draw(at: .zero); c.restoreGState() }
+            for (d, text, color) in [(selected.0, "A", ElevationProfileView.START), (selected.1, "B", ElevationProfileView.END)] {
+                let px = x(d)
+                color.setStroke(); c.setLineWidth(1.5); c.move(to: CGPoint(x: px, y: top)); c.addLine(to: CGPoint(x: px, y: bottom)); c.strokePath()
+                color.setFill(); c.fillEllipse(in: CGRect(x: px - 8, y: top - 8, width: 16, height: 16))
+                let l = label(text, 10, .white, bold: true); l.draw(at: CGPoint(x: px - l.size().width / 2, y: top - l.size().height / 2))
+            }
+        }
+        drawMarkers(c)
+        if let p = cursor, range == nil {
+            NativeUi.ink.setStroke(); c.setLineWidth(1); c.move(to: CGPoint(x: x(p.distance), y: top)); c.addLine(to: CGPoint(x: x(p.distance), y: bottom)); c.strokePath()
+            if let h = p.height { ElevationProfileView.END.setFill(); c.fillEllipse(in: CGRect(x: x(p.distance) - 4, y: y(h) - 4, width: 8, height: 8)) }
+        }
+        tooltip(c, cursor, range)
+    }
+    private func tooltip(_ c: CGContext, _ p: NativeGeo.ProfilePoint?, _ selected: (Double, Double)?) {
+        var lines: [(String, UIColor)]
+        if selected != nil {
+            guard let s = section else { return }
+            lines = [("Distance " + ElevationProfileView.distance(s.distance), NativeUi.ink),
+                     ("↑ Ascent " + (s.complete ? "\(Int(s.ascent.rounded())) m" : "unavailable"), NativeUi.greenLink),
+                     ("↓ Descent " + (s.complete ? "\(Int(s.descent.rounded())) m" : "unavailable"), ElevationProfileView.END)]
+        } else {
+            guard let p = p else { return }
+            let grade = index.grade(p.distance)
+            lines = [(p.height.map { ElevationProfileView.grouped(Int($0.rounded())) + " m" } ?? "Elevation unavailable", NativeUi.ink),
+                     (ElevationProfileView.distance(p.distance) + " from start", NativeUi.muted),
+                     (grade.map { "Grade " + ($0 > 0 ? "+" : "") + String(format: "%.1f%%", $0) } ?? "Grade unavailable", NativeUi.muted)]
+        }
+        let texts = lines.map { label($0.0, 11, $0.1) }
+        let w = (texts.map { $0.size().width }.max() ?? 0) + 16, line: CGFloat = 15, h = CGFloat(lines.count) * line + 8
+        let anchor = selected != nil ? x(selected!.1) : x(p!.distance)
+        let bx = (anchor + 12 + w <= right ? anchor + 12 : anchor - 12 - w).coerceIn(left, max(left, right - w)), by = top + 12
+        let box = UIBezierPath(roundedRect: CGRect(x: bx, y: by, width: w, height: h), cornerRadius: 6)
+        (selected != nil ? NativeUi.chip : NativeUi.surface).setFill(); box.fill()
+        (selected != nil ? NativeUi.rgb(128, 161, 138) : NativeUi.line).setStroke(); box.lineWidth = 1; box.stroke()
+        for (i, t) in texts.enumerated() { draw(t, x: bx + 8, baseline: by + line * CGFloat(i + 1), align: .left) }
+    }
+    static func distance(_ m: Double) -> String { m >= 1000 ? String(format: "%.2f km", m / 1000) : "\(Int(m.rounded())) m" }
+    private func inspect(_ d: Double) { cursor = NativeGeo.profileAt(samples, d); if let c = cursor { onInspect(c, false) }; setNeedsDisplay() }
+    /// Section from A to B in drag order: dragging backwards swaps ascent and descent.
+    private func directed(_ from: Double, _ to: Double) -> NativeGeo.Section? {
+        guard let s = index.section(from, to) else { return nil }
+        return to < from ? NativeGeo.Section(start: s.start, end: s.end, distance: s.distance, ascent: s.descent, descent: s.ascent, complete: s.complete) : s
+    }
+    private func select(_ from: Double, _ to: Double) { range = (from, to); section = directed(from, to); cursor = NativeGeo.profileAt(samples, to); onRange(section); setNeedsDisplay() }
+    /// Section ends in drag order: A where the drag started, B where it is now.
+    func rangeEnds() -> (Coordinate, Coordinate)? {
+        guard let r = range, let a = NativeGeo.profileAt(samples, r.0)?.point, let b = NativeGeo.profileAt(samples, r.1)?.point else { return nil }
+        return (a, b)
+    }
+
+    // ---- Touch: the page does not scroll while the chart is touched ----
+    private var scrollHost: UIScrollView? { var v = superview; while let s = v { if let sv = s as? UIScrollView { return sv }; v = s.superview }; return nil }
+    private func hold(_ on: Bool) { scrollHost?.isScrollEnabled = !on }
+    override func touchesBegan(_ set: Set<UITouch>, with event: UIEvent?) {
+        if samples.count < 2 || bounds.width == 0 || !measured { return }
+        for t in set where !touches.contains(where: { $0 === t }) { touches.append(t) }
+        hold(true)
+        if touches.count == 1 {
+            let e = touches[0].location(in: self)
+            pinching = false; grabEnd = -1
+            if let r = range {
+                let da = abs(x(r.0) - e.x), db = abs(x(r.1) - e.x)
+                if min(da, db) <= 22 { grabEnd = da <= db ? 0 : 1; grabOther = grabEnd == 0 ? r.1 : r.0; start = nil; return }
+            }
+            let d = distanceAt(e.x); start = d; downX = e.x; moved = false; range = nil; section = nil; onRange(nil); inspect(d)
+        } else if touches.count == 2 {
+            pinching = true; grabEnd = -1; start = nil; range = nil; section = nil; cursor = nil; picked = -1; onRange(nil); onLeave()
+            if !zoomed { v0 = 0; v1 = total }
+            anchorA = distanceAt(touches[0].location(in: self).x); anchorB = distanceAt(touches[1].location(in: self).x); setNeedsDisplay()
+        }
+    }
+    override func touchesMoved(_ set: Set<UITouch>, with event: UIEvent?) {
+        guard let first = touches.first else { return }
+        if pinching {
+            if touches.count < 2 { return }
+            let xa = touches[0].location(in: self).x, xb = touches[1].location(in: self).x
+            if abs(xb - xa) < 8 || anchorA == anchorB { return }
+            let width = (anchorB - anchorA) * Double(right - left) / Double(xb - xa)
+            if width <= 0 { return }
+            let span = width.coerceIn(min(total, ElevationProfileView.MIN_SPAN), total)
+            if span >= total * 0.999 { v0 = 0; v1 = 0 } else { v0 = (anchorA - Double((xa - left) / (right - left)) * span).coerceIn(0, total - span); v1 = v0 + span }
+            dirty = true; setNeedsDisplay(); return
+        }
+        let ex = first.location(in: self).x
+        if grabEnd >= 0 { let d = distanceAt(ex); if grabEnd == 0 { select(d, grabOther) } else { select(grabOther, d) }; return }
+        guard let from = start else { return }
+        let d = distanceAt(ex); moved = moved || abs(ex - downX) >= 4
+        if moved { select(from, d) } else { inspect(d) }
+    }
+    override func touchesEnded(_ set: Set<UITouch>, with event: UIEvent?) {
+        let wasFirst = touches.first.map { set.contains($0) } ?? false
+        let e = touches.first?.location(in: self) ?? .zero
+        touches.removeAll { set.contains($0) }
+        if !touches.isEmpty { if pinching { return }; return }
+        hold(false)
+        if pinching { pinching = false; return }
+        if grabEnd >= 0 { grabEnd = -1; picked = -1; return }
+        guard wasFirst, let from = start else { return }
+        start = nil
+        let d = distanceAt(e.x)
+        if moved { picked = -1; select(from, d); return }
+        let now = CACurrentMediaTime()
+        if zoomed && now - lastTapAt < 0.3 && abs(e.x - lastTapX) < 30 { lastTapAt = 0; resetZoom(); cursor = nil; picked = -1; onLeave(); setNeedsDisplay(); return }
+        lastTapAt = now; lastTapX = e.x
+        let hit = markerHit(e.x, e.y)
+        if hit >= 0 { picked = hit; cursor = nil; range = nil; section = nil; onRange(nil); if let p = NativeGeo.profileAt(samples, markers[hit].0) { onInspect(p, false) }; setNeedsDisplay(); return }
+        picked = -1; range = nil; section = nil; onRange(nil); inspect(d)
+    }
+    override func touchesCancelled(_ set: Set<UITouch>, with event: UIEvent?) {
+        touches.removeAll { set.contains($0) }
+        if !touches.isEmpty { return }
+        hold(false)
+        if grabEnd >= 0 { grabEnd = -1; return }
+        start = nil; pinching = false; cursor = nil; range = nil; section = nil; onRange(nil); onLeave(); setNeedsDisplay()
+    }
+}

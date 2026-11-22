@@ -18,6 +18,9 @@ final class TerrainGestures {
     private var lastTap: (time: CFTimeInterval, x: Double, y: Double)?
     private var downAt: (time: CFTimeInterval, x: Double, y: Double)?
     var maxZoom = 19.0
+    /// A single tap, once no second tap followed (pixels; Android's onSingleTapConfirmed).
+    var onTap: (Double, Double) -> Void = { _, _ in }
+    private var pendingTap: DispatchWorkItem?
     private(set) var active = false
     init(_ view: TerrainView) { self.view = view }
 
@@ -55,10 +58,11 @@ final class TerrainGestures {
         if touches.count == 1 {
             let (x, y) = pixels(touches[0])
             tilting = false
+            if let last = lastTap, hypot(x - last.x, y - last.y) >= 40 * scale { pendingTap?.cancel(); pendingTap = nil }
             downAt = (CACurrentMediaTime(), x, y)
             begin(x, y)
         } else if touches.count >= 2 {
-            tilting = false; downAt = nil
+            tilting = false; downAt = nil; pendingTap?.cancel(); pendingTap = nil
             let f = focus(); begin(f.0, f.1, keepMotion: true)
             let a = pixels(touches[0]), b = pixels(touches[1])
             twoFingers.start(a.0 / scale, a.1 / scale, b.0 / scale, b.1 / scale)
@@ -95,10 +99,13 @@ final class TerrainGestures {
             // A tap: a double tap zooms in about the tapped point.
             if let d = downAt, CACurrentMediaTime() - d.time < 0.3 {
                 if let last = lastTap, d.time - last.time < 0.3, hypot(d.x - last.x, d.y - last.y) < 40 * scale {
-                    lastTap = nil; motion.clear()
+                    lastTap = nil; motion.clear(); pendingTap?.cancel(); pendingTap = nil
                     ease(zoom: (view.pose.zoom + 1).coerceIn(4.0, maxZoom), d.x, d.y); return
                 }
                 lastTap = (d.time, d.x, d.y)
+                let tap = DispatchWorkItem { [weak self] in self?.pendingTap = nil; self?.onTap(d.x, d.y) }
+                pendingTap?.cancel(); pendingTap = tap
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: tap)
             }
             if let c = motion.finish(now()) { startCoast(c, inertia: true) } else { end() }
             return

@@ -48,7 +48,7 @@ final class TerrainView: UIView {
         // The trail, read in the background (MainActivity).
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let data = assets.data("te-araroa/te-araroa.json"), let trail = try? TeAraroa.parse(String(decoding: data, as: UTF8.self)) else { return }
-            DispatchQueue.main.async { self?.layers?.teAraroa = trail; self?.teAraroa = trail }
+            DispatchQueue.main.async { self?.layers?.teAraroa = trail; self?.teAraroa = trail; self?.onTeAraroa(trail) }
         }
         backgroundColor = .black
         metalLayer.contentsScale = UIScreen.main.scale
@@ -89,11 +89,81 @@ final class TerrainView: UIView {
     func goTo(_ point: Coordinate, _ minimumZoom: Double = 4) {
         pose = pose.copy(longitude: point.longitude, latitude: point.latitude, zoom: max(pose.zoom, minimumZoom).coerceIn(4.0, gestures.maxZoom))
     }
+    // ---- Lines over the map (routes, a tapped track), the inspected point, framing ----
+    private var routePacket: [UInt8]?
+    /// Lines drawn over the map: points, colour (ARGB) and selected waypoint (-1 none);
+    /// [shape]: the first path's points along a followed track (TerrainView.routes).
+    func routes(_ paths: [([Coordinate], Int32, Int32)], _ shape: [Bool] = []) {
+        let flags: [Bool]? = shape.contains(true) && !paths.isEmpty && shape.count == paths[0].0.count ? shape : nil
+        var w = ByteWriter()
+        w.int(paths.count)
+        for (points, color, selected) in paths { w.int(points.count); w.int(color); w.int(selected); for p in points { w.double(p.longitude); w.double(p.latitude) } }
+        if let f = flags { w.int(f.count); w.append(f.map { $0 ? UInt8(1) : 0 }) }
+        routePacket = w.bytes
+    }
+    private var inspection: (Int, Coordinate?) = (0, nil)
+    private var appliedInspection = -1
+    /// The point marked on the map (the chart's cursor, a hut); nil clears it.
+    func inspect(_ point: Coordinate?) { if inspection.1 != point { inspection = (inspection.0 + 1, point) } }
+    /// Height of the map a sheet covers at its stop (pixels): framing uses the map above it.
+    var bottomInset = 0
+    /// Height of the map a sheet covers now (pixels): the centre of perspective is raised
+    /// to the middle of the map above it (MapLibre's padding), with no resize.
+    func cover(_ px: Int) {
+        let h = Double(pixelDimensions.1)
+        let f = h > 0 ? (Double(px) / h).coerceIn(0, 0.7) : 0
+        if abs(f - CameraMath.shift) < 1e-4 { return }
+        CameraMath.shift = f; rl_view_shift(Float(f)); labelPose = nil; cameraChanged = true
+    }
+    private var focusAnimation: CADisplayLink?
+    private var focusFrom = CameraPose(), focusTo = CameraPose(), focusStart = 0.0
+    /// Frames [points] (TerrainView.focus): sized to the map above a sheet; [animate]:
+    /// eased there over 900 ms (MapLibre's ease curve), a touch stops it.
+    func focus(_ points: [Coordinate], maximumZoom: Double = 14, animate: Bool = false) {
+        guard !points.isEmpty else { return }
+        focusAnimation?.invalidate(); focusAnimation = nil
+        let lons = points.map { $0.longitude }, lats = points.map { $0.latitude }
+        let minLon = lons.min()!, maxLon = lons.max()!, minLat = lats.min()!, maxLat = lats.max()!
+        let r = 0.017453292519943295
+        let span = max((maxLon - minLon) / 360, (asinh(tan(maxLat * r)) - asinh(tan(minLat * r))) / (2 * .pi))
+        let (w, h) = pixelDimensions
+        let visible = Double(max(h - bottomInset, h / 3))
+        let size = min(Double(w) / pixelScale, visible / pixelScale) * 0.65
+        let z = span > 0 ? log(size / (512 * span)) / log(2.0) : 15
+        let target = pose.copy(longitude: (minLon + maxLon) / 2, latitude: CameraMath.latitude((CameraMath.mercatorY(minLat) + CameraMath.mercatorY(maxLat)) * 0.5),
+                               zoom: z.coerceIn(4, maximumZoom.coerceIn(4, gestures.maxZoom)), pitch: min(pose.pitch, 45))
+        if !animate || w == 0 { pose = target; return }
+        focusFrom = pose; focusTo = target; focusStart = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(focusStep)); link.add(to: .main, forMode: .common); focusAnimation = link
+    }
+    @objc private func focusStep() {
+        if gestures.active { focusAnimation?.invalidate(); focusAnimation = nil; return }
+        let f = min(1, (CACurrentMediaTime() - focusStart) / 0.9), t = TerrainGestures.bezier((0.25, 0.1, 0.25, 1), f)
+        let fx = (focusFrom.longitude + 180) / 360, tx = (focusTo.longitude + 180) / 360, fy = CameraMath.mercatorY(focusFrom.latitude), ty = CameraMath.mercatorY(focusTo.latitude)
+        pose = pose.copy(longitude: (fx + (tx - fx) * t) * 360 - 180, latitude: CameraMath.latitude(fy + (ty - fy) * t),
+                         zoom: focusFrom.zoom + (focusTo.zoom - focusFrom.zoom) * t, pitch: focusFrom.pitch + (focusTo.pitch - focusFrom.pitch) * Float(t))
+        if f >= 1 { focusAnimation?.invalidate(); focusAnimation = nil }
+    }
+    /// The ground under pixel ([x], [y]): longitude, latitude and height, or nil.
+    func pick(_ x: Double, _ y: Double) -> (Double, Double, Double)? {
+        guard handle != 0 else { return nil }
+        let (w, h) = pixelSize, s = loader.settings
+        var out = [UInt8](repeating: 0, count: 24)
+        let ok = out.withUnsafeMutableBufferPointer { b in
+            rl_pick_snapshot(handle, x, y, w, h, pose.longitude, pose.latitude, pose.zoom + log2(pixelScale), pose.bearing, pose.pitch, pose.elevation, s.threeD ? 1 : 0, s.relief, b.baseAddress, b.count)
+        }
+        guard ok != 0 else { return nil }
+        var r = ByteReader(out)
+        let lon = r.double(), lat = r.double(), height = r.double()
+        return lon.isFinite && lat.isFinite ? (lon, lat, height) : nil
+    }
     /// Status notes for the top of the map ("" hides it): loading until the first tiles are drawn.
     var onStatus: (String) -> Void = { _ in }
     private var loaded = false
     /// Called each time the camera moves (the map's chrome follows it).
     var onCamera: () -> Void = {}
+    /// The trail is loaded (its pages can open).
+    var onTeAraroa: (TeAraroa) -> Void = { _ in }
     /// The trail once loaded (for its sheets).
     private(set) var teAraroa: TeAraroa?
 
@@ -354,6 +424,13 @@ final class TerrainView: UIView {
             else { NSLog("Razorback: upload %@ %@: %d", tile.source.geometry ? "terrain" : "image", id.description, result) }
         }
         applyLayers()
+        if var packet = routePacket {
+            if packet.withUnsafeMutableBufferPointer({ rl_routes(handle, $0.baseAddress, $0.count) }) != 0 { routePacket = nil }
+        }
+        if inspection.0 != appliedInspection {
+            let p = inspection.1
+            if rl_inspect(handle, p?.longitude ?? 0, p?.latitude ?? 0, p != nil ? 1 : 0) != 0 { appliedInspection = inspection.0 }
+        }
         if gpsPoint.0 != appliedGps {
             let p = gpsPoint.1
             if rl_location(handle, p?.longitude ?? 0, p?.latitude ?? 0, p != nil ? 1 : 0) != 0 { appliedGps = gpsPoint.0 }

@@ -25,5 +25,19 @@ final class ScreenshotTests: XCTestCase {
         map.pinch(withScale: 2.5, velocity: 2)
         sleep(12)
         keep("04-after-zoom", app)
+        // The layers panel opens in front of everything; Advanced; a tap outside closes it.
+        app.buttons["Map layers"].tap()
+        sleep(2)
+        keep("05-layers", app)
+        app.buttons["Advanced"].tap()
+        sleep(1)
+        keep("06-layers-advanced", app)
+        map.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
+        sleep(2)
+        keep("07-layers-closed", app)
+        // A tap on the map (a name, hut or line opens its summary sheet).
+        map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        sleep(10)
+        keep("08-map-tap", app)
     }
 }

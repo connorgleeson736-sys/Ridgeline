@@ -44,7 +44,9 @@ Legend: ☐ to do · ◐ in progress · ☑ ported and tested
 | MapLayers, LayerCover, FlatSelection, NativeLabels (placement, line packets), PaintedName (layout) | Core/MapLayers.swift, Core/MapLabels.swift, Core/MapLayerRules.swift, Core/PaintedName.swift — tested on Linux against real LINZ tiles | ☑ |
 | NativeLabels (atlas drawing), PaintedName (letter outlines) | Map/LabelRaster.swift (Core Text) | ◐ (CI) |
 | PaintedArea | | ☐ |
-| NativeUi, MapControls, NativeSheet, LayersUi, PlannerUi, TrackSheet, OfflineUi, ElevationProfileView, LocationUi, HuntingDetails | UI/ | ☐ |
+| NativeUi, MapControls, LayersUi, LocationUi, HuntingDetails | UI/ (same names); main screen layout in App/MapViewController.swift | ◐ (CI) |
+| TrackSheet (huts, tracks, DOC walks, Te Araroa pages, live alerts), ElevationProfileView (ProfileIndex in Core) | UI/TrackSheet.swift, UI/TrackSheet+TeAraroa.swift, UI/ElevationProfileView.swift | ◐ (CI; Te Araroa offline download with OfflineUi) |
+| PlannerUi (routes drawer, search, route sheet), NativeSheet, OfflineUi | UI/ | ☐ |
 | OfflineStore, PrintMap, PdfLayout, RegionFrame | | ☐ |
 
 Each ported file's Kotlin tests are ported too (CoreTests/, run with `swift test

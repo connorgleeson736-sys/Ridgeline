@@ -394,9 +394,9 @@ enum DocTracks {
     }
     /// Where map tracks with their own names lie along [line]: name to merged
     /// spans (metres), when the line is made of more than one named track.
-    static func namedSpans(_ pieces: [(String, [Coordinate])], _ line: [Coordinate]) -> [String: [(Double, Double)]] {
+    static func namedSpans(_ pieces: [(String, [Coordinate])], _ line: [Coordinate]) -> [(String, [(Double, Double)])] {
         let total = length(line)
-        if total <= 0 { return [:] }
+        if total <= 0 { return [] }
         var raw: [String: [(Double, Double)]] = [:], order: [String] = []
         for (name, p) in pieces {
             if name.isBlank || p.count < 2 { continue }
@@ -406,17 +406,18 @@ enum DocTracks {
             if raw[name] == nil { order.append(name) }
             raw[name, default: []].append((lo, hi))
         }
-        var merged: [String: [(Double, Double)]] = [:]
+        // In first-seen order (Kotlin's LinkedHashMap).
+        var merged: [(String, [(Double, Double)])] = []
         for name in order {
             var out: [(Double, Double)] = []
             for s in raw[name]!.sortedBy({ $0.0 }) {
                 if let last = out.last, s.0 <= last.1 + 300 { out[out.count - 1] = (last.0, max(last.1, s.1)) } else { out.append(s) }
             }
-            if out.sumOf({ $0.1 - $0.0 }) >= 300 { merged[name] = out }
+            if out.sumOf({ $0.1 - $0.0 }) >= 300 { merged.append((name, out)) }
         }
         // As Kotlin: none unless two or more names, or one name covering at most 90% of the line.
         if merged.count < 2 {
-            guard let only = merged.values.first, !(only.sumOf { $0.1 - $0.0 } > 0.9 * total) else { return [:] }
+            guard let only = merged.first?.1, !(only.sumOf { $0.1 - $0.0 } > 0.9 * total) else { return [] }
         }
         return merged
     }
