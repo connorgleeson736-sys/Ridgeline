@@ -26,6 +26,7 @@ jobs:
           sw_vers
           sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
           xcodebuild -version
+          ls -d /Applications/Xcode*.app
           xcrun simctl list runtimes | head -20
           xcrun simctl list devicetypes | grep -E "iPhone 1[5-7]" | head -8
           rustup --version; rustc --version
@@ -45,11 +46,19 @@ jobs:
             native-wgpu/target
           key: rust-ios-${{ hashFiles('native-wgpu/Cargo.lock') }}
           restore-keys: rust-ios-
-      - name: Renderer for the iOS Simulator (static library)
+      - name: The iOS bridge matches the engine calls
         working-directory: native-wgpu
         run: |
-          time cargo rustc --locked -p ridgeline-renderer --lib --release --target aarch64-apple-ios-sim --crate-type staticlib
-          ls -la target/aarch64-apple-ios-sim/release/*.a
+          python3 tools/ios-bridge.py
+          git diff --exit-code renderer/src/ios_calls.rs ios/Razorback/Bridge/ridgeline.h
+      - name: Renderer for iPhone and the iOS Simulator (static libraries)
+        working-directory: native-wgpu
+        run: |
+          for t in aarch64-apple-ios-sim aarch64-apple-ios; do
+            time cargo rustc --locked -p ridgeline-renderer --lib --release --target $t --crate-type staticlib
+          done
+          ls -la target/aarch64-apple-ios*/release/*.a
+          nm -gU target/aarch64-apple-ios-sim/release/libridgeline_renderer.a 2>/dev/null | grep -c " _rl_" 
       - name: XcodeGen
         run: |
           brew install xcodegen

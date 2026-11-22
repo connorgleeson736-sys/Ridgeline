@@ -25,6 +25,9 @@ mod latest_worker;
 mod planar;
 #[cfg(target_os = "android")]
 mod presentation;
+#[cfg(not(target_os = "android"))]
+#[path = "presentation_none.rs"]
+mod presentation;
 mod progressive;
 pub use appearance::MapStyle;
 pub use cartography::CartographicPath;
@@ -2504,5 +2507,10 @@ fn look_at(eye: Vec3, at: Vec3, up: Vec3) -> Mat4 {
     ])
 }
 
+/// The engine as the apps drive it (shared by the Android and iOS bridges).
+#[allow(dead_code)]
+mod session;
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "ios")]
+mod ios;
