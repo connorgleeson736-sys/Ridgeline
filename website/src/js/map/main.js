@@ -204,7 +204,14 @@ async function main() {
   function openLinked(hash) {
     let m;
     if ((m = /[#&]w=([0-9a-f-]{36})\b/.exec(hash))) openWalk(ctx, m[1]);
-    else if ((m = /[#&]ta=([a-z0-9-]+)/.exec(hash))) openTeAraroa(ctx, m[1]);
+    // "trail": the whole trail (its page, /te-araroa/).
+    else if ((m = /[#&]ta=([a-z0-9-]+)/.exec(hash))) openTeAraroa(ctx, m[1] === 'trail' ? null : m[1]);
+    // A region's page: its own text is the panel (the map starts on the region).
+    else if ((m = /[#&]rg=([a-z0-9-]+)(?:\/(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+))?/.exec(hash)) && document.body.dataset.panel === 'region') {
+      sheet.open({ kind: 'region', title: document.body.dataset.panelTitle || 'Region', subtitle: 'DOC region', render: () => {} });
+      // Its walks and huts framed beside the panel, as a walk's line is.
+      if (m[2]) requestAnimationFrame(() => fitBox([+m[2], +m[3], +m[4], +m[5]]));
+    }
     else if ((m = /[#&]h=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),([^&]*)/.exec(hash))) {
       const p = [+m[2], +m[1]];
       let name = m[3]; try { name = decodeURIComponent(name); } catch { /* as written */ }
@@ -217,9 +224,13 @@ async function main() {
    * and links to other places opened here rather than reloading the map. */
   function openPage() {
     const b = document.body.dataset, text = document.getElementById('place-text');
+    // The panel's title is now the page's heading (one per page; js/map/sheet.js).
+    text?.querySelector('.place-head h1')?.remove();
     if (text) sheet.attachExtra(text, (p) => p?.kind === b.panel && (!b.panelTitle || p.title === b.panelTitle));
     openLinked(`#${b.open}`);
   }
+  // Until the map opens the place, its text stands on its own over the map; × hides it.
+  document.querySelector('#place-text .place-close')?.addEventListener('click', () => document.getElementById('place-text')?.classList.add('dismissed'));
   document.addEventListener('click', (e) => {
     const a = e.target.closest?.('#place-text a[data-map]');
     if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

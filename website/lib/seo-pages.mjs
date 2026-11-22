@@ -1,5 +1,5 @@
 // Static pages for search engines and sharing: one per DOC walk, hut and Te Araroa
-// section, and an index of each. Built from data already in the repository (DOC's
+// section, one per DOC region and one for the whole trail. Built from data already in the repository (DOC's
 // open data in data/seo-data.json.gz, DOC's walk pages, the Te Araroa data) at
 // build time, in our own words with DOC's and the Trust's text quoted and credited.
 // Each page links into the 3D map (/#w=, /#h=, /#ta=).
@@ -62,11 +62,15 @@ ${body}
 </html>
 `;
 }
+/** Visible breadcrumbs: [[name, url]], the last the page itself (no link). */
+const crumbsNav = (items) => `<nav class="crumbs" aria-label="Breadcrumb"><ol>${items.map(([name, url], i) => (i < items.length - 1 ? `<li><a href="${url}">${esc(name)}</a></li>` : `<li aria-current="page">${esc(name)}</li>`)).join('')}</ol></nav>`;
 /** A place's page as the map itself (src/index.html): its own title, description and
  * structured data; the map starts on the place (data-view), opens it (data-open) and
- * keeps the page's text last in its panel (#place-text; js/map/sheet.js). */
+ * keeps the page's text last in its panel (#place-text; js/map/sheet.js).
+ * Until the map has loaded and opened the place, the text is shown on its own, as the
+ * panel (heading, breadcrumbs and summary first), so it is read without the 3D map. */
 let mapTemplate = '';
-function mapPage({ path, title, description, h1, jsonld, open, view, panel, panelTitle = '', article }) {
+function mapPage({ path, title, description, h1, jsonld, open, view, panel, panelTitle = '', article, crumbs, sub = '', summary = '' }) {
   let html = mapTemplate;
   const swap = (from, to) => { if (!html.includes(from)) throw new Error(`map page template: ${from}`); html = html.replace(from, to); };
   swap(/<title>[^<]*<\/title>/.exec(html)?.[0] || '<title>', `<title>${esc(title)}</title>`);
@@ -77,8 +81,10 @@ function mapPage({ path, title, description, h1, jsonld, open, view, panel, pane
   swap('<meta property="og:url" content="{{site.domain}}/">', `<meta property="og:url" content="{{site.domain}}${path}">`);
   swap('</head>', `<script type="application/ld+json">${JSON.stringify(jsonld).replace(/</g, '\\u003c').replace(/\{\{/g, '{\\u007b')}</script>\n</head>`);
   swap('<body class="map-page">', `<body class="map-page" data-open="${esc(open)}" data-view="${esc(view)}" data-panel="${esc(panel)}"${panelTitle ? ` data-panel-title="${esc(panelTitle)}"` : ''}>`);
-  swap(/<h1 class="visually-hidden">[^<]*<\/h1>/.exec(html)?.[0] || '<h1', `<h1 class="visually-hidden">${esc(h1)}</h1>`);
-  swap('<aside id="sheet" class="sheet" hidden></aside>', `<aside id="sheet" class="sheet" hidden></aside>\n<article id="place-text" class="place-text">${article}</article>`);
+  // The page's one heading is the place's own, in its panel.
+  swap(/<h1 class="visually-hidden">[^<]*<\/h1>\n?/.exec(html)?.[0] || '<h1', '');
+  const head = `<header class="place-head"><button class="place-close" type="button" aria-label="Close">×</button>${crumbsNav(crumbs)}<h1>${esc(h1)}</h1>${sub ? `<p class="place-sub">${esc(sub)}</p>` : ''}${summary}</header>`;
+  swap('<aside id="sheet" class="sheet" hidden></aside>', `<aside id="sheet" class="sheet" hidden></aside>\n<article id="place-text" class="place-text">${head}${article}</article>`);
   return html;
 }
 /** The map's opening view (zoom/lat/lon/bearing/pitch) around lines or a point; the
@@ -90,7 +96,7 @@ function viewOf(lines, point, zoom = 13.5) {
   const lat = (Math.atan(Math.exp((mercY(b[1]) + mercY(b[3])) / 2)) * 2 - Math.PI / 2) / rad;
   return `${z.toFixed(2)}/${lat.toFixed(5)}/${((b[0] + b[2]) / 2).toFixed(5)}/0/50`;
 }
-const facts = (rows) => `<dl class="facts">${rows.filter(([, v]) => v).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+const facts = (rows, extra = '') => `<dl class="facts${extra}">${rows.filter(([, v]) => v).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
 const crumbList = (items) => ({ '@type': 'BreadcrumbList', itemListElement: items.map(([name, url], i) => ({ '@type': 'ListItem', position: i + 1, name, item: url })) });
 const linkList = (items) => `<ul class="link-list">${items.join('')}</ul>`;
 
@@ -163,11 +169,19 @@ export function buildSeoPages({ here, appAssets, domain, mapHtml }) {
   // Regions: DOC's region of the nearest hut (huts carry it; walks do not).
   const regionAt = (p) => { let best = null, d = 60000; if (!p) return ''; for (const h of huts) { if (!h.region) continue; const e = metres(p, h.point); if (e < d) { d = e; best = h.region; } } return best || ''; };
   for (const w of walks) w.region = w.huts.find((h) => h.region)?.region || regionAt(w.point);
+  // DOC's regions: a page each, with their walks and huts.
+  const regions = new Map();
+  const regionOf = (name) => { if (!name) return null; if (!regions.has(name)) regions.set(name, { name, slug: slugify(name), walks: [], huts: [] }); return regions.get(name); };
+  for (const h of huts) regionOf(h.region)?.huts.push(h);
+  for (const w of walks) regionOf(w.region)?.walks.push(w);
+  const regionUrl = (r) => `/regions/${r.slug}/`;
+  const regionCrumb = (name) => { const r = name && regions.get(name); return r ? [[r.name, regionUrl(r)]] : []; };
 
   // ---- Te Araroa ----
   const sections = ta?.sections || [];
   const sectionBySlug = new Map(sections.map((s) => [s.slug, s]));
   const taUrl = (s) => `/te-araroa/${s.slug}/`;
+  const TA_URL = '/te-araroa/';
   const taLines = new Map();
   const walkSections = new Map();
   const walkByName = new Map(walks.map((w) => [w.name.toLowerCase(), w]));
@@ -188,37 +202,55 @@ export function buildSeoPages({ here, appAssets, domain, mapHtml }) {
     if (pl && sectionBySlug.has(pl.section)) h.ta = { section: sectionBySlug.get(pl.section), km: pl.km };
   }
 
+  // Each walk's extent grown by ~10 km: places beyond it are not near (a quick test
+  // before measuring from the line).
+  const GROW = 0.13;
+  const inBox = ([x, y], b) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+  for (const w of walks) {
+    const b = w.lines.length ? bbox(w.lines) : w.point ? [w.point[0], w.point[1], w.point[0], w.point[1]] : null;
+    w.box = b && [b[0] - GROW / Math.cos(b[1] * rad), b[1] - GROW * 0.75, b[2] + GROW / Math.cos(b[1] * rad), b[3] + GROW * 0.75];
+  }
   const out = [];
   const D = domain;
 
   // ---- Walk pages ----
   for (const w of walks) {
     const near = walks.filter((v) => v !== w && v.point && w.point).map((v) => [v, metres(w.point, v.point)]).filter(([, d]) => d < 25000).sort((a, b) => a[1] - b[1]).slice(0, 6);
+    // Huts near the walk that are not on it (by distance from its line, or its start).
+    const hutsNear = w.box ? huts.filter((h) => !w.huts.includes(h) && inBox(h.point, w.box)).map((h) => [h, w.lines.length ? toLines(h.point, w.lines) : metres(w.point, h.point)]).filter(([, d]) => d < 10000).sort((a, b) => a[1] - b[1]).slice(0, 6) : [];
     const secs = [...(walkSections.get(w.guid) || [])].map((s) => sectionBySlug.get(s));
     const shapeText = { loop: 'loop', circuit: 'circuit', return: 'return trip', 'one-way': 'one-way walk', oneway: 'one-way walk', 'out-and-back': 'return trip' }[w.shape] || '';
     const level = (w.level || '').replace(/^(Easiest|Easy|Intermediate|Advanced|Expert):\s*/i, '');
     let about = `${esc(the(w.name, true))} is ${level ? `${an(level)} ${esc(level.toLowerCase())}` : 'a DOC walk'}${w.region ? ` in ${esc(w.region)}` : ''}.`;
     const parts = [w.distance && esc(w.distance), shapeText && `${an(shapeText)} ${shapeText}`].filter(Boolean);
     if (parts.length || w.time) about += parts.length ? ` It is ${parts.join(', ')}${w.time ? ` and takes about ${esc(w.time)}` : ''}.` : ` It takes about ${esc(w.time)}.`;
-    if (w.huts.length) about += ` Huts along the way: ${list(w.huts.map((h) => `<a href="${hutUrl(h)}">${esc(h.name)}</a>`))}.`;
+    // (Named here; linked in the list of huts below.)
+    if (w.huts.length) about += ` Huts along the way: ${list(w.huts.map((h) => esc(h.name)))}.`;
     if (secs.length) about += ` It is part of Te Araroa (${list(secs.map((s) => `<a href="${taUrl(s)}">${esc(s.name)}</a>`))}).`;
     const desc = `${w.name}: ${[w.distance, w.time, level].filter(Boolean).join(', ')}${w.region ? `, ${w.region}` : ''}. Map in 3D, huts along the way and the elevation profile.`;
     const doc = `https://www.doc.govt.nz/link/${w.guid.replace(/-/g, '')}.aspx`;
     const article = `<h3>About ${esc(the(w.name))}</h3><p>${about}</p>
+${w.huts.length ? `<h3>Huts on ${esc(the(w.name))}</h3>${linkList(w.huts.map((h) => `<li><a href="${hutUrl(h)}">${esc(h.name)}</a>${h.bookable ? ' <span class="muted">bookable</span>' : ''}</li>`))}` : ''}
 ${secs.length ? `<h3>On Te Araroa</h3>${linkList(secs.map((s) => `<li><a href="${taUrl(s)}">Section ${s.n}: ${esc(s.name)}</a></li>`))}` : ''}
 ${near.length ? `<h3>Walks nearby</h3>${linkList(near.map(([v, d]) => `<li><a href="${walkUrl(v)}">${esc(v.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
+${hutsNear.length ? `<h3>Huts nearby</h3>${linkList(hutsNear.map(([h, d]) => `<li><a href="${hutUrl(h)}">${esc(h.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
 <p class="fine">Walk details from DOC (CC BY 4.0). <a href="${doc}" rel="noopener">DOC's page for this walk ↗</a></p>`;
     out.push({ rel: `walks/${w.slug}/index.html`, html: mapPage({
       path: walkUrl(w), title: `${w.name} – map, huts and distance | Razorback Maps`, description: desc, h1: w.name,
       open: `w=${w.guid}`, view: viewOf(w.lines, w.point, 12.5), panel: 'walk', article,
+      crumbs: [['Razorback Maps', '/'], ...regionCrumb(w.region), [w.name, walkUrl(w)]],
+      sub: ['DOC walk', w.region].filter(Boolean).join(' · '),
+      summary: facts([['Distance', esc(w.distance)], ['Time', esc(w.time)], ['Grade', esc(level)], ['Huts', w.huts.length ? String(w.huts.length) : ''], ['Dogs', esc(w.dogs)]], ' place-summary'),
       jsonld: { '@context': 'https://schema.org', '@graph': [
         { '@type': 'TouristAttraction', name: w.name, url: `${D}${walkUrl(w)}`, description: strip(about), ...(w.point ? { geo: { '@type': 'GeoCoordinates', latitude: w.point[1], longitude: w.point[0] } } : {}), ...(w.image ? { image: w.image } : {}), isAccessibleForFree: true, touristType: 'Trampers' },
-        crumbList([['Razorback Maps', `${D}/`], [w.name, `${D}${walkUrl(w)}`]])] } }) });
+        crumbList([['Razorback Maps', `${D}/`], ...regionCrumb(w.region).map(([n, u]) => [n, `${D}${u}`]), [w.name, `${D}${walkUrl(w)}`]])] } }) });
   }
 
   // ---- Hut pages ----
   for (const h of huts) {
     const near = huts.filter((v) => v !== h).map((v) => [v, metres(h.point, v.point)]).filter(([, d]) => d < 20000).sort((a, b) => a[1] - b[1]).slice(0, 6);
+    // Walks near the hut that do not go to it (by distance from their line, or their start).
+    const walksNear = walks.filter((w) => !h.walks.includes(w) && w.box && inBox(h.point, w.box)).map((w) => [w, w.lines.length ? toLines(h.point, w.lines) : metres(h.point, w.point)]).filter(([, d]) => d < 10000).sort((a, b) => a[1] - b[1]).slice(0, 6);
     const where = [h.place, h.region].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', ');
     let about = `${esc(h.name)} is a DOC hut${where ? ` in ${esc(where)}` : ''}${h.bookable ? ' and must be booked' : ''}.`;
     if (h.walks.length) about += ` It is on ${list(h.walks.map((w) => `<a href="${walkUrl(w)}">${esc(the(w.name))}</a>`))}.`;
@@ -228,13 +260,16 @@ ${near.length ? `<h3>Walks nearby</h3>${linkList(near.map(([v, d]) => `<li><a hr
 ${facts([['Booking', h.bookable ? 'Bookable – book with DOC' : 'Not bookable (first come, first served)'], ['Facilities', esc(h.facilities)], ['Location', `${h.point[1].toFixed(5)}, ${h.point[0].toFixed(5)}`]])}
 ${h.walks.length ? `<h3>Walks to the hut</h3>${linkList(h.walks.map((w) => `<li><a href="${walkUrl(w)}">${esc(w.name)}</a>${w.time ? ` <span class="muted">${esc(w.time)}</span>` : ''}</li>`))}` : ''}
 ${near.length ? `<h3>Huts nearby</h3>${linkList(near.map(([v, d]) => `<li><a href="${hutUrl(v)}">${esc(v.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
+${walksNear.length ? `<h3>Walks nearby</h3>${linkList(walksNear.map(([w, d]) => `<li><a href="${walkUrl(w)}">${esc(w.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
 <p class="fine">Hut details from DOC (CC BY 4.0).${h.link ? ` <a href="${esc(h.link)}" rel="noopener">DOC's page for this hut, with bookings and alerts ↗</a> ·` : ''}</p>`;
     out.push({ rel: `huts/${h.slug}/index.html`, html: mapPage({
       path: hutUrl(h), title: `${h.name}${h.region ? `, ${h.region}` : ''} – hut, map and walks | Razorback Maps`, description: desc, h1: h.name,
       open: `h=${h.point[1]},${h.point[0]},${encodeURIComponent(h.name)}`, view: viewOf(null, h.point, 13.5), panel: 'hut', article,
+      crumbs: [['Razorback Maps', '/'], ...regionCrumb(h.region), [h.name, hutUrl(h)]],
+      sub: [h.bookable ? 'Bookable DOC hut' : 'DOC hut', where].filter(Boolean).join(' · '),
       jsonld: { '@context': 'https://schema.org', '@graph': [
         { '@type': 'Place', name: h.name, url: `${D}${hutUrl(h)}`, description: strip(about), geo: { '@type': 'GeoCoordinates', latitude: h.point[1], longitude: h.point[0] }, ...(h.thumb ? { image: h.thumb } : {}) },
-        crumbList([['Razorback Maps', `${D}/`], [h.name, `${D}${hutUrl(h)}`]])] } }) });
+        crumbList([['Razorback Maps', `${D}/`], ...regionCrumb(h.region).map(([n, u]) => [n, `${D}${u}`]), [h.name, `${D}${hutUrl(h)}`]])] } }) });
   }
 
   // ---- Te Araroa section pages ----
@@ -260,9 +295,61 @@ ${prev || next ? `<nav class="prev-next">${prev ? `<a href="${taUrl(prev)}">← 
     out.push({ rel: `te-araroa/${s.slug}/index.html`, html: mapPage({
       path: taUrl(s), title: `Te Araroa: ${s.name} – map, huts and food | Razorback Maps`, description: desc, h1: `Te Araroa: ${s.name}`,
       open: `ta=${s.slug}`, view: viewOf(lines, null), panel: 'te-araroa', panelTitle: s.name, article,
+      crumbs: [['Razorback Maps', '/'], ['Te Araroa', TA_URL], [s.name, taUrl(s)]],
+      sub: s.alternative ? `Te Araroa alternative · ${s.region || island}` : `Te Araroa section ${s.n} · ${s.region || island}`,
+      summary: facts([['Distance', s.length ? `${s.length} km` : ''], ['Time', esc(s.time)], ['Trail km', !s.alternative && s.from != null ? `${Math.round(s.from)}–${Math.round(s.to)}` : '']], ' place-summary'),
       jsonld: { '@context': 'https://schema.org', '@graph': [
         { '@type': 'TouristAttraction', name: `Te Araroa: ${s.name}`, url: `${D}${taUrl(s)}`, description: strip(about), isAccessibleForFree: true, touristType: 'Trampers' },
-        crumbList([['Razorback Maps', `${D}/`], [s.name, `${D}${taUrl(s)}`]])] } }) });
+        crumbList([['Razorback Maps', `${D}/`], ['Te Araroa', `${D}${TA_URL}`], [s.name, `${D}${taUrl(s)}`]])] } }) });
+  }
+
+  // ---- Te Araroa: the whole trail ----
+  if (ta && main.length) {
+    const alternatives = sections.filter((s) => s.alternative).sort((a, b) => a.name.localeCompare(b.name));
+    const sectionItem = (s) => `<li><a href="${taUrl(s)}">${s.alternative ? '' : `${s.n}. `}${esc(s.name)}</a> <span class="muted">${[s.length ? `${s.length} km` : '', esc(s.region)].filter(Boolean).join(' · ')}</span></li>`;
+    const about = `Te Araroa is New Zealand’s ${Math.round(ta.total)} km long trail from Cape Reinga to Bluff, in ${main.length} sections. Each section opens on the 3D map with its huts and campsites by trail km, food stops and the elevation profile.`;
+    const all = [];
+    for (const s of main) for (const l of taLines.get(s.slug) || []) all.push(l);
+    const north = main.filter((s) => s.island === 'NI'), south = main.filter((s) => s.island === 'SI'), other = main.filter((s) => s.island !== 'NI' && s.island !== 'SI');
+    const article = `<h3>About the trail</h3><p>${esc(about)}</p>
+${north.length ? `<h3>North Island</h3>${linkList(north.map(sectionItem))}` : ''}
+${south.length ? `<h3>South Island</h3>${linkList(south.map(sectionItem))}` : ''}
+${other.length ? `<h3>Sections</h3>${linkList(other.map(sectionItem))}` : ''}
+${alternatives.length ? `<h3>Alternatives</h3>${linkList(alternatives.map(sectionItem))}` : ''}
+<p class="fine">Trail data from the Te Araroa Trust (CC BY 4.0).</p>`;
+    out.push({ rel: 'te-araroa/index.html', html: mapPage({
+      path: TA_URL, title: 'Te Araroa map – every section in 3D, with huts and food | Razorback Maps',
+      description: `Te Araroa on a 3D topo map: all ${main.length} sections of the ${Math.round(ta.total)} km trail from Cape Reinga to Bluff, with huts, campsites, food stops and elevation profiles.`,
+      h1: 'Te Araroa', open: 'ta=trail', view: viewOf(all.length ? all : null, [173, -41], 5), panel: 'te-araroa', panelTitle: 'Te Araroa', article,
+      crumbs: [['Razorback Maps', '/'], ['Te Araroa', TA_URL]],
+      sub: 'Cape Reinga to Bluff',
+      summary: facts([['Length', `${Math.round(ta.total)} km`], ['Sections', String(main.length)]], ' place-summary'),
+      jsonld: { '@context': 'https://schema.org', '@graph': [
+        { '@type': 'TouristAttraction', name: 'Te Araroa', url: `${D}${TA_URL}`, description: about, isAccessibleForFree: true, touristType: 'Trampers' },
+        crumbList([['Razorback Maps', `${D}/`], ['Te Araroa', `${D}${TA_URL}`]])] } }) });
+  }
+
+  // ---- Regions ----
+  for (const r of [...regions.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+    const rw = [...r.walks].sort((a, b) => a.name.localeCompare(b.name)), rh = [...r.huts].sort((a, b) => a.name.localeCompare(b.name));
+    const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const about = `${r.name} on the 3D topo map: ${[rw.length ? counted(rw.length, 'DOC walk', 'DOC walks') : '', rh.length ? counted(rh.length, 'DOC hut', 'DOC huts') : ''].filter(Boolean).join(' and ')}. Each opens on the map with its distance, climb, elevation profile and the huts along the way.`;
+    const pts = [...rh.map((h) => h.point), ...rw.map((w) => w.point).filter(Boolean)];
+    const article = `<h3>About ${esc(r.name)}</h3><p>${esc(about)}</p>
+${rw.length ? `<h3>Walks in ${esc(r.name)}</h3>${linkList(rw.map((w) => `<li><a href="${walkUrl(w)}">${esc(w.name)}</a>${[w.distance, w.time].filter(Boolean).length ? ` <span class="muted">${esc([w.distance, w.time].filter(Boolean).join(' · '))}</span>` : ''}</li>`))}` : ''}
+${rh.length ? `<h3>Huts in ${esc(r.name)}</h3>${linkList(rh.map((h) => `<li><a href="${hutUrl(h)}">${esc(h.name)}</a>${h.bookable ? ' <span class="muted">bookable</span>' : ''}</li>`))}` : ''}
+<p class="fine">Walk and hut details from DOC (CC BY 4.0).</p>`;
+    out.push({ rel: `regions/${r.slug}/index.html`, html: mapPage({
+      path: regionUrl(r), title: `${r.name} – tramping tracks and huts map | Razorback Maps`,
+      description: `${r.name}: ${[rw.length ? counted(rw.length, 'DOC walk', 'DOC walks') : '', rh.length ? counted(rh.length, 'hut', 'huts') : ''].filter(Boolean).join(' and ')} on a 3D topo map, with distances, elevation profiles and the huts along each track.`,
+      // The map frames the region beside its panel once open (its box in the link).
+      h1: r.name, open: `rg=${r.slug}${pts.length ? `/${bbox([pts]).map((v) => v.toFixed(3)).join(',')}` : ''}`, view: viewOf(pts.length ? [pts] : null, pts[0] || [173, -41], 8), panel: 'region', panelTitle: r.name, article,
+      crumbs: [['Razorback Maps', '/'], [r.name, regionUrl(r)]],
+      sub: 'DOC region',
+      summary: facts([['Walks', rw.length ? String(rw.length) : ''], ['Huts', rh.length ? String(rh.length) : '']], ' place-summary'),
+      jsonld: { '@context': 'https://schema.org', '@graph': [
+        { '@type': 'Place', name: r.name, url: `${D}${regionUrl(r)}`, description: about, containedInPlace: { '@type': 'Country', name: 'New Zealand' } },
+        crumbList([['Razorback Maps', `${D}/`], [r.name, `${D}${regionUrl(r)}`]])] } }) });
   }
 
   // Links to other places in a place's text open them in the map already running
@@ -271,7 +358,9 @@ ${prev || next ? `<nav class="prev-next">${prev ? `<a href="${taUrl(prev)}">← 
   for (const w of walks) mapOf.set(walkUrl(w), `/#w=${w.guid}`);
   for (const h of huts) mapOf.set(hutUrl(h), `/#h=${h.point[1]},${h.point[0]},${encodeURIComponent(h.name)}`);
   for (const s of sections) mapOf.set(taUrl(s), `/#ta=${s.slug}`);
-  for (const o of out) o.html = o.html.replace(/<a href="(\/(?:walks|huts|te-araroa)\/[^"\/]+\/)"/g, (m, url) => (mapOf.has(url) ? `<a href="${url}" data-map="${esc(mapOf.get(url))}"` : m))
+  mapOf.set(TA_URL, '/#ta=trail');
+  // (A region's page has no panel of its own in the map: its links load its page.)
+  for (const o of out) o.html = o.html.replace(/<a href="(\/(?:walks|huts|te-araroa)\/(?:[^"\/]+\/)?)"/g, (m, url) => (mapOf.has(url) ? `<a href="${url}" data-map="${esc(mapOf.get(url))}"` : m))
 ;
   return out;
 }

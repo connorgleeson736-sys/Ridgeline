@@ -10,7 +10,8 @@ export class Sheet {
     this.back = el('button', { class: 'back', type: 'button', hidden: true }, '‹ Back');
     this.closeButton = el('button', { class: 'close', type: 'button', 'aria-label': 'Close' }, '×');
     this.grip = el('div', { class: 'grip', role: 'button', tabindex: 0, 'aria-label': 'Resize panel' }, this.back, this.closeButton);
-    this.title = el('h2', { class: 'sheet-title', id: 'sheet-title' });
+    // On a place's own page (lib/seo-pages.mjs) the panel's title is the page's heading.
+    this.title = el(document.body.dataset.open ? 'h1' : 'h2', { class: 'sheet-title', id: 'sheet-title' });
     this.subtitle = el('p', { class: 'sheet-subtitle' });
     // A small photo in the corner (the app's 56 dp thumbnail).
     this.photo = el('img', { class: 'thumb', alt: '', hidden: true, decoding: 'async', referrerpolicy: 'no-referrer', onerror: () => { this.photo.hidden = true; } });
@@ -76,6 +77,9 @@ export class Sheet {
     document.body.classList.add('sheet-open');
     const r = panel.render?.(this.body, () => token === this.token, { restored });
     if (typeof r === 'function') this.cleanup = r;
+    // A panel that adds nothing of its own (a region's: its page's text is all of it)
+    // changes no children for the observer: take the page's text now.
+    this.syncExtra();
     requestAnimationFrame(() => this.root.focus({ preventScroll: true }));
   }
   /** Keeps `node` at the end of the first panel `test` accepts (and of it alone). */
