@@ -149,13 +149,15 @@ jobs:
               xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$r.xcresult" --output-path "$RUNNER_TEMP/shots/$r" || true
               # Name each screenshot after the test's attachment ("01-map-20s.png").
               python3 - "$RUNNER_TEMP/shots/$r" <<'PY' || true
-          import json, os, sys
+          import json, os, re, sys
           d = sys.argv[1]
           for t in json.load(open(os.path.join(d, "manifest.json"))):
               for a in t.get("attachments", []):
                   src = os.path.join(d, a["exportedFileName"])
-                  name = a.get("suggestedHumanReadableName", "").split("_")[0]
-                  if name and os.path.exists(src): os.rename(src, os.path.join(d, name + os.path.splitext(src)[1]))
+                  if not os.path.exists(src): continue
+                  # Only screenshots keep a readable name; characters the upload refuses are replaced.
+                  name = re.sub(r'[^A-Za-z0-9 ._-]', '-', a.get("suggestedHumanReadableName", "").split("_")[0]).strip()
+                  if src.endswith(".png") and name: os.rename(src, os.path.join(d, name + ".png"))
           PY
             fi
           done
