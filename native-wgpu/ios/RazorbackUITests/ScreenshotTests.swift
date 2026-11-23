@@ -63,7 +63,8 @@ final class ScreenshotTests: XCTestCase {
         let field = app.textFields["Search places, huts and tracks"]
         if field.waitForExistence(timeout: 5) {
             field.tap(); field.typeText("Te Araroa"); sleep(4)
-            let trail = app.staticTexts["Te Araroa"].firstMatch
+            // A result row reads as one element: its kind, then the name.
+            let trail = app.descendants(matching: .any).matching(NSPredicate(format: "label ENDSWITH %@", "Te Araroa")).firstMatch
             if trail.waitForExistence(timeout: 5) { trail.tap(); sleep(8); keep("13-te-araroa", app) }
             if app.buttons["Close track summary"].exists { app.buttons["Close track summary"].tap(); sleep(2) }
         }
