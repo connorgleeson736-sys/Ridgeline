@@ -81,6 +81,8 @@ final class ElevationProfileView: UIView {
         NSAttributedString(string: s, attributes: [.font: NativeUi.font(size, bold: bold), .foregroundColor: color])
     }
     private func draw(_ s: NSAttributedString, x: CGFloat, baseline: CGFloat, align: NSTextAlignment) {
+        // An empty text (no message) has no attributes to read: nothing to draw.
+        if s.length == 0 { return }
         let size = s.size(), font = s.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
         let ox: CGFloat = align == .center ? x - size.width / 2 : align == .right ? x - size.width : x
         s.draw(at: CGPoint(x: ox, y: baseline - (font?.ascender ?? size.height)))
