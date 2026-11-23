@@ -49,7 +49,7 @@ final class MapViewController: UIViewController {
         let info = MapControls.iconButton("Show map attribution", MapControls.infoIcon) { attribution.isHidden.toggle() }
         info.backgroundColor = .clear; info.layer.shadowOpacity = 0
         mapHost.pin(info, bottom: 6, trailing: 6, width: 36, height: 36)
-        mapHost.pin(scale, bottom: 14, leading: 12, width: 102, height: 20)
+        mapHost.pin(scale, leading: 12, bottom: 14, width: 102, height: 20)
 
         // Kea launcher and locate (top left); 2D/3D, compass and layers (top right).
         let launcher = MapControls.logo(MapViewController.assets) { [weak self] in
