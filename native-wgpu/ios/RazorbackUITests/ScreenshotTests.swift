@@ -57,5 +57,25 @@ final class ScreenshotTests: XCTestCase {
             if region.waitForExistence(timeout: 3) { region.tap(); sleep(6); keep("12-offline-region", app) }
             if app.buttons["Close offline maps"].exists { app.buttons["Close offline maps"].tap(); sleep(2) }
         }
+        // Te Araroa from search: the trail's page in the summary sheet.
+        let kea = app.buttons["Razorback Maps — open planner"]
+        kea.tap(); sleep(2)
+        let field = app.textFields["Search places, huts and tracks"]
+        if field.waitForExistence(timeout: 5) {
+            field.tap(); field.typeText("Te Araroa"); sleep(4)
+            let trail = app.staticTexts["Te Araroa"].firstMatch
+            if trail.waitForExistence(timeout: 5) { trail.tap(); sleep(8); keep("13-te-araroa", app) }
+            if app.buttons["Close track summary"].exists { app.buttons["Close track summary"].tap(); sleep(2) }
+        }
+        // A new route: two taps on the map, then the route sheet.
+        kea.tap(); sleep(2)
+        if field.exists { field.tap(); field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 9)); field.typeText("\n"); sleep(1) }
+        let create = app.buttons["＋  Create new"]
+        if create.waitForExistence(timeout: 5) {
+            create.tap(); sleep(2)
+            map.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.35)).tap(); sleep(3)
+            map.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45)).tap(); sleep(10)
+            keep("14-route-drawing", app)
+        }
     }
 }
