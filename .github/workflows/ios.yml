@@ -95,7 +95,7 @@ jobs:
           grep -q "\*\* TEST EXECUTE SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
       - name: Launch the app (screenshots and its log)
         if: always()
-        timeout-minutes: 6
+        timeout-minutes: 10
         run: |
           mkdir -p "$RUNNER_TEMP/shots"
           # Each simulator call has its own limit (perl's alarm: macOS has no timeout), so a
@@ -121,7 +121,7 @@ jobs:
       - name: UI tests (screenshots)
         if: always()
         working-directory: native-wgpu/ios
-        timeout-minutes: 12
+        timeout-minutes: 16
         run: |
           set -o pipefail
           # A freshly booted simulator for the UI tests too.
