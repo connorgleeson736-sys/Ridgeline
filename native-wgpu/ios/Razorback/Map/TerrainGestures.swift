@@ -21,6 +21,8 @@ final class TerrainGestures {
     /// A single tap, once no second tap followed (pixels; Android's onSingleTapConfirmed).
     var onTap: (Double, Double) -> Void = { _, _ in }
     private var pendingTap: DispatchWorkItem?
+    /// A waypoint being dragged (route editing): the finger moves it, not the map.
+    private var dragging = false, dragMoved = false, dragStart = (0.0, 0.0)
     private(set) var active = false
     init(_ view: TerrainView) { self.view = view }
 
@@ -55,6 +57,14 @@ final class TerrainGestures {
 
     func began(_ new: Set<UITouch>) {
         for t in new where !touches.contains(where: { $0 === t }) { touches.append(t) }
+        if touches.count == 1 && view.routeEditing {
+            let (x, y) = pixels(touches[0])
+            let index = view.nearestWaypoint(x, y)
+            if index >= 0 && view.onWaypointDragStart?(index) == true {
+                coast = nil; dragging = true; dragMoved = false; dragStart = (x, y); downAt = (CACurrentMediaTime(), x, y); return
+            }
+        }
+        if dragging && touches.count > 1 { dragging = false; view.onWaypointDragEnd?(false) }
         if touches.count == 1 {
             let (x, y) = pixels(touches[0])
             tilting = false
@@ -69,6 +79,12 @@ final class TerrainGestures {
         }
     }
     func moved(_ changed: Set<UITouch>) {
+        if dragging, let t = touches.first {
+            let (x, y) = pixels(t)
+            dragMoved = dragMoved || hypot(x - dragStart.0, y - dragStart.1) >= 3 * scale
+            if dragMoved, let hit = view.pick(x, y) { view.onWaypointDrag?(Coordinate(hit.0, hit.1)) }
+            return
+        }
         if touches.count == 1 {
             let (x, y) = pixels(touches[0])
             if let d = downAt, hypot(x - d.x, y - d.y) > 10 * scale { downAt = nil }
@@ -93,9 +109,24 @@ final class TerrainGestures {
     }
     func ended(_ gone: Set<UITouch>, cancelled: Bool) {
         let remaining = touches.filter { t in !gone.contains(where: { $0 === t }) }
+        if dragging {
+            if remaining.isEmpty || cancelled {
+                touches = remaining; dragging = false
+                if cancelled { view.onWaypointDragEnd?(false); return }
+                if dragMoved, let t = gone.first, let hit = view.pick(pixels(t).0, pixels(t).1) { view.onWaypointDrag?(Coordinate(hit.0, hit.1)) }
+                view.onWaypointDragEnd?(true)
+                if !dragMoved { view.onMapTap?(dragStart.0, dragStart.1, view.nearestWaypoint(dragStart.0, dragStart.1)) }
+                return
+            }
+            touches = remaining; return
+        }
         if remaining.isEmpty {
             touches = []
             if cancelled { motion.clear(); end(); return }
+            // Drawing a route: every tap adds or selects at once (no double-tap zoom).
+            if view.routeEditing, let d = downAt, CACurrentMediaTime() - d.time < 0.5 {
+                motion.clear(); end(); view.onMapTap?(d.x, d.y, view.nearestWaypoint(d.x, d.y)); return
+            }
             // A tap: a double tap zooms in about the tapped point.
             if let d = downAt, CACurrentMediaTime() - d.time < 0.3 {
                 if let last = lastTap, d.time - last.time < 0.3, hypot(d.x - last.x, d.y - last.y) < 40 * scale {
@@ -103,7 +134,11 @@ final class TerrainGestures {
                     ease(zoom: (view.pose.zoom + 1).coerceIn(4.0, maxZoom), d.x, d.y); return
                 }
                 lastTap = (d.time, d.x, d.y)
-                let tap = DispatchWorkItem { [weak self] in self?.pendingTap = nil; self?.onTap(d.x, d.y) }
+                let tap = DispatchWorkItem { [weak self] in
+                    guard let self = self else { return }
+                    self.pendingTap = nil
+                    if let handler = self.view.onMapTap { handler(d.x, d.y, self.view.nearestWaypoint(d.x, d.y)) } else { self.onTap(d.x, d.y) }
+                }
                 pendingTap?.cancel(); pendingTap = tap
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: tap)
             }

@@ -39,5 +39,11 @@ final class ScreenshotTests: XCTestCase {
         map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
         sleep(10)
         keep("08-map-tap", app)
+        // The routes menu (the kea): search and saved routes, in front of any bottom bar.
+        app.buttons["Razorback Maps — open planner"].tap()
+        sleep(2)
+        keep("09-routes-menu", app)
+        let search = app.textFields["Search places, huts and tracks"]
+        if search.waitForExistence(timeout: 5) { search.tap(); search.typeText("Mueller Hut"); sleep(6); keep("10-search", app) }
     }
 }

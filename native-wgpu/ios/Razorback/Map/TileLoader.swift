@@ -185,8 +185,8 @@ final class TileLoader {
     private let trackQueue = DispatchQueue(label: "RazorbackTrackProfile", qos: .userInitiated)
     private let trackLock = NSLock()
     private var trackRevision = 0
-    private func sampleProfile(_ route: [Coordinate], _ fine: Bool, _ stale: @escaping () -> Bool) -> RouteProfile.Result? {
-        let plan = RouteProfile.plan(route, fine, nil)
+    private func sampleProfile(_ route: [Coordinate], _ fine: Bool, _ stale: @escaping () -> Bool, focus: RouteProfile.Bounds? = nil) -> RouteProfile.Result? {
+        let plan = RouteProfile.plan(route, fine, fine ? focus : nil)
         var fetched: [TileId: DemSampling.Raster?] = [:]
         let fetchedLock = NSLock()
         let tiles = plan.tiles
@@ -212,6 +212,24 @@ final class TileLoader {
         }
     }
     func cancelTrackProfile() { trackLock.lock(); trackRevision += 1; trackLock.unlock() }
+    /// The route's elevation (TileLoader.profile): a quick preview first ([previewFirst]),
+    /// then, with [detail], fine samples (finer still within [focus], the view). The
+    /// callback (main thread) says whether the values are final. Neither cancels tracks'.
+    private let profileQueue = DispatchQueue(label: "RazorbackRouteProfile", qos: .userInitiated)
+    private var profileRevision = 0
+    func profile(_ points: [Coordinate], _ detail: Bool, _ focus: RouteProfile.Bounds?, _ previewFirst: Bool = true, _ callback: @escaping ([NativeGeo.ProfilePoint], Bool) -> Void) {
+        trackLock.lock(); profileRevision += 1; let revision = profileRevision; trackLock.unlock()
+        let stale: () -> Bool = { [weak self] in guard let self = self else { return true }; self.trackLock.lock(); defer { self.trackLock.unlock() }; return self.profileRevision != revision }
+        profileQueue.async { [weak self] in
+            let stages: [Bool] = detail ? (previewFirst ? [false, true] : [true]) : [false]
+            for fine in stages {
+                guard let self = self, let result = self.sampleProfile(points, fine, stale, focus: focus) else { return }
+                let final = fine || !detail
+                DispatchQueue.main.async { if !stale() { callback(result.values, final) } }
+            }
+        }
+    }
+    func cancelProfile() { trackLock.lock(); profileRevision += 1; trackLock.unlock() }
 
     // ---- Terrain ----
     /// LINZ terrain-RGB: height = -10000 + (R·65536 + G·256 + B)·0.1 m; transparent: none.

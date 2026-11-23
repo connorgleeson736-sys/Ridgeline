@@ -15,6 +15,7 @@ final class MapViewController: UIViewController {
     private var perspective: MapControls.Perspective!
     private let status = PaddedLabel()
     private var trackSheet: TrackSheet!
+    private var planner: PlannerUi?
     private var trackLine: [Coordinate]?, trackPart: [Coordinate]?
     private var scaleAt = 0.0
     private var settleScale: DispatchWorkItem?
@@ -55,7 +56,7 @@ final class MapViewController: UIViewController {
         let launcher = MapControls.logo(MapViewController.assets) { [weak self] in
             guard let self = self else { return }
             self.layersUi.dismiss()
-            Toast.show(self.terrain, "The route planner is coming to the iPhone app next.")
+            if let p = self.planner { p.showRoutes() } else { Toast.show(self.terrain, "Saved routes could not be opened on this phone.") }
         }
         mapHost.pin(launcher, top: 10, leading: 10, width: 44, height: 44)
         mapHost.pin(location.button, top: 62, leading: 10, width: 44, height: 44)
@@ -75,11 +76,78 @@ final class MapViewController: UIViewController {
         trackSheet.attach()
         wireTrackSheet(attribution: attribution, info: info)
         terrain.gestures.onTap = { [weak self] x, y in self?.mapTap(x, y) }
+        if let storage = try? RouteDatabase() {
+            let planner = PlannerUi(root, mapHost, terrain, storage)
+            self.planner = planner
+            wirePlanner(planner, status: status)
+        } else { NSLog("Razorback: the route database could not be opened") }
         terrain.onTeAraroa = { [weak self] t in self?.trackSheet.teAraroa = t }
 
         terrain.onStyle = { [weak self] after in self?.perspective.set(after.threeD) }
-        terrain.onCamera = { [weak self] in self?.updateChrome() }
+        terrain.onCamera = { [weak self] in self?.updateChrome(); self?.planner?.cameraChanged() }
         updateChrome()
+    }
+    private func wirePlanner(_ planner: PlannerUi, status: UIView) {
+        let terrain = self.terrain, sheet = trackSheet!
+        planner.onIdleTap = { [weak self] x, y in self?.mapTap(x, y) }
+        planner.onProfilePoint = { terrain.inspect($0) }
+        planner.onMapCover = { [weak self] in self?.mapCover($0) }
+        planner.onMapInset = { terrain.bottomInset = Int(Double($0) * terrain.pixelScaleValue) }
+        sheet.onLine = { line, part in planner.highlightTrack(line, part) }
+        sheet.onClosed = { planner.relayout() }
+        sheet.saveRoute = { name, line in sheet.hide(); planner.importLine(name, line) }
+        if let layers = terrain.layers {
+            planner.hutAt = { x, y in layers.hutAt(x, y) }
+            planner.trackWay = { from, to, reach, done in layers.followTracks(from, to, reach, done) }
+            planner.trackGraph = { points, around, done in layers.trackGraph(points, around, done) }
+        }
+        // While drawing: a small note like the status message; tap it to finish.
+        let note = PaddedLabel(); note.text = "Drawing route  ·  Done"; note.font = NativeUi.font(11); note.textColor = NativeUi.ink
+        note.backgroundColor = NativeUi.glass; note.layer.cornerRadius = 14; note.clipsToBounds = true; note.insets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
+        note.isHidden = true; note.isUserInteractionEnabled = true; note.accessibilityLabel = "Drawing route. Tap to finish."
+        note.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(finishDrawing)))
+        status.superview?.pin(note, centerX: true); note.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 4).isActive = true
+        planner.onFollowing = { note.text = $0 ? "Finding the track…" : "Drawing route  ·  Done" }
+        planner.onDrawing = { note.isHidden = !$0 }
+        // Search: DOC walks (by their page's id) and huts open their summaries.
+        planner.onPlace = { place in
+            let at = Coordinate(place.longitude, place.latitude)
+            if place.kind == "walk", let guid = DocTracks.guidOf(place.link) { sheet.showWalk(guid, place.name, at, fit: true); return true }
+            if place.kind == "hut" { sheet.showHut(place.name, at); return true }
+            if place.kind == "te-araroa" { sheet.showTeAraroa(); return true }
+            if place.kind == "te-araroa-section" { sheet.showTaSection(place.alternatives.first ?? ""); return true }
+            return false
+        }
+        // "Te Araroa" first for the trail, and its sections by name.
+        planner.extraResults = { query, near in
+            guard let t = sheet.teAraroa else { return [] }
+            let q = query.ktrim.lowercased()
+            if q.count < 3 { return [] }
+            let trail = q.contains("araroa")
+            let words = q.replacingOccurrences(of: "te araroa", with: "").replacingOccurrences(of: "araroa", with: "").ksplit(" ").filter { $0.count >= 3 }
+            func result(_ kind: String, _ name: String, _ slug: String, _ p: Coordinate, _ detail: String, _ score: Double) -> PlaceSearch.Result {
+                PlaceSearch.Result(place: PlaceSearch.Place(kind: kind, name: name, alternatives: [slug], latitude: p.latitude, longitude: p.longitude, rank: 0, detail: detail, link: ""),
+                                   score: score, distanceKm: PlaceSearch.distanceKm(near, p.latitude, p.longitude))
+            }
+            var out: [PlaceSearch.Result] = []
+            if trail, let p = t.pointAt(1.0) { out.append(result("te-araroa", "Te Araroa", "", p, "Cape Reinga to Bluff", 1e9)) }
+            for s in t.sections {
+                let name = s.name.lowercased()
+                let hit = words.isEmpty ? trail : words.allSatisfy { name.contains($0) }
+                if hit, let p = t.lines(s).first?.first {
+                    out.append(result("te-araroa-section", s.name, s.slug, p, s.alternative ? TeAraroa.optionKind(s).0 : "Section \(s.n) · \(s.region)", 1e8 - s.from))
+                }
+            }
+            return Array(out.prefix(trail && words.isEmpty ? 12 : 6))
+        }
+    }
+    @objc private func finishDrawing() { planner?.controller.drawing(false) }
+    /// The scale bar, "i" and credits ride on a sheet's top edge; the map's centre of
+    /// perspective moves to the map above it.
+    private var coverViews: [UIView] = []
+    private func mapCover(_ cover: CGFloat) {
+        for v in coverViews { v.transform = CGAffineTransform(translationX: 0, y: -cover) }
+        terrain.cover(Int(Double(cover) * terrain.pixelScaleValue))
     }
     private func wireTrackSheet(attribution: UIView, info: UIView) {
         let sheet = trackSheet!, terrain = self.terrain, scale = self.scale
@@ -89,10 +157,8 @@ final class MapViewController: UIViewController {
         sheet.onFit = { line in DispatchQueue.main.async { terrain.focus(line, animate: true) } }
         // The scale bar, "i" and credits ride on the sheet's top edge; the map's centre
         // of perspective moves to the map above it.
-        sheet.onCover = { cover in
-            for v in [scale, info, attribution] { v.transform = CGAffineTransform(translationX: 0, y: -cover) }
-            terrain.cover(Int(Double(cover) * terrain.pixelScaleValue))
-        }
+        coverViews = [scale, info, attribution]
+        sheet.onCover = { [weak self] cover in self?.mapCover(cover) }
         sheet.onInset = { terrain.bottomInset = Int(Double($0) * terrain.pixelScaleValue) }
         if let layers = terrain.layers {
             sheet.mapLine = { name, at, cb in layers.trackLine(name, at, cb) }

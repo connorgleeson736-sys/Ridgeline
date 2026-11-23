@@ -95,6 +95,7 @@ final class TerrainView: UIView {
     /// [shape]: the first path's points along a followed track (TerrainView.routes).
     func routes(_ paths: [([Coordinate], Int32, Int32)], _ shape: [Bool] = []) {
         let flags: [Bool]? = shape.contains(true) && !paths.isEmpty && shape.count == paths[0].0.count ? shape : nil
+        waypointShape = flags ?? []
         var w = ByteWriter()
         w.int(paths.count)
         for (points, color, selected) in paths { w.int(points.count); w.int(color); w.int(selected); for p in points { w.double(p.longitude); w.double(p.latitude) } }
@@ -156,6 +157,43 @@ final class TerrainView: UIView {
         var r = ByteReader(out)
         let lon = r.double(), lat = r.double(), height = r.double()
         return lon.isFinite && lat.isFinite ? (lon, lat, height) : nil
+    }
+    // ---- Route editing (TerrainView.kt): waypoints on screen, taps and drags ----
+    /// Drawing a route: taps add points at once (no double-tap zoom), waypoints drag.
+    var routeEditing = false
+    var onWaypointDragStart: ((Int) -> Bool)?
+    var onWaypointDrag: ((Coordinate) -> Void)?
+    var onWaypointDragEnd: ((Bool) -> Void)?
+    /// A tap on the map (pixels) with the waypoint under it (-1 none); set by the planner.
+    var onMapTap: ((Double, Double, Int) -> Void)?
+    /// The route's waypoints on screen after the last frame: x, y (pixels), visible flag.
+    private(set) var projected: [Float] = []
+    private var waypointShape: [Bool] = []
+    /// The waypoint (not a point along a followed track) within 20 pt of a pixel, or -1.
+    func nearestWaypoint(_ x: Double, _ y: Double) -> Int {
+        let points = projected, radius = 20 * pixelScale
+        var best = radius * radius, found = -1
+        for i in 0..<(points.count / 3) where points[i * 3 + 2] > 0 && !(waypointShape.getOrNull(i) ?? false) {
+            let dx = x - Double(points[i * 3]), dy = y - Double(points[i * 3 + 1]), d = dx * dx + dy * dy
+            if d < best { best = d; found = i }
+        }
+        return found
+    }
+    /// Elevation-chart section ends (A, B), projected after each frame like labels.
+    private var rangeMarkerPoints: [Coordinate] = []
+    private var markerPose: CameraPose?
+    var onRangeMarkers: ([Coordinate], [Float]) -> Void = { _, _ in }
+    func rangeMarkers(_ points: [Coordinate]) { if points == rangeMarkerPoints { return }; rangeMarkerPoints = points; markerPose = nil }
+    private func projectMarkers(_ pose: CameraPose) {
+        let markers = rangeMarkerPoints
+        if markers.isEmpty { if markerPose != nil { markerPose = nil; onRangeMarkers([], []) }; return }
+        if markerPose == pose { return }
+        markerPose = pose
+        var w = ByteWriter(); for m in markers { w.double((m.longitude + 180) / 360); w.double(CameraMath.mercatorY(m.latitude)) }
+        var input = w.bytes, output = [UInt8](repeating: 0, count: markers.count * 12)
+        let n = Int(input.withUnsafeMutableBufferPointer { i in output.withUnsafeMutableBufferPointer { o in rl_project(handle, i.baseAddress, i.count, o.baseAddress, o.count) } })
+        let r = ByteReader(output)
+        onRangeMarkers(markers, (0..<(max(0, n) * 3)).map { r.float(at: $0 * 4) })
     }
     /// Status notes for the top of the map ("" hides it): loading until the first tiles are drawn.
     var onStatus: (String) -> Void = { _ in }
@@ -456,7 +494,14 @@ final class TerrainView: UIView {
         revision += 1
         if revision == 1 || revision % 300 == 0 { NSLog("Razorback: frame %lld, %d tiles resident", revision, resident.count) }
         let shown = rl_render(handle, w, h, pose.longitude, pose.latitude, pose.zoom + log2(pixelScale), pose.zoom, pose.bearing, pose.pitch, pose.elevation, revision, 0, 0)
-        if shown > 0 { submittedPose = pose; projectLabels(pose, w, h) }
+        if shown > 0 {
+            submittedPose = pose; projectLabels(pose, w, h)
+            var out = [UInt8](repeating: 0, count: 2048 * 12)
+            let n = Int(out.withUnsafeMutableBufferPointer { rl_waypoints(handle, $0.baseAddress, $0.count) })
+            let r = ByteReader(out)
+            projected = (0..<(max(0, min(n, 2048)) * 3)).map { r.float(at: $0 * 4) }
+            projectMarkers(pose)
+        }
     }
     deinit {
         layers?.close()
