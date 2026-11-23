@@ -101,10 +101,16 @@ jobs:
           # Each simulator call has its own limit (perl's alarm: macOS has no timeout), so a
           # stalled boot, install or launch still leaves screenshots and logs to read.
           limit() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
-          # A fresh boot after the unit tests: run 17's simulator was left unable to launch
-          # apps or take screenshots (the app's process never started).
-          echo "restart: $(date +%T)"; limit 60 xcrun simctl shutdown "$DEVICE" || true
-          echo "boot: $(date +%T)"; limit 180 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
+          # A new simulator of the same model and runtime for the launch and the UI tests:
+          # after the unit tests, runs 17 and 20 left theirs unable to launch apps or take
+          # screenshots, even after a shutdown and a fresh boot.
+          limit 60 xcrun simctl shutdown "$DEVICE" || true
+          RUNTIME=$(xcrun simctl list devices -j | python3 -c 'import json,sys; d=sys.argv[1]; print(next(r for r,l in json.load(sys.stdin)["devices"].items() for x in l if x["udid"]==d))' "$DEVICE")
+          TYPE=$(xcrun simctl list devices -j | python3 -c 'import json,sys; d=sys.argv[1]; print(next(x.get("deviceTypeIdentifier","") for l in json.load(sys.stdin)["devices"].values() for x in l if x["udid"]==d))' "$DEVICE")
+          echo "create: $(date +%T) $TYPE $RUNTIME"
+          FRESH=$(limit 90 xcrun simctl create "Razorback UI" "$TYPE" "$RUNTIME") || FRESH="$DEVICE"
+          echo "UI_DEVICE=$FRESH" >> "$GITHUB_ENV"; DEVICE="$FRESH"; echo "Simulator: $DEVICE"
+          echo "boot: $(date +%T)"; limit 240 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
           APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Razorback.app"
           echo "install: $(date +%T)"; limit 90 xcrun simctl install "$DEVICE" "$APP" || echo "install did not finish"
           echo "launch: $(date +%T)"; limit 60 xcrun simctl launch "$DEVICE" nz.razorbackmaps.app > "$RUNNER_TEMP/launch.log" 2>&1 || { echo "launch did not finish"; cat "$RUNNER_TEMP/launch.log"; }
@@ -124,10 +130,11 @@ jobs:
         timeout-minutes: 16
         run: |
           set -o pipefail
-          # A freshly booted simulator for the UI tests too.
+          # The launch step's new simulator, booted again for the UI tests.
           limit() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
+          DEVICE="${UI_DEVICE:-$DEVICE}"; echo "Simulator: $DEVICE"
           limit 60 xcrun simctl shutdown "$DEVICE" || true
-          limit 180 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
+          limit 240 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
           xcodebuild test-without-building -project Razorback.xcodeproj -scheme Razorback \
             -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:RazorbackUITests \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
@@ -143,7 +150,7 @@ jobs:
             echo "== warnings (Swift)"; grep -E "\.swift:[0-9]+:[0-9]+: warning:" "$RUNNER_TEMP/xcodebuild.log" | sed -E 's#^.*/native-wgpu/##' | sort -u | head -40
             echo "== tests"; grep -E "Test Case .*(passed|failed)|error: -\[|XCTAssert|Executed" "$RUNNER_TEMP/xcodebuild.log" | head -60
             echo "== result"; grep -E "\*\* [A-Z ]+ \*\*" "$RUNNER_TEMP/xcodebuild.log" | tail -5
-            echo "== app log (simulator)"; xcrun simctl spawn "$DEVICE" log show --last 15m --style compact --predicate 'process == "Razorback"' 2>/dev/null | tail -60
+            echo "== app log (simulator)"; xcrun simctl spawn "${UI_DEVICE:-$DEVICE}" log show --last 15m --style compact --predicate 'process == "Razorback"' 2>/dev/null | tail -60
           } > "$RUNNER_TEMP/summary.txt" 2>/dev/null || true
           cat "$RUNNER_TEMP/summary.txt"
       - name: Screenshots
