@@ -251,7 +251,14 @@ final class LayersUi {
         scale.addArrangedSubview(NativeUi.text("Detailed", 11, color: NativeUi.muted))
         parent.addArrangedSubview(scale)
         note(parent, "Tints the terrain by how detailed the imagery stored on this phone is (automatic cache and saved regions): red little or none, through yellow, to green detailed. Shows what will be sharp offline.", 12)
+        slider(parent, "Automatic disk cache", 1000, loader.automaticCacheMiB, release: true, { "\($0) MiB · applies after restart" }) { loader.automaticCacheMiB($0) }
+        check(parent, "Lower resolution while moving", terrain.motionResolution) { [weak self] in self?.terrain.motionResolution = $0 }
+        note(parent, "Draws fewer pixels while you pan, zoom or rotate, then a full-resolution frame as soon as the map stops. Smoother movement on slower phones.", 12)
         check(parent, "Downloaded maps only", loader.offlineOnly) { loader.offlineOnly($0) }
+        check(parent, "Power saving", terrain.powerSaving) { [weak self] in self?.terrain.powerSaving = $0 }
+        note(parent, "Saves battery: draws the map at up to 20 frames a second and lower resolution, and updates labels and map layers less often. Maps load as you look at them.", 11.5)
+        parent.addArrangedSubview(NativeUi.button("Loading diagnostics") { [weak self] in self?.diagnostics() })
+        parent.addArrangedSubview(NativeUi.space(6))
         parent.addArrangedSubview(NativeUi.button("Offline maps") { [weak self] in self?.dismiss(); self?.onOffline() })
         parent.addArrangedSubview(NativeUi.space(6))
         parent.addArrangedSubview(NativeUi.button("About & licences") { [weak self] in self?.about() })
@@ -259,6 +266,19 @@ final class LayersUi {
     }
     /// Opens the offline maps bar (OfflineUi.startRegion).
     var onOffline: () -> Void = {}
+    /// Live loading figures, refreshed every second while shown (copyable).
+    private func diagnostics() {
+        let label = NativeUi.text(terrain.loader.loadingDiagnostics(), 12)
+        let box = NativeUi.column()
+        box.addArrangedSubview(NativeUi.text("Loading diagnostics", 19, bold: true)); box.addArrangedSubview(NativeUi.space(8)); box.addArrangedSubview(label)
+        let copy = NativeUi.button("Copy") { UIPasteboard.general.string = label.text }
+        box.addArrangedSubview(NativeUi.space(8)); box.addArrangedSubview(copy)
+        Dialog.show(root, box)
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self, weak label] t in
+            guard let self = self, let label = label, label.window != nil else { t.invalidate(); return }
+            label.text = self.terrain.loader.loadingDiagnostics()
+        }
+    }
     private func about() {
         let notice = MapViewController.assets.text("licenses/maplibre-gl-js.txt") ?? ""
         let box = NativeUi.column()

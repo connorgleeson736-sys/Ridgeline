@@ -288,6 +288,7 @@ final class StoredTileIndex {
         lock.unlock()
         if schedule { saver.asyncAfter(deadline: .now() + 10) { [weak self] in self?.save() } }
     }
+    var count: Int { lock.lock(); defer { lock.unlock() }; return tiles.reduce(0) { $0 + $1.count } }
     func copy(into c: CacheCoverage) {
         lock.lock(); defer { lock.unlock() }
         for (z, set) in tiles.enumerated() { for v in set { c.addTile(z, Int(v >> 32), Int(Int32(truncatingIfNeeded: v))) } }

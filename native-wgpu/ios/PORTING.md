@@ -44,7 +44,7 @@ Legend: ☐ to do · ◐ in progress · ☑ ported and tested
 | MapLayers, LayerCover, FlatSelection, NativeLabels (placement, line packets), PaintedName (layout) | Core/MapLayers.swift, Core/MapLabels.swift, Core/MapLayerRules.swift, Core/PaintedName.swift — tested on Linux against real LINZ tiles | ☑ |
 | NativeLabels (atlas drawing), PaintedName (letter outlines) | Map/LabelRaster.swift (Core Text) | ◐ (CI) |
 | PaintedArea | | ☐ |
-| NativeUi, MapControls, LayersUi, LocationUi, HuntingDetails | UI/ (same names); main screen layout in App/MapViewController.swift | ◐ (CI) |
+| NativeUi, MapControls, LayersUi, LocationUi, HuntingDetails | UI/ (same names); main screen layout in App/MapViewController.swift | ◐ (CI; Advanced lacks download-job, RAM-cache, idle-preparation, GPU-texture and imagery-ZIP options: the iOS loader has none of those yet) |
 | TrackSheet (huts, tracks, DOC walks, Te Araroa pages, live alerts), ElevationProfileView (ProfileIndex in Core) | UI/TrackSheet.swift, UI/TrackSheet+TeAraroa.swift, UI/ElevationProfileView.swift | ◐ (CI; Te Araroa offline download with OfflineUi) |
 | PlannerUi (routes menu with search, route sheet, drawing along tracks, waypoint drag, GPX import/export/share), NativeSheet, RouteThumbnailView, RouteDatabase (SQLite) | UI/PlannerUi.swift, UI/NativeSheet.swift, App/RouteDatabase.swift | ◐ (CI) |
 | OfflineUi (paint and region tabs, saved regions, Save as PDF), RegionFrame | UI/OfflineUi.swift | ◐ (CI) |

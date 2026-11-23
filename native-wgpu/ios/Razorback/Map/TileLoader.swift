@@ -77,7 +77,9 @@ final class TileLoader {
         key = defaults?.optString("linzApiKey") ?? ""
         overviewBase = defaults?.optString("overviewUrl") ?? ""
         let config = URLSessionConfiguration.default
-        config.urlCache = URLCache(memoryCapacity: 32 << 20, diskCapacity: 512 << 20, diskPath: "native-tiles")
+        // Layers > Advanced: the automatic disk cache's size (MiB; applies after a restart).
+        let cacheMiB = (UserDefaults(suiteName: "tile-loader")?.object(forKey: "automaticCacheMiB") as? Int ?? 1000).coerceIn(0, 1000)
+        config.urlCache = URLCache(memoryCapacity: 32 << 20, diskCapacity: cacheMiB << 20, diskPath: "native-tiles")
         config.requestCachePolicy = .useProtocolCachePolicy
         config.httpMaximumConnectionsPerHost = 6
         config.timeoutIntervalForRequest = 20
@@ -197,6 +199,25 @@ final class TileLoader {
         if let batch = region, (200...299).contains(r.1) { batch.add(text, r.0) }
         if CacheCoverage.parse(text) != nil && (200...299).contains(r.1) { noteStored(text) }
         return r
+    }
+
+    /// The automatic disk cache's size in MiB (saved regions are separate and kept).
+    var automaticCacheMiB: Int { (preferences.object(forKey: "automaticCacheMiB") as? Int ?? 1000).coerceIn(0, 1000) }
+    func automaticCacheMiB(_ value: Int) { preferences.set(value.coerceIn(0, 1000), forKey: "automaticCacheMiB") }
+    /// What the loader is doing now (Layers > Advanced > Loading diagnostics).
+    func loadingDiagnostics() -> String {
+        lock.lock()
+        let terrainJobs = jobs.keys.filter { $0.geometry }.count, imageJobs = jobs.count - terrainJobs
+        let waiting = ready.count, failing = failures.values.filter { $0 > Date() }.count, rasters = decoded.count
+        lock.unlock()
+        let cache = session.configuration.urlCache
+        let disk = (cache?.currentDiskUsage ?? 0) / 1_048_576, memory = (cache?.currentMemoryUsage ?? 0) / 1_048_576
+        var lines = ["Loading: \(terrainJobs) terrain · \(imageJobs) imagery", "Ready to upload: \(waiting)", "Waiting to retry: \(failing)",
+                     "Elevation rasters in memory: \(rasters)", "HTTP cache: \(disk) MB on disk · \(memory) MB in memory",
+                     "Imagery: \(settings.base.rawValue) · detail \(imageryDetail) · terrain detail \(terrainDetail)",
+                     "Downloaded maps only: \(offlineOnly ? "on" : "off")", "Region download: \(downloadState.running ? "running" : "idle")"]
+        lines.append("Stored tiles recorded: \(storedIndex.count)")
+        return lines.joined(separator: "\n")
     }
 
     // ---- Overlay downloads (TileLoader.layerBody, vectorUrl, warm) ----

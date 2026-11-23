@@ -413,6 +413,30 @@ final class TerrainView: UIView {
         let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
+        applyFrameRate()
+    }
+    // ---- Power saving and resolution while moving (Layers > Advanced) ----
+    private static let displayPreferences = UserDefaults(suiteName: "display") ?? .standard
+    /// Saves battery: up to 20 frames a second at lower resolution; labels and map layers
+    /// update less often.
+    var powerSaving: Bool = TerrainView.displayPreferences.bool(forKey: "powerSaving") {
+        didSet { TerrainView.displayPreferences.set(powerSaving, forKey: "powerSaving"); applyFrameRate() }
+    }
+    /// Fewer pixels while a gesture moves the map, a full frame once it stops (on by
+    /// default on phones with 4 GB of memory or less, as Android).
+    var motionResolution: Bool = TerrainView.displayPreferences.object(forKey: "motionResolution") as? Bool ?? (ProcessInfo.processInfo.physicalMemory <= UInt64(4.2 * Double(1 << 30))) {
+        didSet { TerrainView.displayPreferences.set(motionResolution, forKey: "motionResolution") }
+    }
+    private var appliedScale: Float = -1, appliedPrepare: Float = -1
+    private func applyFrameRate() {
+        guard let link = link else { return }
+        if powerSaving { link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 20, preferred: 20) }
+        else { link.preferredFrameRateRange = .default }
+    }
+    private func applyRenderScale() {
+        let scale: Float = powerSaving ? 0.6 : (motionResolution && gestures.active ? 0.75 : 1)
+        let prepare: Float = powerSaving ? 0.6 : (motionResolution ? 0.75 : 1)
+        if scale != appliedScale || prepare != appliedPrepare { rl_render_scale(handle, scale, prepare); appliedScale = scale; appliedPrepare = prepare }
     }
     /// MapSettings' style as the renderer reads it (TerrainView.configure).
     private func stylePacket(_ s: MapSettings.State) -> [UInt8] {
@@ -455,7 +479,7 @@ final class TerrainView: UIView {
         if cameraChanged && (!gestures.active || started - planned > 0.1) || started - planned > 1.0 { plan() }
         if let layers = layers {
             let (w, h) = pixelDimensions
-            let state = MapLayers.ViewState(pose: pose, width: w, height: h, scale: pixelScale, gesture: gestures.active, powerSaving: false)
+            let state = MapLayers.ViewState(pose: pose, width: w, height: h, scale: pixelScale, gesture: gestures.active, powerSaving: powerSaving)
             if state != layerView { layerView = state; layers.update(state); layers.refresh() }
         }
         if var packet = demandPacket {
@@ -494,6 +518,7 @@ final class TerrainView: UIView {
             let p = gpsPoint.1
             if rl_location(handle, p?.longitude ?? 0, p?.latitude ?? 0, p != nil ? 1 : 0) != 0 { appliedGps = gpsPoint.0 }
         }
+        applyRenderScale()
         let (w, h) = pixelSize
         rl_prepare_frame(handle, 4_000_000, cameraChanged ? 0 : 1)
         guard rl_acquire(handle, w, h) > 0 else { return }
