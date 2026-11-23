@@ -98,16 +98,19 @@ jobs:
         timeout-minutes: 6
         run: |
           mkdir -p "$RUNNER_TEMP/shots"
-          xcrun simctl bootstatus "$DEVICE" -b || true
+          # Each simulator call has its own limit (perl's alarm: macOS has no timeout), so a
+          # stalled boot, install or launch still leaves screenshots and logs to read.
+          limit() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
+          echo "boot: $(date +%T)"; limit 120 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
           APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Razorback.app"
-          xcrun simctl install "$DEVICE" "$APP"
-          xcrun simctl launch "$DEVICE" nz.razorbackmaps.app > "$RUNNER_TEMP/launch.log" 2>&1 || cat "$RUNNER_TEMP/launch.log"
-          sleep 25; xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/shots/launch-25s.png" || true
-          sleep 35; xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/shots/launch-60s.png" || true
-          xcrun simctl terminate "$DEVICE" nz.razorbackmaps.app || true
+          echo "install: $(date +%T)"; limit 90 xcrun simctl install "$DEVICE" "$APP" || echo "install did not finish"
+          echo "launch: $(date +%T)"; limit 60 xcrun simctl launch "$DEVICE" nz.razorbackmaps.app > "$RUNNER_TEMP/launch.log" 2>&1 || { echo "launch did not finish"; cat "$RUNNER_TEMP/launch.log"; }
+          sleep 25; limit 30 xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/shots/launch-25s.png" || true
+          sleep 35; limit 30 xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/shots/launch-60s.png" || true
+          limit 30 xcrun simctl terminate "$DEVICE" nz.razorbackmaps.app || true
           {
             echo "== console"; tail -100 "$RUNNER_TEMP/launch.log"
-            echo "== log"; xcrun simctl spawn "$DEVICE" log show --last 3m --style compact --predicate 'eventMessage CONTAINS "Razorback" OR process == "Razorback"' | tail -100
+            echo "== log"; limit 60 xcrun simctl spawn "$DEVICE" log show --last 3m --style compact --predicate 'eventMessage CONTAINS "Razorback" OR process == "Razorback"' | tail -100
             echo "== crash reports"
             for f in ~/Library/Logs/DiagnosticReports/Razorback*; do [ -f "$f" ] && head -150 "$f"; done
           } > "$RUNNER_TEMP/launch-summary.txt" 2>&1 || true
