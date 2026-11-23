@@ -152,12 +152,13 @@ final class OfflineUi: NSObject {
         let tabs = UIStackView(); tabs.axis = .horizontal; tabs.spacing = 0
         let tabBox = UIView(); tabBox.backgroundColor = NativeUi.chip; tabBox.layer.cornerRadius = 9
         tabBox.pin(tabs, top: 3, leading: 3, bottom: 3, trailing: 3)
-        tabViews = ["Paint", "Region"].enumerated().map { i, title in
+        tabViews = ["Paint", "Region"].enumerated().map { (pair: (offset: Int, element: String)) -> UIButton in
+            let i = pair.offset, title = pair.element
             let b = ActionButton(type: .custom); b.setTitle(title, for: .normal); b.titleLabel?.font = NativeUi.font(13)
             b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14); b.layer.cornerRadius = 7
             b.heightAnchor.constraint(equalToConstant: 32).isActive = true
             b.action = { [weak self] in guard let self = self, (i == 1) != self.topoTab else { return }; self.select(i == 1) }
-            b.accessibilityTraits = .tab
+            b.accessibilityTraits = .button
             tabs.addArrangedSubview(b)
             return b
         }
@@ -179,7 +180,7 @@ final class OfflineUi: NSObject {
             v.setTitleColor(on ? NativeUi.onInk : NativeUi.ink, for: .normal)
             v.titleLabel?.font = NativeUi.font(13, bold: on)
             v.backgroundColor = on ? NativeUi.ink : .clear
-            v.accessibilityTraits = on ? [.tab, .selected] : .tab
+            v.accessibilityTraits = on ? [.button, .selected] : .button
         }
         paintPane?.isHidden = topo; topoPane?.isHidden = !topo
         if topo { stopPainting(); if let pane = topoPane { openTopo(pane) } }
