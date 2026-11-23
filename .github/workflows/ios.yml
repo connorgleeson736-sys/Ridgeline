@@ -101,7 +101,10 @@ jobs:
           # Each simulator call has its own limit (perl's alarm: macOS has no timeout), so a
           # stalled boot, install or launch still leaves screenshots and logs to read.
           limit() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
-          echo "boot: $(date +%T)"; limit 120 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
+          # A fresh boot after the unit tests: run 17's simulator was left unable to launch
+          # apps or take screenshots (the app's process never started).
+          echo "restart: $(date +%T)"; limit 60 xcrun simctl shutdown "$DEVICE" || true
+          echo "boot: $(date +%T)"; limit 180 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
           APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Razorback.app"
           echo "install: $(date +%T)"; limit 90 xcrun simctl install "$DEVICE" "$APP" || echo "install did not finish"
           echo "launch: $(date +%T)"; limit 60 xcrun simctl launch "$DEVICE" nz.razorbackmaps.app > "$RUNNER_TEMP/launch.log" 2>&1 || { echo "launch did not finish"; cat "$RUNNER_TEMP/launch.log"; }
@@ -121,6 +124,10 @@ jobs:
         timeout-minutes: 12
         run: |
           set -o pipefail
+          # A freshly booted simulator for the UI tests too.
+          limit() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
+          limit 60 xcrun simctl shutdown "$DEVICE" || true
+          limit 180 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
           xcodebuild test-without-building -project Razorback.xcodeproj -scheme Razorback \
             -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:RazorbackUITests \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
