@@ -71,6 +71,12 @@ final class TrackSheet: NSObject {
     let docAlerts = NativeUi.column()
     let taLink = NativeUi.column()
     let saveButton = ActionButton(type: .custom)
+    /// Te Araroa pages: download this stretch of trail for offline use.
+    let offlineButton = ActionButton(type: .custom)
+    let offlineStatus = NativeUi.text("", 12.5, color: NativeUi.muted)
+    /// Starts a region download (OfflineUi.startCorridor); false if one is running.
+    var onOfflineDownload: (String, [Int: Int], MapSettings.Base, @escaping ((String) -> Data?) -> Void, [[Coordinate]], @escaping (String) -> Void, @escaping () -> Void) throws -> Bool = { _, _, _, _, _, _, _ in false }
+    var taDownloading = false
     let fine = NativeUi.text("", 11.5, color: NativeUi.muted)
     let prefs = UserDefaults(suiteName: "te-araroa") ?? .standard
     /// The walker's direction: northbound (Bluff to Cape Reinga) or southbound.
@@ -154,11 +160,12 @@ final class TrackSheet: NSObject {
         walkTitle.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(openWalkRef)))
         page.setTitle("DOC page", for: .normal); TrackSheet.outlined(page, NativeUi.orange, NativeUi.orange)
         saveButton.setTitle("Save as route", for: .normal); TrackSheet.outlined(saveButton, NativeUi.ink, NativeUi.line)
+        offlineButton.setTitle("Download for offline", for: .normal); TrackSheet.outlined(offlineButton, NativeUi.ink, NativeUi.line)
         intro.isHidden = true
         spaced(statsRow, 0); spaced(taTop, 10); spaced(optionScroll, 8); spaced(chart, 8, 230); spaced(partScroll, 10); spaced(partText, 4)
         spaced(walkTitle, 12); spaced(intro, 12); spaced(docAlerts, 12); spaced(taBelow, 12); spaced(factsScroll, 12); spaced(huts, 10)
-        spaced(sections, 8); spaced(page, 16, 44); spaced(saveButton, 10, 44); spaced(taLink, 16); spaced(fine, 14)
-        for v in [taTop, optionScroll, partScroll, partText, walkTitle, intro, docAlerts, taBelow, factsScroll, huts, sections, page, saveButton, taLink, fine] as [UIView] { show(v, false) }
+        spaced(sections, 8); spaced(page, 16, 44); spaced(saveButton, 10, 44); spaced(offlineButton, 10, 44); spaced(offlineStatus, 6); spaced(taLink, 16); spaced(fine, 14)
+        for v in [taTop, optionScroll, partScroll, partText, walkTitle, intro, docAlerts, taBelow, factsScroll, huts, sections, page, saveButton, offlineButton, offlineStatus, taLink, fine] as [UIView] { show(v, false) }
         bodyScroll.showsVerticalScrollIndicator = false; bodyScroll.alwaysBounceVertical = true
         bodyScroll.pin(body, top: 0, leading: 16, bottom: 18, trailing: 16)
         body.widthAnchor.constraint(equalTo: bodyScroll.widthAnchor, constant: -32).isActive = true
@@ -272,7 +279,7 @@ final class TrackSheet: NSObject {
         trackTitle = title; show(walkTitle, false); clear(sections)
         show(intro, false); intro.text = ""; show(factsScroll, false); facts.arrangedSubviews.forEach { $0.removeFromSuperview() }; clear(huts); show(page, false); page.setTitle("DOC page", for: .normal)
         aside.subviews.forEach { $0.removeFromSuperview() }; clear(taTop); clear(taBelow); clear(docAlerts); clear(taLink)
-        show(saveButton, false); show(fine, false); show(statsRow, true)
+        show(saveButton, false); show(offlineButton, false); show(offlineStatus, taDownloading); show(fine, false); show(statsRow, true)
         onLine(nil, nil); onPoint(nil); onRange([]); loader.cancelTrackProfile(); chart.showAll(); lineNow = []
         if panel.isHidden { panel.isHidden = false; root.layoutIfNeeded(); panel.transform = CGAffineTransform(translationX: 0, y: full()) }
         // In front of the map and its controls; behind the layers panel when it is open.

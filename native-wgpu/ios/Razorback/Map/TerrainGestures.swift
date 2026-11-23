@@ -24,7 +24,24 @@ final class TerrainGestures {
     /// A waypoint being dragged (route editing): the finger moves it, not the map.
     private var dragging = false, dragMoved = false, dragStart = (0.0, 0.0)
     private(set) var active = false
+    /// Painting (the offline painter): a press held still for HOLD_TO_PAINT starts a stroke.
+    private var painting = false, hold: DispatchWorkItem?, holdStart = (0.0, 0.0), holdLast = (0.0, 0.0)
     init(_ view: TerrainView) { self.view = view }
+    private func disarmHold() { hold?.cancel(); hold = nil }
+    private func armHold(_ x: Double, _ y: Double) {
+        disarmHold(); holdStart = (x, y); holdLast = (x, y)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.hold != nil, let paint = self.view.paintTouch, self.touches.count == 1 else { return }
+            self.hold = nil; self.painting = true
+            // End the map gesture the hold began, then paint from here.
+            self.pendingTap?.cancel(); self.pendingTap = nil; self.downAt = nil
+            self.motion.clear(); self.coast = nil; self.end()
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            paint(TerrainView.PAINT_START, self.holdLast.0, self.holdLast.1)
+        }
+        hold = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + TerrainView.HOLD_TO_PAINT, execute: work)
+    }
 
     private var scale: Double { view.pixelScaleValue }
     private func pixels(_ t: UITouch) -> (Double, Double) { let p = t.location(in: view); return (Double(p.x) * scale, Double(p.y) * scale) }
@@ -57,6 +74,13 @@ final class TerrainGestures {
 
     func began(_ new: Set<UITouch>) {
         for t in new where !touches.contains(where: { $0 === t }) { touches.append(t) }
+        if touches.count == 1 && view.paintTouch != nil { let (x, y) = pixels(touches[0]); armHold(x, y) }
+        else { disarmHold() }
+        if painting && touches.count >= 2 {
+            // A second finger: keep the stroke, then move the map from both fingers.
+            painting = false
+            let (x, y) = pixels(touches[0]); view.paintTouch?(TerrainView.PAINT_END, x, y)
+        }
         if touches.count == 1 && view.routeEditing {
             let (x, y) = pixels(touches[0])
             let index = view.nearestWaypoint(x, y)
@@ -79,6 +103,13 @@ final class TerrainGestures {
         }
     }
     func moved(_ changed: Set<UITouch>) {
+        if painting, let t = touches.first {
+            let (x, y) = pixels(t); view.paintTouch?(TerrainView.PAINT_MOVE, x, y); return
+        }
+        if hold != nil, let t = touches.first {
+            let (x, y) = pixels(t); holdLast = (x, y)
+            if hypot(x - holdStart.0, y - holdStart.1) > 8 * scale { disarmHold() }
+        }
         if dragging, let t = touches.first {
             let (x, y) = pixels(t)
             dragMoved = dragMoved || hypot(x - dragStart.0, y - dragStart.1) >= 3 * scale
@@ -109,6 +140,16 @@ final class TerrainGestures {
     }
     func ended(_ gone: Set<UITouch>, cancelled: Bool) {
         let remaining = touches.filter { t in !gone.contains(where: { $0 === t }) }
+        disarmHold()
+        if painting {
+            touches = remaining
+            if remaining.isEmpty {
+                painting = false
+                let (x, y) = gone.first.map { pixels($0) } ?? holdLast
+                view.paintTouch?(cancelled ? TerrainView.PAINT_CANCEL : TerrainView.PAINT_END, x, y)
+            }
+            return
+        }
         if dragging {
             if remaining.isEmpty || cancelled {
                 touches = remaining; dragging = false

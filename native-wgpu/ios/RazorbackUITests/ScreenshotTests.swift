@@ -45,5 +45,17 @@ final class ScreenshotTests: XCTestCase {
         keep("09-routes-menu", app)
         let search = app.textFields["Search places, huts and tracks"]
         if search.waitForExistence(timeout: 5) { search.tap(); search.typeText("Mueller Hut"); sleep(6); keep("10-search", app) }
+        // Offline maps from the drawer: the Paint tab, then the Region tab's page frame.
+        if search.exists {
+            search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 11)); search.typeText("\n"); sleep(1)
+        }
+        let offline = app.buttons["Download offline region"]
+        if offline.waitForExistence(timeout: 5) {
+            offline.tap(); sleep(4)
+            keep("11-offline-paint", app)
+            let region = app.descendants(matching: .any)["Region"].firstMatch
+            if region.waitForExistence(timeout: 3) { region.tap(); sleep(6); keep("12-offline-region", app) }
+            if app.buttons["Close offline maps"].exists { app.buttons["Close offline maps"].tap(); sleep(2) }
+        }
     }
 }

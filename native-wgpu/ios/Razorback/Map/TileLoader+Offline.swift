@@ -1,0 +1,302 @@
+import Foundation
+
+/// Offline regions (TileLoader.kt's download half): estimates, saved regions, the
+/// download itself (imagery, NZ Topo and overlays, elevation, a walker's extras) and
+/// what is stored on this device (CacheCoverage).
+extension TileLoader {
+    /// Image tiles in one painted download (about 1 GB of aerial imagery).
+    static let MAX_PAINTED_TILES = 30_000
+    /// Image tiles in one region.
+    static let MAX_REGION_TILES = 30_000
+    /// Network requests a minute while a region downloads: under LINZ's standard-key
+    /// limit (1,000 a minute), shared with the visible map.
+    static let DOWNLOAD_REQUESTS_PER_MINUTE = 900
+    static let KEEP_BATCH = 48
+    /// The thread-dictionary key of a region download's batch (its thread only).
+    static let REGION = "RazorbackRegion"
+
+    /// Files downloaded on a region's thread, kept in one transaction per [KEEP_BATCH].
+    final class RegionBatch {
+        let region: String
+        private unowned let store: OfflineStore
+        private var rows: [(String, Data)] = []
+        init(_ region: String, _ store: OfflineStore) { self.region = region; self.store = store }
+        func add(_ url: String, _ body: Data) { rows.append((url, body)); if rows.count >= TileLoader.KEEP_BATCH { flush() } }
+        func flush() { store.keepAll(region, rows); rows.removeAll() }
+    }
+    struct DownloadError: Error, CustomStringConvertible { let description: String }
+    /// Files and size of a region download (typical tile sizes: an estimate).
+    struct RegionEstimate { let images: Int; let files: Int; let mib: Double }
+
+    private func regionTiles(_ b: GeoBounds, _ maxZoom: Int) throws -> [TileId] {
+        guard maxZoom >= 8 && maxZoom <= 19 && b.inNewZealand else { throw DownloadError(description: "Choose a valid New Zealand region.") }
+        var result: [TileId] = []
+        for z in 0...maxZoom {
+            let n = 1 << z
+            func x(_ v: Double) -> Int { Int(floor((v + 180) / 360 * Double(n))).coerceIn(0, n - 1) }
+            func y(_ v: Double) -> Int { Int(floor((1 - asinh(tan(v * .pi / 180)) / .pi) / 2 * Double(n))).coerceIn(0, n - 1) }
+            let x0 = x(b.west), x1 = x(b.east), y0 = y(b.north), y1 = y(b.south)
+            if result.count + (x1 - x0 + 1) * (y1 - y0 + 1) > TileLoader.MAX_REGION_TILES {
+                throw DownloadError(description: "Too large: choose a smaller area or lower detail (30,000 image tiles per region).")
+            }
+            for yy in y0...y1 { for xx in x0...x1 { result.append(TileId(z, xx, yy)) } }
+        }
+        return result
+    }
+    func regionEstimate(_ b: GeoBounds, _ maxZoom: Int, _ base: MapSettings.Base, _ includeTopo: Bool) throws -> RegionEstimate {
+        estimate(try regionTiles(b, base == .TOPO ? min(maxZoom, TOPO_MAX_ZOOM) : maxZoom), base, includeTopo)
+    }
+    /// The estimate for an explicit tile list (a painted area).
+    func estimate(_ tiles: [TileId], _ base: MapSettings.Base, _ includeTopo: Bool) -> RegionEstimate {
+        let overlays = base != .TOPO && includeTopo
+        let vectors = overlays ? tiles.filter { $0.z >= 7 && $0.z <= 15 }.count : 0
+        let topo = overlays ? tiles.filter { $0.z <= TOPO_MAX_ZOOM }.count : 0
+        let dem = base != .TOPO ? Set(tiles.map { t -> TileId in let dz = min(t.z, 18); return TileId(dz, t.x >> (t.z - dz), t.y >> (t.z - dz)) }).count * 3 / 2 : 0
+        let imageKb = base == .LINZ ? 34.0 : base == .SATELLITE ? 28.0 : 22.0
+        return RegionEstimate(images: tiles.count, files: tiles.count + vectors + topo + dem, mib: (Double(tiles.count) * imageKb + Double(vectors) * 18 + Double(topo) * 22 + Double(dem) * 40) / 1024)
+    }
+
+    // ---- Saved regions (callbacks on the main thread) ----
+    func regions(_ callback: @escaping ([OfflineStore.Region]) -> Void) {
+        offlineQueries.async { let rows = self.offline.regions(); DispatchQueue.main.async { callback(rows) } }
+    }
+    func renameRegion(_ id: String, _ name: String, _ callback: @escaping () -> Void) {
+        offlineQueries.async { self.offline.rename(id, name); DispatchQueue.main.async { callback() } }
+    }
+    func removeRegion(_ id: String, _ callback: @escaping () -> Void) {
+        downloadQueue.async { self.offline.delete(id); DispatchQueue.main.async { callback() } }
+    }
+    func cancelDownload() { downloadState.cancel() }
+
+    /// Downloads a region ([painted]: exactly its cells, each to its own detail).
+    /// [base]: the imagery; [includeTopo]: NZ Topo and the mapped overlays too; [resume]:
+    /// continue that region in place; [extra]: first, with a fetch that keeps what it
+    /// gets (nil when not to be had), a walker's huts and pages; [profiles]: lines whose
+    /// elevation profiles must work offline. [progress] and [done] run on the main thread.
+    func downloadRegion(_ name: String, _ bounds: GeoBounds, _ maxZoom: Int, base: MapSettings.Base, includeTopo: Bool = true, resume: String? = nil,
+                        painted: [Int: Int]? = nil, extra: (((String) -> Data?) -> Void)? = nil, profiles: [[Coordinate]] = [],
+                        progress: @escaping (String) -> Void, done: @escaping () -> Void) throws {
+        var display = settings; display.base = base
+        let detail = base == .TOPO ? min(maxZoom, TOPO_MAX_ZOOM) : maxZoom
+        let tiles: [TileId]
+        if let p = painted {
+            tiles = PaintedArea.tilesOf(p)
+            if tiles.count > TileLoader.MAX_PAINTED_TILES { throw DownloadError(description: "Too large: paint a smaller area or lower the detail.") }
+        } else { tiles = try regionTiles(bounds, detail) }
+        let encoded = painted.map { PaintedArea.encode($0) }
+        let overlays = base != .TOPO && includeTopo
+        let shown = display, scale = density
+        func topoUrl(_ id: TileId) -> String { linz(TopoLayers.layer(id.z, shown.topoSwitch, scale), id, "webp").absoluteString }
+        let downloadImagery = NativeImagery(assets, fetch: { [unowned self] url in
+            let (data, status) = try self.fetch(URL(string: url)!)
+            guard (200...299).contains(status) else { throw HttpError(status: status) }
+            return data
+        }, linz: { [unowned self] z, x, y in self.linz("aerial", TileId(z, x, y), "webp").absoluteString }, settings: { shown }, overviewBase: overviewBase, density: density)
+        let state = downloadState
+        state.start()
+        downloadQueue.async { [weak self] in
+            guard let self = self else { return }
+            let region = resume.map { self.offline.reopen($0) } ?? self.offline.begin(name, OfflineStore.Metadata(bounds: bounds, zoom: detail, basemap: base.rawValue, overlays: overlays, cells: encoded))
+            let batch = RegionBatch(region, self.offline)
+            Thread.current.threadDictionary[TileLoader.REGION] = batch
+            var demDone = Set<TileId>()
+            func active() throws { if state.cancelled { throw DownloadError(description: "Download cancelled") } }
+            func get(_ url: String) throws -> Data {
+                try active()
+                let (data, status) = try self.fetch(URL(string: url)!)
+                guard (200...299).contains(status) else { throw HttpError(status: status) }
+                return data
+            }
+            func dem(_ id: TileId) throws {
+                if !demDone.insert(id).inserted { return }
+                try active()
+                var pixels: [Float]?
+                do { pixels = try self.demPixelsOf(try get(self.linz("elevation", id, "png").absoluteString)) }
+                catch let e as HttpError where e.status == 404 && id.z > 0 { pixels = nil }
+                if (pixels == nil || pixels!.contains { !$0.isFinite }) && id.z > 0 { try dem(TileId(id.z - 1, id.x / 2, id.y / 2)) }
+            }
+            func say(_ text: String) { DispatchQueue.main.async { progress(text) } }
+            var status = "Ready"
+            do {
+                // The walker's extras first (small): usable offline even if the map stops part way.
+                if let extra = extra {
+                    say("huts, pages and alerts")
+                    var stop: Error?
+                    extra { url in
+                        if stop != nil { return nil }
+                        do { return try get(url) } catch { if state.cancelled { stop = error }; return nil }
+                    }
+                    if let s = stop { throw s }
+                }
+                for line in profiles { for fine in [false, true] {
+                    for t in RouteProfile.plan(line, fine, nil).tiles {
+                        if fine && t.z > detail { continue }
+                        try active(); _ = try? get(self.linz("elevation", t, "png").absoluteString)
+                    }
+                } }
+                var index = 0, waits = 0
+                while index < tiles.count {
+                    let id = tiles[index]
+                    try active()
+                    do {
+                        _ = try downloadImagery.loadRgba(id.z, id.x, id.y)
+                        if overlays && id.z >= 7 && id.z <= 15 { do { _ = try get(self.vectorUrl(id.z, id.x, id.y)) } catch let e as HttpError where e.status == 404 {} }
+                        if overlays && id.z <= TOPO_MAX_ZOOM { do { _ = try get(topoUrl(id)) } catch let e as HttpError where e.status == 404 {} }
+                        let dz = min(id.z, 18), f = 1 << (id.z - dz), n = 1 << dz
+                        if base != .TOPO { for dy in -1...1 { for dx in -1...1 {
+                            try dem(TileId(dz, ((id.x / f + dx) % n + n) % n, (id.y / f + dy).coerceIn(0, n - 1)))
+                        } } }
+                        if index % 5 == 0 || index == tiles.count - 1 { say(String(format: "%@ / %@", TileLoader.grouped(index + 1), TileLoader.grouped(tiles.count))) }
+                        index += 1; waits = 0
+                    } catch let e as HttpError where e.status == 429 && waits < 6 {
+                        // The map server says too many requests: wait and retry this tile.
+                        let seconds = min(300, 30 << waits); waits += 1
+                        say("paused by the map server · resuming in \(seconds) s")
+                        let until = Date().addingTimeInterval(Double(seconds))
+                        while Date() < until { try active(); Thread.sleep(forTimeInterval: 0.5) }
+                    }
+                }
+            } catch {
+                status = state.cancelled ? "Partial · cancelled" : "Partial · source unavailable"
+                NSLog("Razorback: region download stopped: %@", "\(error)")
+            }
+            batch.flush()
+            self.offline.status(region, status)
+            Thread.current.threadDictionary[TileLoader.REGION] = nil
+            state.finish()
+            DispatchQueue.main.async { done() }
+        }
+    }
+    static func grouped(_ n: Int) -> String {
+        let f = NumberFormatter(); f.numberStyle = .decimal; f.locale = Locale(identifier: "en_US_POSIX"); f.groupingSeparator = ","; f.usesGroupingSeparator = true
+        return f.string(from: NSNumber(value: n)) ?? String(n)
+    }
+
+    // ---- Printing (PrintMap and the regions' thumbnails) ----
+    /// Finest tiles worth printing for [base].
+    func printMaxZoom(_ base: MapSettings.Base) -> Int { base == .TOPO ? TOPO_MAX_ZOOM : base == .SATELLITE ? 18 : 19 }
+    /// One map tile's bytes for a printed map (saved regions, the HTTP cache or the
+    /// network), or nil. Blocking: call off the main thread.
+    func printTile(_ base: MapSettings.Base, _ z: Int, _ x: Int, _ y: Int) -> Data? {
+        let url: URL
+        switch base {
+        case .TOPO: url = linz("topo-raster", TileId(z, x, y), "webp")
+        case .SATELLITE: url = URL(string: "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/\(z)/\(y)/\(x)")!
+        case .LINZ: url = linz("aerial", TileId(z, x, y), "webp")
+        }
+        guard let (data, status) = try? fetch(url), (200...299).contains(status) else { return nil }
+        return data
+    }
+
+    // ---- What is stored on this device ----
+    /// Saved regions and the imagery tiles fetched (the HTTP cache's), off the main
+    /// thread; [callback] on the main thread.
+    func storedCoverage(_ callback: @escaping (CacheCoverage) -> Void) {
+        offlineQueries.async { let c = self.buildCoverage(); DispatchQueue.main.async { callback(c) } }
+    }
+    func buildCoverage() -> CacheCoverage {
+        let c = CacheCoverage()
+        storedIndex.copy(into: c)
+        for meta in offline.metadata() {
+            if let cells = meta.cells.flatMap({ PaintedArea.decode($0) }) { c.addCells(cells) } else { c.addRegion(meta.bounds, meta.zoom) }
+        }
+        return c
+    }
+    /// Layers > Advanced: show how detailed the stored imagery is (off: no work at all).
+    func cacheCoverage(_ value: Bool) {
+        cacheCoverage = value; preferences.set(value, forKey: "cacheCoverage")
+        coverageSnapshot = nil; coverageArea = nil
+        if !coverageOverride { coverageChanged() }
+    }
+    func coverageChanged() { if cacheCoverage { coverageArea = nil; lastCoveragePose.map { updateCoverage($0) } } else { onCoverage(nil, nil) } }
+    /// Recomputes the coverage grid when the camera has moved a quarter of it or changed
+    /// zoom by a level; the stored tiles are read again every 30 s. Main thread.
+    func updateCoverage(_ pose: CameraPose) {
+        lastCoveragePose = pose
+        if !cacheCoverage || coverageOverride { return }
+        let cx = (pose.longitude + 180) / 360, cy = CameraMath.mercatorY(pose.latitude), half = 8.0 / pow(2.0, pose.zoom)
+        let stale = coverageSnapshot.map { Date().timeIntervalSince($0.0) > 30 } ?? true
+        if !stale, let a = coverageArea, abs(a[0] - cx) < a[2] / 4, abs(a[1] - cy) < a[2] / 4, abs(log2(a[2] / half)) < 1 { return }
+        if coverageBusy { return }
+        coverageBusy = true
+        let snapshot = stale ? nil : coverageSnapshot?.1
+        offlineQueries.async {
+            let c = snapshot ?? self.buildCoverage()
+            let grid = c.grid(cx, cy, half)
+            DispatchQueue.main.async {
+                self.coverageBusy = false
+                if snapshot == nil { self.coverageSnapshot = (Date(), c) }
+                if self.cacheCoverage && !self.coverageOverride {
+                    self.coverageArea = [cx, cy, half]
+                    self.onCoverage(grid, [cx - half, cy - half, cx + half, cy + half])
+                }
+            }
+        }
+    }
+    /// An imagery tile arrived from the cache or the network: it is stored now.
+    func noteStored(_ url: String) { storedIndex.add(url) }
+}
+
+/// A region download's cancel flag and request pacing (shared by its thread and the UI).
+final class DownloadState {
+    private let lock = NSLock()
+    private var stopped = false
+    private var starts: [Date] = []
+    private(set) var running = false
+    var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+    func start() { lock.lock(); stopped = false; running = true; starts.removeAll(); lock.unlock() }
+    func finish() { lock.lock(); running = false; lock.unlock() }
+    func cancel() { lock.lock(); stopped = true; lock.unlock() }
+    /// Waits while the last minute already holds the per-minute limit of requests.
+    func pace() {
+        while true {
+            lock.lock()
+            let now = Date()
+            starts.removeAll { now.timeIntervalSince($0) > 60 }
+            if starts.count < TileLoader.DOWNLOAD_REQUESTS_PER_MINUTE || stopped { starts.append(now); lock.unlock(); return }
+            lock.unlock()
+            Thread.sleep(forTimeInterval: 1)
+        }
+    }
+}
+
+/// The imagery tiles this device holds in its HTTP cache (recorded as they arrive and
+/// saved, so the stored-detail view survives a restart), by zoom.
+final class StoredTileIndex {
+    private let lock = NSLock()
+    private var tiles: [Set<Int64>] = Array(repeating: [], count: CacheCoverage.MAX_ZOOM + 1)
+    private var dirty = false
+    private let file: URL
+    private let saver = DispatchQueue(label: "RazorbackStoredIndex", qos: .utility)
+    init() {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        file = dir.appendingPathComponent("stored-tiles-v1.bin")
+        if let data = try? Data(contentsOf: file), data.count % 12 == 0 {
+            let r = ByteReader([UInt8](data))
+            for i in 0..<(data.count / 12) {
+                let z = Int(r.int(at: i * 12)), x = Int(r.int(at: i * 12 + 4)), y = Int(r.int(at: i * 12 + 8))
+                if z >= 0 && z <= CacheCoverage.MAX_ZOOM { tiles[z].insert(Int64(x) << 32 | (Int64(y) & 0xffffffff)) }
+            }
+        }
+    }
+    func add(_ url: String) {
+        guard let (z, x, y) = CacheCoverage.parse(url), z >= 0 && z <= CacheCoverage.MAX_ZOOM else { return }
+        lock.lock()
+        let added = tiles[z].insert(Int64(x) << 32 | (Int64(y) & 0xffffffff)).inserted
+        let schedule = added && !dirty
+        if added { dirty = true }
+        lock.unlock()
+        if schedule { saver.asyncAfter(deadline: .now() + 10) { [weak self] in self?.save() } }
+    }
+    func copy(into c: CacheCoverage) {
+        lock.lock(); defer { lock.unlock() }
+        for (z, set) in tiles.enumerated() { for v in set { c.addTile(z, Int(v >> 32), Int(Int32(truncatingIfNeeded: v))) } }
+    }
+    private func save() {
+        lock.lock(); dirty = false
+        var out = ByteWriter()
+        for (z, set) in tiles.enumerated() { for v in set { out.int(Int32(z)); out.int(Int32(truncatingIfNeeded: v >> 32)); out.int(Int32(truncatingIfNeeded: v)) } }
+        lock.unlock()
+        try? Data(out.bytes).write(to: file, options: .atomic)
+    }
+}

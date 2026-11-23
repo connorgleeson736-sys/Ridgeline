@@ -1,0 +1,153 @@
+import Foundation
+import SQLite3
+import CryptoKit
+
+/// Explicit offline downloads (OfflineStore.kt): durable and separate from the evictable
+/// HTTP cache, in an application-private SQLite database with Android's schema.
+/// Thread-safe: reads and writes are serialised on one connection.
+final class OfflineStore {
+    /// [overlays]: NZ Topo and mapped overlays were included. [cells]: painted cells
+    /// (PaintedArea.encode); nil for a rectangular region.
+    struct Metadata { let bounds: GeoBounds; let zoom: Int; let basemap: String; var overlays = true; var cells: String? = nil }
+    struct Region { let id: String; let name: String; let status: String; let bytes: Int64; let resources: Int; let metadata: Metadata? }
+    private var db: OpaquePointer?
+    private let lock = NSLock()
+    /// -1 unknown, 0 none stored, 1 some stored: reads skip the database while empty.
+    private var resourceState = -1
+    private static let TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    init(name: String = "offline-v1.sqlite") {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var url = dir.appendingPathComponent(name)
+        if sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) != SQLITE_OK {
+            NSLog("Razorback: offline store could not be opened"); sqlite3_close(db); db = nil; return
+        }
+        // Downloads are the user's: kept out of iCloud backups, as large re-downloadable data.
+        var values = URLResourceValues(); values.isExcludedFromBackup = true; try? url.setResourceValues(values)
+        exec("PRAGMA journal_mode=WAL")
+        var version: Int32 = 0
+        if let s = prepare("PRAGMA user_version") { if sqlite3_step(s) == SQLITE_ROW { version = sqlite3_column_int(s, 0) }; sqlite3_finalize(s) }
+        if version == 0 {
+            exec("CREATE TABLE IF NOT EXISTS regions(id TEXT PRIMARY KEY,name TEXT NOT NULL,status TEXT NOT NULL,metadata TEXT)")
+            exec("CREATE TABLE IF NOT EXISTS resources(key TEXT PRIMARY KEY,body BLOB NOT NULL)")
+            exec("CREATE TABLE IF NOT EXISTS membership(region TEXT NOT NULL,key TEXT NOT NULL,PRIMARY KEY(region,key))")
+            exec("CREATE INDEX IF NOT EXISTS membership_key ON membership(key)")
+            exec("PRAGMA user_version=2")
+        }
+        // A download the app did not finish (it was closed) is partial.
+        exec("UPDATE regions SET status='Partial · interrupted' WHERE status='Downloading'")
+    }
+    deinit { if db != nil { sqlite3_close(db) } }
+    @discardableResult private func exec(_ sql: String) -> Bool { sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK }
+    private func prepare(_ sql: String) -> OpaquePointer? {
+        var s: OpaquePointer?
+        return sqlite3_prepare_v2(db, sql, -1, &s, nil) == SQLITE_OK ? s : nil
+    }
+    private func bind(_ s: OpaquePointer, _ i: Int32, _ text: String) { sqlite3_bind_text(s, i, text, -1, OfflineStore.TRANSIENT) }
+    private func text(_ s: OpaquePointer, _ i: Int32) -> String? { sqlite3_column_text(s, i).map { String(cString: $0) } }
+    private func key(_ url: String) -> String { SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined() }
+    private func encode(_ m: Metadata) -> String {
+        var o: [String: Any] = ["west": m.bounds.west, "south": m.bounds.south, "east": m.bounds.east, "north": m.bounds.north, "zoom": m.zoom, "basemap": m.basemap, "overlays": m.overlays]
+        if let c = m.cells { o["cells"] = c }
+        return (try? JSONSerialization.data(withJSONObject: o)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+    private func decode(_ text: String?) -> Metadata? {
+        guard let t = text, let o = (try? JSONSerialization.jsonObject(with: Data(t.utf8))) as? [String: Any] else { return nil }
+        guard let w = (o["west"] as? NSNumber)?.doubleValue, let s = (o["south"] as? NSNumber)?.doubleValue,
+              let e = (o["east"] as? NSNumber)?.doubleValue, let n = (o["north"] as? NSNumber)?.doubleValue,
+              let z = (o["zoom"] as? NSNumber)?.intValue else { return nil }
+        let b = GeoBounds(w, s, e, n)
+        guard b.inNewZealand else { return nil }
+        let cells = (o["cells"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return Metadata(bounds: b, zoom: z.coerceIn(8, 19), basemap: o["basemap"] as? String ?? "LINZ", overlays: (o["overlays"] as? NSNumber)?.boolValue ?? true, cells: cells)
+    }
+    private func hasResources() -> Bool {
+        if resourceState >= 0 { return resourceState == 1 }
+        guard let s = prepare("SELECT 1 FROM resources LIMIT 1") else { return false }
+        defer { sqlite3_finalize(s) }
+        resourceState = sqlite3_step(s) == SQLITE_ROW ? 1 : 0
+        return resourceState == 1
+    }
+
+    /// The stored body for [url], if a saved region has it.
+    func read(_ url: String) -> Data? {
+        lock.lock(); defer { lock.unlock() }
+        guard db != nil, hasResources(), let s = prepare("SELECT body FROM resources WHERE key=?") else { return nil }
+        defer { sqlite3_finalize(s) }
+        bind(s, 1, key(url))
+        guard sqlite3_step(s) == SQLITE_ROW else { return nil }
+        let n = Int(sqlite3_column_bytes(s, 0))
+        return n > 0 ? Data(bytes: sqlite3_column_blob(s, 0), count: n) : Data()
+    }
+    func begin(_ name: String, _ metadata: Metadata?) -> String {
+        lock.lock(); defer { lock.unlock() }
+        let id = UUID().uuidString.lowercased()
+        if let s = prepare("INSERT INTO regions(id,name,status,metadata) VALUES(?,?,'Downloading',?)") {
+            bind(s, 1, id); bind(s, 2, name)
+            if let m = metadata { bind(s, 3, encode(m)) } else { sqlite3_bind_null(s, 3) }
+            sqlite3_step(s); sqlite3_finalize(s)
+        }
+        return id
+    }
+    /// Downloaded files in one transaction (far fewer commits on slow storage).
+    func keepAll(_ region: String, _ rows: [(String, Data)]) {
+        if rows.isEmpty { return }
+        lock.lock(); defer { lock.unlock() }
+        guard exec("BEGIN IMMEDIATE") else { return }
+        guard let r = prepare("INSERT OR IGNORE INTO resources(key,body) VALUES(?,?)"), let m = prepare("INSERT OR IGNORE INTO membership(region,key) VALUES(?,?)") else { exec("ROLLBACK"); return }
+        defer { sqlite3_finalize(r); sqlite3_finalize(m) }
+        var ok = true
+        for (url, body) in rows {
+            let k = key(url)
+            sqlite3_reset(r); bind(r, 1, k)
+            _ = body.withUnsafeBytes { sqlite3_bind_blob(r, 2, $0.baseAddress ?? UnsafeRawPointer(bitPattern: 1), Int32(body.count), OfflineStore.TRANSIENT) }
+            sqlite3_reset(m); bind(m, 1, region); bind(m, 2, k)
+            if sqlite3_step(r) != SQLITE_DONE || sqlite3_step(m) != SQLITE_DONE { ok = false; break }
+        }
+        if ok && exec("COMMIT") { resourceState = 1 } else { exec("ROLLBACK") } // Published only once committed.
+    }
+    func keep(_ region: String, _ url: String, _ body: Data) { keepAll(region, [(url, body)]) }
+    func rename(_ id: String, _ name: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard let s = prepare("UPDATE regions SET name=? WHERE id=?") else { return }
+        bind(s, 1, name); bind(s, 2, id); sqlite3_step(s); sqlite3_finalize(s)
+    }
+    /// Continues an existing region in place (its stored files are reused).
+    func reopen(_ id: String) -> String { status(id, "Downloading"); return id }
+    func status(_ id: String, _ status: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard let s = prepare("UPDATE regions SET status=? WHERE id=?") else { return }
+        bind(s, 1, status); bind(s, 2, id); sqlite3_step(s); sqlite3_finalize(s)
+    }
+    /// Saved regions' metadata only (no size sums over every stored tile).
+    func metadata() -> [Metadata] {
+        lock.lock(); defer { lock.unlock() }
+        guard let s = prepare("SELECT metadata FROM regions") else { return [] }
+        defer { sqlite3_finalize(s) }
+        var out: [Metadata] = []
+        while sqlite3_step(s) == SQLITE_ROW { if let m = decode(text(s, 0)) { out.append(m) } }
+        return out
+    }
+    func regions() -> [Region] {
+        lock.lock(); defer { lock.unlock() }
+        guard let s = prepare("SELECT r.id,r.name,r.status,COALESCE(SUM(length(b.body)),0),COUNT(m.key),r.metadata FROM regions r LEFT JOIN membership m ON m.region=r.id LEFT JOIN resources b ON b.key=m.key GROUP BY r.id ORDER BY r.rowid DESC") else { return [] }
+        defer { sqlite3_finalize(s) }
+        var out: [Region] = []
+        while sqlite3_step(s) == SQLITE_ROW {
+            out.append(Region(id: text(s, 0) ?? "", name: text(s, 1) ?? "", status: text(s, 2) ?? "", bytes: sqlite3_column_int64(s, 3), resources: Int(sqlite3_column_int(s, 4)), metadata: decode(text(s, 5))))
+        }
+        return out
+    }
+    func delete(_ id: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard exec("BEGIN IMMEDIATE") else { return }
+        var ok = true
+        for sql in ["DELETE FROM membership WHERE region=?", "DELETE FROM regions WHERE id=?"] {
+            guard let s = prepare(sql) else { ok = false; break }
+            bind(s, 1, id); ok = ok && sqlite3_step(s) == SQLITE_DONE; sqlite3_finalize(s)
+        }
+        ok = ok && exec("DELETE FROM resources WHERE NOT EXISTS(SELECT 1 FROM membership m WHERE m.key=resources.key)")
+        if ok && exec("COMMIT") { resourceState = -1 } else { exec("ROLLBACK") }
+    }
+}

@@ -402,6 +402,10 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
 
     // ---- The routes menu: search and saved routes ----
     private var drawer: UIView?
+    /// Opens the offline maps bar (OfflineUi.startRegion).
+    var onOffline: () -> Void = {}
+    /// Fills the drawer's saved-regions section under the routes (OfflineUi).
+    var savedRegions: (UIStackView, @escaping () -> Void) -> Void = { _, _ in }
     private weak var drawerList: UIStackView?
     private var drawerCards: [String: Card] = [:]
     private var combineSelection: [String: Bool] = [:], combineOrder: [String] = []
@@ -468,11 +472,18 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         let list = NativeUi.column(); drawerList = list
         let results = NativeUi.column(); results.isHidden = true; searchResults = results
         let scroll = UIScrollView(); let inner = NativeUi.column()
-        inner.addArrangedSubview(results); inner.addArrangedSubview(list)
+        // Saved offline regions, under the saved routes.
+        let regions = NativeUi.column()
+        inner.addArrangedSubview(results); inner.addArrangedSubview(list); inner.addArrangedSubview(regions)
         scroll.pin(inner, top: 0, leading: 0, bottom: 0, trailing: 0); inner.widthAnchor.constraint(equalTo: scroll.widthAnchor).isActive = true
         scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
         column.addArrangedSubview(scroll)
-        routesContent = [headingWrap, importButton, gap, createButton, list]
+        savedRegions(regions) { [weak self] in self?.dismissDrawer() }
+        let offlineButton = NativeUi.button("Download offline region", primary: true) { [weak self] in self?.dismissDrawer(); self?.onOffline() }
+        offlineButton.titleLabel?.font = NativeUi.font(13)
+        let offlineWrap = UIView(); offlineWrap.pin(offlineButton, top: 8, leading: 0, bottom: 0, trailing: 0)
+        column.addArrangedSubview(offlineWrap)
+        routesContent = [headingWrap, importButton, gap, createButton, list, regions, offlineWrap]
         loadSearch()
         let width = min(300, root.bounds.width - 64)
         overlay.pin(sidebar, top: 10, leading: 10, bottom: 10, width: width, guide: overlay.safeAreaLayoutGuide)

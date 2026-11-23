@@ -148,3 +148,34 @@ final class OfflineTests: XCTestCase {
     static let zlibSampleSize: Int? = 18271
     static let zlibSampleCrc: UInt32? = 1134254141
 }
+
+/// Printing: print plans and pages (PrintMapTest, PdfLayoutTest).
+final class PrintPlanningTests: XCTestCase {
+    private let area = GeoBounds(170.05, -43.70, 170.20, -43.56)
+    func testA4MapReachesPrintResolutionWithinTheTileBudget() throws {
+        let mapWidthPt = 595.0 - 60
+        let plan = try PrintPlan.plan(area, mapWidthPt, TOPO_MAX_ZOOM)
+        XCTAssertTrue(Double(plan.width) / (mapWidthPt / 72) >= 150)
+        XCTAssertTrue(plan.tiles.count <= 480); XCTAssertTrue(plan.zoom <= TOPO_MAX_ZOOM)
+        XCTAssertTrue(Double(plan.width) <= (plan.x1 - plan.x0) * 256 * Double(1 << plan.zoom) + 1)
+        XCTAssertEqual((plan.y1 - plan.y0) / (plan.x1 - plan.x0), Double(plan.height) / Double(plan.width), accuracy: 0.01)
+        let n = Double(1 << plan.zoom)
+        XCTAssertTrue(plan.tiles.allSatisfy { Double($0.x + 1) / n > plan.x0 && Double($0.x) / n < plan.x1 && Double($0.y + 1) / n > plan.y0 && Double($0.y) / n < plan.y1 })
+    }
+    func testHugeAreasDropZoomToStayWithinBudget() throws {
+        let plan = try PrintPlan.plan(GeoBounds(168.0, -46.0, 172.0, -42.0), 535.0, 19)
+        XCTAssertTrue(plan.tiles.count <= 480); XCTAssertTrue(plan.width * plan.height <= 12_000_000)
+    }
+    func testTheFrameHasTheShapeOfTheWholePage() {
+        for (paper, _) in PageFrame.PAPER { for landscape in [false, true] {
+            let (w, h) = PrintPlan.pageSize(paper, landscape), f = PageFrame.pageFrame(paper, landscape, 1000, 1000)
+            XCTAssertEqual(Double(w) / Double(h), (f[2] - f[0]) / (f[3] - f[1]), accuracy: 0.01)
+        } }
+        XCTAssertTrue(PrintPlan.pageSize("A4", false) == (595, 842)); XCTAssertTrue(PrintPlan.pageSize("A4", true) == (842, 595))
+    }
+    func testScaleBarUsesRoundDistances() {
+        XCTAssertEqual(2.0, PrintPlan.scaleKm(3.4), accuracy: 1e-9); XCTAssertEqual(5.0, PrintPlan.scaleKm(7.0), accuracy: 1e-9)
+        XCTAssertEqual(0.5, PrintPlan.scaleKm(0.6), accuracy: 1e-9); XCTAssertEqual(10.0, PrintPlan.scaleKm(12.0), accuracy: 1e-9)
+        XCTAssertEqual(0.0, PrintPlan.scaleKm(0.0))
+    }
+}

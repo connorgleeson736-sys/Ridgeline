@@ -47,8 +47,9 @@ Legend: ☐ to do · ◐ in progress · ☑ ported and tested
 | NativeUi, MapControls, LayersUi, LocationUi, HuntingDetails | UI/ (same names); main screen layout in App/MapViewController.swift | ◐ (CI) |
 | TrackSheet (huts, tracks, DOC walks, Te Araroa pages, live alerts), ElevationProfileView (ProfileIndex in Core) | UI/TrackSheet.swift, UI/TrackSheet+TeAraroa.swift, UI/ElevationProfileView.swift | ◐ (CI; Te Araroa offline download with OfflineUi) |
 | PlannerUi (routes menu with search, route sheet, drawing along tracks, waypoint drag, GPX import/export/share), NativeSheet, RouteThumbnailView, RouteDatabase (SQLite) | UI/PlannerUi.swift, UI/NativeSheet.swift, App/RouteDatabase.swift | ◐ (CI) |
-| OfflineUi, OfflineStore, PaintedArea, PrintMap, PdfLayout, RegionFrame, TeAraroaOffline | | ☐ |
-| OfflineStore, PrintMap, PdfLayout, RegionFrame | | ☐ |
+| OfflineUi (paint and region tabs, saved regions, Save as PDF), RegionFrame | UI/OfflineUi.swift | ◐ (CI) |
+| OfflineStore, TileLoader.downloadRegion, stored detail (CacheCoverage) | App/OfflineStore.swift, Map/TileLoader+Offline.swift | ◐ (CI) |
+| PaintedArea, CacheCoverage, TeAraroaOffline, PrintMap.plan, PdfLayout sizes | Core/PaintedArea.swift, Core/PrintPlanning.swift, Core/Gzip.swift | ☑ (tested on Linux) |
 
 Each ported file's Kotlin tests are ported too (CoreTests/, run with `swift test
 --build-system native` on Linux and by CI in the iOS Simulator).

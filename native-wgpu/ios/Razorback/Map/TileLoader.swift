@@ -13,15 +13,15 @@ final class TileLoader {
     struct Ready { let source: Source; let bytes: Data }
 
     let assets: AssetSource
-    private let key: String
-    private let overviewBase: String
+    let key: String
+    let overviewBase: String
     private lazy var imagery = NativeImagery(assets, fetch: { [unowned self] url in
         let (data, status) = try self.fetch(URL(string: url)!)
         guard (200...299).contains(status) else { throw HttpError(status: status) }
         return data
     }, linz: { [unowned self] z, x, y in self.linz("aerial", TileId(z, x, y), "webp").absoluteString }, settings: { [unowned self] in self.settings }, overviewBase: overviewBase, density: density)
     var density = 3.0
-    private let session: URLSession
+    let session: URLSession
     private let work = OperationQueue()
     private let lock = NSLock()
     private var jobs: [Source: Operation] = [:]
@@ -31,7 +31,33 @@ final class TileLoader {
     /// The map's style and overlays, saved on this device (MapSettings).
     let mapSettings = MapSettings()
     var settings: MapSettings.State { mapSettings.state }
-    private let preferences = UserDefaults(suiteName: "tile-loader") ?? .standard
+    let preferences = UserDefaults(suiteName: "tile-loader") ?? .standard
+    /// Saved offline regions (read first, before the HTTP cache and the network).
+    let offline = OfflineStore()
+    /// Saved-region reads and queries, off the main thread.
+    let offlineQueries = DispatchQueue(label: "RazorbackOfflineQueries", qos: .userInitiated)
+    /// One region download at a time.
+    let downloadQueue = DispatchQueue(label: "RazorbackRegionDownload", qos: .utility)
+    let downloadState = DownloadState()
+    let storedIndex = StoredTileIndex()
+    /// Layers > Advanced: tint the terrain by how detailed the stored imagery is.
+    lazy var cacheCoverage = preferences.bool(forKey: "cacheCoverage")
+    /// While the offline painter owns the terrain tint, the stored-detail view waits.
+    var coverageOverride = false { didSet { coverageArea = nil; if !coverageOverride { coverageChanged() } } }
+    /// The terrain tint (TerrainView.coverage): a straight-alpha RGBA grid and its
+    /// Mercator bounds (west, north, east, south), or nils to clear it. Main thread.
+    var onCoverage: ([UInt8]?, [Double]?) -> Void = { _, _ in }
+    var coverageSnapshot: (Date, CacheCoverage)?
+    var coverageArea: [Double]?
+    var coverageBusy = false
+    var lastCoveragePose: CameraPose?
+    /// Layers > Advanced: only what is stored on this device, no network.
+    private(set) lazy var offlineOnly = preferences.bool(forKey: "offlineOnly")
+    func offlineOnly(_ value: Bool) {
+        offlineOnly = value; preferences.set(value, forKey: "offlineOnly")
+        lock.lock(); for (_, op) in jobs { op.cancel() }; jobs.removeAll(); ready.removeAll(); failures.removeAll(); decoded.removeAll(); decodedOrder.removeAll(); lock.unlock()
+        onReady()
+    }
     /// Detail steps (DetailPolicy): terrain and imagery, saved as Android's preferences.
     private(set) lazy var terrainDetail = (preferences.object(forKey: "terrainDetail") as? Int ?? DetailPolicy.DEFAULT).coerceIn(0, DetailPolicy.MAX)
     private(set) lazy var imageryDetail = (preferences.object(forKey: "imageryDetail") as? Int ?? DetailPolicy.DEFAULT).coerceIn(0, DetailPolicy.MAX)
@@ -59,7 +85,7 @@ final class TileLoader {
         work.maxConcurrentOperationCount = 4
         work.qualityOfService = .userInitiated
     }
-    private func linz(_ kind: String, _ id: TileId, _ ext: String) -> URL {
+    func linz(_ kind: String, _ id: TileId, _ ext: String) -> URL {
         URL(string: "https://basemaps.linz.govt.nz/v1/tiles/\(kind)/WebMercatorQuad/\(id.z)/\(id.x)/\(id.y).\(ext)?" + (kind == "elevation" ? "pipeline=terrain-rgb&" : "") + "api=\(key)")!
     }
 
@@ -146,16 +172,31 @@ final class TileLoader {
 
     // ---- Downloading ----
     struct HttpError: Error { let status: Int }
-    private func fetch(_ url: URL) throws -> (Data, Int) {
+    /// A body: from a saved region, else the HTTP cache or the network (the cache only
+    /// with [offlineOnly], unless a region is downloading on this thread). On a region
+    /// download's thread, 2xx bodies are kept in the region too.
+    func fetch(_ url: URL) throws -> (Data, Int) {
+        let text = url.absoluteString
+        if let stored = offline.read(text) { return (stored, 200) }
+        let region = Thread.current.threadDictionary[TileLoader.REGION] as? RegionBatch
+        var request = URLRequest(url: url)
+        if offlineOnly && region == nil { request.cachePolicy = .returnCacheDataDontLoad }
+        // A region download keeps under the map server's request limit.
+        if region != nil { downloadState.pace() }
         let done = DispatchSemaphore(value: 0)
         var result: (Data, Int)?, failure: Error?
-        session.dataTask(with: url) { data, response, error in
+        let task = session.dataTask(with: request) { data, response, error in
             if let e = error { failure = e } else { result = (data ?? Data(), (response as? HTTPURLResponse)?.statusCode ?? 0) }
             done.signal()
-        }.resume()
+        }
+        if region != nil { task.priority = URLSessionTask.lowPriority }
+        task.resume()
         done.wait()
         if let f = failure { throw f }
-        return result!
+        guard let r = result else { throw HttpError(status: 0) }
+        if let batch = region, (200...299).contains(r.1) { batch.add(text, r.0) }
+        if CacheCoverage.parse(text) != nil && (200...299).contains(r.1) { noteStored(text) }
+        return r
     }
 
     // ---- Overlay downloads (TileLoader.layerBody, vectorUrl, warm) ----
@@ -166,16 +207,28 @@ final class TileLoader {
     /// DOC's pages). Returns its cancel.
     func layerFetch(_ url: String, _ rank: Int, _ done: @escaping (Data?) -> Void) -> () -> Void {
         guard let u = URL(string: url) else { done(nil); return {} }
-        let task = session.dataTask(with: u) { data, response, error in
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            done(error == nil && (200...299).contains(status) ? data : nil)
+        let lock = NSLock()
+        var cancelled = false, task: URLSessionDataTask?
+        // Saved regions first (off the caller's thread: a database read).
+        offlineReads.async { [weak self] in
+            guard let self = self else { done(nil); return }
+            if let stored = self.offline.read(url) { done(stored); return }
+            var request = URLRequest(url: u)
+            if self.offlineOnly { request.cachePolicy = .returnCacheDataDontLoad }
+            let t = self.session.dataTask(with: request) { data, response, error in
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                done(error == nil && (200...299).contains(status) ? data : nil)
+            }
+            t.priority = rank < 2 ? URLSessionTask.highPriority : rank < 64 ? URLSessionTask.defaultPriority : URLSessionTask.lowPriority
+            lock.lock(); let stop = cancelled; if !stop { task = t }; lock.unlock()
+            if stop { done(nil) } else { t.resume() }
         }
-        task.priority = rank < 2 ? URLSessionTask.highPriority : rank < 64 ? URLSessionTask.defaultPriority : URLSessionTask.lowPriority
-        task.resume()
-        return { task.cancel() }
+        return { lock.lock(); cancelled = true; let t = task; lock.unlock(); t?.cancel() }
     }
+    private let offlineReads = DispatchQueue(label: "RazorbackOfflineReads", qos: .userInitiated, attributes: .concurrent)
     /// Opens connections to [origins] ahead of a tap's request (a HEAD each).
     func warm(_ origins: [String]) {
+        if offlineOnly { return }
         for o in origins { guard let u = URL(string: o) else { continue }
             var r = URLRequest(url: u); r.httpMethod = "HEAD"; r.timeoutInterval = 10
             session.dataTask(with: r) { _, _, _ in }.resume() }
@@ -233,7 +286,7 @@ final class TileLoader {
 
     // ---- Terrain ----
     /// LINZ terrain-RGB: height = -10000 + (R·65536 + G·256 + B)·0.1 m; transparent: none.
-    private func demPixels(_ data: Data) throws -> [Float] {
+    func demPixelsOf(_ data: Data) throws -> [Float] {
         let rgba = try ImageDecoder.rgba(data, 256, exact: true)
         var out = [Float](repeating: .nan, count: 65536)
         for i in 0..<65536 {
@@ -253,7 +306,7 @@ final class TileLoader {
         let result: DemSampling.Raster
         if status == 404 { result = try raster(TileId(id.z - 1, id.x / 2, id.y / 2)) }
         else {
-            var pixels = try demPixels(body)
+            var pixels = try demPixelsOf(body)
             if pixels.contains(where: { !$0.isFinite }) {
                 precondition(id.z > 0)
                 let coarse = try raster(TileId(id.z - 1, id.x / 2, id.y / 2))

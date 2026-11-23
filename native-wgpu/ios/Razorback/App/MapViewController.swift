@@ -16,6 +16,7 @@ final class MapViewController: UIViewController {
     private let status = PaddedLabel()
     private var trackSheet: TrackSheet!
     private var planner: PlannerUi?
+    private var offlineUi: OfflineUi!
     private var trackLine: [Coordinate]?, trackPart: [Coordinate]?
     private var scaleAt = 0.0
     private var settleScale: DispatchWorkItem?
@@ -84,6 +85,16 @@ final class MapViewController: UIViewController {
             wirePlanner(planner, status: status)
         } else { NSLog("Razorback: the route database could not be opened") }
         terrain.onTeAraroa = { [weak self] t in self?.trackSheet.teAraroa = t }
+        // Offline maps: the paint and region bar, saved regions in the drawer, Te Araroa.
+        let offline = OfflineUi(root, mapHost, terrain); offlineUi = offline
+        offline.routes = planner?.controller
+        offline.teAraroaDownload = { [weak self] in self?.trackSheet.downloadTeAraroa() ?? false }
+        trackSheet.onOfflineDownload = { [weak offline] title, cells, base, extra, profiles, progress, done in
+            try offline?.startCorridor(title, cells, base, extra, profiles, progress, done) ?? false
+        }
+        layersUi.onOffline = { [weak offline] in offline?.startRegion() }
+        planner?.onOffline = { [weak self, weak offline] in self?.layersUi.dismiss(); offline?.startRegion() }
+        planner?.savedRegions = { [weak offline] list, close in offline?.fillSavedRegions(list, close) }
 
         terrain.onStyle = { [weak self] after in self?.perspective.set(after.threeD) }
         terrain.onCamera = { [weak self] in self?.updateChrome(); self?.planner?.cameraChanged() }

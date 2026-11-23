@@ -100,6 +100,9 @@ final class LayersUi {
         let line = NativeUi.row(spacing: 6)
         if let k = key { let v = DrawnView(k); v.widthAnchor.constraint(equalToConstant: 22).isActive = true; v.heightAnchor.constraint(equalToConstant: 14).isActive = true; line.addArrangedSubview(v) }
         let text = NativeUi.text(label, 14); text.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        // The boxes line up at the right edge (a fixed width; long labels wrap).
+        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        box.widthAnchor.constraint(equalToConstant: 48).isActive = true
         line.addArrangedSubview(text); line.addArrangedSubview(box)
         row.pin(line, top: 0, leading: 0, bottom: 0, trailing: 0)
         parent.addArrangedSubview(row)
@@ -236,6 +239,33 @@ final class LayersUi {
         slider(parent, "Terrain relief", 10, Int((state.relief - 1) * 10), { String(format: "%.1f×", 1 + Float($0) / 10) }) { [weak self] v in
             self?.settings.change { var s = $0; s.relief = 1 + Float(v) / 10; return s } }
         parent.addArrangedSubview(NativeUi.text("Relief affects the 3D view. Route distances and elevation statistics use real heights.", 11))
+        parent.addArrangedSubview(NativeUi.divider())
+        let loader = terrain.loader
+        check(parent, "Show stored map detail", loader.cacheCoverage) { loader.cacheCoverage($0) }
+        let scale = NativeUi.row(spacing: 8)
+        scale.addArrangedSubview(NativeUi.text("Little", 11, color: NativeUi.muted))
+        let bar = GradientView(([-1] + Array(10...17)).map { OfflineUi.color(CacheCoverage.color($0)) })
+        (bar.layer as? CAGradientLayer)?.startPoint = CGPoint(x: 0, y: 0.5); (bar.layer as? CAGradientLayer)?.endPoint = CGPoint(x: 1, y: 0.5)
+        bar.layer.cornerRadius = 3; bar.clipsToBounds = true; bar.heightAnchor.constraint(equalToConstant: 10).isActive = true
+        scale.addArrangedSubview(bar)
+        scale.addArrangedSubview(NativeUi.text("Detailed", 11, color: NativeUi.muted))
+        parent.addArrangedSubview(scale)
+        note(parent, "Tints the terrain by how detailed the imagery stored on this phone is (automatic cache and saved regions): red little or none, through yellow, to green detailed. Shows what will be sharp offline.", 12)
+        check(parent, "Downloaded maps only", loader.offlineOnly) { loader.offlineOnly($0) }
+        parent.addArrangedSubview(NativeUi.button("Offline maps") { [weak self] in self?.dismiss(); self?.onOffline() })
+        parent.addArrangedSubview(NativeUi.space(6))
+        parent.addArrangedSubview(NativeUi.button("About & licences") { [weak self] in self?.about() })
+        parent.addArrangedSubview(NativeUi.text("LINZ topographic data · CC BY 4.0. Mapped tracks and huts are not a condition or availability report.", 11))
+    }
+    /// Opens the offline maps bar (OfflineUi.startRegion).
+    var onOffline: () -> Void = {}
+    private func about() {
+        let notice = MapViewController.assets.text("licenses/maplibre-gl-js.txt") ?? ""
+        let box = NativeUi.column()
+        box.addArrangedSubview(NativeUi.text("About Razorback Maps", 19, bold: true))
+        box.addArrangedSubview(NativeUi.space(8))
+        box.addArrangedSubview(NativeUi.text("Razorback Maps\n3D topo maps and route planner for New Zealand · razorbackmaps.co.nz\n\nLINZ imagery, elevation and topographic data · CC BY 4.0. Esri World Imagery and contributors. Hunting permit areas, track summaries and huts: Department of Conservation · CC BY 4.0, shown live from DOC; a guide only.\n\nMapLibre adaptation notice:\n" + notice, 12))
+        Dialog.show(root, box)
     }
     private func chooseSky(_ names: [String], _ colors: [Int32], _ current: Int32) {
         guard let host = root.window?.rootViewController else { return }

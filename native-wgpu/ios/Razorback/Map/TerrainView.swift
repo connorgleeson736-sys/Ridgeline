@@ -42,6 +42,7 @@ final class TerrainView: UIView {
         do { layers = try MapLayers(deps) } catch { NSLog("Razorback: map layers unavailable: %@", "\(error)") }
         layers?.onBatch = { [weak self] batch in self?.mapLayers(batch) }
         layers?.onPlacement = { [weak self] atlas, selection in self?.placeMapLabels(atlas, selection) }
+        loader.onCoverage = { [weak self] grid, bounds in self?.coverage(grid, bounds) }
         loader.mapSettings.onChange = { [weak self] before, after in DispatchQueue.main.async { self?.styleChanged(before, after) } }
         if !loader.settings.threeD { pose = pose.copy(pitch: 0, elevation: 0) }
         gestures.maxZoom = loader.settings.base == .TOPO ? 16 : 19
@@ -145,6 +146,18 @@ final class TerrainView: UIView {
                          zoom: focusFrom.zoom + (focusTo.zoom - focusFrom.zoom) * t, pitch: focusFrom.pitch + (focusTo.pitch - focusFrom.pitch) * Float(t))
         if f >= 1 { focusAnimation?.invalidate(); focusAnimation = nil }
     }
+    // ---- Terrain tint (stored detail, painted areas) ----
+    private var coverage: (Int, [UInt8]?, [Double]?) = (0, nil, nil)
+    private var appliedCoverage = 0
+    /// Tints the terrain: a straight-alpha RGBA grid over Mercator bounds (west, north,
+    /// east, south), or nil to clear it.
+    func coverage(_ grid: [UInt8]?, _ bounds: [Double]?) { coverage = (coverage.0 + 1, grid, bounds) }
+    /// While set, the map moves as usual and pressing and holding (then dragging)
+    /// paints: called with PAINT_START, PAINT_MOVE, PAINT_END or PAINT_CANCEL and the
+    /// touch in pixels. A second finger ends the stroke and moves the map.
+    var paintTouch: ((Int, Double, Double) -> Void)?
+    static let PAINT_START = 0, PAINT_MOVE = 1, PAINT_END = 2, PAINT_CANCEL = 3
+    static let HOLD_TO_PAINT = 0.28
     /// The ground under pixel ([x], [y]): longitude, latitude and height, or nil.
     func pick(_ x: Double, _ y: Double) -> (Double, Double, Double)? {
         guard handle != 0 else { return nil }
@@ -426,6 +439,7 @@ final class TerrainView: UIView {
         let wanted = loader.plan(pose, width, height)
         demandPacket = demand(wanted)
         loader.request(wanted) { resident.contains($0) }
+        loader.updateCoverage(pose)
         cameraChanged = false
         planned = CACurrentMediaTime()
     }
@@ -462,6 +476,13 @@ final class TerrainView: UIView {
             else { NSLog("Razorback: upload %@ %@: %d", tile.source.geometry ? "terrain" : "image", id.description, result) }
         }
         applyLayers()
+        if coverage.0 != appliedCoverage {
+            let c = coverage
+            let ok: UInt8
+            if var grid = c.1, let b = c.2 { ok = grid.withUnsafeMutableBufferPointer { rl_coverage(handle, $0.baseAddress, $0.count, b[0], b[1], b[2], b[3]) } }
+            else { ok = rl_coverage(handle, nil, 0, 0, 0, 0, 0) }
+            if ok != 0 { appliedCoverage = c.0 }
+        }
         if var packet = routePacket {
             if packet.withUnsafeMutableBufferPointer({ rl_routes(handle, $0.baseAddress, $0.count) }) != 0 { routePacket = nil }
         }
