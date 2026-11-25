@@ -6,12 +6,18 @@ val sideBySide=providers.gradleProperty("ridgelineSideBySide").map(String::toBoo
 // earlier builds. Defaults keep the existing package names and labels.
 val explicitId=providers.gradleProperty("ridgelineApplicationId").orNull
 val explicitLabel=providers.gradleProperty("ridgelineAppLabel").orNull
+// The LINZ Basemaps key, from the build environment (LINZ_API_KEY) or a Gradle
+// property (-PlinzApiKey=...), compiled into BuildConfig: never committed.
+val linzApiKey=providers.environmentVariable("LINZ_API_KEY").orElse(providers.gradleProperty("linzApiKey")).getOrElse("").trim()
+require(Regex("[A-Za-z0-9_-]*").matches(linzApiKey)){"LINZ_API_KEY has unexpected characters"}
 android {
  namespace="nz.ridgeline.nativeapp"
  compileSdk=36
  defaultConfig { applicationId = explicitId ?: if (sideBySide) "nz.ridgeline.nativeapp.performance" else "nz.ridgeline.nativeapp"
   manifestPlaceholders["ridgelineAppLabel"] = explicitLabel ?: if (sideBySide) "Razorback Maps Performance" else "Razorback Maps"
   minSdk=26; targetSdk=36; versionCode = 89; versionName="0.1.88-razorback"; ndk {abiFilters+=providers.gradleProperty("ridgelineAbis").getOrElse("arm64-v8a").split(",")} }
+ buildFeatures {buildConfig=true}
+ defaultConfig {buildConfigField("String","LINZ_API_KEY","\"$linzApiKey\"")}
  // An optional external key makes signing reproducible without committing keys.
  signingConfigs.getByName("debug") {
   providers.environmentVariable("RIDGELINE_SIGNING_KEYSTORE").orNull?.let {storeFile=file(it)}
@@ -67,3 +73,5 @@ val generateDebugTrust=tasks.register("generateDebugSessionTrust") {
 }
 android.sourceSets.getByName("debug").res.srcDir(debugTrust)
 tasks.configureEach {if(name=="preDebugBuild")dependsOn(generateDebugTrust)}
+// Release-style APKs without a LINZ key would show no imagery or terrain: stop the build.
+tasks.configureEach {if(name=="preReleaseBuild"||name=="prePerformanceBuild")doFirst{require(linzApiKey.isNotEmpty()){"Set LINZ_API_KEY (or -PlinzApiKey) to build $name"}}}

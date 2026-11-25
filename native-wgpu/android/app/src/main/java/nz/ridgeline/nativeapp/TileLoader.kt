@@ -86,9 +86,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     }
     /** A file on the overview host (shading corrections), or null when not served. */
     private fun hostedFile(path:String)=if(overviewBase.isBlank())null else "${overviewBase.trimEnd('/')}/$path"
-    private val key = context.assets.open("map-defaults.json").use {
-        JSONObject(it.readBytes().toString(Charsets.UTF_8)).getString("linzApiKey")
-    }
+    /** The LINZ Basemaps key, compiled in from the build's LINZ_API_KEY. */
+    private val key = BuildConfig.LINZ_API_KEY
     private val prepared by lazy{PreparedTerrainCache(File(context.cacheDir,"native-terrain-v3"),preparedBytes-escapedBytes-compositionBytes,"terrain-source-delta1-dem18-grid128-profile-v2:$key")}
     private val preparation=PreparationControl()
     private fun checkPreparation(){preparation.checkpoint();taskContext.get()?.latePrepared()?.let{throw PreparedAvailable(it)}}

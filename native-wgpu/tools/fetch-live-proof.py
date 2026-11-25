@@ -2,7 +2,7 @@
 """Fetch genuine Aoraki LINZ proof inputs. Never logs URLs/client keys.
 Requires Pillow. Output is external to the checkout; no synthetic fallback.
 """
-import argparse, hashlib, io, json, math, pathlib, struct, urllib.request
+import argparse, hashlib, io, json, math, os, pathlib, struct, sys, urllib.request
 from PIL import Image
 
 p = argparse.ArgumentParser(description=__doc__)
@@ -12,7 +12,7 @@ p.add_argument('--child-images', action='store_true', help='Fetch four full-reso
 a = p.parse_args()
 a.output.mkdir(parents=True, exist_ok=True)
 root = pathlib.Path(__file__).resolve().parents[2]
-key = json.loads((root/'native-wgpu/android/app/src/main/assets/map-defaults.json').read_text())['linzApiKey']
+key = os.environ.get('LINZ_API_KEY') or sys.exit('Set LINZ_API_KEY')
 z = 11
 x = int((170.1418 + 180) / 360 * 2**z)
 y = int((1-math.asinh(math.tan(math.radians(-43.595)))/math.pi)/2*2**z)

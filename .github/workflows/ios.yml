@@ -72,6 +72,8 @@ jobs:
       - name: Build (app and tests, for the Simulator)
         working-directory: native-wgpu/ios
         timeout-minutes: 30
+        env:
+          LINZ_API_KEY: ${{ secrets.LINZ_API_KEY }}
         run: |
           set -o pipefail
           DEVICE=$(xcrun simctl list devices available | grep -E "iPhone 17 Pro \(" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')

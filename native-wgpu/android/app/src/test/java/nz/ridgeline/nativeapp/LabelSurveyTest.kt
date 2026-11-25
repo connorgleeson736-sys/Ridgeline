@@ -12,7 +12,7 @@ class LabelSurveyTest{
     private fun get(url:String)=bytes(url)?.let{String(it,Charsets.UTF_8)}
     @Test fun survey(){
         val out=File(System.getenv("LABEL_SURVEY")?:return);val names=System.getenv("LABEL_WALKS")!!.split("|")
-        val key=org.json.JSONObject(File("src/main/assets/map-defaults.json").readText()).getString("linzApiKey")
+        val key=System.getenv("LINZ_API_KEY")?:error("Set LINZ_API_KEY")
         val places=File("src/main/assets/search/places.tsv").bufferedReader().use{PlaceSearch(it.lineSequence())}
         val list=DocWalks.parseList(get(DocWalks.listUrl())!!)
         val report=StringBuilder();val mains=HashMap<String,List<List<Coordinate>>>()

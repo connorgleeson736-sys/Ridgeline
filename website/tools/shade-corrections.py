@@ -12,7 +12,7 @@ where nothing is shaded):
     <out>/index.json           {"zooms": {"<z>": ["bx/by", ...]}}
 
 Usage: python3 -I tools/shade-corrections.py OUT_DIR MAX_ZOOM
-The LINZ key comes from LINZ_API_KEY or the app's map-defaults.json; it is never
+The LINZ key comes from LINZ_API_KEY; it is never
 printed. Resumable: finished blocks and zooms are kept.
 """
 import io, json, os, ssl, sys, time, urllib.error, urllib.request
@@ -29,10 +29,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 def api_key():
     k = os.environ.get('LINZ_API_KEY')
-    if k:
-        return k
-    p = os.path.join(HERE, '../../native-wgpu/android/app/src/main/assets/map-defaults.json')
-    return json.load(open(p))['linzApiKey']
+    if not k:
+        sys.exit('Set LINZ_API_KEY')
+    return k
 
 
 KEY = api_key()
