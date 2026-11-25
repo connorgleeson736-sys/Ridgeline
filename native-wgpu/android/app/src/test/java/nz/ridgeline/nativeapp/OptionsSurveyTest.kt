@@ -11,7 +11,7 @@ class OptionsSurveyTest{
     private fun get(url:String)=bytes(url)?.let{String(it,Charsets.UTF_8)}
     @Test fun survey(){
         val out=File(System.getenv("OPTIONS_SURVEY")?:return);val spec=System.getenv("OPTIONS_WALKS")!!
-        val key=org.json.JSONObject(File("src/main/assets/map-defaults.json").readText()).getString("linzApiKey")
+        val key=System.getenv("LINZ_API_KEY")?:error("Set LINZ_API_KEY")
         val places=File("src/main/assets/search/places.tsv").bufferedReader().use{PlaceSearch(it.lineSequence())}
         val list=HashMap(DocWalks.parseList(get(DocWalks.listUrl())!!))
         // "pages": every DOC page in OPTIONS_PAGES (walks not in DOC's walk list too).
@@ -91,7 +91,7 @@ class OptionsSurveyTest{
      * continued to its tracks' natural ends (WalkOptions.extend). */
     @Test fun extendSurvey(){
         val out=File(System.getenv("EXTEND_SURVEY")?:return);val n=System.getenv("EXTEND_WALKS")!!.removePrefix("all:").toInt()
-        val key=org.json.JSONObject(File("src/main/assets/map-defaults.json").readText()).getString("linzApiKey")
+        val key=System.getenv("LINZ_API_KEY")?:error("Set LINZ_API_KEY")
         val places=File("src/main/assets/search/places.tsv").bufferedReader().use{PlaceSearch(it.lineSequence())}
         val list=DocWalks.parseList(get(DocWalks.listUrl())!!)
         val report=StringBuilder();var short=0;var fixed=0

@@ -14,7 +14,7 @@ class DirectionsSurveyTest{
     @Test fun survey(){
         val out=File(System.getenv("DIRECTIONS_SURVEY")?:return);val pages=File(System.getenv("DIRECTIONS_PAGES")!!)
         val cache=File(System.getenv("DIRECTIONS_CACHE")!!).apply{mkdirs()};val only=System.getenv("DIRECTIONS_WALKS").orEmpty().split("|").filter{it.isNotBlank()}.toSet()
-        val key=org.json.JSONObject(File("src/main/assets/map-defaults.json").readText()).getString("linzApiKey")
+        val key=System.getenv("LINZ_API_KEY")?:error("Set LINZ_API_KEY")
         val gazetteer=File("src/main/assets/search/places.tsv").bufferedReader().use{PlaceSearch(it.lineSequence())}
         val report=StringBuilder();var n=0;var used=0;var better=0;var worse=0
         for(f in pages.listFiles{x->x.name.endsWith(".html")}!!.sortedBy{it.name}){

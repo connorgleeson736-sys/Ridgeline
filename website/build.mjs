@@ -1,6 +1,6 @@
 // Builds the Razorback Maps website into dist/ for Cloudflare Pages (static).
 //
-//   LINZ_API_KEY=... node build.mjs        (or read from the app's map-defaults.json)
+//   LINZ_API_KEY=... node build.mjs        (required)
 //
 // The LINZ key goes only into the built config, never into the source. Scripts
 // and styles are copied into a folder named by their content hash, so they can
@@ -32,7 +32,7 @@ export const SITE = {
 };
 
 const defaults = JSON.parse(readFileSync(join(appAssets, 'map-defaults.json'), 'utf8'));
-const linzKey = process.env.LINZ_API_KEY || defaults.linzApiKey;
+const linzKey = (process.env.LINZ_API_KEY || '').trim();
 const overviewUrl = process.env.OVERVIEW_URL ?? defaults.overviewUrl ?? '';
 // r2.dev is the bucket's uncached, rate-limited development address (0.3 s a tile
 // against 0.05 s through the edge-cached Worker): never ship it by accident.

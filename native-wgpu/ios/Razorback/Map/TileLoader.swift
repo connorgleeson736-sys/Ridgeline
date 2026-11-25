@@ -74,7 +74,8 @@ final class TileLoader {
     init(_ assets: AssetSource) {
         self.assets = assets
         let defaults = assets.data("map-defaults.json").flatMap { try? JSONObject(String(decoding: $0, as: UTF8.self)) }
-        key = defaults?.optString("linzApiKey") ?? ""
+        // The LINZ Basemaps key: Info.plist's LINZApiKey, set from the build's LINZ_API_KEY.
+        key = (Bundle.main.object(forInfoDictionaryKey: "LINZApiKey") as? String ?? "").trimmingCharacters(in: .whitespaces)
         overviewBase = defaults?.optString("overviewUrl") ?? ""
         let config = URLSessionConfiguration.default
         // Layers > Advanced: the automatic disk cache's size (MiB; applies after a restart).

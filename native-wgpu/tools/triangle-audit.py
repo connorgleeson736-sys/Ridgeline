@@ -7,7 +7,7 @@
 fetches the LINZ terrain-RGB elevation tiles at the app's source zoom (one zoom
 coarser, at most 18) and writes <out-dir>/<z>_<x>_<y>.f32: the 129x129 heights the
 app's DemSampling.terrainMesh builds (pixel-centre bilinear over the source tiles).
-The LINZ key is read from the app's map-defaults.json and never printed.
+The LINZ key is read from LINZ_API_KEY and never printed.
 """
 import io
 import json
@@ -20,7 +20,7 @@ import urllib.request
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-KEY = json.load(open(os.path.join(HERE, '..', 'android/app/src/main/assets/map-defaults.json')))['linzApiKey']
+KEY = os.environ.get('LINZ_API_KEY') or sys.exit('Set LINZ_API_KEY')
 cache = {}
 
 

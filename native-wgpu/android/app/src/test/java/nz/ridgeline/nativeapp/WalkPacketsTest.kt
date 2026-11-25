@@ -14,7 +14,7 @@ import kotlin.math.*
  * paths), and the names the text mentions that the map (LINZ tracks, peaks)
  * or the gazetteer has near the walk, each with an id the reading refers to. */
 class WalkPacketsTest{
-    private val key by lazy{JSONObject(File("src/main/assets/map-defaults.json").readText()).getString("linzApiKey")}
+    private val key by lazy{System.getenv("LINZ_API_KEY")?:error("Set LINZ_API_KEY")}
     private fun bytes(url:String)=runCatching{(URL(url).openConnection() as java.net.HttpURLConnection).run{connectTimeout=20000;readTimeout=30000;setRequestProperty("Accept-Encoding","identity");inputStream.use{it.readBytes()}}}.getOrNull()
     private fun tile(cache:File,x:Int,y:Int):ByteArray?{
         val f=File(cache,"t14-$x-$y.pbf")

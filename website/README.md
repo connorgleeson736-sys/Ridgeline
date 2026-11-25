@@ -22,8 +22,8 @@ overview index and compiled walks from `native-wgpu/`, `capacitor/` and
 - Output directory: `dist`
 - Environment variables:
   - `LINZ_API_KEY`: the LINZ Basemaps key the site uses. Restrict it to
-    `razorbackmaps.co.nz` in the LINZ Basemaps key settings. Without it the
-    build uses the app's key.
+    `razorbackmaps.co.nz` in the LINZ Basemaps key settings. Required: the
+    build stops without it.
   - `SITE_LEGAL_NAME`: the business's legal name, for the footer and
     privacy policy.
   - `SITE_EMAIL`: the support address (defaults to support@razorbackmaps.co.nz).
