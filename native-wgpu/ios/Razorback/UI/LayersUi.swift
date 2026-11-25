@@ -330,6 +330,18 @@ final class TapRow: UIControl {
     required init?(coder: NSCoder) { fatalError() }
     @objc private func run() { tap() }
     override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.6 : 1 } }
+    /// Touches on the row's plain content (labels, stacks, images) are the row's: a
+    /// stack view on top would otherwise take them and the row would never be tapped.
+    /// Controls and views with their own gestures inside keep theirs.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hit = super.hitTest(point, with: event) else { return nil }
+        var v: UIView? = hit
+        while let x = v, x !== self {
+            if x is UIControl || x is UIScrollView || !(x.gestureRecognizers ?? []).isEmpty { return hit }
+            v = x.superview
+        }
+        return self
+    }
 }
 /// A slider in whole steps (Android's SeekBar): [change] on every step, [done] on release.
 final class StepSlider: UISlider {
