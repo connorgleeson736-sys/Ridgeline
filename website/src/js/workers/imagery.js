@@ -1,6 +1,7 @@
 // The aerial imagery's background thread (the app's NativeImagery): layers drawn
 // in order, each optionally cropped (a coarser tile's quarter), clipped (even-odd
-// outline in tile pixels) and de-shaded. Returns a lossless PNG for MapLibre.
+// outline in tile pixels) and de-shaded. Returns an ImageBitmap, handed over to
+// MapLibre as it is (no PNG to encode here and decode again on the main thread).
 //
 // De-shading: LINZ draws an 8 m hillshade and a texture shade (black, with alpha)
 // over its aerial tiles to zoom 14 and not beyond, so zoom 15 suddenly turned
@@ -138,7 +139,7 @@ async function compose({ layers }, signal) {
     g.restore();
     img.close?.();
   });
-  return (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer();
+  return canvas.transferToImageBitmap();
 }
 
 // Calls in flight, so a tile MapLibre no longer wants stops fetching (`cancel`).
@@ -150,6 +151,7 @@ onmessage = async ({ data: m }) => {
   try {
     const result = m.type === 'compose' ? await compose(m, control.signal) : null;
     if (!control.signal.aborted) postMessage({ id: m.id, result }, result ? [result] : []);
+    else result?.close?.();
   } catch (error) {
     if (!control.signal.aborted) postMessage({ id: m.id, error: String(error?.message || error) });
   } finally {

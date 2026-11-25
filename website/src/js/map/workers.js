@@ -9,7 +9,7 @@ function client(url, { key = false } = {}) {
     worker = new Worker(new URL(url, import.meta.url), { type: 'module' });
     worker.onmessage = ({ data }) => {
       const w = waiting.get(data.id);
-      if (!w) return;
+      if (!w) { data.result?.close?.(); return; } // a cancelled call's image: freed now
       waiting.delete(data.id);
       if (data.superseded) w.resolve(undefined); else if (data.error) w.reject(new Error(data.error)); else w.resolve(data.result);
     };

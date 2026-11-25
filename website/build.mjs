@@ -78,7 +78,7 @@ cpSync(join(src, 'img'), join(out, 'img'), { recursive: true });
 cpSync(join(src, 'fonts'), join(out, 'fonts'), { recursive: true });
 cpSync(join(src, 'site.webmanifest'), join(out, 'site.webmanifest'));
 // MapLibre, by version (its own path never changes content).
-const maplibre = 'maplibre-gl-6.16.0';
+const maplibre = 'maplibre-gl-6.16.0-p1'; // patched: vendor/maplibre-gl-6.16.0-p1/PATCHES.md
 mkdirSync(join(out, 'vendor', maplibre), { recursive: true });
 for (const f of readdirSync(join(here, 'vendor', maplibre))) {
   let body = readFileSync(join(here, 'vendor', maplibre, f));
