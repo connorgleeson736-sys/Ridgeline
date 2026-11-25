@@ -478,12 +478,17 @@ final class TerrainView: UIView {
         // What the renderer holds now: it drops tiles past its budget, and those load again.
         refreshResidency()
         loader.request(wanted) { resident.contains($0) }
-        if !gestures.active && CACurrentMediaTime() - moved > 0.65 { loader.prepareIdle(pose, width, height) { resident.contains($0) } }
+        if !gestures.active && CACurrentMediaTime() - moved > 0.65 { loader.prepareIdle(pose, width, height, room: room) { resident.contains($0) } }
         loader.updateCoverage(pose)
         cameraChanged = false
         planned = CACurrentMediaTime()
     }
     private var residencyBuffer = [UInt8](repeating: 0, count: 8 + 1024 * 8)
+    /// The renderer's budget (its defaults, the loader's limits): 48 terrain tiles, 96 images.
+    private func room(_ geometry: Bool) -> Int {
+        let held = resident.filter { $0.geometry == geometry }.count
+        return (geometry ? TileLoader.geometryLimit : TileLoader.imageLimit) - held
+    }
     /// The renderer's resident tiles (TerrainView.kt refreshResidency).
     private func refreshResidency() {
         guard handle != 0 else { resident.removeAll(); return }
@@ -521,6 +526,8 @@ final class TerrainView: UIView {
         var uploaded = 0
         while CACurrentMediaTime() - started < 0.006 {
             guard let tile = loader.take(1).first else { break }
+            // A tile loaded ahead goes up only into spare room, never in place of the view's.
+            if resident.contains(tile.source) || (loader.isWarm(tile.source) && room(tile.source.geometry) <= 2) { continue }
             var bytes = [UInt8](tile.bytes)
             let id = tile.source.id
             let result = bytes.withUnsafeMutableBufferPointer { b -> Int32 in

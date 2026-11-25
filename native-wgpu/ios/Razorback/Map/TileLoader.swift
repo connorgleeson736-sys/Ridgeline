@@ -122,6 +122,8 @@ final class TileLoader {
     var powerSaving = false { didSet { if powerSaving { clearWarm() } } }
     /// The idle batch's tiles, and the view (wanted tiles) it was made for.
     private var warm = Set<Source>(), warmFor: Set<Source>?, lastWanted = Set<Source>()
+    /// Whether [source] was loaded ahead (not for the view itself).
+    func isWarm(_ source: Source) -> Bool { lock.lock(); defer { lock.unlock() }; return warm.contains(source) || !lastWanted.contains(source) }
     private func clearWarm() {
         lock.lock(); defer { lock.unlock() }
         for source in warm { jobs[source]?.cancel(); jobs[source] = nil }
@@ -222,7 +224,9 @@ final class TileLoader {
     }
     /// The map is still and everything it shows has loaded: one small batch of tiles
     /// it may want next (TileLoader.prepareIdle), at the lowest priority. Main thread.
-    func prepareIdle(_ pose: CameraPose, _ width: Int, _ height: Int, resident: (Source) -> Bool) {
+    /// [room]: how many more tiles of a kind the renderer holds without dropping any
+    /// (Android's checkPreparationRoom): idle work never displaces what the view shows.
+    func prepareIdle(_ pose: CameraPose, _ width: Int, _ height: Int, room: (Bool) -> Int, resident: (Source) -> Bool) {
         if !(parentPreload || prepareAhead) || powerSaving || offlineOnly { return }
         lock.lock()
         let wanted = lastWanted
@@ -246,12 +250,16 @@ final class TileLoader {
                 }
             }
         }
+        // Within the renderer's spare room (less a few for the view's own refinement).
+        var spare = [true: max(0, room(true) - 4), false: max(0, room(false) - 8)]
         lock.lock(); defer { lock.unlock() }
         if wanted != lastWanted { return }
         warmFor = wanted
         let now = Date()
         for source in extras where jobs[source] == nil {
             if let retry = failures[source], retry > now { continue }
+            guard let left = spare[source.geometry], left > 0 else { continue }
+            spare[source.geometry] = left - 1
             warm.insert(source)
             schedule(source, .veryLow)
         }
@@ -261,7 +269,6 @@ final class TileLoader {
             let bytes = source.geometry ? try geometry(source.id, op) : try image(source.id)
             lock.lock(); jobs[source] = nil; failures[source] = nil
             if !op.isCancelled { ready.append(Ready(source: source, bytes: bytes)) }
-            warm.remove(source)
             lock.unlock()
             onReady()
         } catch {
