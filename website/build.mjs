@@ -172,7 +172,8 @@ const walks = JSON.parse(readFileSync(join(appAssets, 'walks/walks.json'), 'utf8
 const factsFile = join(here, 'data/walk-facts.json');
 const facts = existsSync(factsFile) ? JSON.parse(readFileSync(factsFile, 'utf8')) : {};
 const meta = {};
-for (const [guid, f] of Object.entries(facts)) meta[guid] = [f[0] || '', f[1] || '', '', f[3] || ''];
+// A name (f[4]) only for walks DOC's walks list lacks (the Great Walks among them).
+for (const [guid, f] of Object.entries(facts)) meta[guid] = f[4] ? [f[0] || '', f[1] || '', '', f[3] || '', f[4]] : [f[0] || '', f[1] || '', '', f[3] || ''];
 for (const [guid, w] of Object.entries(walks)) {
   const way = (w.ways || []).find((x) => x.main) || (w.ways || [])[0];
   const m = meta[guid] || (meta[guid] = ['', '', '', '']);

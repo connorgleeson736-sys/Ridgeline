@@ -1,6 +1,7 @@
 // The Department of Conservation's open data (ArcGIS, CC BY 4.0), queried
 // live as the app does: walks, their lines, huts, tracks and hunting areas.
 import { guidOf, names, characteristics } from '../core/walks.js';
+import { dataUrl } from './data-url.js';
 
 const ORG = 'https://services1.arcgis.com/3JjYDyG3oajxU6HO/ArcGIS/rest/services/';
 const f6 = (v) => v.toFixed(6);
@@ -24,11 +25,19 @@ const pathsOf = (g) => (g?.paths || []).filter((p) => p.length >= 2);
 let walkList = null;
 /** Every DOC walk (about 1,350), by line id: {guid, name, difficulty, time, page}. */
 export function walks() {
-  return walkList || (walkList = get(query('DOC_Walking_Experiences', '1=1', 'name,difficulty,completionTime,walkingAndTrampingWebPage', false)).then((j) => {
+  // DOC's list lacks some walks that have a line and a page (the Great Walks among
+  // them: the Milford, Heaphy, Hollyford…); their names come from their pages, compiled
+  // into the site's walk facts ([distance, time, shape, dogs, name]).
+  const compiled = fetch(dataUrl('/data/walks.json')).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  return walkList || (walkList = Promise.all([get(query('DOC_Walking_Experiences', '1=1', 'name,difficulty,completionTime,walkingAndTrampingWebPage', false)), compiled]).then(([j, facts]) => {
     const out = {};
     for (const f of j.features || []) {
       const a = f.attributes, page = text(a.walkingAndTrampingWebPage), guid = guidOf(page);
       if (guid) out[guid] = { guid, name: text(a.name), difficulty: text(a.difficulty), time: text(a.completionTime), page };
+    }
+    for (const [guid, f] of Object.entries(facts || {})) {
+      if (out[guid] || !Array.isArray(f) || !f[4] || !/^[0-9a-f-]{36}$/.test(guid)) continue;
+      out[guid] = { guid, name: text(f[4]), difficulty: '', time: text(f[1]), page: `https://www.doc.govt.nz/link/${guid.replace(/-/g, '')}.aspx` };
     }
     return out;
   }).catch((e) => { walkList = null; throw e; }));
