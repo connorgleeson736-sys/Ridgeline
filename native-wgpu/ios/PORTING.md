@@ -40,11 +40,10 @@ Legend: ☐ to do · ◐ in progress · ☑ ported and tested
 | MainActivity.kt | App/MapViewController.swift | ◐ |
 | TerrainView.kt | Map/TerrainView.swift, Map/TerrainGestures.swift (uploads, demand, style, gestures) | ◐ |
 | DetailPolicy, SourceDemand | Core/TilePlanning.swift | ☑ |
-| TileLoader, TileTransport, HttpTileBackend, NativeImagery, caches | Map/TileLoader.swift: LINZ terrain and aerial (no corrected overview, shading correction or prepared caches yet) | ◐ |
+| TileLoader, TileTransport, HttpTileBackend, NativeImagery, caches | Map/TileLoader.swift, Map/NativeImagery.swift: LINZ terrain, corrected overview imagery, shading taken out, gap blending, prepared terrain and composed-imagery caches (Core/PreparedCache.swift, with HttpFreshness), idle parent preload and prepare-ahead (ParentPreload in Core/TilePlanning.swift), residency read back from the renderer | ◐ (CI) |
 | MapLayers, LayerCover, FlatSelection, NativeLabels (placement, line packets), PaintedName (layout) | Core/MapLayers.swift, Core/MapLabels.swift, Core/MapLayerRules.swift, Core/PaintedName.swift — tested on Linux against real LINZ tiles | ☑ |
 | NativeLabels (atlas drawing), PaintedName (letter outlines) | Map/LabelRaster.swift (Core Text) | ◐ (CI) |
-| PaintedArea | | ☐ |
-| NativeUi, MapControls, LayersUi, LocationUi, HuntingDetails | UI/ (same names); main screen layout in App/MapViewController.swift | ◐ (CI; Advanced lacks download-job, RAM-cache, idle-preparation, GPU-texture and imagery-ZIP options: the iOS loader has none of those yet) |
+| NativeUi, MapControls, LayersUi, LocationUi, HuntingDetails | UI/ (same names); main screen layout in App/MapViewController.swift | ◐ (CI; Advanced lacks download-job, RAM-cache, GPU-texture and imagery-ZIP options: URLSession and Metal manage those on iOS) |
 | TrackSheet (huts, tracks, DOC walks, Te Araroa pages, live alerts), ElevationProfileView (ProfileIndex in Core) | UI/TrackSheet.swift, UI/TrackSheet+TeAraroa.swift, UI/ElevationProfileView.swift | ◐ (CI; Te Araroa offline download with OfflineUi) |
 | PlannerUi (routes menu with search, route sheet, drawing along tracks, waypoint drag, GPX import/export/share), NativeSheet, RouteThumbnailView, RouteDatabase (SQLite) | UI/PlannerUi.swift, UI/NativeSheet.swift, App/RouteDatabase.swift | ◐ (CI) |
 | OfflineUi (paint and region tabs, saved regions, Save as PDF), RegionFrame | UI/OfflineUi.swift | ◐ (CI) |

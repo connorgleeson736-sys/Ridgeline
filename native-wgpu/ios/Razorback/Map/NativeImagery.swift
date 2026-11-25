@@ -198,6 +198,12 @@ final class NativeImagery {
         lock.lock(); plans[key] = p; planOrder.append(key); while planOrder.count > 512 { plans[planOrder.removeFirst()] = nil }; lock.unlock()
         return p
     }
+    /// Whether the tile is blended from several sources (worth keeping prepared).
+    func composed(_ z: Int, _ x: Int, _ y: Int) -> Bool {
+        guard settings().base == .LINZ else { return false }
+        let mode = plan(z, x, y).mode
+        return mode == "boundary" || (z > 18 && mode != "linz")
+    }
     private func esri(_ z: Int, _ x: Int, _ y: Int) -> String { "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/\(z)/\(y)/\(x)" }
     private func alternateZoom(_ z: Int) -> Int { min(z, settings().base == .TOPO ? TOPO_MAX_ZOOM : 18) }
     /// NZ Topo's tile at zoom [z]: Topo250 or Topo50 by the chosen switch (TopoLayers).

@@ -11,7 +11,9 @@ final class TerrainView: UIView {
     private var link: CADisplayLink?
     private var revision: Int64 = 0
     /// The camera (CameraPose's default: Aoraki/Mount Cook, as the Android app first opens).
-    var pose = CameraPose() { didSet { if pose != oldValue { cameraChanged = true; onCamera() } } }
+    var pose = CameraPose() { didSet { if pose != oldValue { cameraChanged = true; moved = CACurrentMediaTime(); onCamera() } } }
+    /// When the camera last moved (idle preparation waits 0.65 s after it).
+    private var moved = 0.0
     private var cameraChanged = true
     let loader: TileLoader
     private var resident = Set<TileLoader.Source>()
@@ -55,6 +57,12 @@ final class TerrainView: UIView {
         metalLayer.contentsScale = UIScreen.main.scale
         metalLayer.isOpaque = true
         isMultipleTouchEnabled = true
+        loader.powerSaving = powerSaving
+        // The system is short of memory: the renderer drops what the view does not show.
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self, self.handle != 0 else { return }
+            rl_release_unused(self.handle); self.refreshResidency(); self.cameraChanged = true
+        }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
     /// Settings changed (MainActivity's mapSettings.onChange): the renderer's style,
@@ -63,8 +71,9 @@ final class TerrainView: UIView {
     private func styleChanged(_ before: MapSettings.State, _ after: MapSettings.State) {
         let reset = loader.changeMapStyle(before, after)
         if handle != 0 {
-            if reset.images { rl_clear_images(handle); resident = resident.filter { $0.geometry } }
-            if reset.geometry { rl_clear_geometry(handle); resident = resident.filter { !$0.geometry } }
+            if reset.images { rl_clear_images(handle) }
+            if reset.geometry { rl_clear_geometry(handle) }
+            refreshResidency()
         }
         styleApplied = false
         gestures.maxZoom = after.base == .TOPO ? 16 : 19
@@ -414,13 +423,17 @@ final class TerrainView: UIView {
         link.add(to: .main, forMode: .common)
         self.link = link
         applyFrameRate()
+        // The overlay texture pool from the device's memory (TerrainView.kt overlayLayers);
+        // the tile budget stays the renderer's 96 images and 48 terrain tiles, the loader's limits.
+        let gb = Double(ProcessInfo.processInfo.physicalMemory) / Double(1 << 30)
+        rl_overlay_budget(handle, gb <= 3.2 ? 16 : gb <= 4.2 ? 24 : gb <= 6.2 ? 40 : 48)
     }
     // ---- Power saving and resolution while moving (Layers > Advanced) ----
     private static let displayPreferences = UserDefaults(suiteName: "display") ?? .standard
     /// Saves battery: up to 20 frames a second at lower resolution; labels and map layers
     /// update less often.
     var powerSaving: Bool = TerrainView.displayPreferences.bool(forKey: "powerSaving") {
-        didSet { TerrainView.displayPreferences.set(powerSaving, forKey: "powerSaving"); applyFrameRate() }
+        didSet { TerrainView.displayPreferences.set(powerSaving, forKey: "powerSaving"); loader.powerSaving = powerSaving; applyFrameRate() }
     }
     /// Fewer pixels while a gesture moves the map, a full frame once it stops (on by
     /// default on phones with 4 GB of memory or less, as Android).
@@ -462,10 +475,28 @@ final class TerrainView: UIView {
         if width < 1 || height < 1 { return }
         let wanted = loader.plan(pose, width, height)
         demandPacket = demand(wanted)
+        // What the renderer holds now: it drops tiles past its budget, and those load again.
+        refreshResidency()
         loader.request(wanted) { resident.contains($0) }
+        if !gestures.active && CACurrentMediaTime() - moved > 0.65 { loader.prepareIdle(pose, width, height) { resident.contains($0) } }
         loader.updateCoverage(pose)
         cameraChanged = false
         planned = CACurrentMediaTime()
+    }
+    private var residencyBuffer = [UInt8](repeating: 0, count: 8 + 1024 * 8)
+    /// The renderer's resident tiles (TerrainView.kt refreshResidency).
+    private func refreshResidency() {
+        guard handle != 0 else { resident.removeAll(); return }
+        for _ in 0..<2 {
+            let ok = residencyBuffer.withUnsafeMutableBufferPointer { rl_residency(handle, $0.baseAddress, $0.count) }
+            if ok != 0, let r = Residency.parse(residencyBuffer) {
+                resident = Set(r.geometry.map { TileLoader.Source(id: $0, geometry: true) } + r.images.map { TileLoader.Source(id: $0, geometry: false) })
+                return
+            }
+            // More tiles than the buffer holds: twice the room, once (at most 64k tiles).
+            if residencyBuffer.count >= 8 + 65_536 * 8 { return }
+            residencyBuffer = [UInt8](repeating: 0, count: residencyBuffer.count * 2)
+        }
     }
     @objc private func frame(_ link: CADisplayLink) {
         guard handle != 0 else { return }
