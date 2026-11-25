@@ -10,7 +10,7 @@
 //   routing, elevation and search on worker threads.
 // - Camera saved in an idle callback, not on every move.
 import config from './config.js';
-import { Map as MapLibre, setWorkerUrl, addProtocol, getVersion, setMaxParallelImageRequests, ScaleControl, AttributionControl } from '/vendor/maplibre-gl-6.16.0/maplibre-gl.mjs';
+import { Map as MapLibre, setWorkerUrl, addProtocol, getVersion, setMaxParallelImageRequests, ScaleControl, AttributionControl, config as maplibreConfig } from '/vendor/maplibre-gl-6.16.0-p1/maplibre-gl.mjs';
 import { build, GROUPS, sky, hatch, shown, grade, NZ_BOUNDS } from './style.js';
 import { START as A_COLOUR, END as B_COLOUR } from './chart.js';
 import { install as installOverview, loadOverview, loadGapIndex } from './overview.js';
@@ -27,7 +27,7 @@ import { walkFor } from '../core/walks.js';
 import { el, icon, store, toast } from './ui.js';
 import { dataUrl } from './data-url.js';
 
-setWorkerUrl('/vendor/maplibre-gl-6.16.0/maplibre-gl-worker.mjs');
+setWorkerUrl('/vendor/maplibre-gl-6.16.0-p1/maplibre-gl-worker.mjs');
 installOverview({ addProtocol });
 installVector({ addProtocol });
 loadOverview();
@@ -35,6 +35,15 @@ loadGapIndex();
 // Imagery, terrain and the app's overview tiles all come over HTTP/2: more requests
 // in flight than MapLibre's default 16 shortens the first full view.
 try { setMaxParallelImageRequests(24); } catch { /* older engines */ }
+// While the map moves (every pan, zoom and fly), MapLibre allows only 8 image
+// requests in flight, which is when new tiles are wanted most: at about 0.4 s for
+// a tile LINZ has not served lately, that is some 20 tiles a second against the
+// 100-150 of a tilted view. The same 24 as a still map.
+maplibreConfig.MAX_PARALLEL_IMAGE_REQUESTS_PER_FRAME = 24;
+// 3D terrain before imagery: the ground's heights decide which imagery tiles a
+// tilted view needs, and MapLibre's queue is otherwise first come, first served,
+// leaving terrain behind a whole view of imagery (patched MapLibre, PATCHES.md).
+maplibreConfig.IMAGE_REQUEST_PRIORITY = (request) => request.url.includes('pipeline=terrain-rgb');
 
 const $ = (id) => document.getElementById(id);
 const dark = matchMedia('(prefers-color-scheme: dark)');
