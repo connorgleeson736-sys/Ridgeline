@@ -423,8 +423,13 @@ final class TerrainView: UIView {
         link.add(to: .main, forMode: .common)
         self.link = link
         applyFrameRate()
-        // The overlay texture pool from the device's memory (TerrainView.kt overlayLayers);
-        // the tile budget stays the renderer's 96 images and 48 terrain tiles, the loader's limits.
+        // Room above the loader's limits (96 images, 48 terrain tiles) for the view's
+        // backdrop and idle tiles: at the limits exactly, each upload past them dropped
+        // a tile the view still wanted, which then loaded again, round and round.
+        // Android's value on most phones (TerrainView.kt: memoryClass/2 up to 128): up to
+        // 160 images and 192 terrain tiles within 128 images' and 192 heights' memory.
+        rl_tile_budget(handle, Int32(TerrainView.tileBudget))
+        // The overlay texture pool from the device's memory (TerrainView.kt overlayLayers).
         let gb = Double(ProcessInfo.processInfo.physicalMemory) / Double(1 << 30)
         rl_overlay_budget(handle, gb <= 3.2 ? 16 : gb <= 4.2 ? 24 : gb <= 6.2 ? 40 : 48)
     }
@@ -484,11 +489,15 @@ final class TerrainView: UIView {
         planned = CACurrentMediaTime()
     }
     private var residencyBuffer = [UInt8](repeating: 0, count: 8 + 1024 * 8)
-    /// The renderer's budget (its defaults, the loader's limits): 48 terrain tiles, 96 images.
+    static let tileBudget = 128
+    /// Spare room in the renderer's budget (rl_tile_budget), counted within its memory
+    /// cap: 128 images, 96 terrain tiles.
     private func room(_ geometry: Bool) -> Int {
         let held = resident.filter { $0.geometry == geometry }.count
-        return (geometry ? TileLoader.geometryLimit : TileLoader.imageLimit) - held
+        return (geometry ? TerrainView.tileBudget * 3 / 4 : TerrainView.tileBudget) - held
     }
+    /// Uploads since launch (loading diagnostics and the periodic log).
+    private(set) var uploads = 0
     /// The renderer's resident tiles (TerrainView.kt refreshResidency).
     private func refreshResidency() {
         guard handle != 0 else { resident.removeAll(); return }
@@ -534,7 +543,7 @@ final class TerrainView: UIView {
                 tile.source.geometry ? rl_upload_geometry_result(handle, Int32(id.z), Int32(id.x), Int32(id.y), b.baseAddress, b.count)
                     : rl_upload_image_result(handle, Int32(id.z), Int32(id.x), Int32(id.y), b.baseAddress, b.count)
             }
-            if result == 1 { resident.insert(tile.source); uploaded += 1; if !loaded { loaded = true; onStatus("") } }
+            if result == 1 { resident.insert(tile.source); uploaded += 1; uploads += 1; if !loaded { loaded = true; onStatus("") } }
             else { NSLog("Razorback: upload %@ %@: %d", tile.source.geometry ? "terrain" : "image", id.description, result) }
         }
         applyLayers()
@@ -576,7 +585,7 @@ final class TerrainView: UIView {
             }
         }
         revision += 1
-        if revision == 1 || revision % 300 == 0 { NSLog("Razorback: frame %lld, %d tiles resident", revision, resident.count) }
+        if revision == 1 || revision % 300 == 0 { NSLog("Razorback: frame %lld, %d tiles resident, %d uploads", revision, resident.count, uploads) }
         let shown = rl_render(handle, w, h, pose.longitude, pose.latitude, pose.zoom + log2(pixelScale), pose.zoom, pose.bearing, pose.pitch, pose.elevation, revision, 0, 0)
         if shown > 0 {
             submittedPose = pose; projectLabels(pose, w, h)
