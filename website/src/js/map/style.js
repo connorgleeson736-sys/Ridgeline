@@ -11,6 +11,14 @@ const TA_ATTRIBUTION = '<a href="https://www.teararoa.org.nz/" target="_blank" r
 export const TE_ARAROA_COLOUR = '#ef3b5d';
 const DOC_ATTRIBUTION = '<a href="https://www.doc.govt.nz/" target="_blank" rel="noopener">Department of Conservation</a> CC BY 4.0';
 
+/** Marks the coarse cover layers' tile addresses so their few tiles are fetched
+ * ahead of the detailed ones (main.js, IMAGE_REQUEST_PRIORITY): in a place not yet
+ * seen, blurred imagery then shows at once in place of empty ground. After `#`, so
+ * the fetched address, and the browser's cache, are the detailed layers' own. */
+export const COVER = '#cover';
+/** The aerial imagery's tile address (`raw`: LINZ's own colour, not natural). */
+export const aerialTiles = (natural, cover = false) => `bushline://aerial/{z}/{x}/{y}${natural ? '' : '?raw'}${cover ? COVER : ''}`;
+
 export const urls = {
   aerial: `${LINZ}/tiles/aerial/WebMercatorQuad/{z}/{x}/{y}.webp?api=${key}`,
   // LINZ's aerial tiles to zoom 14 are darkened by these two layers (black with
@@ -125,13 +133,13 @@ function buildStyle({ topography, settings, dark, fine = false, topoSize = 256, 
     sky: sky(dark),
     sources: {
       // Overview imagery for zooms 5–12 (the app's, averaged from LINZ's zoom-13 photography), LINZ beyond.
-      aerial: { type: 'raster', tiles: [`bushline://aerial/{z}/{x}/{y}${settings.natural ? '' : '?raw'}`], tileSize: imageSize, maxzoom: 19, bounds: [160, -53, 185, -28], attribution: config.esri ? `${LINZ_ATTRIBUTION} · gaps: ${ESRI_ATTRIBUTION}` : LINZ_ATTRIBUTION },
+      aerial: { type: 'raster', tiles: [aerialTiles(settings.natural)], tileSize: imageSize, maxzoom: 19, bounds: [160, -53, 185, -28], attribution: config.esri ? `${LINZ_ATTRIBUTION} · gaps: ${ESRI_ATTRIBUTION}` : LINZ_ATTRIBUTION },
       // Coarse covers, always resident under each base (the app's and the old website's
       // coarse cover): where finer tiles have not arrived, slightly blurred imagery shows
       // instead of a gap. A few tiles per view, from the same cached URLs.
-      'aerial-cover': { type: 'raster', tiles: [`bushline://aerial/{z}/{x}/{y}${settings.natural ? '' : '?raw'}`], tileSize: 256, maxzoom: 11, bounds: [160, -53, 185, -28] },
-      'satellite-cover': { type: 'raster', tiles: ['bushline://satellite/{z}/{x}/{y}'], tileSize: 256, maxzoom: 11, bounds: [160, -53, 185, -28] },
-      'topo-cover': { type: 'raster', tiles: [urls.topo], tileSize: 256, maxzoom: 11, bounds: [165, -49, 180, -33] },
+      'aerial-cover': { type: 'raster', tiles: [aerialTiles(settings.natural, true)], tileSize: 256, maxzoom: 11, bounds: [160, -53, 185, -28] },
+      'satellite-cover': { type: 'raster', tiles: [`bushline://satellite/{z}/{x}/{y}${COVER}`], tileSize: 256, maxzoom: 11, bounds: [160, -53, 185, -28] },
+      'topo-cover': { type: 'raster', tiles: [urls.topo + COVER], tileSize: 256, maxzoom: 11, bounds: [165, -49, 180, -33] },
       satellite: { type: 'raster', tiles: ['bushline://satellite/{z}/{x}/{y}'], tileSize: imageSize, maxzoom: 19, bounds: [160, -53, 185, -28], attribution: ESRI_ATTRIBUTION },
       // NZ Topo: LINZ's finest real detail is zoom 17 (18 is 17 enlarged), and on dense
       // screens a smaller tile size asks for finer tiles (main.js topoTileSize), as the

@@ -11,7 +11,7 @@
 // - Camera saved in an idle callback, not on every move.
 import config from './config.js';
 import { Map as MapLibre, setWorkerUrl, addProtocol, getVersion, setMaxParallelImageRequests, ScaleControl, AttributionControl, config as maplibreConfig } from '/vendor/maplibre-gl-6.16.0-p1/maplibre-gl.mjs';
-import { build, GROUPS, sky, hatch, shown, grade, NZ_BOUNDS } from './style.js';
+import { build, GROUPS, sky, hatch, shown, grade, NZ_BOUNDS, COVER, aerialTiles } from './style.js';
 import { START as A_COLOUR, END as B_COLOUR } from './chart.js';
 import { install as installOverview, loadOverview, loadGapIndex } from './overview.js';
 import { attach as attachOverlays } from './overlays.js';
@@ -40,10 +40,12 @@ try { setMaxParallelImageRequests(24); } catch { /* older engines */ }
 // a tile LINZ has not served lately, that is some 20 tiles a second against the
 // 100-150 of a tilted view. The same 24 as a still map.
 maplibreConfig.MAX_PARALLEL_IMAGE_REQUESTS_PER_FRAME = 24;
-// 3D terrain before imagery: the ground's heights decide which imagery tiles a
-// tilted view needs, and MapLibre's queue is otherwise first come, first served,
-// leaving terrain behind a whole view of imagery (patched MapLibre, PATCHES.md).
-maplibreConfig.IMAGE_REQUEST_PRIORITY = (request) => request.url.includes('pipeline=terrain-rgb');
+// Ahead of the detailed imagery: 3D terrain (the ground's heights decide which
+// imagery tiles a tilted view needs) and the coarse cover layers' few tiles (style.js
+// COVER: blurred imagery at once in a place not yet seen, where MapLibre has no
+// coarser tile of its own to stretch). MapLibre's queue is otherwise first come,
+// first served, leaving both behind a whole view of imagery (patched, PATCHES.md).
+maplibreConfig.IMAGE_REQUEST_PRIORITY = (request) => request.url.includes('pipeline=terrain-rgb') || request.url.endsWith(COVER);
 
 const $ = (id) => document.getElementById(id);
 const dark = matchMedia('(prefers-color-scheme: dark)');
@@ -511,7 +513,8 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
   function setNatural(on) {
     settings.natural = on; saveSettings();
     for (const id of ['aerial', 'satellite']) for (const l of [id, `${id}-cover`]) for (const [k, v] of Object.entries(grade(id, on))) map.setPaintProperty(l, k, v);
-    for (const src of ['aerial', 'aerial-cover']) map.getSource(src)?.setTiles([`bushline://aerial/{z}/{x}/{y}${on ? '' : '?raw'}`]);
+    map.getSource('aerial')?.setTiles([aerialTiles(on)]);
+    map.getSource('aerial-cover')?.setTiles([aerialTiles(on, true)]);
   }
   panel.append(
     el('div', { class: 'heading' }, el('h2', {}, 'Map layers'), el('button', { class: 'icon-button', type: 'button', 'aria-label': 'Close layers', onclick: () => close() }, '✕')),
