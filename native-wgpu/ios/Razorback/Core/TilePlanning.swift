@@ -61,3 +61,67 @@ enum SourceDemand {
         return out
     }
 }
+
+/// Coarser parents of the visible tiles, 2 and 3 levels up, with one ring of
+/// neighbours (a few screens wide), nearest to the camera first. Bounded: at most
+/// [perKind] tiles each for terrain and imagery per idle batch. (ParentPreload.kt)
+enum ParentPreload {
+    struct Tile: Hashable { let z: Int, x: Int, y: Int, geometry: Bool }
+    static func plan(_ visible: [Tile], _ pose: CameraPose, perKind: Int = 12) -> [Tile] {
+        let mx = (pose.longitude + 180) / 360, my = CameraMath.mercatorY(pose.latitude)
+        func distance(_ t: Tile) -> Double {
+            let n = Double(1 << t.z), dx = (Double(t.x) + 0.5) / n - mx, dy = (Double(t.y) + 0.5) / n - my
+            return dx * dx + dy * dy
+        }
+        var result: [Tile] = []
+        for geometry in [true, false] {
+            let tiles = visible.filter { $0.geometry == geometry }
+            guard let z = tiles.map({ $0.z }).max() else { continue }
+            // Two thirds of the batch two levels up (sharper stand-ins), the rest three
+            // levels up (wider reach), nearest to the camera first.
+            for (up, quota) in [(2, perKind * 2 / 3), (3, perKind - perKind * 2 / 3)] {
+                let level = z - up
+                if level < 1 { continue }
+                let n = 1 << level
+                var seen = Set<Tile>(), candidates: [Tile] = []
+                var parents = Set<Tile>(), parentOrder: [Tile] = []
+                for t in tiles where t.z >= level {
+                    let p = Tile(z: level, x: t.x >> (t.z - level), y: t.y >> (t.z - level), geometry: geometry)
+                    if parents.insert(p).inserted { parentOrder.append(p) }
+                }
+                for p in parentOrder { for dy in -1...1 { for dx in -1...1 {
+                    let y = p.y + dy
+                    if y < 0 || y >= n { continue }
+                    let c = Tile(z: level, x: ((p.x + dx) % n + n) % n, y: y, geometry: geometry)
+                    if seen.insert(c).inserted { candidates.append(c) }
+                } } }
+                // Stable: equal distances keep their first-seen order, as Kotlin's sortedBy.
+                let ordered = candidates.enumerated().sorted { a, b in
+                    let da = distance(a.element), db = distance(b.element)
+                    return da != db ? da < db : a.offset < b.offset
+                }.map { $0.element }
+                result.append(contentsOf: ordered.prefix(quota))
+            }
+        }
+        return result
+    }
+}
+
+/// The renderer's resident tiles (rl_residency): geometry count, image count (u32 LE
+/// each), then each tile as z<<44 | x<<22 | y (u64 LE), geometry first.
+enum Residency {
+    static func parse(_ bytes: [UInt8]) -> (geometry: Set<TileId>, images: Set<TileId>)? {
+        guard bytes.count >= 8 else { return nil }
+        func u32(_ i: Int) -> Int { Int(bytes[i]) | Int(bytes[i + 1]) << 8 | Int(bytes[i + 2]) << 16 | Int(bytes[i + 3]) << 24 }
+        let g = u32(0), i = u32(4)
+        guard g >= 0, i >= 0, bytes.count >= 8 + (g + i) * 8 else { return nil }
+        var geometry = Set<TileId>(), images = Set<TileId>()
+        for k in 0..<(g + i) {
+            var v: UInt64 = 0
+            for b in 0..<8 { v |= UInt64(bytes[8 + k * 8 + b]) << (8 * UInt64(b)) }
+            let id = TileId(Int(v >> 44), Int((v >> 22) & 0x3fffff), Int(v & 0x3fffff))
+            if k < g { geometry.insert(id) } else { images.insert(id) }
+        }
+        return (geometry, images)
+    }
+}

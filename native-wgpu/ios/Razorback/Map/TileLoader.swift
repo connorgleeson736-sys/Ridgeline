@@ -26,7 +26,7 @@ final class TileLoader {
     private let lock = NSLock()
     private var jobs: [Source: Operation] = [:]
     private var failures: [Source: Date] = [:]
-    private var decoded: [TileId: DemSampling.Raster] = [:], decodedOrder: [TileId] = []
+    private var decoded: [TileId: (raster: DemSampling.Raster, until: Int64)] = [:], decodedOrder: [TileId] = []
     private var ready: [Ready] = []
     /// The map's style and overlays, saved on this device (MapSettings).
     let mapSettings = MapSettings()
@@ -55,7 +55,7 @@ final class TileLoader {
     private(set) lazy var offlineOnly = preferences.bool(forKey: "offlineOnly")
     func offlineOnly(_ value: Bool) {
         offlineOnly = value; preferences.set(value, forKey: "offlineOnly")
-        lock.lock(); for (_, op) in jobs { op.cancel() }; jobs.removeAll(); ready.removeAll(); failures.removeAll(); decoded.removeAll(); decodedOrder.removeAll(); lock.unlock()
+        lock.lock(); for (_, op) in jobs { op.cancel() }; jobs.removeAll(); warm.removeAll(); warmFor = nil; ready.removeAll(); failures.removeAll(); decoded.removeAll(); decodedOrder.removeAll(); lock.unlock()
         onReady()
     }
     /// Detail steps (DetailPolicy): terrain and imagery, saved as Android's preferences.
@@ -70,6 +70,64 @@ final class TileLoader {
     /// Called (on any thread) when tiles are ready to upload.
     var onReady: () -> Void = {}
 
+    // ---- Prepared tiles (PreparedTerrainCache.kt) ----
+    /// Finished terrain heights, and imagery composed from several sources (the gap
+    /// atlas's blends), kept on disk: an eighth of the automatic cache, at most 128 MiB.
+    let preparedTerrain: PreparedCache, preparedImages: PreparedCache
+    private let preparedWrites = DispatchQueue(label: "RazorbackPreparedWrites", qos: .utility)
+    private var preparedPending = 0
+    /// The freshness of the sources a tile is built from, collected on its thread.
+    final class Provenance { var until = Int64.max }
+    static let PROVENANCE = "RazorbackProvenance"
+    static func millis() -> Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded()) }
+    /// A source read on this thread stays fresh until [until] (epoch ms).
+    func note(_ until: Int64) {
+        if let p = Thread.current.threadDictionary[TileLoader.PROVENANCE] as? Provenance { p.until = min(p.until, until) }
+    }
+    /// [body]'s result and when the first of the sources it read goes stale (also noted
+    /// for an enclosing collection).
+    func collecting<T>(_ body: () throws -> T) rethrows -> (T, Int64) {
+        let dictionary = Thread.current.threadDictionary
+        let outer = dictionary[TileLoader.PROVENANCE] as? Provenance
+        let mine = Provenance()
+        dictionary[TileLoader.PROVENANCE] = mine
+        defer { dictionary[TileLoader.PROVENANCE] = outer; if let o = outer { o.until = min(o.until, mine.until) } }
+        let value = try body()
+        return (value, mine.until)
+    }
+    /// Kept in the background while its sources stay fresh for a minute or more; at most
+    /// 24 MiB waiting (writes are dropped beyond: the cache is optional).
+    private func keepPrepared(_ cache: PreparedCache, _ id: TileId, _ payload: Data, _ variant: String, _ until: Int64) {
+        let now = TileLoader.millis()
+        if until == Int64.max || until < now + 60_000 { return }
+        lock.lock()
+        if preparedPending + payload.count > 24 << 20 { lock.unlock(); return }
+        preparedPending += payload.count
+        lock.unlock()
+        preparedWrites.async { [weak self] in
+            cache.put(id, payload, variant, until: until, now: TileLoader.millis())
+            guard let self = self else { return }
+            self.lock.lock(); self.preparedPending -= payload.count; self.lock.unlock()
+        }
+    }
+
+    // ---- Idle preparation (TileLoader.prepareIdle) ----
+    /// Layers > Advanced: coarser tiles around the view (on by default) and the next
+    /// finer ones (off), loaded while the map is still. Main thread.
+    private(set) lazy var parentPreload = preferences.object(forKey: "parentPreload") as? Bool ?? true
+    private(set) lazy var prepareAhead = preferences.bool(forKey: "prepareAhead")
+    func parentPreload(_ value: Bool) { parentPreload = value; preferences.set(value, forKey: "parentPreload"); clearWarm() }
+    func prepareAhead(_ value: Bool) { prepareAhead = value; preferences.set(value, forKey: "prepareAhead"); clearWarm() }
+    /// Power saving: no idle work.
+    var powerSaving = false { didSet { if powerSaving { clearWarm() } } }
+    /// The idle batch's tiles, and the view (wanted tiles) it was made for.
+    private var warm = Set<Source>(), warmFor: Set<Source>?, lastWanted = Set<Source>()
+    private func clearWarm() {
+        lock.lock(); defer { lock.unlock() }
+        for source in warm { jobs[source]?.cancel(); jobs[source] = nil }
+        warm.removeAll(); warmFor = nil
+    }
+
     static let imageLimit = 96, geometryLimit = 48
     init(_ assets: AssetSource) {
         self.assets = assets
@@ -80,7 +138,13 @@ final class TileLoader {
         let config = URLSessionConfiguration.default
         // Layers > Advanced: the automatic disk cache's size (MiB; applies after a restart).
         let cacheMiB = (UserDefaults(suiteName: "tile-loader")?.object(forKey: "automaticCacheMiB") as? Int ?? 1000).coerceIn(0, 1000)
-        config.urlCache = URLCache(memoryCapacity: 32 << 20, diskCapacity: cacheMiB << 20, diskPath: "native-tiles")
+        let preparedBytes = min(128 << 20, (cacheMiB << 20) / 8)
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        preparedTerrain = PreparedCache(directory: caches.appendingPathComponent("native-terrain-v1"), limit: preparedBytes / 2,
+                                        namespace: "terrain-dem-mesh129-profile-v1", payloadBytes: 129 * 129 * 4 + 16)
+        preparedImages = PreparedCache(directory: caches.appendingPathComponent("native-compositions-v1"), limit: preparedBytes / 2,
+                                       namespace: "rgba-premultiplied-gap-deshaded-v1", payloadBytes: 262_144)
+        config.urlCache = URLCache(memoryCapacity: 32 << 20, diskCapacity: (cacheMiB << 20) - preparedBytes, diskPath: "native-tiles")
         config.requestCachePolicy = .useProtocolCachePolicy
         config.httpMaximumConnectionsPerHost = 6
         config.timeoutIntervalForRequest = 20
@@ -106,15 +170,7 @@ final class TileLoader {
             var ids: [TileId] = []
             // A flat map: MapLibre's plane coverage (raster sources round the tile zoom).
             if !state.threeD, let flat = FlatSelection.plan(width, height, pose, target, topo ? max(budget, limit) : budget, maxZoom, roundZoom: !geometry) { ids = flat }
-            else {
-                var buffer = [UInt8](repeating: 0, count: 512 * 12)
-                let count = buffer.withUnsafeMutableBufferPointer { b in
-                    rl_plan_focused(Int32(width), Int32(height), pose.longitude, pose.latitude, pose.zoom, pose.bearing, pose.pitch, pose.elevation,
-                                    Int32(budget), target, Int32(maxZoom), 1.0, .nan, .nan, .nan, b.baseAddress, b.count)
-                }
-                let r = ByteReader(buffer)
-                for i in 0..<Int(max(0, count)) { ids.append(TileId(Int(r.int(at: i * 12)), Int(r.int(at: i * 12 + 4)), Int(r.int(at: i * 12 + 8)))) }
-            }
+            else { ids = rendererPlan(pose, width, height, budget, target, maxZoom, 1.0) }
             if ids.isEmpty { continue }
             let ranked = SourceDemand.bounded(ids, limit)
             for (id, rank) in ranked { out.append((Source(id: id, geometry: geometry), rank)) }
@@ -122,23 +178,82 @@ final class TileLoader {
         }
         return out
     }
+    private func rendererPlan(_ pose: CameraPose, _ width: Int, _ height: Int, _ budget: Int, _ target: Double, _ maxZoom: Int, _ margin: Double) -> [TileId] {
+        var buffer = [UInt8](repeating: 0, count: 512 * 12)
+        let count = buffer.withUnsafeMutableBufferPointer { b in
+            rl_plan_focused(Int32(width), Int32(height), pose.longitude, pose.latitude, pose.zoom, pose.bearing, pose.pitch, pose.elevation,
+                            Int32(budget), target, Int32(maxZoom), margin, .nan, .nan, .nan, b.baseAddress, b.count)
+        }
+        let r = ByteReader(buffer)
+        return (0..<Int(max(0, count))).map { i in TileId(Int(r.int(at: i * 12)), Int(r.int(at: i * 12 + 4)), Int(r.int(at: i * 12 + 8))) }
+    }
+    /// The renderer's plan for one kind at its full budget, with a [margin] round the view.
+    private func focusedPlan(_ geometry: Bool, _ pose: CameraPose, _ width: Int, _ height: Int, margin: Double) -> [TileId] {
+        let state = settings
+        let topo = !geometry && state.base == .TOPO
+        let target = topo ? TOPO_TARGET_PX / max(1.0, density) : DetailPolicy.target(geometry, geometry ? terrainDetail : imageryDetail)
+        let maxZoom = geometry ? 22 : (state.base == .LINZ ? 19 : state.base == .TOPO ? TOPO_MAX_ZOOM : 18)
+        return rendererPlan(pose, width, height, geometry ? TileLoader.geometryLimit : TileLoader.imageLimit, target, maxZoom, margin)
+    }
     /// Starts the wanted tiles not resident or loading; cancels the rest.
     func request(_ wanted: [(Source, Int)], resident: (Source) -> Bool) {
         let wantedSet = Set(wanted.map { $0.0 })
         lock.lock(); defer { lock.unlock() }
-        for (source, op) in jobs where !wantedSet.contains(source) { op.cancel(); jobs[source] = nil }
+        // A new view: the idle batch made for the last one is dropped.
+        if wantedSet != lastWanted { lastWanted = wantedSet; warm.removeAll(); warmFor = nil }
+        for (source, op) in jobs where !wantedSet.contains(source) && !warm.contains(source) { op.cancel(); jobs[source] = nil }
         let now = Date()
         for (source, rank) in wanted.sortedBy({ $0.1 }) {
             if jobs[source] != nil || resident(source) { continue }
             if let retry = failures[source], retry > now { continue }
-            let op = BlockOperation()
-            op.queuePriority = rank < 8 ? .veryHigh : rank < 64 ? .high : .normal
-            op.addExecutionBlock { [weak self, weak op] in
-                guard let self = self, let op = op, !op.isCancelled else { return }
-                self.load(source, op)
+            schedule(source, rank < 8 ? .veryHigh : rank < 64 ? .high : .normal)
+        }
+    }
+    /// Under the lock.
+    private func schedule(_ source: Source, _ priority: Operation.QueuePriority) {
+        let op = BlockOperation()
+        op.queuePriority = priority
+        op.addExecutionBlock { [weak self, weak op] in
+            guard let self = self, let op = op, !op.isCancelled else { return }
+            self.load(source, op)
+        }
+        jobs[source] = op
+        work.addOperation(op)
+    }
+    /// The map is still and everything it shows has loaded: one small batch of tiles
+    /// it may want next (TileLoader.prepareIdle), at the lowest priority. Main thread.
+    func prepareIdle(_ pose: CameraPose, _ width: Int, _ height: Int, resident: (Source) -> Bool) {
+        if !(parentPreload || prepareAhead) || powerSaving || offlineOnly { return }
+        lock.lock()
+        let wanted = lastWanted
+        let busy = wanted.isEmpty || warmFor == wanted || !ready.isEmpty || jobs.keys.contains { !warm.contains($0) }
+        lock.unlock()
+        if busy { return }
+        var extras: [Source] = [], seen = Set<Source>()
+        if parentPreload {
+            for t in ParentPreload.plan(wanted.map { ParentPreload.Tile(z: $0.id.z, x: $0.id.x, y: $0.id.y, geometry: $0.geometry) }, pose) {
+                let s = Source(id: TileId(t.z, t.x, t.y), geometry: t.geometry)
+                if !wanted.contains(s) && !resident(s) && seen.insert(s).inserted { extras.append(s) }
             }
-            jobs[source] = op
-            work.addOperation(op)
+        }
+        if prepareAhead {
+            // The renderer's plan for a view a third wider: its first two tiles not shown.
+            for geometry in [true, false] {
+                var taken = 0
+                for id in focusedPlan(geometry, pose, width, height, margin: 1.3) where taken < 2 {
+                    let s = Source(id: id, geometry: geometry)
+                    if !wanted.contains(s) && !resident(s) && seen.insert(s).inserted { extras.append(s); taken += 1 }
+                }
+            }
+        }
+        lock.lock(); defer { lock.unlock() }
+        if wanted != lastWanted { return }
+        warmFor = wanted
+        let now = Date()
+        for source in extras where jobs[source] == nil {
+            if let retry = failures[source], retry > now { continue }
+            warm.insert(source)
+            schedule(source, .veryLow)
         }
     }
     private func load(_ source: Source, _ op: Operation) {
@@ -146,10 +261,11 @@ final class TileLoader {
             let bytes = source.geometry ? try geometry(source.id, op) : try image(source.id)
             lock.lock(); jobs[source] = nil; failures[source] = nil
             if !op.isCancelled { ready.append(Ready(source: source, bytes: bytes)) }
+            warm.remove(source)
             lock.unlock()
             onReady()
         } catch {
-            lock.lock(); jobs[source] = nil; failures[source] = Date().addingTimeInterval(5); lock.unlock()
+            lock.lock(); jobs[source] = nil; warm.remove(source); failures[source] = Date().addingTimeInterval(5); lock.unlock()
             NSLog("Razorback: tile %@ %@ failed: %@", source.geometry ? "terrain" : "image", source.id.description, "\(error)")
         }
     }
@@ -160,6 +276,7 @@ final class TileLoader {
         let images = before.base != after.base || before.natural != after.natural || (after.base == .TOPO && before.topoSwitch.bitPattern != after.topoSwitch.bitPattern)
         lock.lock()
         for (source, op) in jobs where source.geometry ? geometry : images { op.cancel(); jobs[source] = nil }
+        warm = warm.filter { !($0.geometry ? geometry : images) }; warmFor = nil
         ready.removeAll { $0.source.geometry ? geometry : images }
         failures.removeAll()
         lock.unlock()
@@ -180,16 +297,21 @@ final class TileLoader {
     /// download's thread, 2xx bodies are kept in the region too.
     func fetch(_ url: URL) throws -> (Data, Int) {
         let text = url.absoluteString
-        if let stored = offline.read(text) { return (stored, 200) }
+        // A saved region's file: kept until the region is deleted; looked at again weekly.
+        if let stored = offline.read(text) { note(TileLoader.millis() + 7 * 86_400_000); return (stored, 200) }
         let region = Thread.current.threadDictionary[TileLoader.REGION] as? RegionBatch
         var request = URLRequest(url: url)
         if offlineOnly && region == nil { request.cachePolicy = .returnCacheDataDontLoad }
         // A region download keeps under the map server's request limit.
         if region != nil { downloadState.pace() }
         let done = DispatchSemaphore(value: 0)
-        var result: (Data, Int)?, failure: Error?
+        var result: (Data, Int)?, failure: Error?, headers: [String: String] = [:]
         let task = session.dataTask(with: request) { data, response, error in
-            if let e = error { failure = e } else { result = (data ?? Data(), (response as? HTTPURLResponse)?.statusCode ?? 0) }
+            if let e = error { failure = e } else {
+                let http = response as? HTTPURLResponse
+                result = (data ?? Data(), http?.statusCode ?? 0)
+                for (k, v) in http?.allHeaderFields ?? [:] { if let k = k as? String, let v = v as? String { headers[k] = v } }
+            }
             done.signal()
         }
         if region != nil { task.priority = URLSessionTask.lowPriority }
@@ -197,6 +319,8 @@ final class TileLoader {
         done.wait()
         if let f = failure { throw f }
         guard let r = result else { throw HttpError(status: 0) }
+        let now = TileLoader.millis()
+        note(HttpFreshness.deadline(headers, received: now, now: now))
         if let batch = region, (200...299).contains(r.1) { batch.add(text, r.0) }
         if CacheCoverage.parse(text) != nil && (200...299).contains(r.1) { noteStored(text) }
         return r
@@ -218,6 +342,10 @@ final class TileLoader {
                      "Imagery: \(settings.base.rawValue) · detail \(imageryDetail) · terrain detail \(terrainDetail)",
                      "Downloaded maps only: \(offlineOnly ? "on" : "off")", "Region download: \(downloadState.running ? "running" : "idle")"]
         lines.append("Stored tiles recorded: \(storedIndex.count)")
+        lines.append("Prepared terrain: \(preparedTerrain.summary)")
+        lines.append("Prepared imagery: \(preparedImages.summary)")
+        lock.lock(); let idle = warm.count; lock.unlock()
+        lines.append("Idle preparation: \(idle) loading · parents \(parentPreload ? "on" : "off") · ahead \(prepareAhead ? "on" : "off")\(powerSaving ? " · paused (power saving)" : "")")
         return lines.joined(separator: "\n")
     }
 
@@ -321,7 +449,16 @@ final class TileLoader {
     }
     private func raster(_ id: TileId) throws -> DemSampling.Raster {
         lock.lock(); let old = decoded[id]; lock.unlock()
-        if let o = old { return o }
+        // Decoded rasters are reused while their sources are fresh (or offline-only).
+        if let o = old, o.until > TileLoader.millis() || offlineOnly { note(o.until); return o.raster }
+        let (result, until) = try collecting { try decodeRaster(id) }
+        lock.lock()
+        if decoded.updateValue((result, until), forKey: id) == nil { decodedOrder.append(id) }
+        while decodedOrder.count > 96 { decoded[decodedOrder.removeFirst()] = nil }
+        lock.unlock()
+        return result
+    }
+    private func decodeRaster(_ id: TileId) throws -> DemSampling.Raster {
         let (body, status) = try fetch(linz("elevation", id, "png"))
         if status != 200 && status != 404 { throw HttpError(status: status) }
         if status == 404 && id.z == 0 { throw HttpError(status: 404) }
@@ -338,13 +475,16 @@ final class TileLoader {
             }
             result = DemSampling.Raster(id, pixels)
         }
-        lock.lock(); decoded[id] = result; decodedOrder.append(id)
-        while decodedOrder.count > 96 { decoded[decodedOrder.removeFirst()] = nil }
-        lock.unlock()
         return result
     }
     private func geometry(_ id: TileId, _ op: Operation) throws -> Data {
         if !settings.needsElevation() { return Data(count: 129 * 129 * 4) }
+        if let stored = preparedTerrain.get(id, now: TileLoader.millis(), acceptExpired: offlineOnly) { return stored }
+        let (data, until) = try collecting { try buildGeometry(id, op) }
+        keepPrepared(preparedTerrain, id, data, "", until)
+        return data
+    }
+    private func buildGeometry(_ id: TileId, _ op: Operation) throws -> Data {
         let heights = try DemSampling.terrainMesh(id.z, id.x, id.y, { if op.isCancelled { throw Cancelled() } }) { try self.raster($0) }
         var data = Data(capacity: 129 * 129 * 4 + 16)
         heights.withUnsafeBufferPointer { data.append(UnsafeBufferPointer(start: UnsafeRawPointer($0.baseAddress!).assumingMemoryBound(to: UInt8.self), count: $0.count * 4)) }
@@ -356,7 +496,16 @@ final class TileLoader {
     }
 
     // ---- Imagery ----
-    private func image(_ id: TileId) throws -> Data { Data(try imagery.loadRgba(id.z, id.x, id.y)) }
+    /// Tiles blended from several sources (along the gap atlas's boundaries, and past
+    /// zoom 18) are kept prepared; single-source tiles decode faster than a file reads.
+    private func image(_ id: TileId) throws -> Data {
+        guard imagery.composed(id.z, id.x, id.y) else { return Data(try imagery.loadRgba(id.z, id.x, id.y)) }
+        let variant = settings.natural ? "natural" : "raw"
+        if let stored = preparedImages.get(id, variant, now: TileLoader.millis(), acceptExpired: offlineOnly) { return stored }
+        let (rgba, until) = try collecting { Data(try imagery.loadRgba(id.z, id.x, id.y)) }
+        if variant == (settings.natural ? "natural" : "raw") && settings.base == .LINZ { keepPrepared(preparedImages, id, rgba, variant, until) }
+        return rgba
+    }
     /// Reads the imagery catalogues in the background (Android's imageryReady).
     func prepare() { work.addOperation { [weak self] in self?.imagery.initialize() } }
 }
