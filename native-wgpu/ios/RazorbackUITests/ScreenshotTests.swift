@@ -53,6 +53,11 @@ final class ScreenshotTests: XCTestCase {
         if offline.waitForExistence(timeout: 5) {
             offline.tap(); sleep(4)
             keep("11-offline-paint", app)
+            // Hold, then drag: a painted stroke, its size estimate in the bar.
+            map.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3))
+                .press(forDuration: 0.6, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.45)))
+            sleep(4)
+            keep("11b-offline-painted", app)
             let region = app.descendants(matching: .any)["Region"].firstMatch
             if region.waitForExistence(timeout: 3) { region.tap(); sleep(6); keep("12-offline-region", app) }
             if app.buttons["Close offline maps"].exists { app.buttons["Close offline maps"].tap(); sleep(2) }
