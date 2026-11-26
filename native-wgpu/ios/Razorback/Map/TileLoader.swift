@@ -229,11 +229,12 @@ final class TileLoader {
     /// Starts the wanted tiles not resident or loading; cancels the rest.
     /// [covered]: whether the renderer already shows a tile, itself or by complete finer
     /// children ([allowAncestors] too, for the ancestors other wanted tiles fall back on).
-    func request(_ wanted: [(Source, Int)], resident: (Source) -> Bool, covered: (Source, Bool) -> Bool = { _, _ in false }) {
+    func request(_ wanted: [(Source, Int)], resident: (Source) -> Bool, covered: @escaping (Source, Bool) -> Bool = { _, _ in false }) {
         let wantedSet = Set(wanted.map { $0.0 })
         lock.lock(); defer { lock.unlock() }
         // A new view: the idle batch made for the last one is dropped.
         if wantedSet != lastWanted { lastWanted = wantedSet; warm.removeAll(); warmFor = nil }
+        ranks = Dictionary(wanted, uniquingKeysWith: { a, _ in a }); coverageProbe = covered
         // Wanted tiles that other wanted tiles fall back on (their ancestors).
         var fallbacks = Set<Source>()
         for (source, _) in wanted { var id = source.id
@@ -308,8 +309,11 @@ final class TileLoader {
             lock.lock(); jobs[source] = nil; failures[source] = nil
             if !op.isCancelled { ready.append(Ready(source: source, bytes: bytes)) }
             lock.unlock()
+            // The whole mesh replaces a provisional interior; a dropped one withdraws it.
+            if source.geometry { releaseInterior(source.id, withdraw: op.isCancelled) }
             onReady()
         } catch {
+            if source.geometry { releaseInterior(source.id, withdraw: true) }
             lock.lock(); jobs[source] = nil; warm.remove(source); failures[source] = Date().addingTimeInterval(5); lock.unlock()
             NSLog("Razorback: tile %@ %@ failed: %@", source.geometry ? "terrain" : "image", source.id.description, "\(error)")
         }
@@ -513,13 +517,39 @@ final class TileLoader {
         // (Refetching stale ones halved the loading rate in CI: LINZ's elevation answers
         // carry short or no lifetimes, so every neighbouring mesh revalidated them.)
         if let o = old { note(o.until); return o.raster }
-        let (result, until) = try collecting { try decodeRaster(id) }
+        // One decode per elevation tile at a time (SharedDecode.kt): a second asker waits for it.
         lock.lock()
-        if decoded.updateValue((result, until), forKey: id) == nil { decodedOrder.append(id) }
-        while decodedOrder.count > 96 { decoded[decodedOrder.removeFirst()] = nil }
+        if let cached = decoded[id] { lock.unlock(); note(cached.until); return cached.raster }
+        if let flight = rasterFlights[id] {
+            lock.unlock()
+            flight.done.wait()
+            if let r = flight.raster { note(flight.until); return r }
+            throw flight.error ?? HttpError(status: 0)
+        }
+        let flight = RasterFlight(); rasterFlights[id] = flight
         lock.unlock()
-        return result
+        defer { lock.lock(); rasterFlights[id] = nil; lock.unlock(); flight.done.signal(count: Int.max / 2) }
+        do {
+            let (result, until) = try collecting { try decodeRaster(id) }
+            flight.raster = result; flight.until = until
+            lock.lock()
+            if decoded.updateValue((result, until), forKey: id) == nil { decodedOrder.append(id) }
+            while decodedOrder.count > 96 { decoded[decodedOrder.removeFirst()] = nil }
+            lock.unlock()
+            return result
+        } catch { flight.error = error; throw error }
     }
+    /// A decode in progress, for those who ask for the same tile meanwhile.
+    final class RasterFlight {
+        let done = Gate(); var raster: DemSampling.Raster?; var until: Int64 = 0; var error: Error?
+    }
+    /// Opened once; every waiter, before or after, passes.
+    final class Gate {
+        private let condition = NSCondition(); private var open = false
+        func wait() { condition.lock(); while !open { condition.wait() }; condition.unlock() }
+        func signal(count: Int) { condition.lock(); open = true; condition.broadcast(); condition.unlock() }
+    }
+    private var rasterFlights: [TileId: RasterFlight] = [:]
     private func decodeRaster(_ id: TileId) throws -> DemSampling.Raster {
         let (body, status) = try fetch(linz("elevation", id, "png"))
         if status != 200 && status != 404 { throw HttpError(status: status) }
@@ -547,6 +577,17 @@ final class TileLoader {
         return data
     }
     private func buildGeometry(_ id: TileId, _ op: Operation) throws -> Data {
+        // Every independent input admitted before the CPU work (GeometryInputPipeline.kt):
+        // the tile's own elevation first, a provisional interior from it, then the rim
+        // tiles together rather than one after another.
+        let sz = DemSampling.terrainSourceZoom(id.z), shift = id.z - sz
+        let centre = TileId(sz, id.x >> shift, id.y >> shift)
+        let main = try raster(centre)
+        if op.isCancelled { throw Cancelled() }
+        offerInterior(id, main)
+        let rim = DemSampling.footprint(id.z, id.x, id.y, sz).filter { $0 != centre }
+        if rim.count > 1 { DispatchQueue.concurrentPerform(iterations: rim.count) { i in if !op.isCancelled { _ = try? self.raster(rim[i]) } } }
+        if op.isCancelled { throw Cancelled() }
         let heights = try DemSampling.terrainMesh(id.z, id.x, id.y, { if op.isCancelled { throw Cancelled() } }) { try self.raster($0) }
         var data = Data(capacity: 129 * 129 * 4 + 16)
         heights.withUnsafeBufferPointer { data.append(UnsafeBufferPointer(start: UnsafeRawPointer($0.baseAddress!).assumingMemoryBound(to: UInt8.self), count: $0.count * 4)) }
@@ -555,6 +596,42 @@ final class TileLoader {
         withUnsafeBytes(of: &nan) { data.append(contentsOf: $0) }
         _ = data.withUnsafeMutableBytes { b in rl_terrain_profile(b.baseAddress!.assumingMemoryBound(to: UInt8.self), b.count) }
         return data
+    }
+
+    // ---- Progressive terrain (TileLoader.interiorProgress) ----
+    /// A provisional interior for a terrain tile (its token and packet), or its
+    /// withdrawal (nil packet): the renderer shows it until the whole mesh arrives. Any thread.
+    var onInterior: (TileId, Int64, [UInt8]?) -> Void = { _, _, _ in }
+    /// The wanted tiles' ranks and what the renderer shows, as of the last request.
+    private var ranks: [Source: Int] = [:]
+    private var coverageProbe: (Source, Bool) -> Bool = { _, _ in false }
+    private var interiorOwners: [TileId: Int64] = [:], interiorToken: Int64 = 0
+    /// Layers > Advanced: rough terrain from a tile's own elevation while its rim loads.
+    func progressiveTerrain(_ enabled: Bool) {
+        mapSettings.progressiveTerrain(enabled)
+        if enabled { return }
+        lock.lock(); let owners = interiorOwners; interiorOwners.removeAll(); lock.unlock()
+        for (id, token) in owners { onInterior(id, token, nil) }
+    }
+    /// Any nearby wanted terrain tile whose own elevation has arrived may show its
+    /// measured interior while the neighbouring rim elevation is pending; the renderer
+    /// keeps the rim with complete parent terrain. Only where something is shown already.
+    private func offerInterior(_ id: TileId, _ main: DemSampling.Raster) {
+        let state = settings
+        guard mapSettings.progressiveTerrain, state.threeD, state.needsElevation(), (1...19).contains(id.z), main.id.z == id.z - 1 else { return }
+        lock.lock(); let rank = ranks[Source(id: id, geometry: true)], probe = coverageProbe; lock.unlock()
+        guard let r = rank, ProgressiveTerrain.eligibleRank(r),
+              probe(Source(id: id, geometry: true), true), probe(Source(id: id, geometry: false), true) else { return }
+        lock.lock()
+        guard interiorOwners.count < ProgressiveTerrain.MAX_STAGED, interiorOwners[id] == nil else { lock.unlock(); return }
+        interiorToken += 1; let token = interiorToken; interiorOwners[id] = token
+        lock.unlock()
+        guard let patch = MeasuredInterior.sample(id.z, id.x, id.y, main) else { lock.lock(); interiorOwners[id] = nil; lock.unlock(); return }
+        onInterior(id, token, patch.packet)
+    }
+    private func releaseInterior(_ id: TileId, withdraw: Bool) {
+        lock.lock(); let token = interiorOwners.removeValue(forKey: id); lock.unlock()
+        if withdraw, let t = token { onInterior(id, t, nil) }
     }
 
     // ---- Imagery ----

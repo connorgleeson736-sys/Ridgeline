@@ -61,6 +61,7 @@ final class TerrainView: UIView {
         // A finished tile wakes a paused map (coalesced: one hop to the main thread at a time).
         let signal = readySignal
         loader.onReady = { [weak self] in if signal.raise() { DispatchQueue.main.async { signal.clear(); self?.requestFrame() } } }
+        loader.onInterior = { [weak self] id, token, packet in DispatchQueue.main.async { self?.interior(id, token, packet) } }
         // The system is short of memory: the renderer drops what the view does not show.
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self, self.handle != 0 else { return }
@@ -546,6 +547,16 @@ final class TerrainView: UIView {
     private var appliedDemand: [UInt8]?
     private var coverageIndex = (geometry: ResidentCoverage.Index([]), images: ResidentCoverage.Index([]))
     private var focusWakeAt = 0.0
+    /// Provisional terrain interiors waiting to upload (TerrainView.kt offerInterior).
+    private var interiors: [TileId: (Int64, [UInt8])] = [:]
+    private func interior(_ id: TileId, _ token: Int64, _ packet: [UInt8]?) {
+        if let p = packet { interiors[id] = (token, p) }
+        else {
+            if interiors[id]?.0 == token { interiors[id] = nil }
+            if handle != 0 { rl_clear_interior(handle, Int32(id.z), Int32(id.x), Int32(id.y), token) }
+        }
+        requestFrame()
+    }
     /// The ground under the view's centre (the renderer's depth): longitude, latitude, height.
     private func centrePoint(_ w: Int32, _ h: Int32) -> [Double]? {
         var out = [UInt8](repeating: 0, count: 24)
@@ -616,8 +627,21 @@ final class TerrainView: UIView {
             }
             if result == 1 {
                 resident.insert(tile.source); uploaded += 1; uploads += 1; geometryChanged = geometryChanged || tile.source.geometry
+                if tile.source.geometry { interiors[id] = nil }
                 if !loaded { loaded = true; onStatus("") }
             } else { NSLog("Razorback: upload %@ %@: %d", tile.source.geometry ? "terrain" : "image", id.description, result) }
+        }
+        // Provisional interiors are terrain uploads too: at most two a frame, oldest first.
+        var interiorsSent = 0
+        for (id, entry) in interiors.sorted(by: { $0.value.0 < $1.value.0 }) {
+            if interiorsSent >= 2 || CACurrentMediaTime() - started > 0.008 { drawPending = true; break }
+            interiors[id] = nil
+            if resident.contains(TileLoader.Source(id: id, geometry: true)) { continue }
+            var packet = entry.1
+            if packet.withUnsafeMutableBufferPointer({ rl_upload_interior(handle, Int32(id.z), Int32(id.x), Int32(id.y), entry.0, $0.baseAddress, $0.count) }) != 0 {
+                geometryChanged = true; changed = true
+            }
+            interiorsSent += 1
         }
         // More waiting: the next frame continues.
         if loader.readyCount > 0 { drawPending = true }

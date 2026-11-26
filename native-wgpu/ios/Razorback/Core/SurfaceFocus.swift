@@ -101,7 +101,15 @@ extension TileId {
 enum ResidentCoverage {
     final class Index {
         private let available: Set<TileId>
-        private lazy var full: Set<TileId> = {
+        private let lock = NSLock()
+        private var built: Set<TileId>?
+        /// Built on first use, once, whichever thread asks (the loader's workers too).
+        private var full: Set<TileId> {
+            lock.lock(); defer { lock.unlock() }
+            if let b = built { return b }
+            let b = buildFull(); built = b; return b
+        }
+        private func buildFull() -> Set<TileId> {
             var out = available
             for source in available {
                 var node = source
@@ -113,7 +121,7 @@ enum ResidentCoverage {
                 }
             }
             return out
-        }()
+        }
         init(_ available: Set<TileId>) { self.available = available }
         func complete(_ target: TileId, allowAncestors: Bool = true) -> Bool {
             if available.contains(target) { return true }

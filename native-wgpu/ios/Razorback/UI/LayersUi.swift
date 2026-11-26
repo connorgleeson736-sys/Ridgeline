@@ -252,6 +252,7 @@ final class LayersUi {
         parent.addArrangedSubview(scale)
         note(parent, "Tints the terrain by how detailed the imagery stored on this phone is (automatic cache and saved regions): red little or none, through yellow, to green detailed. Shows what will be sharp offline.", 12)
         slider(parent, "Automatic disk cache", 1000, loader.automaticCacheMiB, release: true, { "\($0) MiB · applies after restart" }) { loader.automaticCacheMiB($0) }
+        check(parent, "Progressive terrain", loader.mapSettings.progressiveTerrain) { loader.progressiveTerrain($0) }
         check(parent, "Prepare nearby terrain while idle", loader.prepareAhead) { loader.prepareAhead($0) }
         check(parent, "Preload coarser surrounding tiles", loader.parentPreload) { loader.parentPreload($0) }
         note(parent, "After the view loads, keeps lower-detail terrain and imagery for the surrounding area ready, so moving stays smooth while sharp tiles load.", 12)
