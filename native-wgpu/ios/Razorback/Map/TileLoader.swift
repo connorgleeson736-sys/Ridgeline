@@ -235,6 +235,15 @@ final class TileLoader {
         // A new view: the idle batch made for the last one is dropped.
         if wantedSet != lastWanted { lastWanted = wantedSet; warm.removeAll(); warmFor = nil }
         ranks = Dictionary(wanted, uniquingKeysWith: { a, _ in a }); coverageProbe = covered
+        // Upload order (GpuUploadQueue.updateRankedDemand): the view's rank, which an
+        // ancestor inherits from its closest dependent.
+        var order = [Source: Int]()
+        for (source, rank) in wanted { var id = source.id
+            while id.z > 0 { id = id.parent; let a = Source(id: id, geometry: source.geometry); if let old = order[a], old <= rank { break }; order[a] = rank } }
+        for (source, rank) in wanted { order[source] = rank }
+        uploadRanks = order
+        // Finished tiles the view no longer wants (nor their ancestors, nor idle ones) are dropped.
+        ready.removeAll { order[$0.source] == nil && !warm.contains($0.source) }
         // Wanted tiles that other wanted tiles fall back on (their ancestors).
         var fallbacks = Set<Source>()
         for (source, _) in wanted { var id = source.id
@@ -334,6 +343,17 @@ final class TileLoader {
     /// Finished tiles, oldest first.
     /// Finished tiles waiting to upload.
     var readyCount: Int { lock.lock(); defer { lock.unlock() }; return ready.count }
+    private var uploadRanks: [Source: Int] = [:]
+    /// The finished tile to upload next (GpuUploadQueue.peek): the view's best rank first,
+    /// tiles loaded ahead last; oldest first among equals.
+    func peekReady() -> Ready? {
+        lock.lock(); defer { lock.unlock() }
+        var best: Ready?, bestRank = Int.max
+        for r in ready { let rank = uploadRanks[r.source] ?? Int.max - 1; if best == nil || rank < bestRank { best = r; bestRank = rank } }
+        return best
+    }
+    /// Removes [source]'s finished tile (after its upload, or when it is not wanted).
+    func takeReady(_ source: Source) { lock.lock(); ready.removeAll { $0.source == source }; lock.unlock() }
     func take(_ limit: Int) -> [Ready] {
         lock.lock(); defer { lock.unlock() }
         let n = min(limit, ready.count)

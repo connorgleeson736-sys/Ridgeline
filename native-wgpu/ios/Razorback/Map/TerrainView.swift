@@ -549,6 +549,8 @@ final class TerrainView: UIView {
     private var focusWakeAt = 0.0
     /// Provisional terrain interiors waiting to upload (TerrainView.kt offerInterior).
     private var interiors: [TileId: (Int64, [UInt8])] = [:]
+    /// How many uploads a frame takes (measured upload and render costs).
+    private let admission = UploadAdmission()
     private func interior(_ id: TileId, _ token: Int64, _ packet: [UInt8]?) {
         if let p = packet { interiors[id] = (token, p) }
         else {
@@ -613,18 +615,39 @@ final class TerrainView: UIView {
         }
         // A busy GPU: the newest camera waits for the next frame, no older frames queue.
         if rl_gpu_backlog(handle) >= 2 { drawPending = true; return }
-        // Uploads: within about 6 ms a frame (Android's still-frame allowance).
+        // Uploads (TerrainView.kt drawFrame, UploadAdmission): the view's best-ranked tile
+        // first; while still, the idle allowance; while moving, a bounded minimum keeps
+        // terrain and imagery refining; a tile nothing shows yet always goes first.
         var uploaded = 0, geometryChanged = false
-        while CACurrentMediaTime() - started < 0.006 {
-            guard let tile = loader.take(1).first else { break }
+        let backlog = Int(rl_gpu_backlog(handle))
+        let stationary = submittedPose == pose && !gestures.active
+        let frameNanos = Int64(max(0.004, link.targetTimestamp - link.timestamp) * 1e9)
+        let lateness = Int64(max(0, started - link.timestamp) * 1e9)
+        let allowance = admission.allowance(gestures.active, frameNanos, lateness, stationary: stationary)
+        var count = 0, bytes = 0, geometryThisFrame = 0, imagesThisFrame = 0
+        let uploadStart = DispatchTime.now().uptimeNanoseconds
+        func elapsed() -> Int64 { Int64(DispatchTime.now().uptimeNanoseconds - uploadStart) }
+        while let tile = loader.peekReady() {
             // A tile loaded ahead goes up only into spare room, never in place of the view's.
-            if resident.contains(tile.source) || (loader.isWarm(tile.source) && room(tile.source.geometry) <= 2) { continue }
-            var bytes = [UInt8](tile.bytes)
+            if resident.contains(tile.source) || (loader.isWarm(tile.source) && room(tile.source.geometry) <= 2) { loader.takeReady(tile.source); continue }
+            let kind: UploadAdmission.Kind = tile.source.geometry ? .geometry : .image
+            let index = tile.source.geometry ? coverageIndex.geometry : coverageIndex.images
+            let urgent = !index.complete(tile.source.id, allowAncestors: true)
+            let now = Int64(DispatchTime.now().uptimeNanoseconds)
+            let minimum = !stationary && !urgent && admission.movementMinimum(kind, elapsed(), count, bytes, tile.bytes.count, backlog, geometryThisFrame, imagesThisFrame, now)
+            if !minimum && !admission.allows(kind, elapsed(), count, bytes, tile.bytes.count, allowance, backlog, urgent: urgent, starvedIdle: stationary) { drawPending = true; break }
+            loader.takeReady(tile.source)
+            var payload = [UInt8](tile.bytes)
             let id = tile.source.id
-            let result = bytes.withUnsafeMutableBufferPointer { b -> Int32 in
+            let began = elapsed()
+            let result = payload.withUnsafeMutableBufferPointer { b -> Int32 in
                 tile.source.geometry ? rl_upload_geometry_result(handle, Int32(id.z), Int32(id.x), Int32(id.y), b.baseAddress, b.count)
                     : rl_upload_image_result(handle, Int32(id.z), Int32(id.x), Int32(id.y), b.baseAddress, b.count)
             }
+            admission.uploaded(kind, elapsed() - began)
+            if minimum { admission.movementUploaded(kind, Int64(DispatchTime.now().uptimeNanoseconds)) }
+            count += 1; bytes += tile.bytes.count
+            if tile.source.geometry { geometryThisFrame += 1 } else { imagesThisFrame += 1 }
             if result == 1 {
                 resident.insert(tile.source); uploaded += 1; uploads += 1; geometryChanged = geometryChanged || tile.source.geometry
                 if tile.source.geometry { interiors[id] = nil }
@@ -720,7 +743,9 @@ final class TerrainView: UIView {
         revision += 1
         if revision == 1 || revision % 300 == 0 { NSLog("Razorback: frame %lld, %d tiles resident, %d uploads", revision, resident.count, uploads) }
         let rendered = pose
+        let renderStarted = DispatchTime.now().uptimeNanoseconds
         let shown = rl_render(handle, w, h, rendered.longitude, rendered.latitude, rendered.zoom + log2(pixelScale), rendered.zoom, rendered.bearing, rendered.pitch, rendered.elevation, revision, 0, 0)
+        admission.rendered(Int64(DispatchTime.now().uptimeNanoseconds - renderStarted))
         if shown > 1 { adaptiveAt = CACurrentMediaTime() + Double(shown - 2) / 1000 }
         if shown > 0 {
             submittedPose = rendered; projectLabels(rendered, w, h)
