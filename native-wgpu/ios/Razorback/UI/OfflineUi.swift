@@ -171,7 +171,6 @@ final class OfflineUi: NSObject {
             if self.topoTab { self.refreshTopoInfo() } else { self.refreshOverlay(false) }
         }
         loader.storedCoverage { [weak self] c in self?.stored = c; self?.refreshOverlay(true) }
-        if !topoTab { hint("Press and hold, then drag to paint") }
     }
     private func select(_ topo: Bool) {
         topoTab = topo
@@ -302,7 +301,7 @@ final class OfflineUi: NSObject {
         let headWrap = UIView(); headWrap.pin(heading, top: 10, leading: 0, bottom: 0, trailing: 0); view.addArrangedSubview(headWrap)
         let actions = NativeUi.row(spacing: 0)
         if let m = meta {
-            actions.addArrangedSubview(link("View") { [weak self] in close(); self?.terrain.focus([Coordinate(m.bounds.west, m.bounds.south), Coordinate(m.bounds.east, m.bounds.north)]) })
+            actions.addArrangedSubview(link("View") { [weak self] in close(); self?.viewRegion(region, m) })
             if !downloading && region.status.hasPrefix("Partial") { actions.addArrangedSubview(link("Resume") { [weak self] in self?.resume(region, m) }) }
         }
         actions.addArrangedSubview(link("Rename") { [weak self] in self?.renameRegion(region) })
@@ -321,6 +320,58 @@ final class OfflineUi: NSObject {
         view.addArrangedSubview(NativeUi.divider())
         if let m = meta { thumbnail(region.id, m) { image.image = $0 } }
         return view
+    }
+    /// A saved region on the map: framed, its area shaded in the detail colours it was
+    /// saved at (as on the Paint tab), with its name and a key. ✕ or Back closes.
+    private func viewRegion(_ region: OfflineStore.Region, _ meta: OfflineStore.Metadata) {
+        closeBar()
+        let b = meta.bounds
+        let cells = meta.cells.flatMap { PaintedArea.decode($0) }
+        let whole = max(0, PaintedArea.detailForZoom(meta.zoom))
+        let x0 = (b.west + 180) / 360, x1 = (b.east + 180) / 360, y0 = CameraMath.mercatorY(b.north), y1 = CameraMath.mercatorY(b.south)
+        let cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, half = max(x1 - x0, y1 - y0) / 2 * 1.02
+        let content = NativeUi.column()
+        let key = NativeUi.row(spacing: 5)
+        for d in cells.map({ Array(Set($0.values)).sorted() }) ?? [whole] {
+            let dot = UIView(); dot.backgroundColor = OfflineUi.color(PaintedArea.COLORS[d]); dot.layer.cornerRadius = 6
+            dot.widthAnchor.constraint(equalToConstant: 12).isActive = true; dot.heightAnchor.constraint(equalToConstant: 12).isActive = true
+            key.addArrangedSubview(dot); key.addArrangedSubview(NativeUi.text("\(PaintedArea.NAMES[d]) · zoom \(PaintedArea.DETAILS[d])", 12.5))
+            key.setCustomSpacing(14, after: key.arrangedSubviews.last!)
+        }
+        key.addArrangedSubview(UIView())
+        content.addArrangedSubview(key)
+        let status = region.status.components(separatedBy: " ·").first ?? region.status
+        let line = [status, String(format: "%.1f MB", Double(region.bytes) / 1048576)].filter { !$0.isBlank }.joined(separator: " · ")
+        let info = NativeUi.text(line, 12, color: NativeUi.muted)
+        let infoWrap = UIView(); infoWrap.pin(info, top: 4, leading: 0, bottom: 0, trailing: 0); content.addArrangedSubview(infoWrap)
+        let heading = NativeUi.text(region.name, 16, bold: true); heading.numberOfLines = 1; heading.lineBreakMode = .byTruncatingTail
+        let panel = bottomPanel(heading, "Close \(region.name)", 0.3, { [weak self] in self?.closeBar() }, content)
+        bar = panel
+        loader.coverageOverride = true
+        terrain.coverage(nil, nil)
+        terrain.focus([Coordinate(b.west, b.south), Coordinate(b.east, b.north)], maximumZoom: 17)
+        overlayWorker.async { [weak self] in
+            let n = CacheCoverage.SIZE, grid = PaintedArea.GRID
+            var out = [UInt8](repeating: 0, count: n * n * 4)
+            for row in 0..<n {
+                let my = cy - half + (Double(row) + 0.5) / Double(n) * 2 * half
+                for col in 0..<n {
+                    let mx = cx - half + (Double(col) + 0.5) / Double(n) * 2 * half
+                    let d: Int
+                    if let cells = cells {
+                        let x = Int(floor(mx * Double(grid))), y = Int(floor(my * Double(grid)))
+                        d = x >= 0 && x < grid && y >= 0 && y < grid ? cells[PaintedArea.key(x, y)] ?? -1 : -1
+                    } else { d = mx >= x0 && mx <= x1 && my >= y0 && my <= y1 ? whole : -1 }
+                    if d < 0 { continue }
+                    let color = PaintedArea.COLORS[d], i = (row * n + col) * 4
+                    out[i] = UInt8(color >> 16 & 255); out[i + 1] = UInt8(color >> 8 & 255); out[i + 2] = UInt8(color & 255); out[i + 3] = 120
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self = self, self.bar === panel else { return }
+                self.terrain.coverage(out, [cx - half, cy - half, cx + half, cy + half])
+            }
+        }
     }
     private func renameRegion(_ region: OfflineStore.Region) {
         let a = UIAlertController(title: "Rename region", message: nil, preferredStyle: .alert)
@@ -425,23 +476,15 @@ final class OfflineUi: NSObject {
             v.addAction(UIAction { [weak self] _ in
                 guard let self = self else { return }
                 self.brush = i; self.erasing = false; self.prefs.set(i, forKey: "brush"); self.showBrush()
-                self.hint("Hold, then drag to paint \(PaintedArea.NAMES[i]) detail")
             }, for: .touchUpInside)
             return v
         }
         for v in swatches { chips.addArrangedSubview(v) }
         let eraser = chip("Erase")
         eraser.accessibilityLabel = "Eraser"
-        eraser.addAction(UIAction { [weak self] _ in self?.erasing = true; self?.showBrush(); self?.hint("Hold, then drag to erase") }, for: .touchUpInside)
+        eraser.addAction(UIAction { [weak self] _ in self?.erasing = true; self?.showBrush() }, for: .touchUpInside)
         eraseChip = eraser; chips.addArrangedSubview(eraser)
         for v in swatches + [eraser] { v.widthAnchor.constraint(equalTo: eraser.widthAnchor).isActive = true }
-        // The colours explained.
-        let key = chip("?", bold: true, size: 15)
-        key.accessibilityLabel = "What the colours mean"
-        key.addAction(UIAction { [weak self] _ in self?.colourKey() }, for: .touchUpInside)
-        key.widthAnchor.constraint(equalToConstant: 36).isActive = true
-        key.layer.borderColor = NativeUi.line.cgColor; key.layer.borderWidth = 1
-        chips.addArrangedSubview(key)
         chips.heightAnchor.constraint(equalToConstant: 52).isActive = true
         pane.addArrangedSubview(chips)
         // Tools.
@@ -509,21 +552,6 @@ final class OfflineUi: NSObject {
     }
     static func color(_ argb: UInt32, alpha: CGFloat = 1) -> UIColor {
         UIColor(red: CGFloat(argb >> 16 & 255) / 255, green: CGFloat(argb >> 8 & 255) / 255, blue: CGFloat(argb & 255) / 255, alpha: alpha)
-    }
-    /// What the map's colours mean on the Paint tab.
-    private func colourKey() {
-        let box = NativeUi.column()
-        box.addArrangedSubview(NativeUi.text("Map colours", 19, bold: true))
-        let zoomText = ["roads, rivers and the lie of the land", "tracks and huts", "good detail for walking", "the finest imagery and topo"]
-        for i in PaintedArea.NAMES.indices {
-            let row = NativeUi.row(spacing: 12)
-            let dot = UIView(); dot.backgroundColor = OfflineUi.color(PaintedArea.COLORS[i]); dot.layer.cornerRadius = 8
-            dot.widthAnchor.constraint(equalToConstant: 16).isActive = true; dot.heightAnchor.constraint(equalToConstant: 16).isActive = true
-            row.addArrangedSubview(dot); row.addArrangedSubview(NativeUi.text("\(PaintedArea.NAMES[i]) · zoom \(PaintedArea.DETAILS[i]): \(zoomText[i])", 14))
-            let wrap = UIView(); wrap.pin(row, top: 6, leading: 0, bottom: 6, trailing: 0); box.addArrangedSubview(wrap)
-        }
-        box.addArrangedSubview(NativeUi.text("\nStrong colour: the area you've painted, to be downloaded at that detail.\n\nFaint colour: already saved on this phone, at that detail.\n\nNo colour: nothing saved yet. Higher detail takes more space.", 13.5))
-        Dialog.show(root, box, close: "OK")
     }
     private func startPainting() {
         if cursor == nil { let c = BrushCursor(); cursor = c; addOverMap(c); showBrush() }
@@ -609,11 +637,12 @@ final class OfflineUi: NSObject {
     private func updatePaintInfo() {
         guard let line = info else { return }
         line.textColor = NativeUi.ink
-        if area.isEmpty() { line.text = "Press and hold, then drag to paint" }
+        if area.isEmpty() { line.text = "" }
         else if estimateRevision != area.revision && estimate == nil { line.text = "Estimating…" }
         else if estimateTiles > TileLoader.MAX_PAINTED_TILES { line.textColor = NativeUi.orange; line.text = "Too large: paint a smaller area or a lower detail" }
         else if let e = estimate { line.text = String(format: "About %.0f MB · %@ files", e.mib, TileLoader.grouped(e.files)) }
         else { line.text = "" }
+        line.superview?.isHidden = line.text?.isEmpty ?? true
         undoButton?.isEnabled = area.canUndo(); undoButton?.alpha = area.canUndo() ? 1 : 0.45
     }
     private func downloadPainted(_ name: String) {
@@ -734,9 +763,10 @@ final class OfflineUi: NSObject {
         }
         let names = pageNames
         let paper = menu(names, max(0, names.firstIndex(of: pageSize) ?? 1)) { [weak self] i in self?.pageSize = names[i]; applyPage() }
-        pane.addArrangedSubview(pair(paper, orientation))
         let name = field("Region name", regionName)
         pane.addArrangedSubview(name)
+        let pageWrap = UIView(); pageWrap.pin(pair(paper, orientation), top: 6, leading: 0, bottom: 0, trailing: 0)
+        pane.addArrangedSubview(pageWrap)
         let detail = menu(zoomNames, zoomChoice) { [weak self] i in self?.zoomChoice = i; self?.prefs.set(i, forKey: "regionZoom"); self?.refreshTopoInfo() }
         let include = checkRow("NZ Topo & overlays", regionOverlays) { [weak self] c in self?.regionOverlays = c; self?.prefs.set(c, forKey: "regionOverlays"); self?.refreshTopoInfo() }
         let topoOnly: () -> Void = { [weak self] in
@@ -756,7 +786,7 @@ final class OfflineUi: NSObject {
         pane.addArrangedSubview(pair(baseMenu, detail))
         pane.addArrangedSubview(include); topoOnly()
         let line = NativeUi.text("", 12.5)
-        let lineWrap = UIView(); lineWrap.pin(line, top: 4, leading: 0, bottom: 4, trailing: 0); pane.addArrangedSubview(lineWrap)
+        let lineWrap = UIView(); lineWrap.pin(line, top: 6, leading: 0, bottom: 4, trailing: 0)
         // Exact coordinates, folded away.
         let coords = ["West", "South", "East", "North"].map { label -> UITextField in
             let f = field(label, ""); f.keyboardType = .numbersAndPunctuation; f.font = NativeUi.font(13); return f
@@ -813,6 +843,8 @@ final class OfflineUi: NSObject {
         pane.addArrangedSubview(checkRow("Magnetic grid on PDF", prefs.bool(forKey: "magneticGrid")) { [weak self] c in self?.prefs.set(c, forKey: "magneticGrid") })
         let buttons = pair(pdf, download); let buttonsWrap = UIView(); buttonsWrap.pin(buttons, top: 2, leading: 0, bottom: 0, trailing: 0)
         pane.addArrangedSubview(buttonsWrap)
+        // The size, under the buttons.
+        pane.addArrangedSubview(lineWrap)
         let toggle = ActionButton(type: .custom); toggle.setTitle("Coordinates ▸", for: .normal); toggle.titleLabel?.font = NativeUi.font(13)
         toggle.setTitleColor(NativeUi.ink, for: .normal); toggle.contentHorizontalAlignment = .leading; toggle.heightAnchor.constraint(equalToConstant: 36).isActive = true
         grid.isHidden = true
