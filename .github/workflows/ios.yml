@@ -97,6 +97,10 @@ jobs:
           fi
           PLIST="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Razorback.app/Info.plist"
           echo "Info.plist LINZApiKey: $(/usr/libexec/PlistBuddy -c 'Print :LINZApiKey' "$PLIST" 2>/dev/null | tr -d '\n' | wc -c | tr -d ' ') characters"
+          # The app icon (compiled into Assets.car) and Apple's privacy manifest are in the app.
+          APPDIR="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Razorback.app"
+          echo "App icon: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$APPDIR/Info.plist" 2>/dev/null || echo missing) · Assets.car $( [ -f "$APPDIR/Assets.car" ] && echo present || echo missing)"
+          echo "Privacy manifest: $( [ -f "$APPDIR/PrivacyInfo.xcprivacy" ] && plutil -lint "$APPDIR/PrivacyInfo.xcprivacy" || echo missing)"
           echo "LINZ answer for one aerial tile: $(curl -s -o /dev/null -w '%{http_code}' "https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/10/1007/641.webp?api=$(printf %s "$LINZ_API_KEY" | tr -d '[:space:]')")"
       - name: Unit tests (core parity and renderer)
         working-directory: native-wgpu/ios

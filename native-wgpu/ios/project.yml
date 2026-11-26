@@ -19,6 +19,10 @@ targets:
     platform: iOS
     sources:
       - path: Razorback
+        excludes: ["PrivacyInfo.xcprivacy"]
+      # Apple's privacy manifest, copied into the app (no tracking, no data collected).
+      - path: Razorback/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: ../android/app/src/main/assets
         type: folder
         buildPhase: resources
@@ -39,6 +43,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: nz.razorbackmaps.app
+        # The kea on its sky (branding/razorback-logo-2048.png), as Android's launcher icon.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_OBJC_BRIDGING_HEADER: Razorback/Bridge/Razorback-Bridging-Header.h
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/../target/aarch64-apple-ios-sim/release
