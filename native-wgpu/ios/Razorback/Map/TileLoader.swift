@@ -328,11 +328,23 @@ final class TileLoader {
         guard let r = result else { throw HttpError(status: 0) }
         let now = TileLoader.millis()
         note(HttpFreshness.deadline(headers, received: now, now: now))
+        if r.1 >= 400 && r.1 != 404 { logRefusal(url, r.1, r.0, headers) }
         if let batch = region, (200...299).contains(r.1) { batch.add(text, r.0) }
         if CacheCoverage.parse(text) != nil && (200...299).contains(r.1) { noteStored(text) }
         return r
     }
 
+    private var refusals = 0
+    /// A server's refusal, logged (the first 30): host and path without the query (it
+    /// holds the key), and the start of the answer with any copy of the key masked.
+    private func logRefusal(_ url: URL, _ status: Int, _ body: Data, _ headers: [String: String]) {
+        lock.lock(); refusals += 1; let n = refusals; lock.unlock()
+        if n > 30 { return }
+        var text = String(decoding: body.prefix(300), as: UTF8.self).replacingOccurrences(of: "\n", with: " ")
+        if !key.isEmpty { text = text.replacingOccurrences(of: key, with: "<key>") }
+        let type = headers.first { $0.key.lowercased() == "content-type" }?.value ?? "?"
+        NSLog("Razorback: HTTP %d from %@%@ (%@): %@", status, url.host ?? "?", url.path, type, text)
+    }
     /// The automatic disk cache's size in MiB (saved regions are separate and kept).
     var automaticCacheMiB: Int { (preferences.object(forKey: "automaticCacheMiB") as? Int ?? 1000).coerceIn(0, 1000) }
     func automaticCacheMiB(_ value: Int) { preferences.set(value.coerceIn(0, 1000), forKey: "automaticCacheMiB") }
