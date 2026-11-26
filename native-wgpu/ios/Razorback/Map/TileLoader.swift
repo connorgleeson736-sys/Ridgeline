@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 import CoreGraphics
+import QuartzCore
 
 /// Loads the map's tiles (TileLoader.kt, first stage): plans the view's terrain and
 /// imagery with the renderer, downloads LINZ elevation and aerial imagery (HTTP cache
@@ -25,7 +26,18 @@ final class TileLoader {
     private let work = OperationQueue()
     private let lock = NSLock()
     private var jobs: [Source: Operation] = [:]
-    private var failures: [Source: Date] = [:]
+    private var failures: [Source: Date] = [:], attempts: [Source: Int] = [:]
+    /// Finished tiles kept in memory (RamCacheBudget's prepared share): a tile the
+    /// renderer dropped, or a view returned to, is ready again with no work.
+    private let ramTiles: ByteLRU<Source>
+    /// Elevation rasters kept decoded (RamCacheBudget's decoded share, 256 KiB each).
+    private var decodedLimit = 96
+    /// Concurrent downloads (Layers > Advanced): while moving, while still, and out of view.
+    private(set) var limits = DownloadLimits.DEFAULT
+    /// Imagery fetched ahead of a moving camera (TileLoader.predict), kept in the RAM cache.
+    private var predicted = Set<Source>()
+    private var predictionAt = 0.0, predictionCount = 0, predictionTimes: [Double] = []
+    let httpMetrics = HttpMetrics()
     private var decoded: [TileId: (raster: DemSampling.Raster, until: Int64)] = [:], decodedOrder: [TileId] = []
     private var ready: [Ready] = []
     /// The map's style and overlays, saved on this device (MapSettings).
@@ -149,13 +161,25 @@ final class TileLoader {
                                         namespace: "terrain-dem-mesh129-profile-v1", payloadBytes: 129 * 129 * 4 + 16)
         preparedImages = PreparedCache(directory: caches.appendingPathComponent("native-compositions-v1"), limit: preparedBytes / 2,
                                        namespace: "rgba-premultiplied-gap-deshaded-v1", payloadBytes: 262_144)
-        config.urlCache = URLCache(memoryCapacity: 32 << 20, diskCapacity: (cacheMiB << 20) - preparedBytes, diskPath: "native-tiles")
+        // At most an eighth of the free space (AutomaticCacheBudget); the RAM cache's
+        // encoded share is the HTTP cache's memory (RamCacheBudget).
+        let values = try? caches.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        let free: Int64 = values?.volumeAvailableCapacityForImportantUsage ?? Int64.max
+        let disk = Int(AutomaticCacheBudget.bytes(cacheMiB, free))
+        let ram = RamCacheBudget.split((UserDefaults(suiteName: "tile-loader")?.object(forKey: "ramCacheMiB") as? Int) ?? RamCacheBudget.recommended(ProcessInfo.processInfo.physicalMemory))
+        config.urlCache = URLCache(memoryCapacity: Int(ram.encoded), diskCapacity: max(0, disk - preparedBytes), diskPath: "native-tiles")
+        ramTiles = ByteLRU(limit: Int(ram.prepared))
+        decodedLimit = max(16, Int(ram.decoded / 262_144))
         config.requestCachePolicy = .useProtocolCachePolicy
-        config.httpMaximumConnectionsPerHost = 6
+        // Up to Android's largest job setting; the loader's own limits admit the work.
+        config.httpMaximumConnectionsPerHost = DownloadLimits.MAX
         config.timeoutIntervalForRequest = 20
         session = URLSession(configuration: config)
-        work.maxConcurrentOperationCount = 4
         work.qualityOfService = .userInitiated
+        limits = DownloadLimits(moving: preferences.object(forKey: "downloadMoving") as? Int ?? DownloadLimits.DEFAULT.moving,
+                                stationary: preferences.object(forKey: "downloadStationary") as? Int ?? DownloadLimits.DEFAULT.stationary,
+                                background: preferences.object(forKey: "downloadBackground") as? Int ?? DownloadLimits.DEFAULT.background).normalized()
+        work.maxConcurrentOperationCount = limits.stationary + limits.background
         _ = imagery // Created here, once: planning (main thread) and workers both read it.
     }
     func linz(_ kind: String, _ id: TileId, _ ext: String) -> URL {
@@ -227,6 +251,76 @@ final class TileLoader {
         return rendererPlan(pose, width, height, geometry ? TileLoader.geometryLimit : TileLoader.imageLimit, target, maxZoom, margin)
     }
     /// Starts the wanted tiles not resident or loading; cancels the rest.
+    // ---- Download jobs, RAM cache, prediction (TileTransport, DownloadLimits, TileLoader.predict) ----
+    /// The camera is moving (fewer concurrent downloads, the rest for the view once still).
+    func movement(_ moving: Bool) {
+        let n = (moving ? limits.moving : limits.stationary) + limits.background
+        if work.maxConcurrentOperationCount != n { work.maxConcurrentOperationCount = n }
+    }
+    func downloadJobs(_ mode: DownloadLimits.Mode) -> Int { limits.value(mode) }
+    func downloadJobs(_ mode: DownloadLimits.Mode, _ value: Int) { setLimits(limits.with(mode, value)) }
+    func resetDownloadJobs() { setLimits(DownloadLimits.DEFAULT) }
+    private func setLimits(_ value: DownloadLimits) {
+        limits = value.normalized()
+        preferences.set(limits.moving, forKey: "downloadMoving"); preferences.set(limits.stationary, forKey: "downloadStationary"); preferences.set(limits.background, forKey: "downloadBackground")
+        movement(false)
+    }
+    /// Layers > Advanced: memory for tiles (encoded, decoded and finished shares), MiB.
+    var ramCacheMiB: Int { (preferences.object(forKey: "ramCacheMiB") as? Int ?? RamCacheBudget.recommended(ProcessInfo.processInfo.physicalMemory)).coerceIn(0, maxRamCacheMiB) }
+    let maxRamCacheMiB = RamCacheBudget.maximumMiB(ProcessInfo.processInfo.physicalMemory)
+    func ramCacheMiB(_ value: Int) {
+        let mib = value.coerceIn(0, maxRamCacheMiB)
+        preferences.set(mib, forKey: "ramCacheMiB")
+        let b = RamCacheBudget.split(mib)
+        session.configuration.urlCache?.memoryCapacity = Int(b.encoded)
+        ramTiles.limit = Int(b.prepared)
+        lock.lock(); decodedLimit = max(16, Int(b.decoded / 262_144)); while decodedOrder.count > decodedLimit { decoded[decodedOrder.removeFirst()] = nil }; lock.unlock()
+    }
+    /// The system is short of memory: the RAM caches let go.
+    func memoryPressure() {
+        ramTiles.removeAll { _ in true }
+        session.configuration.urlCache?.removeAllCachedResponses()
+        lock.lock(); decoded.removeAll(); decodedOrder.removeAll(); lock.unlock()
+    }
+    /// A moving camera: imagery a little ahead of it, fetched at the lowest priority into
+    /// the RAM cache (TileLoader.predict). At most every 250 ms, 3 tiles a time, 24 a
+    /// gesture and 60 a minute; only while the view's own work is light. Main thread.
+    func predict(_ prior: CameraPose?, _ pose: CameraPose, _ width: Int, _ height: Int, gestureStarted: Bool) {
+        let now = CACurrentMediaTime()
+        if gestureStarted { predictionCount = 0 }
+        guard let prior = prior, !offlineOnly, !powerSaving, now - predictionAt >= 0.25, imagery.ready else { return }
+        lock.lock(); let busy = jobs.keys.filter { !warm.contains($0) && !predicted.contains($0) }.count; lock.unlock()
+        if busy > 3 { return }
+        predictionTimes.removeAll { now - $0 > 60 }
+        if predictionTimes.count >= 60 || predictionCount >= 24 { return }
+        predictionAt = now
+        let dx = (pose.longitude - prior.longitude).coerceIn(-0.01, 0.01), dy = (pose.latitude - prior.latitude).coerceIn(-0.01, 0.01)
+        let turn = Float(((Double(pose.bearing - prior.bearing) + 540).truncatingRemainder(dividingBy: 360)) - 180).coerceIn(-15, 15)
+        if abs(dx) + abs(dy) < 1e-8 && abs(turn) < 1 && abs(pose.zoom - prior.zoom) < 0.015 { return }
+        let future = pose.copy(longitude: (pose.longitude + dx).coerceIn(165, 180), latitude: (pose.latitude + dy).coerceIn(-49, -33),
+                               zoom: (pose.zoom + (pose.zoom - prior.zoom).coerceIn(-0.5, 0.5)).coerceIn(4, 19), bearing: pose.bearing + turn)
+        let state = settings
+        let key = DemandPlanKey(width: width, height: height, pose: pose, terrainDetail: terrainDetail, imageryDetail: imageryDetail, settings: state)
+        var candidates: [TileId]
+        if pose.zoom < prior.zoom - 0.015 {
+            // Zooming out: the focus leaf's next two parents.
+            var c: [TileId] = []
+            if var id = sourcePlan(false, key).first { while id.z > 5 && c.count < 2 { id = id.parent; c.append(id) } }
+            candidates = c
+        } else {
+            let futureKey = DemandPlanKey(width: width, height: height, pose: future, terrainDetail: terrainDetail, imageryDetail: imageryDetail, settings: state)
+            candidates = Array(sourcePlan(false, futureKey).prefix(12))
+        }
+        lock.lock(); defer { lock.unlock() }
+        var added = 0
+        for id in candidates where added < 3 && id.z <= 19 {
+            let s = Source(id: id, geometry: false)
+            if lastWanted.contains(s) || jobs[s] != nil || ramTiles.get(s) != nil { continue }
+            predicted.insert(s); schedule(s, .veryLow)
+            added += 1; predictionCount += 1; predictionTimes.append(now)
+        }
+    }
+
     /// [covered]: whether the renderer already shows a tile, itself or by complete finer
     /// children ([allowAncestors] too, for the ancestors other wanted tiles fall back on).
     func request(_ wanted: [(Source, Int)], resident: (Source) -> Bool, covered: @escaping (Source, Bool) -> Bool = { _, _ in false }) {
@@ -248,10 +342,21 @@ final class TileLoader {
         var fallbacks = Set<Source>()
         for (source, _) in wanted { var id = source.id
             while id.z > 0 { id = id.parent; let a = Source(id: id, geometry: source.geometry); if wantedSet.contains(a) { fallbacks.insert(a) } } }
-        for (source, op) in jobs where !wantedSet.contains(source) && !warm.contains(source) { op.cancel(); jobs[source] = nil }
+        // Out-of-view work is cancelled, except a few downloads already under way
+        // ("returning", Android's parked tasks: a pan back finds them done) and predictions.
+        var returning = limits.background
+        for (source, op) in jobs where !wantedSet.contains(source) && !warm.contains(source) && !predicted.contains(source) {
+            if op.isExecuting && returning > 0 { returning -= 1; continue }
+            op.cancel(); jobs[source] = nil
+        }
         let now = Date()
         for (source, rank) in wanted.sortedBy({ $0.1 }) {
             if jobs[source] != nil || resident(source) { continue }
+            // Finished before (the RAM tile cache): ready again with no work.
+            if let kept = ramTiles.get(source) {
+                if !ready.contains(where: { $0.source == source }) { ready.append(Ready(source: source, bytes: kept)) }
+                continue
+            }
             // NZ Topo prints different maps per zoom (Topo250 out, Topo50 in): finer
             // resident tiles never stand in for a wanted coarser one.
             if !(!source.geometry && settings.base == .TOPO) && covered(source, fallbacks.contains(source)) { continue }
@@ -315,15 +420,27 @@ final class TileLoader {
     private func load(_ source: Source, _ op: Operation) {
         do {
             let bytes = source.geometry ? try geometry(source.id, op) : try image(source.id)
-            lock.lock(); jobs[source] = nil; failures[source] = nil
-            if !op.isCancelled { ready.append(Ready(source: source, bytes: bytes)) }
+            ramTiles.put(source, bytes)
+            lock.lock(); jobs[source] = nil; failures[source] = nil; attempts[source] = nil
+            // A prediction waits in the RAM cache until the view wants it.
+            let prediction = predicted.remove(source) != nil
+            if !op.isCancelled && !prediction { ready.append(Ready(source: source, bytes: bytes)) }
             lock.unlock()
             // The whole mesh replaces a provisional interior; a dropped one withdraws it.
             if source.geometry { releaseInterior(source.id, withdraw: op.isCancelled) }
             onReady()
         } catch {
             if source.geometry { releaseInterior(source.id, withdraw: true) }
-            lock.lock(); jobs[source] = nil; warm.remove(source); failures[source] = Date().addingTimeInterval(5); lock.unlock()
+            // Retries back off (TileRetryPolicy): 1, 4, then 15 s; past three attempts only
+            // transient failures keep trying, others wait a minute.
+            let status: Int? = (error as? HttpError).map { $0.status } ?? (error is URLError ? nil : 0)
+            lock.lock()
+            jobs[source] = nil; warm.remove(source); predicted.remove(source)
+            if error is Cancelled { lock.unlock(); return }
+            let attempt = (attempts[source] ?? 0) + 1; attempts[source] = attempt
+            let wait = TileRetryPolicy.shouldRetry(attempt, status: status) ? Double(TileRetryPolicy.delayMillis(attempt)) / 1000 : 60
+            failures[source] = Date().addingTimeInterval(wait)
+            lock.unlock()
             NSLog("Razorback: tile %@ %@ failed: %@", source.geometry ? "terrain" : "image", source.id.description, "\(error)")
         }
     }
@@ -377,6 +494,8 @@ final class TileLoader {
         if region != nil { downloadState.pace() }
         let done = DispatchSemaphore(value: 0)
         var result: (Data, Int)?, failure: Error?, headers: [String: String] = [:]
+        let fetchStarted = CACurrentMediaTime()
+        let hadCached = session.configuration.urlCache?.cachedResponse(for: request) != nil
         let task = session.dataTask(with: request) { data, response, error in
             if let e = error { failure = e } else {
                 let http = response as? HTTPURLResponse
@@ -388,6 +507,7 @@ final class TileLoader {
         if region != nil { task.priority = URLSessionTask.lowPriority }
         task.resume()
         done.wait()
+        httpMetrics.record(status: failure == nil ? result?.1 : nil, bytes: result?.0.count ?? 0, millis: Int64((CACurrentMediaTime() - fetchStarted) * 1000), fromCache: hadCached)
         if let f = failure { throw f }
         guard let r = result else { throw HttpError(status: 0) }
         let now = TileLoader.millis()
@@ -425,6 +545,9 @@ final class TileLoader {
                      "Imagery: \(settings.base.rawValue) · detail \(imageryDetail) · terrain detail \(terrainDetail)",
                      "Downloaded maps only: \(offlineOnly ? "on" : "off")", "Region download: \(downloadState.running ? "running" : "idle")"]
         lines.append("Stored tiles recorded: \(storedIndex.count)")
+        lines.append("Download jobs: moving \(limits.moving) · still \(limits.stationary) · background \(limits.background) · running now \(work.operationCount)")
+        lines.append("HTTP: \(httpMetrics.summary)")
+        lines.append("RAM tiles: \(ramTiles.count) · \(ramTiles.bytes / 1_048_576) MB of \(ramCacheMiB / 2) MB · decoded elevation \(decodedLimit) at most")
         lines.append("Prepared terrain: \(preparedTerrain.summary)")
         lines.append("Prepared imagery: \(preparedImages.summary)")
         lock.lock(); let idle = warm.count; lock.unlock()
@@ -554,7 +677,7 @@ final class TileLoader {
             flight.raster = result; flight.until = until
             lock.lock()
             if decoded.updateValue((result, until), forKey: id) == nil { decodedOrder.append(id) }
-            while decodedOrder.count > 96 { decoded[decodedOrder.removeFirst()] = nil }
+            while decodedOrder.count > decodedLimit { decoded[decodedOrder.removeFirst()] = nil }
             lock.unlock()
             return result
         } catch { flight.error = error; throw error }

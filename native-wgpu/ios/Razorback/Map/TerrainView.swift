@@ -65,7 +65,7 @@ final class TerrainView: UIView {
         // The system is short of memory: the renderer drops what the view does not show.
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self, self.handle != 0 else { return }
-            rl_release_unused(self.handle); self.refreshResidency(); self.cameraChanged = true
+            rl_release_unused(self.handle); self.refreshResidency(); self.loader.memoryPressure(); self.cameraChanged = true
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -418,6 +418,8 @@ final class TerrainView: UIView {
         metalLayer.drawableSize = CGSize(width: CGFloat(w), height: CGFloat(h))
         if handle == 0 && w > 1 && h > 1 {
             NSLog("Razorback: creating the renderer (%d x %d)", w, h)
+            // Layers > Advanced > GPU textures (applies when the renderer starts).
+            rl_texture_backend(Int32(TerrainView.textureBackend))
             handle = rl_create(Unmanaged.passUnretained(metalLayer).toOpaque(), w, h)
             NSLog("Razorback: renderer %lld", handle)
             if handle != 0 { start() } else { NSLog("Razorback: the renderer could not start") }
@@ -455,6 +457,12 @@ final class TerrainView: UIView {
     }
     // ---- Power saving and resolution while moving (Layers > Advanced) ----
     private static let displayPreferences = UserDefaults(suiteName: "display") ?? .standard
+    /// Layers > Advanced > GPU textures: 0 automatic, 1 compatibility, 2 texture arrays
+    /// (TerrainView.kt textureBackend); read when the renderer starts.
+    static var textureBackend: Int {
+        get { displayPreferences.integer(forKey: "textureBackend").coerceIn(0, 2) }
+        set { displayPreferences.set(newValue.coerceIn(0, 2), forKey: "textureBackend") }
+    }
     /// Saves battery: up to 20 frames a second at lower resolution; labels and map layers
     /// update less often.
     var powerSaving: Bool = TerrainView.displayPreferences.bool(forKey: "powerSaving") {
@@ -509,13 +517,18 @@ final class TerrainView: UIView {
         let wanted = loader.plan(pose, width, height, focus: focus, covered: covered)
         let packet = demand(wanted)
         if packet != appliedDemand { demandPacket = packet }
+        loader.movement(gestures.active)
         loader.request(wanted, resident: { resident.contains($0) }, covered: covered)
+        // Imagery a little ahead of a moving camera, into the RAM cache.
+        if gestures.active { loader.predict(plannedPose, pose, width, height, gestureStarted: !plannedInGesture) }
+        plannedInGesture = gestures.active; plannedPose = pose
         if !gestures.active && CACurrentMediaTime() - moved > 0.65 { loader.prepareIdle(pose, width, height, room: room) { resident.contains($0) } }
         loader.updateCoverage(pose)
         cameraChanged = false
         planned = CACurrentMediaTime()
     }
     static func millis() -> Int64 { Int64(CACurrentMediaTime() * 1000) }
+    private var plannedPose: CameraPose?, plannedInGesture = false
     // ---- Drawing only when something changed (TerrainView.kt requestFrame, frameWake) ----
     /// Wakes from other threads, coalesced (at most one hop to the main thread waiting).
     final class ReadySignal {
@@ -603,8 +616,9 @@ final class TerrainView: UIView {
             styleApplied = packet.withUnsafeMutableBufferPointer { rl_configure(handle, $0.baseAddress, $0.count) } != 0
             changed = changed || styleApplied
         }
-        // Replan when the camera moved (at most every 100 ms during a gesture), and now and then.
-        if cameraChanged && (!gestures.active || started - planned > 0.1) || started - planned > 1.0 { plan() }
+        // Replan when the camera moved (leading edge, then at most every 50 ms: PlanCadence), and now and then.
+        if cameraChanged && started - planned >= 0.05 || started - planned > 1.0 { plan() }
+        else if cameraChanged { drawPending = true }
         if let layers = layers {
             let (w, h) = pixelDimensions
             let state = MapLayers.ViewState(pose: pose, width: w, height: h, scale: pixelScale, gesture: gestures.active, powerSaving: powerSaving)

@@ -20,9 +20,14 @@ extension TileLoader {
         let region: String
         private unowned let store: OfflineStore
         private var rows: [(String, Data)] = []
+        private let lock = NSLock()
         init(_ region: String, _ store: OfflineStore) { self.region = region; self.store = store }
-        func add(_ url: String, _ body: Data) { rows.append((url, body)); if rows.count >= TileLoader.KEEP_BATCH { flush() } }
-        func flush() { store.keepAll(region, rows); rows.removeAll() }
+        /// From the download thread and its prefetch thread.
+        func add(_ url: String, _ body: Data) {
+            lock.lock(); rows.append((url, body)); let full = rows.count >= TileLoader.KEEP_BATCH; lock.unlock()
+            if full { flush() }
+        }
+        func flush() { lock.lock(); let out = rows; rows.removeAll(); lock.unlock(); store.keepAll(region, out) }
     }
     struct DownloadError: Error, CustomStringConvertible { let description: String }
     /// Files and size of a region download (typical tile sizes: an estimate).
@@ -117,6 +122,8 @@ extension TileLoader {
             }
             func say(_ text: String) { DispatchQueue.main.async { progress(text) } }
             var status = "Ready"
+            let prefetchQueue = DispatchQueue(label: "RazorbackRegionPrefetch", qos: .utility)
+            let prefetching = DispatchGroup()
             do {
                 // The walker's extras first (small): usable offline even if the map stops part way.
                 if let extra = extra {
@@ -135,9 +142,24 @@ extension TileLoader {
                     }
                 } }
                 var index = 0, waits = 0
+                // The next tile's sources overlap this one's work (OfflinePrefetch.kt): one
+                // tile ahead, on a second thread, within the same pace; a tile whose
+                // prefetch is still running is waited for, never fetched twice.
+                var prefetched = -1
                 while index < tiles.count {
                     let id = tiles[index]
                     try active()
+                    if prefetched == index { prefetching.wait() }
+                    if index + 1 < tiles.count && prefetched < index + 1 && !state.cancelled {
+                        let next = tiles[index + 1]; prefetched = index + 1
+                        prefetching.enter()
+                        prefetchQueue.async {
+                            Thread.current.threadDictionary[TileLoader.REGION] = batch
+                            _ = try? downloadImagery.loadRgba(next.z, next.x, next.y)
+                            Thread.current.threadDictionary[TileLoader.REGION] = nil
+                            prefetching.leave()
+                        }
+                    }
                     do {
                         _ = try downloadImagery.loadRgba(id.z, id.x, id.y)
                         if overlays && id.z >= 7 && id.z <= 15 { do { _ = try get(self.vectorUrl(id.z, id.x, id.y)) } catch let e as HttpError where e.status == 404 {} }
@@ -160,6 +182,7 @@ extension TileLoader {
                 status = state.cancelled ? "Partial · cancelled" : "Partial · source unavailable"
                 NSLog("Razorback: region download stopped: %@", "\(error)")
             }
+            prefetching.wait()
             batch.flush()
             self.offline.status(region, status)
             Thread.current.threadDictionary[TileLoader.REGION] = nil

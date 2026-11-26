@@ -251,6 +251,14 @@ final class LayersUi {
         scale.addArrangedSubview(NativeUi.text("Detailed", 11, color: NativeUi.muted))
         parent.addArrangedSubview(scale)
         note(parent, "Tints the terrain by how detailed the imagery stored on this phone is (automatic cache and saved regions): red little or none, through yellow, to green detailed. Shows what will be sharp offline.", 12)
+        for mode in DownloadLimits.Mode.allCases {
+            let label = mode == .moving ? "Download jobs while moving" : mode == .stationary ? "Download jobs while stationary" : "Additional background jobs"
+            slider(parent, label, 49, loader.downloadJobs(mode) - 1, release: true, { String($0 + 1) }) { loader.downloadJobs(mode, $0 + 1) }
+        }
+        parent.addArrangedSubview(NativeUi.button("Reset download jobs") { [weak self] in loader.resetDownloadJobs(); self?.render() })
+        note(parent, "More jobs share bandwidth. Routes, names and map backgrounds use the same downloads and cache.", 11)
+        parent.addArrangedSubview(NativeUi.divider())
+        slider(parent, "Combined RAM tile cache", loader.maxRamCacheMiB, loader.ramCacheMiB, release: true, { "\($0) MiB" }) { loader.ramCacheMiB($0) }
         slider(parent, "Automatic disk cache", 1000, loader.automaticCacheMiB, release: true, { "\($0) MiB · applies after restart" }) { loader.automaticCacheMiB($0) }
         check(parent, "Progressive terrain", loader.mapSettings.progressiveTerrain) { loader.progressiveTerrain($0) }
         check(parent, "Prepare nearby terrain while idle", loader.prepareAhead) { loader.prepareAhead($0) }
@@ -261,6 +269,8 @@ final class LayersUi {
         check(parent, "Downloaded maps only", loader.offlineOnly) { loader.offlineOnly($0) }
         check(parent, "Power saving", terrain.powerSaving) { [weak self] in self?.terrain.powerSaving = $0 }
         note(parent, "Saves battery: draws the map at up to 20 frames a second and lower resolution, and updates labels and map layers less often. Maps load as you look at them.", 11.5)
+        let textures = ["Automatic", "Compatibility", "Texture arrays"]
+        parent.addArrangedSubview(NativeUi.button("GPU textures: " + textures[TerrainView.textureBackend]) { [weak self] in self?.chooseTextures(textures) })
         parent.addArrangedSubview(NativeUi.button("Loading diagnostics") { [weak self] in self?.diagnostics() })
         parent.addArrangedSubview(NativeUi.space(6))
         parent.addArrangedSubview(NativeUi.button("Offline maps") { [weak self] in self?.dismiss(); self?.onOffline() })
@@ -290,6 +300,19 @@ final class LayersUi {
         box.addArrangedSubview(NativeUi.space(8))
         box.addArrangedSubview(NativeUi.text("Razorback Maps\n3D topo maps and route planner for New Zealand · razorbackmaps.co.nz\n\nLINZ imagery, elevation and topographic data · CC BY 4.0. Esri World Imagery and contributors. Hunting permit areas, track summaries and huts: Department of Conservation · CC BY 4.0, shown live from DOC; a guide only.\n\nMapLibre adaptation notice:\n" + notice, 12))
         Dialog.show(root, box)
+    }
+    /// How the renderer holds tile textures (Android's GPU textures choice); used when
+    /// the map's renderer next starts.
+    private func chooseTextures(_ names: [String]) {
+        guard let host = root.window?.rootViewController else { return }
+        let sheet = UIAlertController(title: "GPU textures", message: "Applies after restart.", preferredStyle: .alert)
+        for (i, name) in names.enumerated() {
+            sheet.addAction(UIAlertAction(title: (i == TerrainView.textureBackend ? "✓ " : "") + name, style: .default) { [weak self] _ in
+                TerrainView.textureBackend = i; self?.render()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        host.present(sheet, animated: true)
     }
     private func chooseSky(_ names: [String], _ colors: [Int32], _ current: Int32) {
         guard let host = root.window?.rootViewController else { return }
