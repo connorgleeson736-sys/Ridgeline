@@ -92,6 +92,9 @@ jobs:
           s = k.strip()
           print(f"LINZ_API_KEY secret: {len(k)} characters, {len(s)} trimmed, form {'ok' if re.fullmatch(r'[A-Za-z0-9_-]+', s) else 'unexpected'}")
           PY
+          if [ -z "$(printf %s "$LINZ_API_KEY" | tr -d '[:space:]')" ]; then
+            echo "::warning title=LINZ key missing::The LINZ_API_KEY repository secret is empty or not set: LINZ aerial and elevation tiles cannot load in this build (Settings > Secrets and variables > Actions)."
+          fi
           PLIST="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Razorback.app/Info.plist"
           echo "Info.plist LINZApiKey: $(/usr/libexec/PlistBuddy -c 'Print :LINZApiKey' "$PLIST" 2>/dev/null | tr -d '\n' | wc -c | tr -d ' ') characters"
           echo "LINZ answer for one aerial tile: $(curl -s -o /dev/null -w '%{http_code}' "https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/10/1007/641.webp?api=$(printf %s "$LINZ_API_KEY" | tr -d '[:space:]')")"
