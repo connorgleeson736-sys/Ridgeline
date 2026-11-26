@@ -135,7 +135,10 @@ final class TileLoader {
         self.assets = assets
         let defaults = assets.data("map-defaults.json").flatMap { try? JSONObject(String(decoding: $0, as: UTF8.self)) }
         // The LINZ Basemaps key: Info.plist's LINZApiKey, set from the build's LINZ_API_KEY.
-        key = (Bundle.main.object(forInfoDictionaryKey: "LINZApiKey") as? String ?? "").trimmingCharacters(in: .whitespaces)
+        // Only a key's own characters (letters, digits, - and _): a stray newline or quote
+        // from where the build took it would make LINZ refuse every tile ("malformed").
+        key = String((Bundle.main.object(forInfoDictionaryKey: "LINZApiKey") as? String ?? "").unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" || $0 == "_" }.map(Character.init))
         overviewBase = defaults?.optString("overviewUrl") ?? ""
         let config = URLSessionConfiguration.default
         // Layers > Advanced: the automatic disk cache's size (MiB; applies after a restart).

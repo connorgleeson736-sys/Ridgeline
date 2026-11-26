@@ -84,6 +84,17 @@ jobs:
             -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" \
             2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|\*\* (BUILD|TEST)" || true
           grep -q "\*\* TEST BUILD SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
+          # The key's shape only (never its value): what the secret holds, what reached the
+          # app's Info.plist, and LINZ's answer to one tile with it (the status code).
+          python3 - <<'PY'
+          import os, re
+          k = os.environ.get("LINZ_API_KEY", "")
+          s = k.strip()
+          print(f"LINZ_API_KEY secret: {len(k)} characters, {len(s)} trimmed, form {'ok' if re.fullmatch(r'[A-Za-z0-9_-]+', s) else 'unexpected'}")
+          PY
+          PLIST="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Razorback.app/Info.plist"
+          echo "Info.plist LINZApiKey: $(/usr/libexec/PlistBuddy -c 'Print :LINZApiKey' "$PLIST" 2>/dev/null | tr -d '\n' | wc -c | tr -d ' ') characters"
+          echo "LINZ answer for one aerial tile: $(curl -s -o /dev/null -w '%{http_code}' "https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/10/1007/641.webp?api=$(printf %s "$LINZ_API_KEY" | tr -d '[:space:]')")"
       - name: Unit tests (core parity and renderer)
         working-directory: native-wgpu/ios
         timeout-minutes: 15
