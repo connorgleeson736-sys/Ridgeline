@@ -69,6 +69,11 @@ final class TerrainView: UIView {
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    /// Dark mode on or off (the phone, or Layers > Advanced > Theme): the sky follows.
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { styleApplied = false; requestFrame() }
+    }
     /// Settings changed (MainActivity's mapSettings.onChange): the renderer's style,
     /// what it must load again, the 2D/3D camera and the overlays.
     var onStyle: (MapSettings.State) -> Void = { _ in }
@@ -419,7 +424,7 @@ final class TerrainView: UIView {
         if handle == 0 && w > 1 && h > 1 {
             NSLog("Razorback: creating the renderer (%d x %d)", w, h)
             // Layers > Advanced > GPU textures (applies when the renderer starts).
-            rl_texture_backend(Int32(TerrainView.textureBackend))
+            rl_texture_backend(0) // Automatic (the choice left Advanced)
             handle = rl_create(Unmanaged.passUnretained(metalLayer).toOpaque(), w, h)
             NSLog("Razorback: renderer %lld", handle)
             if handle != 0 { start() } else { NSLog("Razorback: the renderer could not start") }
@@ -470,7 +475,8 @@ final class TerrainView: UIView {
     }
     /// Fewer pixels while a gesture moves the map, a full frame once it stops (on by
     /// default on phones with 4 GB of memory or less, as Android).
-    var motionResolution: Bool = TerrainView.displayPreferences.object(forKey: "motionResolution") as? Bool ?? (ProcessInfo.processInfo.physicalMemory <= UInt64(4.2 * Double(1 << 30))) {
+    /// Lower resolution while moving: on for phones with 4 GB or less (the choice left Advanced).
+    var motionResolution: Bool = ProcessInfo.processInfo.physicalMemory <= UInt64(4.2 * Double(1 << 30)) {
         didSet { TerrainView.displayPreferences.set(motionResolution, forKey: "motionResolution") }
     }
     private var appliedScale: Float = -1, appliedPrepare: Float = -1
@@ -491,7 +497,8 @@ final class TerrainView: UIView {
         let base: Int32 = s.base == .LINZ ? 0 : s.base == .SATELLITE ? 1 : 2
         i32(base); i32(s.natural ? 1 : 0); i32(s.hillshade ? 1 : 0)
         withUnsafeBytes(of: s.relief.bitPattern.littleEndian) { out.append(contentsOf: $0) }
-        i32(s.sky); i32(s.threeD ? 1 : 0)
+        // The clear sky by day, the night gradient in dark mode (the website's colours).
+        i32(s.sky >> 24 == 0 ? (traitCollection.userInterfaceStyle == .dark ? NIGHT_SKY : CLEAR_SKY) : s.sky); i32(s.threeD ? 1 : 0)
         return out
     }
     /// The wanted tiles as the renderer's demand packet: counts, then (z, x, y) for terrain then imagery.

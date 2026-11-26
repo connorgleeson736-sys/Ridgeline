@@ -126,8 +126,9 @@ final class TileLoader {
     // ---- Idle preparation (TileLoader.prepareIdle) ----
     /// Layers > Advanced: coarser tiles around the view (on by default) and the next
     /// finer ones (off), loaded while the map is still. Main thread.
-    private(set) lazy var parentPreload = preferences.object(forKey: "parentPreload") as? Bool ?? true
-    private(set) lazy var prepareAhead = preferences.bool(forKey: "prepareAhead")
+    // Fixed at their defaults (the choices left Advanced).
+    private(set) var parentPreload = true
+    private(set) var prepareAhead = false
     func parentPreload(_ value: Bool) { parentPreload = value; preferences.set(value, forKey: "parentPreload"); clearWarm() }
     func prepareAhead(_ value: Bool) { prepareAhead = value; preferences.set(value, forKey: "prepareAhead"); clearWarm() }
     /// Power saving: no idle work.
@@ -154,7 +155,7 @@ final class TileLoader {
         overviewBase = defaults?.optString("overviewUrl") ?? ""
         let config = URLSessionConfiguration.default
         // Layers > Advanced: the automatic disk cache's size (MiB; applies after a restart).
-        let cacheMiB = (UserDefaults(suiteName: "tile-loader")?.object(forKey: "automaticCacheMiB") as? Int ?? 1000).coerceIn(0, 1000)
+        let cacheMiB = (UserDefaults(suiteName: "tile-loader")?.object(forKey: "automaticCacheMiB") as? Int ?? 100).coerceIn(0, 1000)
         let preparedBytes = min(128 << 20, (cacheMiB << 20) / 8)
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         preparedTerrain = PreparedCache(directory: caches.appendingPathComponent("native-terrain-v1"), limit: preparedBytes / 2,
@@ -166,7 +167,8 @@ final class TileLoader {
         let values = try? caches.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         let free: Int64 = values?.volumeAvailableCapacityForImportantUsage ?? Int64.max
         let disk = Int(AutomaticCacheBudget.bytes(cacheMiB, free))
-        let ram = RamCacheBudget.split((UserDefaults(suiteName: "tile-loader")?.object(forKey: "ramCacheMiB") as? Int) ?? RamCacheBudget.recommended(ProcessInfo.processInfo.physicalMemory))
+        // The RAM tile cache: the most this phone can hold (the slider left Advanced).
+        let ram = RamCacheBudget.split(RamCacheBudget.maximumMiB(ProcessInfo.processInfo.physicalMemory))
         config.urlCache = URLCache(memoryCapacity: Int(ram.encoded), diskCapacity: max(0, disk - preparedBytes), diskPath: "native-tiles")
         ramTiles = ByteLRU(limit: Int(ram.prepared))
         decodedLimit = max(16, Int(ram.decoded / 262_144))
@@ -176,9 +178,8 @@ final class TileLoader {
         config.timeoutIntervalForRequest = 20
         session = URLSession(configuration: config)
         work.qualityOfService = .userInitiated
-        limits = DownloadLimits(moving: preferences.object(forKey: "downloadMoving") as? Int ?? DownloadLimits.DEFAULT.moving,
-                                stationary: preferences.object(forKey: "downloadStationary") as? Int ?? DownloadLimits.DEFAULT.stationary,
-                                background: preferences.object(forKey: "downloadBackground") as? Int ?? DownloadLimits.DEFAULT.background).normalized()
+        // Fixed at the defaults (the sliders left Advanced): 8 moving, 12 still, 2 background.
+        limits = DownloadLimits.DEFAULT
         work.maxConcurrentOperationCount = limits.stationary + limits.background
         _ = imagery // Created here, once: planning (main thread) and workers both read it.
     }
@@ -266,7 +267,7 @@ final class TileLoader {
         movement(false)
     }
     /// Layers > Advanced: memory for tiles (encoded, decoded and finished shares), MiB.
-    var ramCacheMiB: Int { (preferences.object(forKey: "ramCacheMiB") as? Int ?? RamCacheBudget.recommended(ProcessInfo.processInfo.physicalMemory)).coerceIn(0, maxRamCacheMiB) }
+    var ramCacheMiB: Int { maxRamCacheMiB }
     let maxRamCacheMiB = RamCacheBudget.maximumMiB(ProcessInfo.processInfo.physicalMemory)
     func ramCacheMiB(_ value: Int) {
         let mib = value.coerceIn(0, maxRamCacheMiB)
@@ -530,7 +531,8 @@ final class TileLoader {
         NSLog("Razorback: HTTP %d from %@%@ (%@): %@", status, url.host ?? "?", url.path, type, text)
     }
     /// The automatic disk cache's size in MiB (saved regions are separate and kept).
-    var automaticCacheMiB: Int { (preferences.object(forKey: "automaticCacheMiB") as? Int ?? 1000).coerceIn(0, 1000) }
+    /// Layers > Advanced: the automatic disk cache, 100 MiB unless changed.
+    var automaticCacheMiB: Int { (preferences.object(forKey: "automaticCacheMiB") as? Int ?? 100).coerceIn(0, 1000) }
     func automaticCacheMiB(_ value: Int) { preferences.set(value.coerceIn(0, 1000), forKey: "automaticCacheMiB") }
     /// What the loader is doing now (Layers > Advanced > Loading diagnostics).
     func loadingDiagnostics() -> String {

@@ -25,6 +25,8 @@ class MainActivity:Activity(){
     private var teAraroaReady:(TeAraroa)->Unit={}
     private fun dp(value:Int)=(value*resources.displayMetrics.density+.5f).toInt()
     private fun night(config:android.content.res.Configuration)=(config.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES
+    /** Layers > Advanced > Theme: automatic (the phone's dark mode), light or dark. */
+    private fun dark(config:android.content.res.Configuration)=when(getSharedPreferences("display",0).getInt("theme",0)){1->false;2->true;else->night(config)}
     /** The phone's status and navigation bars over the app's background, their icons
      * dark on the light theme and light on the dark one (white on white was unreadable). */
     private fun systemBars(){
@@ -38,10 +40,10 @@ class MainActivity:Activity(){
     /** The app follows the phone's dark mode, also when it changes while open. */
     override fun onConfigurationChanged(config:android.content.res.Configuration){
         super.onConfigurationChanged(config)
-        if(night(config)!=NativeUi.dark)recreate()
+        if(dark(config)!=NativeUi.dark)recreate()
     }
     override fun onCreate(state:Bundle?){
-        NativeUi.dark=night(resources.configuration)
+        NativeUi.dark=dark(resources.configuration)
         super.onCreate(state)
         terrain=TerrainView(this)
         val root=FrameLayout(this)

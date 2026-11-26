@@ -163,7 +163,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     internal fun mapLayers(batch:NativeLayerBatch){layerBatch=batch;prepareMapLines();requestFrame()}
     internal fun placeMapLabels(atlas:NativeLabelAtlas,buffer:ByteBuffer){if(labelPlacement?.let{it.first===atlas&&it.second==buffer}==true)return;labelPlacement=atlas to buffer;requestFrame()}
 
-    internal fun configure(value:MapSettings.State,resetGeometry:Boolean=false){val previous=stylePacket;val bytes=ByteBuffer.allocateDirect(24).order(ByteOrder.LITTLE_ENDIAN).apply{putInt(value.base.ordinal);putInt(if(value.natural)1 else 0);putInt(if(value.hillshade)1 else 0);putFloat(value.relief);putInt(value.sky);putInt(if(value.threeD)1 else 0);rewind()};stylePacket=StylePacket(bytes,resetGeometry||(previous?.resetGeometry==true&&previous!==appliedStyle),!value.needsElevation());requestFrame()}
+    internal fun configure(value:MapSettings.State,resetGeometry:Boolean=false){val previous=stylePacket;val bytes=ByteBuffer.allocateDirect(24).order(ByteOrder.LITTLE_ENDIAN).apply{putInt(value.base.ordinal);putInt(if(value.natural)1 else 0);putInt(if(value.hillshade)1 else 0);putFloat(value.relief);putInt(if(value.sky ushr 24==0)(if(NativeUi.dark)NIGHT_SKY else CLEAR_SKY)else value.sky);putInt(if(value.threeD)1 else 0);rewind()};stylePacket=StylePacket(bytes,resetGeometry||(previous?.resetGeometry==true&&previous!==appliedStyle),!value.needsElevation());requestFrame()}
     internal fun clearGeometry(){uploads.clearGeometry();gpu.post{if(handle!=0L){NativeBridge.clearGeometry(handle);refreshResidency()};safetyPose=null;post{onData()};requestFrame()}}
     internal fun clearImages(){uploads.clearImages();gpu.post{if(handle!=0L){NativeBridge.clearImages(handle);refreshResidency()};post{onData()};requestFrame()}}
     @Volatile private var demandPacket:ByteBuffer?=null
@@ -592,7 +592,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         lastRecovery=now
         if(!live||!active)return
         if(handle!=0L)NativeBridge.destroy(handle)
-        NativeBridge.textureBackend(context.getSharedPreferences("display",0).getInt("textureBackend",0))
+        NativeBridge.textureBackend(0) // Automatic (the choice left Advanced)
         handle=NativeBridge.create(holder.surface,width,height);appliedScale=-1f;appliedPrepare=-1f;appliedCoverage=null
         residency=Residency(LongArray(0),LongArray(0));safetyPose=null;safetyValid=false;appliedRoutes=null;appliedDemand=null;appliedLayers=null;appliedPlacement=null;appliedStyle=null;appliedInspection=null;appliedGps=null;labelPose=null
         if(handle!=0L){
@@ -623,7 +623,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         gpu.post {
             if(!live||generation.get()!=token)return@post
             surfaceFocus.clear();focusCoverDirty=false
-            NativeBridge.textureBackend(context.getSharedPreferences("display",0).getInt("textureBackend",0))
+            NativeBridge.textureBackend(0) // Automatic
             val created=NativeBridge.create(surface,width,height)
             if(!live||generation.get()!=token){if(created!=0L)NativeBridge.destroy(created);return@post}
             handle=created;appliedScale=-1f;appliedPrepare=-1f;appliedCoverage=null;safetyPose=null;safetyValid=false;appliedRoutes=null;appliedDemand=null;appliedLayers=null;appliedPlacement=null;appliedStyle=null;appliedInspection=null;appliedGps=null;labelPose=null;presentationFailures=0
@@ -704,9 +704,10 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     }
     @Volatile var powerSaving=displayPreferences.getBoolean("powerSaving",false)
         set(value){field=value;displayPreferences.edit().putBoolean("powerSaving",value).apply();requestFrame()}
-    @Volatile var motionResolution=displayPreferences.getBoolean("motionResolution",run{
+    // Fixed at its default (the choice left Advanced): on for phones with 4 GB or less.
+    @Volatile var motionResolution=run{
         val am=context.getSystemService(android.app.ActivityManager::class.java);val info=android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(info)
-        am.isLowRamDevice||info.totalMem<=(4.2*(1L shl 30)).toLong()})
+        am.isLowRamDevice||info.totalMem<=(4.2*(1L shl 30)).toLong()}
         set(value){field=value;displayPreferences.edit().putBoolean("motionResolution",value).apply();requestFrame()}
     private var appliedScale=-1f;private var appliedPrepare=-1f
     /** Pending disk-cache coverage grid (null grid hides it), applied on the GPU thread. */

@@ -169,15 +169,12 @@ final class LayersUi {
         if state.base == .TOPO { note(parent, "NZ Topo includes printed labels. Overlay choices resume on aerial imagery.") }
         func set(_ f: @escaping (inout MapSettings.State, Bool) -> Void) -> (Bool) -> Void { { [weak self] v in self?.settings.change { var s = $0; f(&s, v); return s } } }
         check(parent, "Roads & road names", state.roads, set { $0.roads = $1 })
-        check(parent, "Place & water names", state.names, set { $0.names = $1 })
+        check(parent, "Place, peak & water names", state.names, set { $0.names = $1; $0.peaks = $1 })
         check(parent, "Mapped walking tracks", state.tracks, key: LayersUi.trackKey, set { $0.tracks = $1 })
         check(parent, "Huts & bivouacs", state.huts, key: LayersUi.hutKey, set { $0.huts = $1 })
         check(parent, "Contour lines & heights", state.contours, set { $0.contours = $1 })
         check(parent, "Hunting permit areas", state.hunting, key: LayersUi.huntingKey, set { $0.hunting = $1 })
         check(parent, "Te Araroa", state.teAraroa, key: LayersUi.teAraroaKey, set { $0.teAraroa = $1 })
-        note(parent, "Highways and major names appear first. Zoom in for smaller roads, road names, lesser peaks, local tracks and bivouacs.", 14, top: 10, bottom: 8)
-        link(parent, "Check DOC alerts ↗") { if let u = URL(string: "https://www.doc.govt.nz/parks-and-recreation/know-before-you-go/alerts/") { UIApplication.shared.open(u) } }
-        note(parent, (state.threeD ? "3D terrain" : "2D map") + " · Native", 12, top: 10)
     }
     /// Where NZ Topo changes from Topo250 to the detailed Topo50: a map zoom, in half steps; applied on release.
     private func topoSwitch(_ parent: UIStackView, _ state: MapSettings.State) {
@@ -222,25 +219,29 @@ final class LayersUi {
         c.setFillColor(NativeUi.rgb(196, 160, 58).cgColor); c.fillEllipse(in: dot)
         c.setStrokeColor(NativeUi.rgb(60, 60, 40).cgColor); c.setLineWidth(1); c.strokeEllipse(in: dot)
     }
+    /// Only what is worth changing: everything else keeps its tested default.
     private func advancedTab(_ parent: UIStackView) {
         let state = settings.state
+        let loader = terrain.loader
         parent.addArrangedSubview(NativeUi.space(6))
         func set(_ f: @escaping (inout MapSettings.State, Bool) -> Void) -> (Bool) -> Void { { [weak self] v in self?.settings.change { var s = $0; f(&s, v); return s } } }
-        check(parent, "Imagery source borders", state.borders, set { $0.borders = $1 })
-        note(parent, "Subtle source boundaries and labels along the line. Saved on this device.", 12)
-        check(parent, "Peak labels", state.peaks, set { $0.peaks = $1 })
-        check(parent, "Natural imagery colour", state.natural, set { $0.natural = $1 })
-        check(parent, "Soft terrain shading", state.hillshade, set { $0.hillshade = $1 })
-        legend(parent, "Sky colour")
-        let names = ["Clear sky", "Mist", "Alpine blue", "Clear blue", "Warm haze", "Slate", "Night", "Custom colour"]
-        let colors: [Int32] = [CLEAR_SKY, Int32(bitPattern: 0xffbdcbd0), Int32(bitPattern: 0xffadc9db), Int32(bitPattern: 0xff88c6fc), Int32(bitPattern: 0xffe8d9c4), Int32(bitPattern: 0xff697b89), Int32(bitPattern: 0xff17242f)]
-        parent.addArrangedSubview(NativeUi.button(names[colors.firstIndex(of: state.sky) ?? 7]) { [weak self] in self?.chooseSky(names, colors, state.sky) })
+        // Theme: automatic follows the phone; the map's sky follows the theme.
+        legend(parent, "Theme")
+        let themes = NativeUi.row(spacing: 6); themes.distribution = .fillEqually
+        for (i, label) in ["Automatic", "Light", "Dark"].enumerated() {
+            let b = NativeUi.button(label, primary: i == Theme.choice) { [weak self] in Theme.choice = i; Theme.apply(self?.root.window); self?.render() }
+            b.accessibilityLabel = "Theme: \(label)"; b.heightAnchor.constraint(equalToConstant: 40).isActive = true
+            themes.addArrangedSubview(b)
+        }
+        parent.addArrangedSubview(themes)
+        note(parent, "Automatic follows the phone's dark mode. The 3D sky turns to night in dark mode.", 12, top: 4)
         legend(parent, "Terrain relief")
         slider(parent, "Terrain relief", 10, Int((state.relief - 1) * 10), { String(format: "%.1f×", 1 + Float($0) / 10) }) { [weak self] v in
             self?.settings.change { var s = $0; s.relief = 1 + Float(v) / 10; return s } }
         parent.addArrangedSubview(NativeUi.text("Relief affects the 3D view. Route distances and elevation statistics use real heights.", 11))
         parent.addArrangedSubview(NativeUi.divider())
-        let loader = terrain.loader
+        check(parent, "Imagery source borders", state.borders, set { $0.borders = $1 })
+        note(parent, "Subtle source boundaries and labels along the line.", 12)
         check(parent, "Show stored map detail", loader.cacheCoverage) { loader.cacheCoverage($0) }
         let scale = NativeUi.row(spacing: 8)
         scale.addArrangedSubview(NativeUi.text("Little", 11, color: NativeUi.muted))
@@ -250,49 +251,17 @@ final class LayersUi {
         scale.addArrangedSubview(bar)
         scale.addArrangedSubview(NativeUi.text("Detailed", 11, color: NativeUi.muted))
         parent.addArrangedSubview(scale)
-        note(parent, "Tints the terrain by how detailed the imagery stored on this phone is (automatic cache and saved regions): red little or none, through yellow, to green detailed. Shows what will be sharp offline.", 12)
-        for mode in DownloadLimits.Mode.allCases {
-            let label = mode == .moving ? "Download jobs while moving" : mode == .stationary ? "Download jobs while stationary" : "Additional background jobs"
-            slider(parent, label, 49, loader.downloadJobs(mode) - 1, release: true, { String($0 + 1) }) { loader.downloadJobs(mode, $0 + 1) }
-        }
-        parent.addArrangedSubview(NativeUi.button("Reset download jobs") { [weak self] in loader.resetDownloadJobs(); self?.render() })
-        note(parent, "More jobs share bandwidth. Routes, names and map backgrounds use the same downloads and cache.", 11)
-        parent.addArrangedSubview(NativeUi.divider())
-        slider(parent, "Combined RAM tile cache", loader.maxRamCacheMiB, loader.ramCacheMiB, release: true, { "\($0) MiB" }) { loader.ramCacheMiB($0) }
-        slider(parent, "Automatic disk cache", 1000, loader.automaticCacheMiB, release: true, { "\($0) MiB · applies after restart" }) { loader.automaticCacheMiB($0) }
-        check(parent, "Progressive terrain", loader.mapSettings.progressiveTerrain) { loader.progressiveTerrain($0) }
-        check(parent, "Prepare nearby terrain while idle", loader.prepareAhead) { loader.prepareAhead($0) }
-        check(parent, "Preload coarser surrounding tiles", loader.parentPreload) { loader.parentPreload($0) }
-        note(parent, "After the view loads, keeps lower-detail terrain and imagery for the surrounding area ready, so moving stays smooth while sharp tiles load.", 12)
-        check(parent, "Lower resolution while moving", terrain.motionResolution) { [weak self] in self?.terrain.motionResolution = $0 }
-        note(parent, "Draws fewer pixels while you pan, zoom or rotate, then a full-resolution frame as soon as the map stops. Smoother movement on slower phones.", 12)
+        note(parent, "Tints the terrain by how detailed the imagery stored on this phone is: red little or none, through yellow, to green detailed. Shows what will be sharp offline.", 12)
         check(parent, "Downloaded maps only", loader.offlineOnly) { loader.offlineOnly($0) }
         check(parent, "Power saving", terrain.powerSaving) { [weak self] in self?.terrain.powerSaving = $0 }
         note(parent, "Saves battery: draws the map at up to 20 frames a second and lower resolution, and updates labels and map layers less often. Maps load as you look at them.", 11.5)
-        let textures = ["Automatic", "Compatibility", "Texture arrays"]
-        parent.addArrangedSubview(NativeUi.button("GPU textures: " + textures[TerrainView.textureBackend]) { [weak self] in self?.chooseTextures(textures) })
-        parent.addArrangedSubview(NativeUi.button("Loading diagnostics") { [weak self] in self?.diagnostics() })
-        parent.addArrangedSubview(NativeUi.space(6))
-        parent.addArrangedSubview(NativeUi.button("Offline maps") { [weak self] in self?.dismiss(); self?.onOffline() })
-        parent.addArrangedSubview(NativeUi.space(6))
+        slider(parent, "Automatic disk cache", 1000, loader.automaticCacheMiB, release: true, { "\($0) MiB · applies after restart" }) { loader.automaticCacheMiB($0) }
+        parent.addArrangedSubview(NativeUi.divider())
         parent.addArrangedSubview(NativeUi.button("About & licences") { [weak self] in self?.about() })
         parent.addArrangedSubview(NativeUi.text("LINZ topographic data · CC BY 4.0. Mapped tracks and huts are not a condition or availability report.", 11))
     }
     /// Opens the offline maps bar (OfflineUi.startRegion).
     var onOffline: () -> Void = {}
-    /// Live loading figures, refreshed every second while shown (copyable).
-    private func diagnostics() {
-        let label = NativeUi.text(terrain.loader.loadingDiagnostics(), 12)
-        let box = NativeUi.column()
-        box.addArrangedSubview(NativeUi.text("Loading diagnostics", 19, bold: true)); box.addArrangedSubview(NativeUi.space(8)); box.addArrangedSubview(label)
-        let copy = NativeUi.button("Copy") { UIPasteboard.general.string = label.text }
-        box.addArrangedSubview(NativeUi.space(8)); box.addArrangedSubview(copy)
-        Dialog.show(root, box)
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self, weak label] t in
-            guard let self = self, let label = label, label.window != nil else { t.invalidate(); return }
-            label.text = self.terrain.loader.loadingDiagnostics()
-        }
-    }
     private func about() {
         let notice = MapViewController.assets.text("licenses/maplibre-gl-js.txt") ?? ""
         let box = NativeUi.column()
@@ -300,45 +269,6 @@ final class LayersUi {
         box.addArrangedSubview(NativeUi.space(8))
         box.addArrangedSubview(NativeUi.text("Razorback Maps\n3D topo maps and route planner for New Zealand · razorbackmaps.co.nz\n\nLINZ imagery, elevation and topographic data · CC BY 4.0. Esri World Imagery and contributors. Hunting permit areas, track summaries and huts: Department of Conservation · CC BY 4.0, shown live from DOC; a guide only.\n\nMapLibre adaptation notice:\n" + notice, 12))
         Dialog.show(root, box)
-    }
-    /// How the renderer holds tile textures (Android's GPU textures choice); used when
-    /// the map's renderer next starts.
-    private func chooseTextures(_ names: [String]) {
-        guard let host = root.window?.rootViewController else { return }
-        let sheet = UIAlertController(title: "GPU textures", message: "Applies after restart.", preferredStyle: .alert)
-        for (i, name) in names.enumerated() {
-            sheet.addAction(UIAlertAction(title: (i == TerrainView.textureBackend ? "✓ " : "") + name, style: .default) { [weak self] _ in
-                TerrainView.textureBackend = i; self?.render()
-            })
-        }
-        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        host.present(sheet, animated: true)
-    }
-    private func chooseSky(_ names: [String], _ colors: [Int32], _ current: Int32) {
-        guard let host = root.window?.rootViewController else { return }
-        let sheet = UIAlertController(title: "Sky colour", message: nil, preferredStyle: .alert)
-        for (i, name) in names.enumerated() {
-            sheet.addAction(UIAlertAction(title: name, style: .default) { [weak self] _ in
-                guard let self = self else { return }
-                if i < colors.count { self.settings.change { var s = $0; s.sky = colors[i]; return s }; self.render() } else { self.customSky(current) }
-            })
-        }
-        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        host.present(sheet, animated: true)
-    }
-    private func customSky(_ current: Int32) {
-        guard let host = root.window?.rootViewController else { return }
-        let dialog = UIAlertController(title: "Custom sky colour", message: nil, preferredStyle: .alert)
-        dialog.addTextField { $0.placeholder = "#bdcbd0"; $0.text = String(format: "#%06x", Int(current) & 0xffffff); $0.autocapitalizationType = .none }
-        dialog.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        dialog.addAction(UIAlertAction(title: "Apply", style: .default) { [weak self, weak dialog] _ in
-            let text = (dialog?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespaces)
-            let hex = text.hasPrefix("#") ? String(text.dropFirst()) : text
-            guard hex.count == 6 || hex.count == 8, let v = UInt32(hex, radix: 16) else { self?.customSky(current); return }
-            let argb = hex.count == 6 ? 0xff00_0000 | v : v
-            self?.settings.change { var s = $0; s.sky = Int32(bitPattern: argb); return s }; self?.render()
-        })
-        host.present(dialog, animated: true)
     }
 }
 
