@@ -20,7 +20,7 @@ final class TileLoader {
         guard (200...299).contains(status) else { throw HttpError(status: status) }
         return data
     }, linz: { [unowned self] z, x, y in self.linz("aerial", TileId(z, x, y), "webp").absoluteString }, settings: { [unowned self] in self.settings }, overviewBase: overviewBase, density: density)
-    var density = 3.0
+    var density = 3.0 { didSet { imagery.density = density } }
     let session: URLSession
     private let work = OperationQueue()
     private let lock = NSLock()
@@ -156,38 +156,64 @@ final class TileLoader {
         session = URLSession(configuration: config)
         work.maxConcurrentOperationCount = 4
         work.qualityOfService = .userInitiated
+        _ = imagery // Created here, once: planning (main thread) and workers both read it.
     }
     func linz(_ kind: String, _ id: TileId, _ ext: String) -> URL {
         URL(string: "https://basemaps.linz.govt.nz/v1/tiles/\(kind)/WebMercatorQuad/\(id.z)/\(id.x)/\(id.y).\(ext)?" + (kind == "elevation" ? "pipeline=terrain-rgb&" : "") + "api=\(key)")!
     }
 
     // ---- Planning (main thread) ----
-    /// The view's wanted tiles, ranked, from the renderer's plan.
-    func plan(_ pose: CameraPose, _ width: Int, _ height: Int) -> [(Source, Int)] {
-        var out: [(Source, Int)] = []
-        for geometry in [true, false] {
+    /// One kind's plan for a view (TileLoader.sourcePlan): MapLibre's plane coverage on a
+    /// flat map (raster sources round the tile zoom), else the renderer's, its finest
+    /// detail at [focus] (the measured terrain under the view's centre) when known.
+    private func sourcePlan(_ geometry: Bool, _ key: DemandPlanKey) -> [TileId] {
+        let limit = geometry ? TileLoader.geometryLimit : TileLoader.imageLimit
+        let budget = max(16, limit * 3 / 4)
+        let state = key.settings ?? settings, pose = key.pose
+        let topo = !geometry && state.base == .TOPO
+        let detail = DetailPolicy.target(geometry, geometry ? key.terrainDetail : key.imageryDetail)
+        let maxZoom = geometry ? 22 : (state.base == .LINZ ? 19 : state.base == .TOPO ? TOPO_MAX_ZOOM : 18)
+        // NZ Topo at the phone's own pixels when flat; half the detail target when tilted
+        // (its small printed letters), as Android.
+        if !state.threeD, let flat = FlatSelection.plan(key.width, key.height, pose, topo ? TOPO_TARGET_PX / max(1.0, density) : detail,
+                                                       topo ? max(budget, limit) : budget, maxZoom, roundZoom: !geometry) { return flat }
+        return rendererPlan(pose, key.width, key.height, budget, detail * (topo ? 0.5 : 1), maxZoom, 1.0, focus: key.surfaceFocus)
+    }
+    private struct PlanRows { let rows: [(Bool, [(TileId, Int)], TileId?)] }
+    private let plans = DemandPlanCache<DemandPlanKey, PlanRows>()
+    /// The view's wanted tiles, ranked (TileLoader.loadView): each kind bounded to its
+    /// limit, a few coarse backdrop ancestors, and, where the view has nothing yet, the
+    /// bundled coarse overview tile first so new ground shows at once. [covered]: whether
+    /// the renderer already shows a tile (allowing ancestors). Main thread.
+    func plan(_ pose: CameraPose, _ width: Int, _ height: Int, focus: SurfaceFocus? = nil, covered: (Source, Bool) -> Bool = { _, _ in false }) -> [(Source, Int)] {
+        let state = settings
+        let key = DemandPlanKey(width: width, height: height, pose: pose, terrainDetail: terrainDetail, imageryDetail: imageryDetail, surfaceFocus: focus, settings: state)
+        let cached = plans.get(key) {
+            PlanRows(rows: [true, false].map { geometry in
+                let ids = sourcePlan(geometry, key)
+                return (geometry, ids.isEmpty ? [] : SourceDemand.bounded(ids, geometry ? TileLoader.geometryLimit : TileLoader.imageLimit), ids.first)
+            })
+        }
+        // The imagery's own focus leaf decides the coarse start, for terrain too.
+        let focusLeaf = cached.rows.first { !$0.0 }?.2
+        var coarse: TileId? = nil
+        if state.base == .LINZ, let leaf = focusLeaf, imagery.ready, !covered(Source(id: leaf, geometry: false), true) { coarse = imagery.bootstrap(leaf.z, leaf.x, leaf.y) }
+        var out: [(Source, Int)] = [], seen = Set<Source>()
+        for (geometry, original, _) in cached.rows where !original.isEmpty {
             let limit = geometry ? TileLoader.geometryLimit : TileLoader.imageLimit
-            let budget = max(16, limit * 3 / 4)
-            let state = settings
-            let topo = !geometry && state.base == .TOPO
-            let target = topo ? TOPO_TARGET_PX / max(1.0, density) : DetailPolicy.target(geometry, geometry ? terrainDetail : imageryDetail)
-            let maxZoom = geometry ? 22 : (state.base == .LINZ ? 19 : state.base == .TOPO ? TOPO_MAX_ZOOM : 18)
-            var ids: [TileId] = []
-            // A flat map: MapLibre's plane coverage (raster sources round the tile zoom).
-            if !state.threeD, let flat = FlatSelection.plan(width, height, pose, target, topo ? max(budget, limit) : budget, maxZoom, roundZoom: !geometry) { ids = flat }
-            else { ids = rendererPlan(pose, width, height, budget, target, maxZoom, 1.0) }
-            if ids.isEmpty { continue }
-            let ranked = SourceDemand.bounded(ids, limit)
-            for (id, rank) in ranked { out.append((Source(id: id, geometry: geometry), rank)) }
-            for id in SourceDemand.backdrop(ranked) where !out.contains(where: { $0.0 == Source(id: id, geometry: geometry) }) { out.append((Source(id: id, geometry: geometry), 0)) }
+            var demand = original
+            if let c = coarse, let leaf = focusLeaf, !geometry || !covered(Source(id: leaf, geometry: true), true) { demand = SourceDemand.bootstrap(original, c, limit) }
+            for (id, rank) in demand { let s = Source(id: id, geometry: geometry); if seen.insert(s).inserted { out.append((s, rank)) } }
+            // Coarse backdrop first: new ground never waits on fine terrain to show.
+            for id in SourceDemand.backdrop(original) { let s = Source(id: id, geometry: geometry); if seen.insert(s).inserted { out.append((s, 0)) } }
         }
         return out
     }
-    private func rendererPlan(_ pose: CameraPose, _ width: Int, _ height: Int, _ budget: Int, _ target: Double, _ maxZoom: Int, _ margin: Double) -> [TileId] {
+    private func rendererPlan(_ pose: CameraPose, _ width: Int, _ height: Int, _ budget: Int, _ target: Double, _ maxZoom: Int, _ margin: Double, focus: SurfaceFocus? = nil) -> [TileId] {
         var buffer = [UInt8](repeating: 0, count: 512 * 12)
         let count = buffer.withUnsafeMutableBufferPointer { b in
             rl_plan_focused(Int32(width), Int32(height), pose.longitude, pose.latitude, pose.zoom, pose.bearing, pose.pitch, pose.elevation,
-                            Int32(budget), target, Int32(maxZoom), margin, .nan, .nan, .nan, b.baseAddress, b.count)
+                            Int32(budget), target, Int32(maxZoom), margin, focus?.longitude ?? .nan, focus?.latitude ?? .nan, focus?.range ?? .nan, b.baseAddress, b.count)
         }
         let r = ByteReader(buffer)
         return (0..<Int(max(0, count))).map { i in TileId(Int(r.int(at: i * 12)), Int(r.int(at: i * 12 + 4)), Int(r.int(at: i * 12 + 8))) }
@@ -196,20 +222,29 @@ final class TileLoader {
     private func focusedPlan(_ geometry: Bool, _ pose: CameraPose, _ width: Int, _ height: Int, margin: Double) -> [TileId] {
         let state = settings
         let topo = !geometry && state.base == .TOPO
-        let target = topo ? TOPO_TARGET_PX / max(1.0, density) : DetailPolicy.target(geometry, geometry ? terrainDetail : imageryDetail)
+        let target = DetailPolicy.target(geometry, geometry ? terrainDetail : imageryDetail) * (topo ? 0.5 : 1)
         let maxZoom = geometry ? 22 : (state.base == .LINZ ? 19 : state.base == .TOPO ? TOPO_MAX_ZOOM : 18)
         return rendererPlan(pose, width, height, geometry ? TileLoader.geometryLimit : TileLoader.imageLimit, target, maxZoom, margin)
     }
     /// Starts the wanted tiles not resident or loading; cancels the rest.
-    func request(_ wanted: [(Source, Int)], resident: (Source) -> Bool) {
+    /// [covered]: whether the renderer already shows a tile, itself or by complete finer
+    /// children ([allowAncestors] too, for the ancestors other wanted tiles fall back on).
+    func request(_ wanted: [(Source, Int)], resident: (Source) -> Bool, covered: (Source, Bool) -> Bool = { _, _ in false }) {
         let wantedSet = Set(wanted.map { $0.0 })
         lock.lock(); defer { lock.unlock() }
         // A new view: the idle batch made for the last one is dropped.
         if wantedSet != lastWanted { lastWanted = wantedSet; warm.removeAll(); warmFor = nil }
+        // Wanted tiles that other wanted tiles fall back on (their ancestors).
+        var fallbacks = Set<Source>()
+        for (source, _) in wanted { var id = source.id
+            while id.z > 0 { id = id.parent; let a = Source(id: id, geometry: source.geometry); if wantedSet.contains(a) { fallbacks.insert(a) } } }
         for (source, op) in jobs where !wantedSet.contains(source) && !warm.contains(source) { op.cancel(); jobs[source] = nil }
         let now = Date()
         for (source, rank) in wanted.sortedBy({ $0.1 }) {
             if jobs[source] != nil || resident(source) { continue }
+            // NZ Topo prints different maps per zoom (Topo250 out, Topo50 in): finer
+            // resident tiles never stand in for a wanted coarser one.
+            if !(!source.geometry && settings.base == .TOPO) && covered(source, fallbacks.contains(source)) { continue }
             if let retry = failures[source], retry > now { continue }
             schedule(source, rank < 8 ? .veryHigh : rank < 64 ? .high : .normal)
         }
@@ -293,6 +328,8 @@ final class TileLoader {
         return (geometry, images)
     }
     /// Finished tiles, oldest first.
+    /// Finished tiles waiting to upload.
+    var readyCount: Int { lock.lock(); defer { lock.unlock() }; return ready.count }
     func take(_ limit: Int) -> [Ready] {
         lock.lock(); defer { lock.unlock() }
         let n = min(limit, ready.count)

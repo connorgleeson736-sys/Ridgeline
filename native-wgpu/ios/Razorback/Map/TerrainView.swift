@@ -14,7 +14,7 @@ final class TerrainView: UIView {
     var pose = CameraPose() { didSet { if pose != oldValue { cameraChanged = true; moved = CACurrentMediaTime(); onCamera() } } }
     /// When the camera last moved (idle preparation waits 0.65 s after it).
     private var moved = 0.0
-    private var cameraChanged = true
+    private var cameraChanged = true { didSet { if cameraChanged { requestFrame() } } }
     let loader: TileLoader
     private var resident = Set<TileLoader.Source>()
     private var styleApplied = false
@@ -58,6 +58,9 @@ final class TerrainView: UIView {
         metalLayer.isOpaque = true
         isMultipleTouchEnabled = true
         loader.powerSaving = powerSaving
+        // A finished tile wakes a paused map (coalesced: one hop to the main thread at a time).
+        let signal = readySignal
+        loader.onReady = { [weak self] in if signal.raise() { DispatchQueue.main.async { signal.clear(); self?.requestFrame() } } }
         // The system is short of memory: the renderer drops what the view does not show.
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self, self.handle != 0 else { return }
@@ -94,7 +97,7 @@ final class TerrainView: UIView {
     /// The GPS position dot (nil hides it), applied on the next frame.
     private var gpsPoint: (Int, Coordinate?) = (0, nil)
     private var appliedGps = -1
-    func locationPoint(_ point: Coordinate?) { if gpsPoint.1 != point { gpsPoint = (gpsPoint.0 + 1, point) } }
+    func locationPoint(_ point: Coordinate?) { if gpsPoint.1 != point { gpsPoint = (gpsPoint.0 + 1, point); requestFrame() } }
     /// Centres the map on [point], at least [minimumZoom] in.
     func goTo(_ point: Coordinate, _ minimumZoom: Double = 4) {
         pose = pose.copy(longitude: point.longitude, latitude: point.latitude, zoom: max(pose.zoom, minimumZoom).coerceIn(4.0, gestures.maxZoom))
@@ -111,11 +114,12 @@ final class TerrainView: UIView {
         for (points, color, selected) in paths { w.int(points.count); w.int(color); w.int(selected); for p in points { w.double(p.longitude); w.double(p.latitude) } }
         if let f = flags { w.int(f.count); w.append(f.map { $0 ? UInt8(1) : 0 }) }
         routePacket = w.bytes
+        requestFrame()
     }
     private var inspection: (Int, Coordinate?) = (0, nil)
     private var appliedInspection = -1
     /// The point marked on the map (the chart's cursor, a hut); nil clears it.
-    func inspect(_ point: Coordinate?) { if inspection.1 != point { inspection = (inspection.0 + 1, point) } }
+    func inspect(_ point: Coordinate?) { if inspection.1 != point { inspection = (inspection.0 + 1, point); requestFrame() } }
     /// Height of the map a sheet covers at its stop (pixels): framing uses the map above it.
     var bottomInset = 0
     /// Height of the map a sheet covers now (pixels): the centre of perspective is raised
@@ -160,7 +164,7 @@ final class TerrainView: UIView {
     private var appliedCoverage = 0
     /// Tints the terrain: a straight-alpha RGBA grid over Mercator bounds (west, north,
     /// east, south), or nil to clear it.
-    func coverage(_ grid: [UInt8]?, _ bounds: [Double]?) { coverage = (coverage.0 + 1, grid, bounds) }
+    func coverage(_ grid: [UInt8]?, _ bounds: [Double]?) { coverage = (coverage.0 + 1, grid, bounds); requestFrame() }
     /// While set, the map moves as usual and pressing and holding (then dragging)
     /// paints: called with PAINT_START, PAINT_MOVE, PAINT_END or PAINT_CANCEL and the
     /// touch in pixels. A second finger ends the stroke and moves the map.
@@ -205,7 +209,7 @@ final class TerrainView: UIView {
     private var rangeMarkerPoints: [Coordinate] = []
     private var markerPose: CameraPose?
     var onRangeMarkers: ([Coordinate], [Float]) -> Void = { _, _ in }
-    func rangeMarkers(_ points: [Coordinate]) { if points == rangeMarkerPoints { return }; rangeMarkerPoints = points; markerPose = nil }
+    func rangeMarkers(_ points: [Coordinate]) { if points == rangeMarkerPoints { return }; rangeMarkerPoints = points; markerPose = nil; requestFrame() }
     private func projectMarkers(_ pose: CameraPose) {
         let markers = rangeMarkerPoints
         if markers.isEmpty { if markerPose != nil { markerPose = nil; onRangeMarkers([], []) }; return }
@@ -258,10 +262,11 @@ final class TerrainView: UIView {
     private var layerView = MapLayers.ViewState()
     /// Names further than this many screen widths from the view's centre are not shown.
     private static let FAR_LABEL_SCREENS = 2.5
-    private func mapLayers(_ batch: MapLayers.Batch) { layerBatch = batch; prepareMapLines() }
+    private func mapLayers(_ batch: MapLayers.Batch) { layerBatch = batch; prepareMapLines(); requestFrame() }
     private func placeMapLabels(_ atlas: LabelAtlas, _ selection: [UInt8]) {
         if let p = labelPlacement, p.0 === atlas && p.1 == selection { return }
         labelPlacement = (atlas, selection)
+        requestFrame()
     }
     /// Sends the batch's line groups to the renderer off the main thread (bodies only
     /// for groups it does not hold); a refused packet backs off.
@@ -287,7 +292,7 @@ final class TerrainView: UIView {
                     return
                 }
                 self.lineRefusals = 0; self.refusedLines = nil
-                self.heldLines = (scene, Set(ids)); self.parsedLines = (scene, ids)
+                self.heldLines = (scene, Set(ids)); self.parsedLines = (scene, ids); self.requestFrame()
                 if let b = self.layerBatch, b.lines.map({ $0.id }) != ids { self.prepareMapLines() }
             }
         }
@@ -389,7 +394,7 @@ final class TerrainView: UIView {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { gestures.moved(touches) }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { gestures.ended(touches, cancelled: false) }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { gestures.ended(touches, cancelled: true) }
-    func gestureEnded() { cameraChanged = true }
+    func gestureEnded() { recenterPending = true; cameraChanged = true }
     /// The drawn ground's height under pixel ([x], [y]), or nil (the renderer's pick snapshot).
     func pickHeight(_ x: Double, _ y: Double) -> Double? {
         guard handle != 0 else { return nil }
@@ -423,6 +428,20 @@ final class TerrainView: UIView {
         link.add(to: .main, forMode: .common)
         self.link = link
         applyFrameRate()
+        // The renderer asks for a frame when GPU work completes (TerrainView.kt registerFrameWake).
+        // Retained for the renderer's life (one small object; never freed under a late call).
+        let box = Unmanaged.passRetained(readySignal).toOpaque()
+        readySignal.view = self
+        rl_frame_wake(handle, { context in
+            guard let context = context else { return }
+            let signal = Unmanaged<ReadySignal>.fromOpaque(context).takeUnretainedValue()
+            if signal.raise() { DispatchQueue.main.async { signal.clear(); signal.view?.requestFrame() } }
+        }, box)
+        // While the map sleeps, a look once a second: planning, idle preparation, coverage.
+        heartbeat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self = self, let link = self.link, link.isPaused else { return }
+            self.idleFrames = TerrainView.IDLE_FRAMES - 1; link.isPaused = false
+        }
         // Room above the loader's limits (96 images, 48 terrain tiles) for the view's
         // backdrop and idle tiles: at the limits exactly, each upload past them dropped
         // a tile the view still wanted, which then loaded again, round and round.
@@ -478,15 +497,63 @@ final class TerrainView: UIView {
     private func plan() {
         let width = Int(bounds.width.rounded()), height = Int(bounds.height.rounded())
         if width < 1 || height < 1 { return }
-        let wanted = loader.plan(pose, width, height)
-        demandPacket = demand(wanted)
         // What the renderer holds now: it drops tiles past its budget, and those load again.
         refreshResidency()
-        loader.request(wanted) { resident.contains($0) }
+        let (pw, ph) = pixelDimensions
+        let focus = surfaceFocus.current(pose, pw, ph, pixelScale, TerrainView.millis())
+        let index = coverageIndex
+        let covered: (TileLoader.Source, Bool) -> Bool = { source, ancestors in
+            (source.geometry ? index.geometry : index.images).complete(source.id, allowAncestors: ancestors)
+        }
+        let wanted = loader.plan(pose, width, height, focus: focus, covered: covered)
+        let packet = demand(wanted)
+        if packet != appliedDemand { demandPacket = packet }
+        loader.request(wanted, resident: { resident.contains($0) }, covered: covered)
         if !gestures.active && CACurrentMediaTime() - moved > 0.65 { loader.prepareIdle(pose, width, height, room: room) { resident.contains($0) } }
         loader.updateCoverage(pose)
         cameraChanged = false
         planned = CACurrentMediaTime()
+    }
+    static func millis() -> Int64 { Int64(CACurrentMediaTime() * 1000) }
+    // ---- Drawing only when something changed (TerrainView.kt requestFrame, frameWake) ----
+    /// Wakes from other threads, coalesced (at most one hop to the main thread waiting).
+    final class ReadySignal {
+        private let lock = NSLock(); private var raised = false
+        weak var view: TerrainView?
+        func raise() -> Bool { lock.lock(); defer { lock.unlock() }; if raised { return false }; raised = true; return true }
+        func clear() { lock.lock(); raised = false; lock.unlock() }
+    }
+    private let readySignal = ReadySignal()
+    private var heartbeat: Timer?
+    /// A frame is wanted (main thread): the display link runs again if it was asleep.
+    private var drawPending = true
+    private var idleFrames = 0
+    /// Frames with nothing to draw before the display link sleeps.
+    private static let IDLE_FRAMES = 12
+    /// When the renderer asked to draw again (names fading in or out), or 0.
+    private var adaptiveAt = 0.0
+    func requestFrame() {
+        drawPending = true; idleFrames = 0
+        if let link = link, link.isPaused { link.isPaused = false }
+    }
+    // ---- Detail focus and recentring (TerrainView.kt surfaceFocus, recenter) ----
+    private let surfaceFocus = SurfaceFocusTracker()
+    /// New terrain or imagery drawn: the measured focus may have moved.
+    private var focusCoverDirty = false
+    /// After a gesture (and on new terrain) the map's pivot moves onto the ground under
+    /// the view's centre, the eye unchanged.
+    private var recenterPending = true
+    private var appliedDemand: [UInt8]?
+    private var coverageIndex = (geometry: ResidentCoverage.Index([]), images: ResidentCoverage.Index([]))
+    private var focusWakeAt = 0.0
+    /// The ground under the view's centre (the renderer's depth): longitude, latitude, height.
+    private func centrePoint(_ w: Int32, _ h: Int32) -> [Double]? {
+        var out = [UInt8](repeating: 0, count: 24)
+        let ok = out.withUnsafeMutableBufferPointer { rl_pick(handle, Double(w) * 0.5, Double(h) * 0.5, $0.baseAddress, $0.count) }
+        guard ok != 0 else { return nil }
+        var r = ByteReader(out)
+        let p = [r.double(), r.double(), r.double()]
+        return p.allSatisfy { $0.isFinite } ? p : nil
     }
     private var residencyBuffer = [UInt8](repeating: 0, count: 8 + 1024 * 8)
     static let tileBudget = 128
@@ -505,6 +572,7 @@ final class TerrainView: UIView {
             let ok = residencyBuffer.withUnsafeMutableBufferPointer { rl_residency(handle, $0.baseAddress, $0.count) }
             if ok != 0, let r = Residency.parse(residencyBuffer) {
                 resident = Set(r.geometry.map { TileLoader.Source(id: $0, geometry: true) } + r.images.map { TileLoader.Source(id: $0, geometry: false) })
+                coverageIndex = (ResidentCoverage.Index(r.geometry), ResidentCoverage.Index(r.images))
                 return
             }
             // More tiles than the buffer holds: twice the room, once (at most 64k tiles).
@@ -515,10 +583,12 @@ final class TerrainView: UIView {
     @objc private func frame(_ link: CADisplayLink) {
         guard handle != 0 else { return }
         let started = CACurrentMediaTime()
-        gestures.step()
+        let animating = gestures.step()
+        var changed = false
         if !styleApplied {
             var packet = stylePacket(loader.settings)
             styleApplied = packet.withUnsafeMutableBufferPointer { rl_configure(handle, $0.baseAddress, $0.count) } != 0
+            changed = changed || styleApplied
         }
         // Replan when the camera moved (at most every 100 ms during a gesture), and now and then.
         if cameraChanged && (!gestures.active || started - planned > 0.1) || started - planned > 1.0 { plan() }
@@ -528,11 +598,12 @@ final class TerrainView: UIView {
             if state != layerView { layerView = state; layers.update(state); layers.refresh() }
         }
         if var packet = demandPacket {
-            if packet.withUnsafeMutableBufferPointer({ rl_demand(handle, $0.baseAddress, $0.count) }) != 0 { demandPacket = nil }
+            if packet.withUnsafeMutableBufferPointer({ rl_demand(handle, $0.baseAddress, $0.count) }) != 0 { appliedDemand = packet; demandPacket = nil; changed = true }
         }
-        if rl_gpu_backlog(handle) >= 2 { return }
+        // A busy GPU: the newest camera waits for the next frame, no older frames queue.
+        if rl_gpu_backlog(handle) >= 2 { drawPending = true; return }
         // Uploads: within about 6 ms a frame (Android's still-frame allowance).
-        var uploaded = 0
+        var uploaded = 0, geometryChanged = false
         while CACurrentMediaTime() - started < 0.006 {
             guard let tile = loader.take(1).first else { break }
             // A tile loaded ahead goes up only into spare room, never in place of the view's.
@@ -543,61 +614,119 @@ final class TerrainView: UIView {
                 tile.source.geometry ? rl_upload_geometry_result(handle, Int32(id.z), Int32(id.x), Int32(id.y), b.baseAddress, b.count)
                     : rl_upload_image_result(handle, Int32(id.z), Int32(id.x), Int32(id.y), b.baseAddress, b.count)
             }
-            if result == 1 { resident.insert(tile.source); uploaded += 1; uploads += 1; if !loaded { loaded = true; onStatus("") } }
-            else { NSLog("Razorback: upload %@ %@: %d", tile.source.geometry ? "terrain" : "image", id.description, result) }
+            if result == 1 {
+                resident.insert(tile.source); uploaded += 1; uploads += 1; geometryChanged = geometryChanged || tile.source.geometry
+                if !loaded { loaded = true; onStatus("") }
+            } else { NSLog("Razorback: upload %@ %@: %d", tile.source.geometry ? "terrain" : "image", id.description, result) }
         }
+        // More waiting: the next frame continues.
+        if loader.readyCount > 0 { drawPending = true }
+        if uploaded > 0 { refreshResidency(); focusCoverDirty = true }
+        let layersBefore = appliedLayers, placementBefore = appliedPlacement?.1
         applyLayers()
+        if appliedLayers !== layersBefore || appliedPlacement?.1 != placementBefore { changed = true }
         if coverage.0 != appliedCoverage {
             let c = coverage
             let ok: UInt8
             if var grid = c.1, let b = c.2 { ok = grid.withUnsafeMutableBufferPointer { rl_coverage(handle, $0.baseAddress, $0.count, b[0], b[1], b[2], b[3]) } }
             else { ok = rl_coverage(handle, nil, 0, 0, 0, 0, 0) }
-            if ok != 0 { appliedCoverage = c.0 }
+            if ok != 0 { appliedCoverage = c.0; changed = true }
         }
         if var packet = routePacket {
-            if packet.withUnsafeMutableBufferPointer({ rl_routes(handle, $0.baseAddress, $0.count) }) != 0 { routePacket = nil }
+            if packet.withUnsafeMutableBufferPointer({ rl_routes(handle, $0.baseAddress, $0.count) }) != 0 { routePacket = nil; changed = true }
         }
         if inspection.0 != appliedInspection {
             let p = inspection.1
-            if rl_inspect(handle, p?.longitude ?? 0, p?.latitude ?? 0, p != nil ? 1 : 0) != 0 { appliedInspection = inspection.0 }
+            if rl_inspect(handle, p?.longitude ?? 0, p?.latitude ?? 0, p != nil ? 1 : 0) != 0 { appliedInspection = inspection.0; changed = true }
         }
         if gpsPoint.0 != appliedGps {
             let p = gpsPoint.1
-            if rl_location(handle, p?.longitude ?? 0, p?.latitude ?? 0, p != nil ? 1 : 0) != 0 { appliedGps = gpsPoint.0 }
+            if rl_location(handle, p?.longitude ?? 0, p?.latitude ?? 0, p != nil ? 1 : 0) != 0 { appliedGps = gpsPoint.0; changed = true }
         }
+        let scaleBefore = (appliedScale, appliedPrepare)
         applyRenderScale()
-        let (w, h) = pixelSize
-        rl_prepare_frame(handle, 4_000_000, cameraChanged ? 0 : 1)
-        guard rl_acquire(handle, w, h) > 0 else { return }
-        // Keep the eye clear of the terrain (TerrainView.kt): the renderer reports the
-        // floor under the camera; out of a gesture the camera is lifted above it.
-        if !gestures.active {
-            for _ in 0..<2 {
-                var out = [UInt8](repeating: 0, count: 12)
-                let p = pose
-                let ok = out.withUnsafeMutableBufferPointer { b in
-                    rl_camera_safety(handle, w, h, p.longitude, p.latitude, p.zoom + log2(pixelScale), p.bearing, p.pitch, p.elevation, b.baseAddress, b.count)
+        if scaleBefore != (appliedScale, appliedPrepare) { changed = true }
+        // Draw only when something changed, the renderer asked (names fading), or the map
+        // moves; otherwise the display link sleeps until a change or the renderer wakes it.
+        let adaptiveDue = adaptiveAt > 0 && started >= adaptiveAt
+        let draw = drawPending || changed || uploaded > 0 || animating || gestures.active || adaptiveDue || submittedPose != pose
+        if !draw {
+            idleFrames += 1
+            if idleFrames >= TerrainView.IDLE_FRAMES {
+                link.isPaused = true
+                if adaptiveAt > 0 {
+                    let wait = max(0, adaptiveAt - CACurrentMediaTime())
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.requestFrame() }
                 }
-                guard ok != 0 else { break }
-                let floor = out.withUnsafeBytes { Float(bitPattern: UInt32(littleEndian: $0.load(fromByteOffset: 0, as: UInt32.self))) }
-                if !floor.isFinite || floor <= p.elevation + 0.01 { break }
-                pose = CameraMath.clearTerrain(p, Int(h), pixelScale, Double(floor - p.elevation))
+            }
+            return
+        }
+        drawPending = false; idleFrames = 0
+        if adaptiveDue { adaptiveAt = 0 }
+        let (w, h) = pixelSize
+        rl_prepare_frame(handle, 4_000_000, cameraChanged || gestures.active ? 0 : 1)
+        guard rl_acquire(handle, w, h) > 0 else { drawPending = true; return }
+        // Keep the eye clear of the terrain (TerrainView.kt): the renderer reports the
+        // floor under the camera and the ground under the view's centre; out of a
+        // gesture the camera is lifted above it.
+        var ground = Float.nan, groundZoom = -1
+        do {
+            var out = [UInt8](repeating: 0, count: 12)
+            let p = pose
+            let ok = out.withUnsafeMutableBufferPointer { b in
+                rl_camera_safety(handle, w, h, p.longitude, p.latitude, p.zoom + log2(pixelScale), p.bearing, p.pitch, p.elevation, b.baseAddress, b.count)
+            }
+            if ok != 0 {
+                let r = ByteReader(out)
+                ground = r.float(at: 4); groundZoom = Int(r.float(at: 8))
+                let floor = r.float(at: 0)
+                if !gestures.active && floor.isFinite && floor > p.elevation + 0.01 {
+                    pose = CameraMath.clearTerrain(p, Int(h), pixelScale, Double(floor - p.elevation))
+                    var again = [UInt8](repeating: 0, count: 12)
+                    let q = pose
+                    if again.withUnsafeMutableBufferPointer({ b in rl_camera_safety(handle, w, h, q.longitude, q.latitude, q.zoom + log2(pixelScale), q.bearing, q.pitch, q.elevation, b.baseAddress, b.count) }) != 0 {
+                        let next = ByteReader(again).float(at: 0)
+                        if next.isFinite && next > q.elevation + 0.01 { pose = CameraMath.clearTerrain(q, Int(h), pixelScale, Double(next - q.elevation)) }
+                    }
+                }
             }
         }
+        // Refined terrain changes the pivot, not the physical eye.
+        let shouldRecenter = ground.isFinite && groundZoom >= 0 && !gestures.active && (geometryChanged || recenterPending)
         revision += 1
         if revision == 1 || revision % 300 == 0 { NSLog("Razorback: frame %lld, %d tiles resident, %d uploads", revision, resident.count, uploads) }
-        let shown = rl_render(handle, w, h, pose.longitude, pose.latitude, pose.zoom + log2(pixelScale), pose.zoom, pose.bearing, pose.pitch, pose.elevation, revision, 0, 0)
+        let rendered = pose
+        let shown = rl_render(handle, w, h, rendered.longitude, rendered.latitude, rendered.zoom + log2(pixelScale), rendered.zoom, rendered.bearing, rendered.pitch, rendered.elevation, revision, 0, 0)
+        if shown > 1 { adaptiveAt = CACurrentMediaTime() + Double(shown - 2) / 1000 }
         if shown > 0 {
-            submittedPose = pose; projectLabels(pose, w, h)
+            submittedPose = rendered; projectLabels(rendered, w, h)
+            // Names along curves follow the frame just drawn: once more after the camera stops.
+            if curveSet != nil && curvePose?.0 != rendered { drawPending = true }
             var out = [UInt8](repeating: 0, count: 2048 * 12)
             let n = Int(out.withUnsafeMutableBufferPointer { rl_waypoints(handle, $0.baseAddress, $0.count) })
             let r = ByteReader(out)
             projected = (0..<(max(0, min(n, 2048)) * 3)).map { r.float(at: $0 * 4) }
-            projectMarkers(pose)
-        }
+            projectMarkers(rendered)
+            // The detail focus: the ground under the view's centre, measured after frames.
+            let now = TerrainView.millis()
+            let sample = surfaceFocus.needsSample(rendered, Int(w), Int(h), pixelScale, now, focusCoverDirty, gestures.active)
+            if sample || shouldRecenter {
+                let point = centrePoint(w, h)
+                if surfaceFocus.update(rendered, Int(w), Int(h), pixelScale, now, point) { cameraChanged = true }
+                focusCoverDirty = false
+                if shouldRecenter {
+                    recenterPending = false
+                    if let p = point, let next = CameraMath.recenter(rendered, Int(h), pixelScale, p[2]), pose == rendered { pose = next }
+                }
+            } else if surfaceFocus.pending(rendered, Int(w), Int(h), pixelScale, focusCoverDirty), focusWakeAt <= started {
+                focusWakeAt = started + 0.24
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in self?.requestFrame() }
+            }
+        } else { drawPending = true }
     }
     deinit {
         layers?.close()
+        heartbeat?.invalidate()
         link?.invalidate()
         if handle != 0 { rl_destroy(handle) }
     }
