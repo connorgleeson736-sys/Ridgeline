@@ -29,7 +29,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     private data class Source(val id:Id,val geometry:Boolean)
     // Automatic HTTP cache is disposable. Saved regions/packs are never evicted here.
     private val preferences=context.getSharedPreferences("display",0)
-    // Fixed at the defaults (the sliders left Advanced): 8 moving, 20 still, 2 background.
+    // Fixed at the defaults (the sliders left Advanced): 15 moving, 20 still, 2 background.
     @Volatile private var downloadLimits=DownloadLimits.DEFAULT
     fun downloadJobs(mode:DownloadLimits.Mode)=downloadLimits.value(mode)
     fun downloadJobs(mode:DownloadLimits.Mode,value:Int)=setDownloadLimits(downloadLimits.with(mode,value))

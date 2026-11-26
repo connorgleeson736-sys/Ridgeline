@@ -10,7 +10,7 @@ import XCTest
 /// parts that are not Android's transport), TileRetryPolicy and the RAM tile cache.
 final class TransportTests: XCTestCase {
     func testDownloadLimits() {
-        XCTAssertEqual(DownloadLimits.DEFAULT, DownloadLimits(moving: 8, stationary: 20, background: 2))
+        XCTAssertEqual(DownloadLimits.DEFAULT, DownloadLimits(moving: 15, stationary: 20, background: 2))
         XCTAssertEqual(DownloadLimits(moving: -1, stationary: 500, background: 0).normalized(), DownloadLimits(moving: 1, stationary: 50, background: 1))
         XCTAssertEqual(DownloadLimits.DEFAULT.with(.stationary, 99).stationary, 50)
         XCTAssertEqual(DownloadLimits.DEFAULT.value(.background), 2)

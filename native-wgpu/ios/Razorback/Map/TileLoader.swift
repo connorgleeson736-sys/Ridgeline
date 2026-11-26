@@ -178,7 +178,7 @@ final class TileLoader {
         config.timeoutIntervalForRequest = 20
         session = URLSession(configuration: config)
         work.qualityOfService = .userInitiated
-        // Fixed at the defaults (the sliders left Advanced): 8 moving, 20 still, 2 background.
+        // Fixed at the defaults (the sliders left Advanced): 15 moving, 20 still, 2 background.
         limits = DownloadLimits.DEFAULT
         work.maxConcurrentOperationCount = limits.stationary + limits.background
         _ = imagery // Created here, once: planning (main thread) and workers both read it.

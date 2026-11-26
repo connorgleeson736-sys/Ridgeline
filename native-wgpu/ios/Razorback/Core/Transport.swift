@@ -4,7 +4,7 @@ import Foundation
 /// Network transfers only; cache reads, decoding and uploads have separate caps. (DownloadLimits.kt)
 struct DownloadLimits: Equatable {
     enum Mode: CaseIterable { case moving, stationary, background }
-    var moving = 8, stationary = 20, background = 2
+    var moving = 15, stationary = 20, background = 2
     static let MAX = 50
     static let DEFAULT = DownloadLimits()
     func normalized() -> DownloadLimits {
