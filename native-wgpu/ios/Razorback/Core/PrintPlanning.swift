@@ -26,6 +26,39 @@ enum PrintPlan {
         if ty0 <= ty1 && tx0 <= tx1 { for y in ty0...ty1 { for x in tx0...tx1 { tiles.append(TileId(z, x, y)) } } }
         return Plan(zoom: z, width: w, height: h, tiles: tiles, x0: x0, y0: y0, x1: x1, y1: y1)
     }
+    /// Saved PDFs: 400 dpi, so the map stays sharp when zoomed in on (never finer than the tiles).
+    static let PDF_DPI = 400.0
+    /// Tiles per side of one rendered piece of a PDF map (about 2048 px).
+    static let CHUNK_TILES = 8
+    /// Pixels each piece reaches over its right and bottom neighbours, so no seam shows between them.
+    static let OVERLAP = 2
+    /// A piece of a plan's map: pixels [left, right) × [top, bottom) and the tiles under them.
+    struct Chunk { let left: Int; let top: Int; let right: Int; let bottom: Int; let tiles: [TileId]
+        var width: Int { right - left }; var height: Int { bottom - top } }
+    /// [plan]'s map in tile-aligned pieces of at most [per]² tiles (plus OVERLAP pixels), so
+    /// a very large map is drawn and stored a piece at a time (PrintMap.chunks).
+    static func chunks(_ plan: Plan, per: Int = CHUNK_TILES) -> [Chunk] {
+        guard let first = plan.tiles.first else { return [] }
+        let n = Double(1 << plan.zoom)
+        var tx0 = first.x, tx1 = first.x, ty0 = first.y, ty1 = first.y
+        for t in plan.tiles { tx0 = min(tx0, t.x); tx1 = max(tx1, t.x); ty0 = min(ty0, t.y); ty1 = max(ty1, t.y) }
+        func px(_ x: Int) -> Int { jroundInt((Double(x) / n - plan.x0) / (plan.x1 - plan.x0) * Double(plan.width)).coerceIn(0, plan.width) }
+        func py(_ y: Int) -> Int { jroundInt((Double(y) / n - plan.y0) / (plan.y1 - plan.y0) * Double(plan.height)).coerceIn(0, plan.height) }
+        func tileX(_ p: Double) -> Int { Int(floor((plan.x0 + p / Double(plan.width) * (plan.x1 - plan.x0)) * n)) }
+        func tileY(_ p: Double) -> Int { Int(floor((plan.y0 + p / Double(plan.height) * (plan.y1 - plan.y0)) * n)) }
+        var out: [Chunk] = []
+        for cy in stride(from: ty0, through: ty1, by: per) {
+            for cx in stride(from: tx0, through: tx1, by: per) {
+                let left = cx == tx0 ? 0 : px(cx), top = cy == ty0 ? 0 : py(cy)
+                let right = min(plan.width, (cx + per > tx1 ? plan.width : px(cx + per)) + OVERLAP)
+                let bottom = min(plan.height, (cy + per > ty1 ? plan.height : py(cy + per)) + OVERLAP)
+                if right <= left || bottom <= top { continue }
+                let xs = tileX(Double(left))...tileX(Double(right) - 1e-6), ys = tileY(Double(top))...tileY(Double(bottom) - 1e-6)
+                out.append(Chunk(left: left, top: top, right: right, bottom: bottom, tiles: plan.tiles.filter { xs.contains($0.x) && ys.contains($0.y) }))
+            }
+        }
+        return out
+    }
     /// Page size in points for a paper name, portrait or landscape.
     static func pageSize(_ paper: String, _ landscape: Bool) -> (Int, Int) {
         let p = PageFrame.paper(paper)

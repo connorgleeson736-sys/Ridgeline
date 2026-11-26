@@ -896,7 +896,7 @@ final class OfflineUi: NSObject {
         let (pw, _) = PrintPlan.pageSize(paper, wide)
         // Tiles for the north-up box around the (possibly turned) frame, at print resolution.
         let boxWidth = (bounds.east - bounds.west) / 360
-        let plan = try PrintPlan.plan(bounds, boxWidth / width * Double(pw), loader.printMaxZoom(base), maxTiles: 720, maxPixels: 16_000_000)
+        let plan = try PrintPlan.plan(bounds, boxWidth / width * Double(pw), loader.printMaxZoom(base), dpi: PrintPlan.PDF_DPI, maxTiles: 1600, maxPixels: 64_000_000)
         let declination = prefs.bool(forKey: "magneticGrid") ? magnetic?.declination(latitude, cx * 360 - 180, MagneticModel.year(Int64(Date().timeIntervalSince1970 * 1000))) : nil
         let route = routes?.state.points ?? []
         let cancelled = Cancelled()
@@ -905,19 +905,21 @@ final class OfflineUi: NSObject {
         presenter?.present(status, animated: true)
         let frameInfo = PrintPlan.Frame(cx: cx, cy: cy, width: width, height: height, bearing: bearing, widthMeters: widthMeters)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let map = PrintRender.render(plan, { z, x, y in cancelled.value ? nil : loader.printTile(base, z, x, y) }, route, CGFloat(Double(plan.width) / (boxWidth / width * Double(pw)) * 2.2)) { i, n in
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pdf-export", isDirectory: true)
+            let piecesDir = folder.appendingPathComponent("pieces", isDirectory: true)
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let pieces = PrintRender.renderPieces(plan, { z, x, y in cancelled.value ? nil : loader.printTile(base, z, x, y) }, route, CGFloat(Double(plan.width) / (boxWidth / width * Double(pw)) * 2.2), piecesDir) { i, n in
                 if i % 4 == 0 { DispatchQueue.main.async { status.message = String(format: "Preparing the map · %d%%", i * 100 / max(1, n)) } }
                 return !cancelled.value
             }
             var file: URL?
-            if let map = map {
-                let data = PrintRender.pdf(map, plan, frameInfo, paper, wide, PrintPlan.attribution(base), declination)
+            if let pieces = pieces {
                 let safe = title.replacingOccurrences(of: "[\\\\/:*?\"<>|]", with: "_", options: .regularExpression)
-                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pdf-export", isDirectory: true)
-                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let url = folder.appendingPathComponent(safe + ".pdf")
-                if (try? data.write(to: url, options: .atomic)) != nil { file = url }
+                if (try? PrintRender.pdf(to: url, pieces, plan, frameInfo, paper, wide, PrintPlan.attribution(base), declination)) != nil { file = url }
             }
+            try? FileManager.default.removeItem(at: piecesDir)
             DispatchQueue.main.async {
                 status.dismiss(animated: true) {
                     guard let self = self else { return }
@@ -1073,6 +1075,32 @@ enum PrintRender {
     /// Draws [plan]'s tiles (fetched four at a time) and [route]; nil if cancelled. A
     /// missing tile falls back to its parent.
     static func render(_ plan: PrintPlan.Plan, _ fetch: @escaping (Int, Int, Int) -> Data?, _ route: [Coordinate], _ routeWidthPx: CGFloat, _ progress: (Int, Int) -> Bool) -> CGImage? {
+        let whole = PrintPlan.Chunk(left: 0, top: 0, right: plan.width, bottom: plan.height, tiles: plan.tiles)
+        return draw(plan, whole, fetch, route, routeWidthPx, workers: 4) { progress($0, plan.tiles.count) }?.cgImage
+    }
+    /// One stored piece of a PDF map: [chunk]'s pixels as a JPEG file.
+    struct Piece { let chunk: PrintPlan.Chunk; let file: URL }
+    /// Draws [plan]'s map a piece at a time into JPEG files in [dir]; nil if cancelled or a
+    /// piece could not be stored. [progress] counts tiles.
+    static func renderPieces(_ plan: PrintPlan.Plan, _ fetch: @escaping (Int, Int, Int) -> Data?, _ route: [Coordinate], _ routeWidthPx: CGFloat, _ dir: URL, _ progress: (Int, Int) -> Bool) -> [Piece]? {
+        let chunks = PrintPlan.chunks(plan), total = chunks.reduce(0) { $0 + $1.tiles.count }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var done = 0, out: [Piece] = []
+        for (i, chunk) in chunks.enumerated() {
+            let ok: Bool = autoreleasepool {
+                guard let image = draw(plan, chunk, fetch, route, routeWidthPx, workers: 6, { progress(done + $0, total) }),
+                      let jpeg = image.jpegData(compressionQuality: 0.9) else { return false }
+                let file = dir.appendingPathComponent("piece-\(i).jpg")
+                guard (try? jpeg.write(to: file)) != nil else { return false }
+                out.append(Piece(chunk: chunk, file: file)); return true
+            }
+            if !ok { return nil }
+            done += chunk.tiles.count
+        }
+        return out
+    }
+    /// [chunk] of [plan]'s map (its top left at the chunk's); nil if cancelled.
+    private static func draw(_ plan: PrintPlan.Plan, _ chunk: PrintPlan.Chunk, _ fetch: @escaping (Int, Int, Int) -> Data?, _ route: [Coordinate], _ routeWidthPx: CGFloat, workers: Int, _ progress: (Int) -> Bool) -> UIImage? {
         let n = Double(1 << plan.zoom)
         func px(_ mx: Double) -> CGFloat { CGFloat((mx - plan.x0) / (plan.x1 - plan.x0) * Double(plan.width)) }
         func py(_ my: Double) -> CGFloat { CGFloat((my - plan.y0) / (plan.y1 - plan.y0) * Double(plan.height)) }
@@ -1080,10 +1108,10 @@ enum PrintRender {
             guard let d = d, let s = CGImageSourceCreateWithData(d as CFData, nil) else { return nil }
             return CGImageSourceCreateImageAtIndex(s, 0, nil)
         }
-        let tiles = plan.tiles
+        let tiles = chunk.tiles
         var results = [(CGImage?, CGRect?)?](repeating: nil, count: tiles.count)
         let lock = NSLock(), ready = (0..<tiles.count).map { _ in DispatchSemaphore(value: 0) }
-        let queue = OperationQueue(); queue.maxConcurrentOperationCount = 4; queue.qualityOfService = .userInitiated
+        let queue = OperationQueue(); queue.maxConcurrentOperationCount = workers; queue.qualityOfService = .userInitiated
         for (i, t) in tiles.enumerated() {
             queue.addOperation {
                 var r: (CGImage?, CGRect?) = (nil, nil)
@@ -1098,11 +1126,12 @@ enum PrintRender {
         }
         let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
         var cancelled = false
-        let image = UIGraphicsImageRenderer(size: CGSize(width: plan.width, height: plan.height), format: format).image { ctx in
-            NativeUi.rgb(242, 240, 232).setFill(); ctx.fill(CGRect(x: 0, y: 0, width: plan.width, height: plan.height))
+        let image = UIGraphicsImageRenderer(size: CGSize(width: chunk.width, height: chunk.height), format: format).image { ctx in
+            NativeUi.rgb(242, 240, 232).setFill(); ctx.fill(CGRect(x: 0, y: 0, width: chunk.width, height: chunk.height))
+            ctx.cgContext.translateBy(x: CGFloat(-chunk.left), y: CGFloat(-chunk.top))
             ctx.cgContext.interpolationQuality = .high
             for (i, t) in tiles.enumerated() {
-                if !progress(i, tiles.count) { cancelled = true; queue.cancelAllOperations(); return }
+                if !progress(i) { cancelled = true; queue.cancelAllOperations(); return }
                 ready[i].wait()
                 lock.lock(); let r = results[i]; results[i] = nil; lock.unlock()
                 guard let (tileImage, src) = r, var source = tileImage else { continue }
@@ -1124,18 +1153,19 @@ enum PrintRender {
             }
         }
         if cancelled { queue.waitUntilAllOperationsAreFinished(); return nil }
-        return image.cgImage
+        return image
     }
     /// One printable page: the framed map fills the page, oriented as it was on screen.
     /// On the map: a north arrow, a scale bar, an optional magnetic grid and the source
     /// credit. No other text.
-    static func pdf(_ map: CGImage, _ plan: PrintPlan.Plan, _ frame: PrintPlan.Frame, _ paper: String, _ landscape: Bool, _ credit: String, _ declination: Double?) -> Data {
+    /// The map comes from [pieces] (JPEG files, embedded in the PDF as they are).
+    static func pdf(to url: URL, _ pieces: [Piece], _ plan: PrintPlan.Plan, _ frame: PrintPlan.Frame, _ paper: String, _ landscape: Bool, _ credit: String, _ declination: Double?) throws {
         let (pw, ph) = PrintPlan.pageSize(paper, landscape)
         let w = CGFloat(pw), h = CGFloat(ph)
         let ink = UIColor(red: 35 / 255, green: 61 / 255, blue: 52 / 255, alpha: 1)
         let blue = UIColor(red: 24 / 255, green: 92 / 255, blue: 196 / 255, alpha: 1)
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: w, height: h))
-        return renderer.pdfData { ctx in
+        try renderer.writePDF(to: url) { ctx in
             ctx.beginPage()
             let c = ctx.cgContext
             // Map: Mercator to page about the frame centre, turned like the screen. A paper
@@ -1148,9 +1178,15 @@ enum PrintRender {
             c.translateBy(x: w / 2, y: h / 2)
             c.rotate(by: CGFloat(-frame.bearing * .pi / 180))
             c.translateBy(x: CGFloat((plan.x0 - frame.cx) * s), y: CGFloat((plan.y0 - frame.cy) * s))
-            c.scaleBy(x: CGFloat((plan.x1 - plan.x0) / Double(map.width) * s), y: CGFloat((plan.y1 - plan.y0) / Double(map.height) * s))
+            c.scaleBy(x: CGFloat((plan.x1 - plan.x0) / Double(plan.width) * s), y: CGFloat((plan.y1 - plan.y0) / Double(plan.height) * s))
             c.interpolationQuality = .high
-            UIImage(cgImage: map).draw(in: CGRect(x: 0, y: 0, width: map.width, height: map.height))
+            for piece in pieces {
+                // An image read from its JPEG file is written into the PDF as that JPEG.
+                guard let provider = CGDataProvider(url: piece.file as CFURL),
+                      let image = CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { continue }
+                let k = piece.chunk
+                UIImage(cgImage: image).draw(in: CGRect(x: k.left, y: k.top, width: k.width, height: k.height))
+            }
             c.restoreGState()
             let metersPerPt = frame.widthMeters / (frame.width * s)
             let km = PrintPlan.scaleKm(frame.widthMeters / 1000 / 4)
