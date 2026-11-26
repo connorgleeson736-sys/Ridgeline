@@ -456,8 +456,11 @@ final class TileLoader {
     }
     private func raster(_ id: TileId) throws -> DemSampling.Raster {
         lock.lock(); let old = decoded[id]; lock.unlock()
-        // Decoded rasters are reused while their sources are fresh (or offline-only).
-        if let o = old, o.until > TileLoader.millis() || offlineOnly { note(o.until); return o.raster }
+        // Decoded rasters are reused as long as they are held (at most 96, as before):
+        // their freshness only decides whether what is built from them is kept on disk.
+        // (Refetching stale ones halved the loading rate in CI: LINZ's elevation answers
+        // carry short or no lifetimes, so every neighbouring mesh revalidated them.)
+        if let o = old { note(o.until); return o.raster }
         let (result, until) = try collecting { try decodeRaster(id) }
         lock.lock()
         if decoded.updateValue((result, until), forKey: id) == nil { decodedOrder.append(id) }

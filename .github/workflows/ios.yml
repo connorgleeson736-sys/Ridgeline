@@ -129,19 +129,38 @@ jobs:
       - name: UI tests (screenshots)
         if: always()
         working-directory: native-wgpu/ios
-        timeout-minutes: 16
+        timeout-minutes: 28
         run: |
-          set -o pipefail
           # The launch step's new simulator, booted again for the UI tests.
           limit() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
           DEVICE="${UI_DEVICE:-$DEVICE}"; echo "Simulator: $DEVICE"
-          limit 60 xcrun simctl shutdown "$DEVICE" || true
-          limit 240 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
-          xcodebuild test-without-building -project Razorback.xcodeproj -scheme Razorback \
-            -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:RazorbackUITests \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
-            -resultBundlePath "$RUNNER_TEMP/UI.xcresult" \
-            2>&1 | tee "$RUNNER_TEMP/ui.log" | grep -E "error:|\*\* TEST|Test Case .*(passed|failed)|Executed|t = " | head -200 || true
+          # Runs 30 and 32 stalled after "Testing started" with no test begun (the runner
+          # never came up): a run that has not started a test within 4 minutes is stopped
+          # and tried once more on a fresh boot.
+          attempt() {
+            limit 60 xcrun simctl shutdown "$DEVICE" || true
+            limit 240 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
+            rm -rf "$RUNNER_TEMP/UI.xcresult"
+            xcodebuild test-without-building -project Razorback.xcodeproj -scheme Razorback \
+              -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:RazorbackUITests \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+              -resultBundlePath "$RUNNER_TEMP/UI.xcresult" > "$RUNNER_TEMP/ui.log" 2>&1 &
+            local pid=$!
+            for i in $(seq 1 48); do
+              sleep 5
+              grep -q "Test Case .*started" "$RUNNER_TEMP/ui.log" && break
+              kill -0 $pid 2>/dev/null || break
+            done
+            if ! grep -q "Test Case .*started" "$RUNNER_TEMP/ui.log" && kill -0 $pid 2>/dev/null; then
+              echo "UI tests had not started after 4 minutes: stopping this attempt"
+              kill $pid; sleep 5; kill -9 $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
+              cat "$RUNNER_TEMP/ui.log" >> "$RUNNER_TEMP/xcodebuild.log"
+              return 2
+            fi
+            wait $pid || true
+          }
+          attempt || { echo "retry: $(date +%T)"; attempt || true; }
+          grep -E "error:|\*\* TEST|Test Case .*(passed|failed)|Executed|t = " "$RUNNER_TEMP/ui.log" | head -200 || true
           cat "$RUNNER_TEMP/ui.log" >> "$RUNNER_TEMP/xcodebuild.log"
           grep -q "\*\* TEST EXECUTE SUCCEEDED \*\*" "$RUNNER_TEMP/ui.log"
       - name: Summary (errors and test results)
