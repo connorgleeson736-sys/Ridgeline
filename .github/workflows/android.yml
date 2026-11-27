@@ -32,8 +32,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21' }
-      - name: Android NDK and Rust targets
+      - name: Android NDK, Rust targets and a software GPU
         run: |
+          # The renderer's GPU tests need a Vulkan device; the runner has none, so Mesa's
+          # software one (lavapipe), as on the machines the app has been built on.
+          sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers libvulkan1 > /dev/null
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "platforms;android-36" "build-tools;36.0.0" > /dev/null
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
