@@ -50,7 +50,7 @@ class CacheDeadlineTest {
   val transport=TileTransport(object:TileBackend{
    override fun local(key:ResourceKey):TileBody?{entered.countDown();release.await(3,TimeUnit.SECONDS);return null}
    override fun network(key:ResourceKey,done:(Result<TileBody>)->Unit):()->Unit{starts.incrementAndGet();return{}}
-  },0,localWaitMs=250)
+  },0,localWaitMs=250,initialLimits=DownloadLimits(8,12,2))
   try{
    transport.movement(true)
    val owners=(0..199).map{i->transport.consumer(1000,true).also{it.acquire(ResourceKey("batch$i",false))}}
@@ -136,7 +136,7 @@ class CacheDeadlineTest {
   val transport=TileTransport(object:TileBackend{
    override fun local(key:ResourceKey):TileBody?{release.await(3,TimeUnit.SECONDS);return null}
    override fun network(key:ResourceKey,done:(Result<TileBody>)->Unit):()->Unit{calls.incrementAndGet();return{stops.incrementAndGet()}}
-  },0,localWaitMs=10)
+  },0,localWaitMs=10,initialLimits=DownloadLimits(8,12,2))
   try{
    transport.movement(true)
    val owners=(0..11).map{transport.consumer(it).also{c->c.acquire(ResourceKey("tile$it",false))}}
