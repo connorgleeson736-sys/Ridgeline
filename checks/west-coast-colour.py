@@ -47,5 +47,5 @@ for name,(lon,lat) in coords.items():
         assert chroma(after)<chroma(before)
         assert error(after)<error(before)
 result={'method':'Matched geographic footprint from original LINZ zoom-12/13 tiles and actual MapLibre raster grading equations; no generated/edited imagery assets.','rows':rows,'sourceHashes':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in root.glob('*.webp')},'limitations':'This softens source-colour differences; seasonal/survey boundaries and different capture geometry remain. Not a browser pixel or FPS benchmark.'}
-pathlib.Path('WEST_COAST_COLOUR_VALIDATION.json').write_text(json.dumps(result,indent=2)+'\n')
+pathlib.Path('docs/history/WEST_COAST_COLOUR_VALIDATION.json').write_text(json.dumps(result,indent=2)+'\n')
 print(json.dumps({'samples':len(rows),'rgbMismatchReduced':all(r['rgbMismatchAfter']<r['rgbMismatchBefore'] for r in rows),'averageChromaGapReductionPercent':100*(1-sum(r['meanChromaGapAfter'] for r in rows)/sum(r['meanChromaGapBefore'] for r in rows))}))

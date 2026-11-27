@@ -32,7 +32,7 @@ def contours(level):
   out.append(np.round(q,2).tolist())
  plt.close(fig);return out
 meta=dict(version=1,z=a['z'],x=a['x'],y=a['y'],width=W,height=H,outer=contours(.5),inner=contours(254.5))
-(repo/'public/west-coast-footprint.js').write_text('/* Authenticated fine-survey alpha footprints; see WEST_COAST_REGIONAL_VALIDATION.json. */\n(function(r){const data='+json.dumps(meta,separators=(',',':'))+';if(typeof module!=="undefined")module.exports=data;else r.RidgeWestCoastFootprint=data;})(globalThis);\n')
+(repo/'public/west-coast-footprint.js').write_text('/* Authenticated fine-survey alpha footprints; see docs/history/WEST_COAST_REGIONAL_VALIDATION.json. */\n(function(r){const data='+json.dumps(meta,separators=(',',':'))+';if(typeof module!=="undefined")module.exports=data;else r.RidgeWestCoastFootprint=data;})(globalThis);\n')
 points={}
 for name,lo,la in [('Cook',170.141,-43.595),('Tasman',170.157,-43.57),('Balfour gap',170.103,-43.56),('west gap',170.10,-43.58),('Fox',170.06,-43.5),('Franz Josef',170.2,-43.47)]:
  px=((lo+180)/360*2**a['z']-a['x'])*256;py=((1-math.asinh(math.tan(math.radians(la)))/math.pi)/2*2**a['z']-a['y'])*256
@@ -41,7 +41,7 @@ for name,lo,la in [('Cook',170.141,-43.595),('Tasman',170.157,-43.57),('Balfour 
   radius=math.ceil(850/(40075016.686*math.cos(math.radians(la))/(2**a['z']*256)))+1
   model=alpha[int(py)-radius:int(py)+radius,int(px)-radius:int(px)+radius];assert np.all(model==0);modelUnchanged=True
 report=dict(date='2026-10-18 Melbourne',method='Screened regional survey layers at z11, then unioned the actual PNG alpha coverage of intersecting high-resolution surveys at z13. Esri is eligible only where those fine surveys have no coverage, inside the reviewed alpine ROI.',coveragePixelGroundMetres=round(40075016.686*math.cos(math.radians(-43.55))/(2**a['z']*256),3),guardPixels=2,inwardFeatherPixels=4,reviewBounds=b,activeSurveys=a['active'],maskPixels=W*H,esriNonzeroPixels=int((alpha>0).sum()),LINZFinePixelsChanged=int((alpha[fine]>0).sum()),cookModel1_7kmUnchanged=modelUnchanged,points=points,maskSHA256=hashlib.sha256((assets/'west-coast-mask.png').read_bytes()).hexdigest(),outerVertices=sum(map(len,meta['outer'])),innerVertices=sum(map(len,meta['inner'])),screenedTiles=len(a['screen']),footprintTiles=len(a['tiles']),failedTiles=len(a['failed']),caveat='Footprints sampled at about 14 m ground spacing with conservative guard and inward feather; not a claim of centimetre-exact survey boundaries. No imagery is generated or upscaled. Only an opacity mask is precomputed.')
-(repo/'WEST_COAST_REGIONAL_VALIDATION.json').write_text(json.dumps(report,indent=2)+'\n');(repo/'WEST_COAST_SURVEY_FOOTPRINTS.json').write_text(json.dumps(a,indent=2)+'\n')
+(repo/'docs/history/WEST_COAST_REGIONAL_VALIDATION.json').write_text(json.dumps(report,indent=2)+'\n');(repo/'docs/history/WEST_COAST_SURVEY_FOOTPRINTS.json').write_text(json.dumps(a,indent=2)+'\n')
 # Non-deployed QA overlay in world-aligned Mercator coordinates.
 # Show georeferenced footprint at its own extent: white = preserved fine LINZ,
 # cyan = replacement, grey = unreviewed/no replacement.

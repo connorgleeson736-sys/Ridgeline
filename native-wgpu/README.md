@@ -326,7 +326,7 @@ Separate Kotlin/Android UI + Rust/wgpu app. Authoritative reference: Capacitor
 The existing Capacitor and earlier Android projects are preserved.
 
 **This is a working renderer prototype, not a feature-complete Ridgeline release.**
-See `../GOAL.md` and `../NATIVE_PROGRESS.md` before resuming or presenting results.
+See `../docs/history/GOAL.md` and `../docs/history/NATIVE_PROGRESS.md` before resuming or presenting results.
 No phone speedup or real-terrain visual parity has been established.
 
 ## Reproduce on Linux x86_64

@@ -77,7 +77,7 @@ if args.verify:
  report['independentlyVerifiedMaskPixels']=checked
 asset.parent.mkdir(parents=True,exist_ok=True);asset.write_bytes(data)
 (ROOT/'public/imagery-boundary-data.js').write_text('globalThis.RidgeImageryBoundaryData='+json.dumps({'version':'gap-v5','url':'/'+str(asset.relative_to(ROOT/'public')),'sourceZoom':atlas['z'],'method':'measured-source-selection'},separators=(',',':'))+';\n')
-official=ROOT/'OFFICIAL_IMAGERY_VALIDATION.json'
+official=ROOT/'docs/history/OFFICIAL_IMAGERY_VALIDATION.json'
 if official.exists():
  evidence=json.loads(official.read_text())
  evidence['displayBoundary']={'version':'gap-v5','url':report['outputAsset'],'bytes':len(data),'sourceZoom':atlas['z'],'sourceMasks':len(atlas['entries']),'method':'Measured source-selection contours; display only','minimumOutlinedAreaM2':10000,'simplificationMaskPixels':1.,'nominalReferenceURL':evidence.get('boundary',{}).get('url')}

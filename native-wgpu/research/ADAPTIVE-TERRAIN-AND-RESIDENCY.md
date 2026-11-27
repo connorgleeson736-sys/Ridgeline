@@ -8,7 +8,7 @@ shared-grid policy, avoid per-view irregular remeshing or a new terrain engine.
 ## Sources actually read
 
 - Authoritative0.18source `d880143418ac46ece98adff0b3b2fbaedf044d46`:
-  `public/adaptive-terrain.js`, `ADAPTIVE_TERRAIN.md`,
+  `public/adaptive-terrain.js`, `docs/history/ADAPTIVE_TERRAIN.md`,
   `scripts/patch-adaptive-terrain.py`. The128surface is retained;32/64interiors
   are selected only within bounded screen error, with full128boundaries/skirts.
 - [MARTINI RTIN implementation](https://github.com/mapbox/martini/blob/main/index.js)

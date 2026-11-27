@@ -10,7 +10,7 @@ payload) that the app streams tile by tile or keeps whole for offline use.
 ## South Island (October 2026)
 
 Made by `scripts/imagery/south-island/pipeline.py` for the earlier web app; see
-`SOUTH_ISLAND_IMAGERY_STATUS.md` (repository root) for its run, checks and
+`docs/history/SOUTH_ISLAND_IMAGERY_STATUS.md` (repository root) for its run, checks and
 recovery. In short:
 
 - **Mask**: Natural Earth 1:10 m country polygons (public domain) for the South

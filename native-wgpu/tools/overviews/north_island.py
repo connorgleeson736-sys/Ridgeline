@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """North Island overview imagery, made as the South Island's was
-(scripts/imagery/south-island/pipeline.py, SOUTH_ISLAND_IMAGERY_STATUS.md), but
+(scripts/imagery/south-island/pipeline.py, docs/history/SOUTH_ISLAND_IMAGERY_STATUS.md), but
 local: every stage writes to WORK and is resumable; publishing is publish.py's.
 
   python3 north_island.py mask    NE_COUNTRIES_GEOJSON
