@@ -44,6 +44,28 @@ internal class TopographyStyle(json:String){
         for(i in 0 until filter.length())earlierTrackNames(filter.opt(i))
     }
     companion object{
+        /** At most this many label candidates (the renderer's limit). */
+        const val MAX_CANDIDATES=512
+        /** The label candidates for the view, at most [MAX_CANDIDATES]. A tilted view's
+         * distant tiles hold far more names than that (a zoom-12 tile ~90, mostly
+         * rivers), and cut by importance and then by a fixed key, the names nearest
+         * the camera lost their places to distant ones that are hidden anyway (beyond
+         * FAR_LABEL_SCREENS): which survived changed with the tiles a turn brought into
+         * view, so names showed only at some rotations. Now within that reach first,
+         * then by importance, nearest first; ground distance from the centre does not
+         * change as the map turns. Returned in the fixed (priority, key) order, so the
+         * atlas keeps its slots. Names along a curve count as near (laid out whole). */
+        fun candidates(labels:List<Label>,pose:CameraPose,width:Int,height:Int,pixelScale:Double):List<Label>{
+            val distinct=labels.distinctBy{it.key}
+            val fixed=compareBy<Label>{it.priority}.thenBy{it.key}
+            if(distinct.size<=MAX_CANDIDATES)return distinct.sortedWith(fixed)
+            val cx=(pose.longitude+180)/360;val cy=CameraMath.mercatorY(pose.latitude)
+            val reach=max(width,height)/max(pixelScale,1e-6)/(512.0*2.0.pow(pose.zoom))*FAR_LABEL_SCREENS
+            fun distance(l:Label)=if(l.path.isNotEmpty())0.0 else hypot(l.point.x-cx,l.point.y-cy)
+            return distinct.map{it to distance(it)}
+                .sortedWith(compareBy<Pair<Label,Double>>{if(it.second<=reach)0 else 1}.thenBy{it.first.priority}.thenBy{it.second}.thenBy{it.first.key})
+                .take(MAX_CANDIDATES).map{it.first}.sortedWith(fixed)
+        }
         /** Label identity grid in world units (2^22 cells, ~10 m at the equator). */
         const val LABEL_GRID=4_194_304.0
         val LATER_NAMES=mapOf("nz-rivers" to 15.5,"nz-river-polygons" to 14.5)

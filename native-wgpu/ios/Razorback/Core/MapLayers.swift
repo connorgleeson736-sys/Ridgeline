@@ -1024,9 +1024,8 @@ final class MapLayers {
             if let p = painted { groups += p }
         } else { taGroups.removeAll() }
         // Fixed priority/key order keeps atlas slots stable; screen placement still follows the camera.
-        var seenKeys = Set<String>(), distinct: [TopographyStyle.Label] = []
-        for l in labels where seenKeys.insert(l.key).inserted { distinct.append(l) }
-        let chosen = Array(distinct.sorted { a, b in let c = javaCompare(a.priority, b.priority); return c != 0 ? c < 0 : a.key.utf16.lexicographicallyPrecedes(b.key.utf16) }.prefix(512))
+        // Nearest the camera first when there are more than the renderer takes (TopographyStyle.candidates).
+        let chosen = TopographyStyle.candidates(labels, pose, v.width, v.height, v.scale)
         if groups.count != lastGroups.count || zip(groups, lastGroups).contains(where: { $0 !== $1 }) { lastGroups = groups }
         if chosen != lastLabels { atlas = deps.atlas(chosen); lastLabels = chosen }
         let batch = Batch(lastGroups, atlas)

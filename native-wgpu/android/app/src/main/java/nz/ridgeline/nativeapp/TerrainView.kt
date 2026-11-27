@@ -25,7 +25,8 @@ private const val POWER_SCALE=.6f
 private const val POWER_MOTION_SCALE=.6f
 private const val POWER_FRAME_NANOS=50_000_000L
 /** Names further than this many screen widths from the view's centre are not shown. */
-private const val FAR_LABEL_SCREENS=2.5
+/** Names further than this many screens from the view's centre are not shown (farLabels). */
+internal const val FAR_LABEL_SCREENS=2.5
 
 class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     // Above the decode workers (default priority): on two fast cores the

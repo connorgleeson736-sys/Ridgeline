@@ -267,7 +267,7 @@ final class TerrainView: UIView {
     private var submittedPose: CameraPose?
     private var layerView = MapLayers.ViewState()
     /// Names further than this many screen widths from the view's centre are not shown.
-    private static let FAR_LABEL_SCREENS = 2.5
+    private static let FAR_LABEL_SCREENS = TopographyStyle.FAR_LABEL_SCREENS
     private func mapLayers(_ batch: MapLayers.Batch) { layerBatch = batch; prepareMapLines(); requestFrame() }
     private func placeMapLabels(_ atlas: LabelAtlas, _ selection: [UInt8]) {
         if let p = labelPlacement, p.0 === atlas && p.1 == selection { return }

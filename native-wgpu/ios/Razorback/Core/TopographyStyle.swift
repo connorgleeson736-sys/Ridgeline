@@ -39,6 +39,38 @@ final class TopographyStyle {
 
     /// Label identity grid in world units (2^22 cells, ~10 m at the equator).
     static let LABEL_GRID = 4_194_304.0
+    /// At most this many label candidates (the renderer's limit).
+    static let MAX_CANDIDATES = 512
+    /// Names further than this many screens from the view's centre are not shown
+    /// (TerrainView's far-label filter).
+    static let FAR_LABEL_SCREENS = 2.5
+    /// The label candidates for the view, at most MAX_CANDIDATES (as Android's
+    /// TopographyStyle.candidates). A tilted view's distant tiles hold far more names
+    /// than that, and cut by importance and then by a fixed key, the names nearest the
+    /// camera lost their places to distant ones that are hidden anyway: which survived
+    /// changed with the tiles a turn brought into view, so names showed only at some
+    /// rotations. Now within the far-label reach first, then by importance, nearest
+    /// first (ground distance from the centre does not change as the map turns).
+    /// Returned in the fixed (priority, key) order, so the atlas keeps its slots.
+    /// Names along a curve count as near (laid out whole).
+    static func candidates(_ labels: [Label], _ pose: CameraPose, _ width: Int, _ height: Int, _ scale: Double) -> [Label] {
+        var seen = Set<String>(), distinct: [Label] = []
+        for l in labels where seen.insert(l.key).inserted { distinct.append(l) }
+        let fixed: (Label, Label) -> Bool = { a, b in let c = javaCompare(a.priority, b.priority); return c != 0 ? c < 0 : a.key.utf16.lexicographicallyPrecedes(b.key.utf16) }
+        if distinct.count <= MAX_CANDIDATES { return distinct.sorted(by: fixed) }
+        let cx = (pose.longitude + 180) / 360, cy = CameraMath.mercatorY(pose.latitude)
+        let reach = Double(max(width, height)) / max(scale, 1e-6) / (512.0 * pow(2.0, pose.zoom)) * FAR_LABEL_SCREENS
+        let ranked = distinct.map { l -> (Label, Double) in (l, l.path.isEmpty ? hypot(l.point.x - cx, l.point.y - cy) : 0) }
+            .sorted { a, b in
+                let (fa, fb) = (a.1 <= reach ? 0 : 1, b.1 <= reach ? 0 : 1)
+                if fa != fb { return fa < fb }
+                let c = javaCompare(a.0.priority, b.0.priority)
+                if c != 0 { return c < 0 }
+                if a.1 != b.1 { return a.1 < b.1 }
+                return a.0.key.utf16.lexicographicallyPrecedes(b.0.key.utf16)
+            }
+        return ranked.prefix(MAX_CANDIDATES).map { $0.0 }.sorted(by: fixed)
+    }
     static let LATER_NAMES: [String: Double] = ["nz-rivers": 15.5, "nz-river-polygons": 14.5]
     /// Line-placed river names: one label per name per tile.
     static let ONE_PER_NAME: Set<String> = ["nz-rivers", "nz-river-polygons"]
