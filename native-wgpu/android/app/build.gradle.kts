@@ -15,17 +15,33 @@ android {
  compileSdk=36
  defaultConfig { applicationId = explicitId ?: if (sideBySide) "nz.ridgeline.nativeapp.performance" else "nz.ridgeline.nativeapp"
   manifestPlaceholders["ridgelineAppLabel"] = explicitLabel ?: if (sideBySide) "Razorback Maps Performance" else "Razorback Maps"
-  minSdk=26; targetSdk=36; versionCode = 89; versionName="0.1.88-razorback"; ndk {abiFilters+=providers.gradleProperty("ridgelineAbis").getOrElse("arm64-v8a").split(",")} }
+  minSdk=26; targetSdk=36; versionCode = 92; versionName="0.1.91-razorback"; ndk {abiFilters+=providers.gradleProperty("ridgelineAbis").getOrElse("arm64-v8a").split(",")} }
  buildFeatures {buildConfig=true}
  defaultConfig {buildConfigField("String","LINZ_API_KEY","\"$linzApiKey\"")}
- // An optional external key makes signing reproducible without committing keys.
+ // Keys never live in the repository: they come from the environment (GitHub Actions
+ // secrets in .github/workflows/android.yml, or a local file when building by hand).
+ // The test builds' key (RIDGELINE_SIGNING_*): what installed test builds expect, so it
+ // must not change; its passwords default to Android's debug ones.
  signingConfigs.getByName("debug") {
   providers.environmentVariable("RIDGELINE_SIGNING_KEYSTORE").orNull?.let {storeFile=file(it)}
+  providers.environmentVariable("RIDGELINE_SIGNING_STORE_PASSWORD").orNull?.let {storePassword=it}
+  providers.environmentVariable("RIDGELINE_SIGNING_KEY_ALIAS").orNull?.let {keyAlias=it}
+  providers.environmentVariable("RIDGELINE_SIGNING_KEY_PASSWORD").orNull?.let {keyPassword=it}
+ }
+ // The Play Store upload key (RIDGELINE_UPLOAD_*): signs the release bundle Google
+ // Play takes (Play App Signing re-signs it for phones). Without it a release is unsigned.
+ val upload=providers.environmentVariable("RIDGELINE_UPLOAD_KEYSTORE").orNull
+ if(upload!=null)signingConfigs.create("upload") {
+  storeFile=file(upload)
+  storePassword=providers.environmentVariable("RIDGELINE_UPLOAD_STORE_PASSWORD").get()
+  keyAlias=providers.environmentVariable("RIDGELINE_UPLOAD_KEY_ALIAS").get()
+  keyPassword=providers.environmentVariable("RIDGELINE_UPLOAD_KEY_PASSWORD").orElse(providers.environmentVariable("RIDGELINE_UPLOAD_STORE_PASSWORD")).get()
  }
  // Device checkpoints: not debuggable, so ART fully optimizes app code and
  // CheckJNI stays off. Same sources, assets and native libraries as debug;
  // R8 stays off so JNI entry points and reflection are untouched.
  buildTypes {
+  getByName("release") {if(upload!=null)signingConfig=signingConfigs.getByName("upload")}
   create("performance") {
    initWith(getByName("release"))
    isDebuggable=false; isJniDebuggable=false; isMinifyEnabled=false; isShrinkResources=false

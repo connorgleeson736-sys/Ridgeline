@@ -20,7 +20,7 @@ await cp(path.join(base,'APACHE-2.0-LICENSE.txt'),path.join(out,'licenses/apache
 await cp(path.join(base,'THIRD_PARTY_NOTICES.md'),path.join(out,'licenses/NOTICE.txt'));
 // Only the verified catalogue is bundled; large data ZIPs are imported once.
 const overview=JSON.parse(await readFile(path.join(base,'overview-catalog.json'),'utf8'));
-const expectedIndex=JSON.parse(await readFile(path.join(base,'../SOUTH_ISLAND_IMAGERY_VALIDATION.json'),'utf8')).persistentIndex.sha256;
+const expectedIndex=JSON.parse(await readFile(path.join(base,'../docs/history/SOUTH_ISLAND_IMAGERY_VALIDATION.json'),'utf8')).persistentIndex.sha256;
 if(overview.sourceIndexSHA256!==expectedIndex)throw Error('Overview catalogue does not match the original source index');
 const {default:vm}=await import('node:vm');const holder={};vm.runInNewContext(await readFile(path.join(out,'south-overviews.js'),'utf8'),holder);
 const south=holder.RidgeSouthOverviews,ranges=new Map();

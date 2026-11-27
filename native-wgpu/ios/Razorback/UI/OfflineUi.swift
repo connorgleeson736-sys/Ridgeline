@@ -18,6 +18,10 @@ final class OfflineUi: NSObject {
     private var progressText = ""
     private let prefs = UserDefaults(suiteName: "offline-paint") ?? .standard
     private var regionName = ""
+    /// A saved region open for editing on the Paint tab: Save changes downloads the new area as
+    /// that region (what is already on the phone is reused) and then replaces it.
+    private struct Editing { let id: String; let name: String; let base: MapSettings.Base; let overlays: Bool; let draft: [Int: Int] }
+    private var editing: Editing?
     private var topoTab = false
     /// The map's 2D/3D before the Region tab turned it 2D; restored after.
     private var threeDBefore: Bool?
@@ -121,7 +125,8 @@ final class OfflineUi: NSObject {
     /// Closes the offline bar (Android's back).
     func back() -> Bool { if bar == nil { return false }; closeBar(); return true }
     var isOpen: Bool { bar != nil }
-    private func closeBar() {
+    private func closeBar(endEdit: Bool = true) {
+        if endEdit { endEditing() }
         stopPainting(); removeFrame(); hintView?.removeFromSuperview(); hintView = nil
         bar?.removeFromSuperview(); bar = nil; progressLabel = nil; progressRow = nil
         tick?.invalidate(); tick = nil
@@ -134,7 +139,7 @@ final class OfflineUi: NSObject {
     private func removeFrame() { frame?.removeFromSuperview(); frame = nil }
     /// Opens the offline bar.
     func startRegion() {
-        closeBar()
+        closeBar(endEdit: false)
         let content = NativeUi.column()
         let paint = makePaintPane(), topo = NativeUi.column()
         paintPane = paint; topoPane = topo
@@ -162,6 +167,11 @@ final class OfflineUi: NSObject {
             tabs.addArrangedSubview(b)
             return b
         }
+        if let e = editing {
+            topoTab = false; tabViews[1].isHidden = true
+            tabViews[0].setTitle("Editing \(e.name)", for: .normal); tabViews[0].titleLabel?.lineBreakMode = .byTruncatingTail
+            tabViews[0].widthAnchor.constraint(lessThanOrEqualToConstant: 230).isActive = true
+        }
         let panel = bottomPanel(tabBox, "Close offline maps", 0.45, { [weak self] in self?.closeBar() }, content)
         bar = panel
         loader.coverageOverride = true
@@ -171,7 +181,6 @@ final class OfflineUi: NSObject {
             if self.topoTab { self.refreshTopoInfo() } else { self.refreshOverlay(false) }
         }
         loader.storedCoverage { [weak self] c in self?.stored = c; self?.refreshOverlay(true) }
-        if !topoTab { hint("Press and hold, then drag to paint") }
     }
     private func select(_ topo: Bool) {
         topoTab = topo
@@ -302,7 +311,7 @@ final class OfflineUi: NSObject {
         let headWrap = UIView(); headWrap.pin(heading, top: 10, leading: 0, bottom: 0, trailing: 0); view.addArrangedSubview(headWrap)
         let actions = NativeUi.row(spacing: 0)
         if let m = meta {
-            actions.addArrangedSubview(link("View") { [weak self] in close(); self?.terrain.focus([Coordinate(m.bounds.west, m.bounds.south), Coordinate(m.bounds.east, m.bounds.north)]) })
+            actions.addArrangedSubview(link("View") { [weak self] in close(); self?.viewRegion(region, m) })
             if !downloading && region.status.hasPrefix("Partial") { actions.addArrangedSubview(link("Resume") { [weak self] in self?.resume(region, m) }) }
         }
         actions.addArrangedSubview(link("Rename") { [weak self] in self?.renameRegion(region) })
@@ -321,6 +330,92 @@ final class OfflineUi: NSObject {
         view.addArrangedSubview(NativeUi.divider())
         if let m = meta { thumbnail(region.id, m) { image.image = $0 } }
         return view
+    }
+    /// A saved region on the map: framed, its area shaded in the detail colours it was
+    /// saved at (as on the Paint tab), with its name and a key. ✕ or Back closes.
+    private func viewRegion(_ region: OfflineStore.Region, _ meta: OfflineStore.Metadata) {
+        closeBar()
+        let b = meta.bounds
+        let cells = meta.cells.flatMap { PaintedArea.decode($0) }
+        let whole = max(0, PaintedArea.detailForZoom(meta.zoom))
+        let x0 = (b.west + 180) / 360, x1 = (b.east + 180) / 360, y0 = CameraMath.mercatorY(b.north), y1 = CameraMath.mercatorY(b.south)
+        let cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, half = max(x1 - x0, y1 - y0) / 2 * 1.02
+        let content = NativeUi.column()
+        let key = NativeUi.row(spacing: 5)
+        for d in cells.map({ Array(Set($0.values)).sorted() }) ?? [whole] {
+            let dot = UIView(); dot.backgroundColor = OfflineUi.color(PaintedArea.COLORS[d]); dot.layer.cornerRadius = 6
+            dot.widthAnchor.constraint(equalToConstant: 12).isActive = true; dot.heightAnchor.constraint(equalToConstant: 12).isActive = true
+            key.addArrangedSubview(dot); key.addArrangedSubview(NativeUi.text("\(PaintedArea.NAMES[d]) · zoom \(PaintedArea.DETAILS[d])", 12.5))
+            key.setCustomSpacing(14, after: key.arrangedSubviews.last!)
+        }
+        key.addArrangedSubview(UIView())
+        content.addArrangedSubview(key)
+        let status = region.status.components(separatedBy: " ·").first ?? region.status
+        let line = [status, String(format: "%.1f MB", Double(region.bytes) / 1048576)].filter { !$0.isBlank }.joined(separator: " · ")
+        let info = NativeUi.text(line, 12, color: NativeUi.muted)
+        let infoWrap = UIView(); infoWrap.pin(info, top: 4, leading: 0, bottom: 0, trailing: 0); content.addArrangedSubview(infoWrap)
+        let editButton = smallButton("Edit area", height: 40) { [weak self] in self?.editRegion(region, meta) }
+        editButton.accessibilityLabel = "Edit \(region.name)"
+        let editWrap = UIView(); editWrap.pin(editButton, top: 8, leading: 0, bottom: 0, trailing: 0); content.addArrangedSubview(editWrap)
+        let heading = NativeUi.text(region.name, 16, bold: true); heading.numberOfLines = 1; heading.lineBreakMode = .byTruncatingTail
+        let panel = bottomPanel(heading, "Close \(region.name)", 0.3, { [weak self] in self?.closeBar() }, content)
+        bar = panel
+        loader.coverageOverride = true
+        terrain.coverage(nil, nil)
+        terrain.focus([Coordinate(b.west, b.south), Coordinate(b.east, b.north)], maximumZoom: 17)
+        overlayWorker.async { [weak self] in
+            let n = CacheCoverage.SIZE, grid = PaintedArea.GRID
+            var out = [UInt8](repeating: 0, count: n * n * 4)
+            for row in 0..<n {
+                let my = cy - half + (Double(row) + 0.5) / Double(n) * 2 * half
+                for col in 0..<n {
+                    let mx = cx - half + (Double(col) + 0.5) / Double(n) * 2 * half
+                    let d: Int
+                    if let cells = cells {
+                        let x = Int(floor(mx * Double(grid))), y = Int(floor(my * Double(grid)))
+                        d = x >= 0 && x < grid && y >= 0 && y < grid ? cells[PaintedArea.key(x, y)] ?? -1 : -1
+                    } else { d = mx >= x0 && mx <= x1 && my >= y0 && my <= y1 ? whole : -1 }
+                    if d < 0 { continue }
+                    let color = PaintedArea.COLORS[d], i = (row * n + col) * 4
+                    out[i] = UInt8(color >> 16 & 255); out[i + 1] = UInt8(color >> 8 & 255); out[i + 2] = UInt8(color & 255); out[i + 3] = 120
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self = self, self.bar === panel else { return }
+                self.terrain.coverage(out, [cx - half, cy - half, cx + half, cy + half])
+            }
+        }
+    }
+    /// Opens [region] on the Paint tab, its area painted at the detail it was saved at, to paint
+    /// more, erase or change detail; Save changes replaces it. A rectangular region opens as its
+    /// painted cells.
+    private func editRegion(_ region: OfflineStore.Region, _ meta: OfflineStore.Metadata) {
+        if downloading { toast("Wait for the current download to finish.", long: false); return }
+        let cells = meta.cells.flatMap { PaintedArea.decode($0) } ?? rectangleCells(meta)
+        if cells.isEmpty { toast("This region cannot be edited.", long: false); return }
+        closeBar()
+        editing = Editing(id: region.id, name: region.name, base: MapSettings.Base(rawValue: meta.basemap) ?? .LINZ, overlays: meta.overlays, draft: area.snapshot())
+        area.replace(cells); topoTab = false
+        startRegion(); scheduleEstimate()
+        terrain.focus([Coordinate(meta.bounds.west, meta.bounds.south), Coordinate(meta.bounds.east, meta.bounds.north)], maximumZoom: 17)
+    }
+    /// A rectangular region as painted cells, at the paint detail that keeps its zoom (zoom 16 becomes Maximum).
+    private func rectangleCells(_ meta: OfflineStore.Metadata) -> [Int: Int] {
+        let b = meta.bounds, grid = Double(PaintedArea.GRID)
+        let detail = PaintedArea.DETAILS.firstIndex { $0 >= meta.zoom } ?? PaintedArea.DETAILS.count - 1
+        let x0 = Int(floor((b.west + 180) / 360 * grid)), x1 = Int(floor((b.east + 180) / 360 * grid))
+        let y0 = Int(floor(CameraMath.mercatorY(b.north) * grid)), y1 = Int(floor(CameraMath.mercatorY(b.south) * grid))
+        if x1 < x0 || y1 < y0 || (x1 - x0 + 1) * (y1 - y0 + 1) > 400_000 { return [:] }
+        var out: [Int: Int] = [:]
+        for y in y0...y1 { for x in x0...x1 { out[PaintedArea.key(x, y)] = detail } }
+        return out
+    }
+    /// Ends an edit without saving (or after Save changes started): the user's own painting returns.
+    private func endEditing() {
+        guard let e = editing else { return }
+        editing = nil
+        area.replace(e.draft); undoButton?.isEnabled = area.canUndo(); undoButton?.alpha = area.canUndo() ? 1 : 0.45
+        scheduleEstimate(); refreshOverlay(true)
     }
     private func renameRegion(_ region: OfflineStore.Region) {
         let a = UIAlertController(title: "Rename region", message: nil, preferredStyle: .alert)
@@ -425,23 +520,15 @@ final class OfflineUi: NSObject {
             v.addAction(UIAction { [weak self] _ in
                 guard let self = self else { return }
                 self.brush = i; self.erasing = false; self.prefs.set(i, forKey: "brush"); self.showBrush()
-                self.hint("Hold, then drag to paint \(PaintedArea.NAMES[i]) detail")
             }, for: .touchUpInside)
             return v
         }
         for v in swatches { chips.addArrangedSubview(v) }
         let eraser = chip("Erase")
         eraser.accessibilityLabel = "Eraser"
-        eraser.addAction(UIAction { [weak self] _ in self?.erasing = true; self?.showBrush(); self?.hint("Hold, then drag to erase") }, for: .touchUpInside)
+        eraser.addAction(UIAction { [weak self] _ in self?.erasing = true; self?.showBrush() }, for: .touchUpInside)
         eraseChip = eraser; chips.addArrangedSubview(eraser)
         for v in swatches + [eraser] { v.widthAnchor.constraint(equalTo: eraser.widthAnchor).isActive = true }
-        // The colours explained.
-        let key = chip("?", bold: true, size: 15)
-        key.accessibilityLabel = "What the colours mean"
-        key.addAction(UIAction { [weak self] _ in self?.colourKey() }, for: .touchUpInside)
-        key.widthAnchor.constraint(equalToConstant: 36).isActive = true
-        key.layer.borderColor = NativeUi.line.cgColor; key.layer.borderWidth = 1
-        chips.addArrangedSubview(key)
         chips.heightAnchor.constraint(equalToConstant: 52).isActive = true
         pane.addArrangedSubview(chips)
         // Tools.
@@ -465,8 +552,8 @@ final class OfflineUi: NSObject {
         let taWrap = UIView(); taWrap.pin(ta, top: 6, leading: 0, bottom: 0, trailing: 0); pane.addArrangedSubview(taWrap)
         let line = NativeUi.text("", 12.5); info = line
         let lineWrap = UIView(); lineWrap.pin(line, top: 6, leading: 0, bottom: 6, trailing: 0); pane.addArrangedSubview(lineWrap)
-        let name = field("Name (optional)", regionName); nameField = name
-        let download = smallButton("Download", primary: true, height: 44) { [weak self] in self?.downloadPainted(name.text ?? "") }
+        let name = field("Name (optional)", editing?.name ?? regionName); nameField = name
+        let download = smallButton(editing != nil ? "Save changes" : "Download", primary: true, height: 44) { [weak self] in self?.downloadPainted(name.text ?? "") }
         download.widthAnchor.constraint(equalToConstant: 116).isActive = true
         let bottom = NativeUi.row(spacing: 8)
         bottom.addArrangedSubview(name); bottom.addArrangedSubview(download)
@@ -509,21 +596,6 @@ final class OfflineUi: NSObject {
     }
     static func color(_ argb: UInt32, alpha: CGFloat = 1) -> UIColor {
         UIColor(red: CGFloat(argb >> 16 & 255) / 255, green: CGFloat(argb >> 8 & 255) / 255, blue: CGFloat(argb & 255) / 255, alpha: alpha)
-    }
-    /// What the map's colours mean on the Paint tab.
-    private func colourKey() {
-        let box = NativeUi.column()
-        box.addArrangedSubview(NativeUi.text("Map colours", 19, bold: true))
-        let zoomText = ["roads, rivers and the lie of the land", "tracks and huts", "good detail for walking", "the finest imagery and topo"]
-        for i in PaintedArea.NAMES.indices {
-            let row = NativeUi.row(spacing: 12)
-            let dot = UIView(); dot.backgroundColor = OfflineUi.color(PaintedArea.COLORS[i]); dot.layer.cornerRadius = 8
-            dot.widthAnchor.constraint(equalToConstant: 16).isActive = true; dot.heightAnchor.constraint(equalToConstant: 16).isActive = true
-            row.addArrangedSubview(dot); row.addArrangedSubview(NativeUi.text("\(PaintedArea.NAMES[i]) · zoom \(PaintedArea.DETAILS[i]): \(zoomText[i])", 14))
-            let wrap = UIView(); wrap.pin(row, top: 6, leading: 0, bottom: 6, trailing: 0); box.addArrangedSubview(wrap)
-        }
-        box.addArrangedSubview(NativeUi.text("\nStrong colour: the area you've painted, to be downloaded at that detail.\n\nFaint colour: already saved on this phone, at that detail.\n\nNo colour: nothing saved yet. Higher detail takes more space.", 13.5))
-        Dialog.show(root, box, close: "OK")
     }
     private func startPainting() {
         if cursor == nil { let c = BrushCursor(); cursor = c; addOverMap(c); showBrush() }
@@ -579,6 +651,7 @@ final class OfflineUi: NSObject {
     private var draftWork: DispatchWorkItem?
     private func saveDraft() {
         draftWork?.cancel()
+        if editing != nil { return } // a saved region being edited is not the draft
         let w = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
             let cells = self.area.snapshot()
@@ -596,10 +669,10 @@ final class OfflineUi: NSObject {
     private var estimateRevision: Int64 = -1
     private func scheduleEstimate() {
         let loader = self.loader
-        let revision = area.revision, cells = area.snapshot(), base = loader.settings.base
+        let revision = area.revision, cells = area.snapshot(), base = editing?.base ?? loader.settings.base, topo = editing?.overlays ?? true
         estimator.async { [weak self] in
             let tiles = PaintedArea.tilesOf(cells)
-            let e = tiles.count <= TileLoader.MAX_PAINTED_TILES ? loader.estimate(tiles, base, true) : nil
+            let e = tiles.count <= TileLoader.MAX_PAINTED_TILES ? loader.estimate(tiles, base, topo) : nil
             DispatchQueue.main.async {
                 guard let self = self, self.area.revision == revision else { return }
                 self.estimate = e; self.estimateTiles = tiles.count; self.estimateRevision = revision; self.updatePaintInfo()
@@ -609,11 +682,12 @@ final class OfflineUi: NSObject {
     private func updatePaintInfo() {
         guard let line = info else { return }
         line.textColor = NativeUi.ink
-        if area.isEmpty() { line.text = "Press and hold, then drag to paint" }
+        if area.isEmpty() { line.text = "" }
         else if estimateRevision != area.revision && estimate == nil { line.text = "Estimating…" }
         else if estimateTiles > TileLoader.MAX_PAINTED_TILES { line.textColor = NativeUi.orange; line.text = "Too large: paint a smaller area or a lower detail" }
         else if let e = estimate { line.text = String(format: "About %.0f MB · %@ files", e.mib, TileLoader.grouped(e.files)) }
         else { line.text = "" }
+        line.superview?.isHidden = line.text?.isEmpty ?? true
         undoButton?.isEnabled = area.canUndo(); undoButton?.alpha = area.canUndo() ? 1 : 0.45
     }
     private func downloadPainted(_ name: String) {
@@ -621,15 +695,23 @@ final class OfflineUi: NSObject {
         if downloading { toast("A region is already downloading.", long: false); return }
         let cells = area.snapshot()
         guard let bounds = PaintedArea.boundsOf(cells), let top = cells.values.max() else { toast("Paint the area you want first.", long: false); return }
-        regionName = name
+        let edit = editing
+        if edit == nil { regionName = name }
         let f = DateFormatter(); f.dateFormat = "d MMM"
-        let title = name.isBlank ? "Painted area " + f.string(from: Date()) : name
+        let title = name.isBlank ? (edit?.name ?? "Painted area " + f.string(from: Date())) : name
         do {
             downloading = true; progressText = "Preparing…"; showProgress()
-            try loader.downloadRegion(title, bounds, PaintedArea.DETAILS[top], base: loader.settings.base, includeTopo: true, painted: cells,
+            try loader.downloadRegion(title, bounds, PaintedArea.DETAILS[top], base: edit?.base ?? loader.settings.base, includeTopo: edit?.overlays ?? true, painted: cells,
+                                      replaces: edit?.id,
                                       progress: { [weak self] p in self?.progressText = p; self?.showProgress() }) { [weak self] in self?.downloadDone() }
-            // The painting is now a saved region: clear it (Undo brings it back).
-            area.clear(); areaChanged(true)
+            if let edit = edit {
+                // The edit is saving: back to the painting the user had before it.
+                endEditing(); if bar != nil { startRegion() }
+                toast("Saving changes to \(edit.name)", long: false)
+            } else {
+                // The painting is now a saved region: clear it (Undo brings it back).
+                area.clear(); areaChanged(true)
+            }
         } catch {
             downloading = false; showProgress()
             info?.textColor = NativeUi.orange; info?.text = "\(error)"
@@ -734,9 +816,10 @@ final class OfflineUi: NSObject {
         }
         let names = pageNames
         let paper = menu(names, max(0, names.firstIndex(of: pageSize) ?? 1)) { [weak self] i in self?.pageSize = names[i]; applyPage() }
-        pane.addArrangedSubview(pair(paper, orientation))
         let name = field("Region name", regionName)
         pane.addArrangedSubview(name)
+        let pageWrap = UIView(); pageWrap.pin(pair(paper, orientation), top: 6, leading: 0, bottom: 0, trailing: 0)
+        pane.addArrangedSubview(pageWrap)
         let detail = menu(zoomNames, zoomChoice) { [weak self] i in self?.zoomChoice = i; self?.prefs.set(i, forKey: "regionZoom"); self?.refreshTopoInfo() }
         let include = checkRow("NZ Topo & overlays", regionOverlays) { [weak self] c in self?.regionOverlays = c; self?.prefs.set(c, forKey: "regionOverlays"); self?.refreshTopoInfo() }
         let topoOnly: () -> Void = { [weak self] in
@@ -756,7 +839,7 @@ final class OfflineUi: NSObject {
         pane.addArrangedSubview(pair(baseMenu, detail))
         pane.addArrangedSubview(include); topoOnly()
         let line = NativeUi.text("", 12.5)
-        let lineWrap = UIView(); lineWrap.pin(line, top: 4, leading: 0, bottom: 4, trailing: 0); pane.addArrangedSubview(lineWrap)
+        let lineWrap = UIView(); lineWrap.pin(line, top: 6, leading: 0, bottom: 4, trailing: 0)
         // Exact coordinates, folded away.
         let coords = ["West", "South", "East", "North"].map { label -> UITextField in
             let f = field(label, ""); f.keyboardType = .numbersAndPunctuation; f.font = NativeUi.font(13); return f
@@ -813,6 +896,8 @@ final class OfflineUi: NSObject {
         pane.addArrangedSubview(checkRow("Magnetic grid on PDF", prefs.bool(forKey: "magneticGrid")) { [weak self] c in self?.prefs.set(c, forKey: "magneticGrid") })
         let buttons = pair(pdf, download); let buttonsWrap = UIView(); buttonsWrap.pin(buttons, top: 2, leading: 0, bottom: 0, trailing: 0)
         pane.addArrangedSubview(buttonsWrap)
+        // The size, under the buttons.
+        pane.addArrangedSubview(lineWrap)
         let toggle = ActionButton(type: .custom); toggle.setTitle("Coordinates ▸", for: .normal); toggle.titleLabel?.font = NativeUi.font(13)
         toggle.setTitleColor(NativeUi.ink, for: .normal); toggle.contentHorizontalAlignment = .leading; toggle.heightAnchor.constraint(equalToConstant: 36).isActive = true
         grid.isHidden = true
@@ -864,7 +949,7 @@ final class OfflineUi: NSObject {
         let (pw, _) = PrintPlan.pageSize(paper, wide)
         // Tiles for the north-up box around the (possibly turned) frame, at print resolution.
         let boxWidth = (bounds.east - bounds.west) / 360
-        let plan = try PrintPlan.plan(bounds, boxWidth / width * Double(pw), loader.printMaxZoom(base), maxTiles: 720, maxPixels: 16_000_000)
+        let plan = try PrintPlan.plan(bounds, boxWidth / width * Double(pw), loader.printMaxZoom(base), dpi: PrintPlan.PDF_DPI, maxTiles: 1600, maxPixels: 64_000_000)
         let declination = prefs.bool(forKey: "magneticGrid") ? magnetic?.declination(latitude, cx * 360 - 180, MagneticModel.year(Int64(Date().timeIntervalSince1970 * 1000))) : nil
         let route = routes?.state.points ?? []
         let cancelled = Cancelled()
@@ -873,19 +958,21 @@ final class OfflineUi: NSObject {
         presenter?.present(status, animated: true)
         let frameInfo = PrintPlan.Frame(cx: cx, cy: cy, width: width, height: height, bearing: bearing, widthMeters: widthMeters)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let map = PrintRender.render(plan, { z, x, y in cancelled.value ? nil : loader.printTile(base, z, x, y) }, route, CGFloat(Double(plan.width) / (boxWidth / width * Double(pw)) * 2.2)) { i, n in
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pdf-export", isDirectory: true)
+            let piecesDir = folder.appendingPathComponent("pieces", isDirectory: true)
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let pieces = PrintRender.renderPieces(plan, { z, x, y in cancelled.value ? nil : loader.printTile(base, z, x, y) }, route, CGFloat(Double(plan.width) / (boxWidth / width * Double(pw)) * 2.2), piecesDir) { i, n in
                 if i % 4 == 0 { DispatchQueue.main.async { status.message = String(format: "Preparing the map · %d%%", i * 100 / max(1, n)) } }
                 return !cancelled.value
             }
             var file: URL?
-            if let map = map {
-                let data = PrintRender.pdf(map, plan, frameInfo, paper, wide, PrintPlan.attribution(base), declination)
+            if let pieces = pieces {
                 let safe = title.replacingOccurrences(of: "[\\\\/:*?\"<>|]", with: "_", options: .regularExpression)
-                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pdf-export", isDirectory: true)
-                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let url = folder.appendingPathComponent(safe + ".pdf")
-                if (try? data.write(to: url, options: .atomic)) != nil { file = url }
+                if (try? PrintRender.pdf(to: url, pieces, plan, frameInfo, paper, wide, PrintPlan.attribution(base), declination)) != nil { file = url }
             }
+            try? FileManager.default.removeItem(at: piecesDir)
             DispatchQueue.main.async {
                 status.dismiss(animated: true) {
                     guard let self = self else { return }
@@ -1041,6 +1128,32 @@ enum PrintRender {
     /// Draws [plan]'s tiles (fetched four at a time) and [route]; nil if cancelled. A
     /// missing tile falls back to its parent.
     static func render(_ plan: PrintPlan.Plan, _ fetch: @escaping (Int, Int, Int) -> Data?, _ route: [Coordinate], _ routeWidthPx: CGFloat, _ progress: (Int, Int) -> Bool) -> CGImage? {
+        let whole = PrintPlan.Chunk(left: 0, top: 0, right: plan.width, bottom: plan.height, tiles: plan.tiles)
+        return draw(plan, whole, fetch, route, routeWidthPx, workers: 4) { progress($0, plan.tiles.count) }?.cgImage
+    }
+    /// One stored piece of a PDF map: [chunk]'s pixels as a JPEG file.
+    struct Piece { let chunk: PrintPlan.Chunk; let file: URL }
+    /// Draws [plan]'s map a piece at a time into JPEG files in [dir]; nil if cancelled or a
+    /// piece could not be stored. [progress] counts tiles.
+    static func renderPieces(_ plan: PrintPlan.Plan, _ fetch: @escaping (Int, Int, Int) -> Data?, _ route: [Coordinate], _ routeWidthPx: CGFloat, _ dir: URL, _ progress: (Int, Int) -> Bool) -> [Piece]? {
+        let chunks = PrintPlan.chunks(plan), total = chunks.reduce(0) { $0 + $1.tiles.count }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var done = 0, out: [Piece] = []
+        for (i, chunk) in chunks.enumerated() {
+            let ok: Bool = autoreleasepool {
+                guard let image = draw(plan, chunk, fetch, route, routeWidthPx, workers: 6, { progress(done + $0, total) }),
+                      let jpeg = image.jpegData(compressionQuality: 0.9) else { return false }
+                let file = dir.appendingPathComponent("piece-\(i).jpg")
+                guard (try? jpeg.write(to: file)) != nil else { return false }
+                out.append(Piece(chunk: chunk, file: file)); return true
+            }
+            if !ok { return nil }
+            done += chunk.tiles.count
+        }
+        return out
+    }
+    /// [chunk] of [plan]'s map (its top left at the chunk's); nil if cancelled.
+    private static func draw(_ plan: PrintPlan.Plan, _ chunk: PrintPlan.Chunk, _ fetch: @escaping (Int, Int, Int) -> Data?, _ route: [Coordinate], _ routeWidthPx: CGFloat, workers: Int, _ progress: (Int) -> Bool) -> UIImage? {
         let n = Double(1 << plan.zoom)
         func px(_ mx: Double) -> CGFloat { CGFloat((mx - plan.x0) / (plan.x1 - plan.x0) * Double(plan.width)) }
         func py(_ my: Double) -> CGFloat { CGFloat((my - plan.y0) / (plan.y1 - plan.y0) * Double(plan.height)) }
@@ -1048,10 +1161,10 @@ enum PrintRender {
             guard let d = d, let s = CGImageSourceCreateWithData(d as CFData, nil) else { return nil }
             return CGImageSourceCreateImageAtIndex(s, 0, nil)
         }
-        let tiles = plan.tiles
+        let tiles = chunk.tiles
         var results = [(CGImage?, CGRect?)?](repeating: nil, count: tiles.count)
         let lock = NSLock(), ready = (0..<tiles.count).map { _ in DispatchSemaphore(value: 0) }
-        let queue = OperationQueue(); queue.maxConcurrentOperationCount = 4; queue.qualityOfService = .userInitiated
+        let queue = OperationQueue(); queue.maxConcurrentOperationCount = workers; queue.qualityOfService = .userInitiated
         for (i, t) in tiles.enumerated() {
             queue.addOperation {
                 var r: (CGImage?, CGRect?) = (nil, nil)
@@ -1066,11 +1179,12 @@ enum PrintRender {
         }
         let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
         var cancelled = false
-        let image = UIGraphicsImageRenderer(size: CGSize(width: plan.width, height: plan.height), format: format).image { ctx in
-            NativeUi.rgb(242, 240, 232).setFill(); ctx.fill(CGRect(x: 0, y: 0, width: plan.width, height: plan.height))
+        let image = UIGraphicsImageRenderer(size: CGSize(width: chunk.width, height: chunk.height), format: format).image { ctx in
+            NativeUi.rgb(242, 240, 232).setFill(); ctx.fill(CGRect(x: 0, y: 0, width: chunk.width, height: chunk.height))
+            ctx.cgContext.translateBy(x: CGFloat(-chunk.left), y: CGFloat(-chunk.top))
             ctx.cgContext.interpolationQuality = .high
             for (i, t) in tiles.enumerated() {
-                if !progress(i, tiles.count) { cancelled = true; queue.cancelAllOperations(); return }
+                if !progress(i) { cancelled = true; queue.cancelAllOperations(); return }
                 ready[i].wait()
                 lock.lock(); let r = results[i]; results[i] = nil; lock.unlock()
                 guard let (tileImage, src) = r, var source = tileImage else { continue }
@@ -1092,18 +1206,19 @@ enum PrintRender {
             }
         }
         if cancelled { queue.waitUntilAllOperationsAreFinished(); return nil }
-        return image.cgImage
+        return image
     }
     /// One printable page: the framed map fills the page, oriented as it was on screen.
     /// On the map: a north arrow, a scale bar, an optional magnetic grid and the source
     /// credit. No other text.
-    static func pdf(_ map: CGImage, _ plan: PrintPlan.Plan, _ frame: PrintPlan.Frame, _ paper: String, _ landscape: Bool, _ credit: String, _ declination: Double?) -> Data {
+    /// The map comes from [pieces] (JPEG files, embedded in the PDF as they are).
+    static func pdf(to url: URL, _ pieces: [Piece], _ plan: PrintPlan.Plan, _ frame: PrintPlan.Frame, _ paper: String, _ landscape: Bool, _ credit: String, _ declination: Double?) throws {
         let (pw, ph) = PrintPlan.pageSize(paper, landscape)
         let w = CGFloat(pw), h = CGFloat(ph)
         let ink = UIColor(red: 35 / 255, green: 61 / 255, blue: 52 / 255, alpha: 1)
         let blue = UIColor(red: 24 / 255, green: 92 / 255, blue: 196 / 255, alpha: 1)
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: w, height: h))
-        return renderer.pdfData { ctx in
+        try renderer.writePDF(to: url) { ctx in
             ctx.beginPage()
             let c = ctx.cgContext
             // Map: Mercator to page about the frame centre, turned like the screen. A paper
@@ -1116,9 +1231,15 @@ enum PrintRender {
             c.translateBy(x: w / 2, y: h / 2)
             c.rotate(by: CGFloat(-frame.bearing * .pi / 180))
             c.translateBy(x: CGFloat((plan.x0 - frame.cx) * s), y: CGFloat((plan.y0 - frame.cy) * s))
-            c.scaleBy(x: CGFloat((plan.x1 - plan.x0) / Double(map.width) * s), y: CGFloat((plan.y1 - plan.y0) / Double(map.height) * s))
+            c.scaleBy(x: CGFloat((plan.x1 - plan.x0) / Double(plan.width) * s), y: CGFloat((plan.y1 - plan.y0) / Double(plan.height) * s))
             c.interpolationQuality = .high
-            UIImage(cgImage: map).draw(in: CGRect(x: 0, y: 0, width: map.width, height: map.height))
+            for piece in pieces {
+                // An image read from its JPEG file is written into the PDF as that JPEG.
+                guard let provider = CGDataProvider(url: piece.file as CFURL),
+                      let image = CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { continue }
+                let k = piece.chunk
+                UIImage(cgImage: image).draw(in: CGRect(x: k.left, y: k.top, width: k.width, height: k.height))
+            }
             c.restoreGState()
             let metersPerPt = frame.widthMeters / (frame.width * s)
             let km = PrintPlan.scaleKm(frame.widthMeters / 1000 / 4)

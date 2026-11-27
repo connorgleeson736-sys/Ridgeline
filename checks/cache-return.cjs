@@ -65,7 +65,7 @@ const baseline='f294e4da00898c050d096fee6eae939e6a187cb1',S=require('../public/t
  f.photo.hasTransition=()=>true;assert.equal(f.api.zoomIndependent(tile,f.style,coords,3),false);f.photo.hasTransition=()=>false;
  f.setPaint({'raster-opacity':['interpolate',['linear'],['zoom'],3,0,4,1]});assert.equal(f.api.zoomIndependent(tile,f.style,coords,3),false);f.destroy();
  const result={baseline,actualNativeTileFingerprintAndStyleLayers:true,before,after,roundtripBefore,roundtripAfter,pressureBefore,pressureAfter,coarsenedBefore,coarsenedAfter,actualContentAndRevisionRefresh:true,zoomDependentStyleAndVectorSafety:true,emptyRouteAndTransitionSafety:true,hiddenProviderSafe:true,simultaneousContentAndZoomRefreshesAllTiles:true,cacheBudgetUnchanged:true,caveat:'Actual native CPU tile/cache/fingerprint/style paths with controlled GPU painting and synthetic frame clock. Recomposition counts are measured in fixtures; latency is simulated, not Chromebook/GPU timing.'};
- if(!process.env.CACHE_RETURN_BASELINE)fs.writeFileSync('CACHE_RETURN_VALIDATION.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));
+ if(!process.env.CACHE_RETURN_BASELINE)fs.writeFileSync('docs/history/CACHE_RETURN_VALIDATION.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));
  // Run with CACHE_RETURN_BASELINE=1 before implementation to establish failure.
  if(!process.env.CACHE_RETURN_BASELINE){assert.equal(before.coarseArrivalRepaints,1);assert.equal(after.coarseArrivalRepaints,0);assert.equal(before.constantRasterZoomRepaints,1);assert.equal(after.constantRasterZoomRepaints,0);}
 })().catch(e=>{console.error(e);process.exitCode=1});

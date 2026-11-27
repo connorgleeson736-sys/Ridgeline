@@ -70,7 +70,7 @@ const crumbsNav = (items) => `<nav class="crumbs" aria-label="Breadcrumb"><ol>${
  * Until the map has loaded and opened the place, the text is shown on its own, as the
  * panel (heading, breadcrumbs and summary first), so it is read without the 3D map. */
 let mapTemplate = '';
-function mapPage({ path, title, description, h1, jsonld, open, view, panel, panelTitle = '', article, crumbs, sub = '', summary = '' }) {
+function mapPage({ path, title, description, h1, jsonld, open, view, panel, panelTitle = '', article, crumbs, sub = '', summary = '', image = '' }) {
   let html = mapTemplate;
   const swap = (from, to) => { if (!html.includes(from)) throw new Error(`map page template: ${from}`); html = html.replace(from, to); };
   swap(/<title>[^<]*<\/title>/.exec(html)?.[0] || '<title>', `<title>${esc(title)}</title>`);
@@ -79,6 +79,9 @@ function mapPage({ path, title, description, h1, jsonld, open, view, panel, pane
   swap(/<meta property="og:title" content="[^"]*">/.exec(html)?.[0] || 'og:title', `<meta property="og:title" content="${esc(h1)}">`);
   swap(/<meta property="og:description" content="[^"]*">/.exec(html)?.[0] || 'og:description', `<meta property="og:description" content="${esc(description)}">`);
   swap('<meta property="og:url" content="{{site.domain}}/">', `<meta property="og:url" content="{{site.domain}}${path}">`);
+  // The place's own photo (DOC's) as its preview in search results and shared links; the
+  // site's promo image only where a place has none (it was every page's, so all looked alike).
+  if (/^https:\/\//.test(image)) swap('<meta property="og:image" content="{{site.domain}}/img/promo/og.jpg">', `<meta property="og:image" content="${esc(image)}">\n<meta name="twitter:image" content="${esc(image)}">`);
   swap('</head>', `<script type="application/ld+json">${JSON.stringify(jsonld).replace(/</g, '\\u003c').replace(/\{\{/g, '{\\u007b')}</script>\n</head>`);
   swap('<body class="map-page">', `<body class="map-page" data-open="${esc(open)}" data-view="${esc(view)}" data-panel="${esc(panel)}"${panelTitle ? ` data-panel-title="${esc(panelTitle)}"` : ''}>`);
   // The page's one heading is the place's own, in its panel.
@@ -236,7 +239,7 @@ ${near.length ? `<h3>Walks nearby</h3>${linkList(near.map(([v, d]) => `<li><a hr
 ${hutsNear.length ? `<h3>Huts nearby</h3>${linkList(hutsNear.map(([h, d]) => `<li><a href="${hutUrl(h)}">${esc(h.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
 <p class="fine">Walk details from DOC (CC BY 4.0). <a href="${doc}" rel="noopener">DOC's page for this walk ↗</a></p>`;
     out.push({ rel: `walks/${w.slug}/index.html`, html: mapPage({
-      path: walkUrl(w), title: `${w.name} – map, huts and distance | Razorback Maps`, description: desc, h1: w.name,
+      path: walkUrl(w), title: `${w.name} – 3D map and elevation profile`, description: desc, h1: w.name, image: w.image,
       open: `w=${w.guid}`, view: viewOf(w.lines, w.point, 12.5), panel: 'walk', article,
       crumbs: [['Razorback Maps', '/'], ...regionCrumb(w.region), [w.name, walkUrl(w)]],
       sub: ['DOC walk', w.region].filter(Boolean).join(' · '),
@@ -263,7 +266,7 @@ ${near.length ? `<h3>Huts nearby</h3>${linkList(near.map(([v, d]) => `<li><a hre
 ${walksNear.length ? `<h3>Walks nearby</h3>${linkList(walksNear.map(([w, d]) => `<li><a href="${walkUrl(w)}">${esc(w.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
 <p class="fine">Hut details from DOC (CC BY 4.0).${h.link ? ` <a href="${esc(h.link)}" rel="noopener">DOC's page for this hut, with bookings and alerts ↗</a> ·` : ''}</p>`;
     out.push({ rel: `huts/${h.slug}/index.html`, html: mapPage({
-      path: hutUrl(h), title: `${h.name}${h.region ? `, ${h.region}` : ''} – hut, map and walks | Razorback Maps`, description: desc, h1: h.name,
+      path: hutUrl(h), title: `${h.name}${h.region ? `, ${h.region}` : ''} – hut, map and walks | Razorback Maps`, description: desc, h1: h.name, image: (h.thumb || '').replace('/thumbs/large/', '/thumbs/hero/'), // 1066×600, not 220×140
       open: `h=${h.point[1]},${h.point[0]},${encodeURIComponent(h.name)}`, view: viewOf(null, h.point, 13.5), panel: 'hut', article,
       crumbs: [['Razorback Maps', '/'], ...regionCrumb(h.region), [h.name, hutUrl(h)]],
       sub: [h.bookable ? 'Bookable DOC hut' : 'DOC hut', where].filter(Boolean).join(' · '),
@@ -293,7 +296,7 @@ ${dws.length ? `<h3>DOC walks on this section</h3>${linkList(dws.map((w) => `<li
 ${prev || next ? `<nav class="prev-next">${prev ? `<a href="${taUrl(prev)}">← ${esc(prev.name)}</a>` : '<span></span>'}${next ? `<a href="${taUrl(next)}">${esc(next.name)} →</a>` : ''}</nav>` : ''}
 <p class="fine">Section notes from the Te Araroa Trust (CC BY 4.0).</p>`;
     out.push({ rel: `te-araroa/${s.slug}/index.html`, html: mapPage({
-      path: taUrl(s), title: `Te Araroa: ${s.name} – map, huts and food | Razorback Maps`, description: desc, h1: `Te Araroa: ${s.name}`,
+      path: taUrl(s), title: `Te Araroa: ${s.name} – 3D map and elevation profile`, description: desc, h1: `Te Araroa: ${s.name}`,
       open: `ta=${s.slug}`, view: viewOf(lines, null), panel: 'te-araroa', panelTitle: s.name, article,
       crumbs: [['Razorback Maps', '/'], ['Te Araroa', TA_URL], [s.name, taUrl(s)]],
       sub: s.alternative ? `Te Araroa alternative · ${s.region || island}` : `Te Araroa section ${s.n} · ${s.region || island}`,

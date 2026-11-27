@@ -1,6 +1,6 @@
 # Comprehensive audit implementation
 
-Audit source: RIDGELINE_COMPREHENSIVE_AUDIT_2026-10-30.md, commit5c29ea8; native
+Audit source: docs/history/RIDGELINE_COMPREHENSIVE_AUDIT_2026-10-30.md, commit5c29ea8; native
 baseline6a84dab. Baseline Base APK frozen locally, SHA256
 9c9405eb6c91bcd318bc2eead7fba102f1e7c8d5441f9c952db7deb54a307393.
 Read GOAL, NATIVE_PROGRESS, native README and capacitor/PERFORMANCE-0.18.0.md.

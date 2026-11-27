@@ -27,4 +27,4 @@ with tempfile.TemporaryDirectory()as tmp:
  rows,files=m.build_one((12,x,y));row=rows[f'raw/12/{x}/{y}'];result=np.asarray(Image.open(m.WORK/row['path']).convert('RGB')).astype(int)
  raw=np.asarray(mosaic).astype('uint32');expected=np.rint((raw[::2,::2]+raw[1::2,::2]+raw[::2,1::2]+raw[1::2,1::2])/4).astype(int);assert np.array_equal(result,expected);assert row['opaque'];assert rows[f'natural/12/{x}/{y}']['sha256']==row['sha256']
  report={'opaqueCoastGuardTilesChecked':checked,'coastMaskTileSeam':'byte-identical to one continuous resampling','authenticLINZFourTileMean':'pixel-exact independent integer sum / nearest-even rounding','ungradedLINZRawNaturalPixels':'identical','losslessOutput':'pixel-exact','sourceZoom':13,'outputZoom':12,'caveat':'CPU source/filter/encoding checks, not live browser or GPU pixels'}
- (root/'SOUTH_ISLAND_FILTER_VALIDATION.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report))
+ (root/'docs/history/SOUTH_ISLAND_FILTER_VALIDATION.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report))

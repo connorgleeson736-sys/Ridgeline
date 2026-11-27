@@ -139,6 +139,23 @@ final class OfflineStore {
         }
         return out
     }
+    /// An edited region [new] takes the place of [old]: map files only [old] used go; its text
+    /// files (a Te Araroa download's huts, DOC pages: JSON or HTML, which an edit does not fetch
+    /// again) move to [new]. Images and vector tiles are binary, never text.
+    func replace(_ old: String, _ new: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard exec("BEGIN IMMEDIATE") else { return }
+        var ok = false
+        if let s = prepare("INSERT OR IGNORE INTO membership(region,key) SELECT ?,m.key FROM membership m JOIN resources r ON r.key=m.key WHERE m.region=? AND hex(substr(r.body,1,1)) IN ('7B','5B','3C','20','09','0A','0D','EF')") {
+            bind(s, 1, new); bind(s, 2, old); ok = sqlite3_step(s) == SQLITE_DONE; sqlite3_finalize(s)
+        }
+        for sql in ["DELETE FROM membership WHERE region=?", "DELETE FROM regions WHERE id=?"] {
+            guard ok, let s = prepare(sql) else { ok = false; break }
+            bind(s, 1, old); ok = ok && sqlite3_step(s) == SQLITE_DONE; sqlite3_finalize(s)
+        }
+        ok = ok && exec("DELETE FROM resources WHERE NOT EXISTS(SELECT 1 FROM membership m WHERE m.key=resources.key)")
+        if ok && exec("COMMIT") { resourceState = -1 } else { exec("ROLLBACK") }
+    }
     func delete(_ id: String) {
         lock.lock(); defer { lock.unlock() }
         guard exec("BEGIN IMMEDIATE") else { return }

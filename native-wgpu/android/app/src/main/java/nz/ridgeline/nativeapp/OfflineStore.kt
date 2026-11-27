@@ -77,6 +77,18 @@ class OfflineStore(context:Context,name:String="offline-v1.sqlite"):SQLiteOpenHe
     /** Saved regions' metadata only (no size sums over every stored tile). */
     fun metadata():List<Metadata> = readHandle.get().rawQuery("SELECT metadata FROM regions",null).use{c->buildList{while(c.moveToNext())decode(c.getString(0))?.let{add(it)}}}
     fun regions():List<Region> = readHandle.get().rawQuery("SELECT r.id,r.name,r.status,COALESCE(SUM(length(b.body)),0),COUNT(m.key),r.metadata FROM regions r LEFT JOIN membership m ON m.region=r.id LEFT JOIN resources b ON b.key=m.key GROUP BY r.id ORDER BY r.rowid DESC",null).use{c->buildList{while(c.moveToNext())add(Region(c.getString(0),c.getString(1),c.getString(2),c.getLong(3),c.getInt(4),decode(c.getString(5))))}}
+    /** An edited region [new] takes the place of [old]: map files only [old] used go; its
+     * text files (a Te Araroa download's huts, DOC pages: JSON or HTML, which an edit does
+     * not fetch again) move to [new]. Images and vector tiles are binary, never text. */
+    @Synchronized fun replace(old:String,new:String){
+        val db=writableDatabase;db.beginTransaction()
+        try{
+            db.execSQL("INSERT OR IGNORE INTO membership(region,key) SELECT ?,m.key FROM membership m JOIN resources r ON r.key=m.key WHERE m.region=? AND hex(substr(r.body,1,1)) IN ('7B','5B','3C','20','09','0A','0D','EF')",arrayOf(new,old))
+            db.delete("membership","region=?",arrayOf(old));db.delete("regions","id=?",arrayOf(old))
+            db.execSQL("DELETE FROM resources WHERE NOT EXISTS(SELECT 1 FROM membership m WHERE m.key=resources.key)")
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
     @Synchronized fun delete(id:String){val db=writableDatabase;db.beginTransaction();try{db.delete("membership","region=?",arrayOf(id));db.delete("regions","id=?",arrayOf(id));db.execSQL("DELETE FROM resources WHERE NOT EXISTS(SELECT 1 FROM membership m WHERE m.key=resources.key)");db.setTransactionSuccessful()}finally{db.endTransaction()}}
     @Synchronized override fun close(){readHandle.clear();super.close()}
 }

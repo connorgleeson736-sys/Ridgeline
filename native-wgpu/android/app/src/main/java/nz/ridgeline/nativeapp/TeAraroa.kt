@@ -14,6 +14,8 @@ import kotlin.math.*
 internal class TeAraroa private constructor(
     val name:String,val total:Double,val pieces:List<Piece>,val sections:List<Section>,
     val places:List<Place>,val stops:List<Stop>,val shops:List<Shop>){
+    /** Stops (by index) with shops listed at them: on the map, their shops replace them closer in. */
+    val stocked:Set<Int> by lazy{shops.mapTo(HashSet()){it.stop}}
     class Piece(val index:Int,val name:String,val from:Double,val to:Double,val land:String,val section:String,val line:List<Coordinate>){
         /** West, south, east, north. */
         val box=doubleArrayOf(line.minOfOrNull{it.longitude}?:0.0,line.minOfOrNull{it.latitude}?:0.0,line.maxOfOrNull{it.longitude}?:0.0,line.maxOfOrNull{it.latitude}?:0.0)

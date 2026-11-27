@@ -84,6 +84,24 @@ jobs:
             -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" \
             2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|\*\* (BUILD|TEST)" || true
           grep -q "\*\* TEST BUILD SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
+          # The key's shape only (never its value): what the secret holds, what reached the
+          # app's Info.plist, and LINZ's answer to one tile with it (the status code).
+          python3 - <<'PY'
+          import os, re
+          k = os.environ.get("LINZ_API_KEY", "")
+          s = k.strip()
+          print(f"LINZ_API_KEY secret: {len(k)} characters, {len(s)} trimmed, form {'ok' if re.fullmatch(r'[A-Za-z0-9_-]+', s) else 'unexpected'}")
+          PY
+          if [ -z "$(printf %s "$LINZ_API_KEY" | tr -d '[:space:]')" ]; then
+            echo "::warning title=LINZ key missing::The LINZ_API_KEY repository secret is empty or not set: LINZ aerial and elevation tiles cannot load in this build (Settings > Secrets and variables > Actions)."
+          fi
+          PLIST="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Razorback.app/Info.plist"
+          echo "Info.plist LINZApiKey: $(/usr/libexec/PlistBuddy -c 'Print :LINZApiKey' "$PLIST" 2>/dev/null | tr -d '\n' | wc -c | tr -d ' ') characters"
+          # The app icon (compiled into Assets.car) and Apple's privacy manifest are in the app.
+          APPDIR="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Razorback.app"
+          echo "App icon: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$APPDIR/Info.plist" 2>/dev/null || echo missing) · Assets.car $( [ -f "$APPDIR/Assets.car" ] && echo present || echo missing)"
+          echo "Privacy manifest: $( [ -f "$APPDIR/PrivacyInfo.xcprivacy" ] && plutil -lint "$APPDIR/PrivacyInfo.xcprivacy" || echo missing)"
+          echo "LINZ answer for one aerial tile: $(curl -s -o /dev/null -w '%{http_code}' "https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/10/1007/641.webp?api=$(printf %s "$LINZ_API_KEY" | tr -d '[:space:]')")"
       - name: Unit tests (core parity and renderer)
         working-directory: native-wgpu/ios
         timeout-minutes: 15
@@ -121,6 +139,8 @@ jobs:
           limit 30 xcrun simctl terminate "$DEVICE" nz.razorbackmaps.app || true
           {
             echo "== console"; tail -100 "$RUNNER_TEMP/launch.log"
+            echo "== refusals (servers' 4xx/5xx answers, the key masked by the app)"
+            limit 60 xcrun simctl spawn "$DEVICE" log show --last 3m --style compact --predicate 'eventMessage CONTAINS "Razorback: HTTP"' | head -40
             echo "== log"; limit 60 xcrun simctl spawn "$DEVICE" log show --last 3m --style compact --predicate 'eventMessage CONTAINS "Razorback" OR process == "Razorback"' | tail -100
             echo "== crash reports"
             for f in ~/Library/Logs/DiagnosticReports/Razorback*; do [ -f "$f" ] && head -150 "$f"; done
@@ -129,19 +149,38 @@ jobs:
       - name: UI tests (screenshots)
         if: always()
         working-directory: native-wgpu/ios
-        timeout-minutes: 16
+        timeout-minutes: 28
         run: |
-          set -o pipefail
           # The launch step's new simulator, booted again for the UI tests.
           limit() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
           DEVICE="${UI_DEVICE:-$DEVICE}"; echo "Simulator: $DEVICE"
-          limit 60 xcrun simctl shutdown "$DEVICE" || true
-          limit 240 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
-          xcodebuild test-without-building -project Razorback.xcodeproj -scheme Razorback \
-            -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:RazorbackUITests \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
-            -resultBundlePath "$RUNNER_TEMP/UI.xcresult" \
-            2>&1 | tee "$RUNNER_TEMP/ui.log" | grep -E "error:|\*\* TEST|Test Case .*(passed|failed)|Executed|t = " | head -200 || true
+          # Runs 30 and 32 stalled after "Testing started" with no test begun (the runner
+          # never came up): a run that has not started a test within 4 minutes is stopped
+          # and tried once more on a fresh boot.
+          attempt() {
+            limit 60 xcrun simctl shutdown "$DEVICE" || true
+            limit 240 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
+            rm -rf "$RUNNER_TEMP/UI.xcresult"
+            xcodebuild test-without-building -project Razorback.xcodeproj -scheme Razorback \
+              -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:RazorbackUITests \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+              -resultBundlePath "$RUNNER_TEMP/UI.xcresult" > "$RUNNER_TEMP/ui.log" 2>&1 &
+            local pid=$!
+            for i in $(seq 1 48); do
+              sleep 5
+              grep -q "Test Case .*started" "$RUNNER_TEMP/ui.log" && break
+              kill -0 $pid 2>/dev/null || break
+            done
+            if ! grep -q "Test Case .*started" "$RUNNER_TEMP/ui.log" && kill -0 $pid 2>/dev/null; then
+              echo "UI tests had not started after 4 minutes: stopping this attempt"
+              kill $pid; sleep 5; kill -9 $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
+              cat "$RUNNER_TEMP/ui.log" >> "$RUNNER_TEMP/xcodebuild.log"
+              return 2
+            fi
+            wait $pid || true
+          }
+          attempt || { echo "retry: $(date +%T)"; attempt || true; }
+          grep -E "error:|\*\* TEST|Test Case .*(passed|failed)|Executed|t = " "$RUNNER_TEMP/ui.log" | head -200 || true
           cat "$RUNNER_TEMP/ui.log" >> "$RUNNER_TEMP/xcodebuild.log"
           grep -q "\*\* TEST EXECUTE SUCCEEDED \*\*" "$RUNNER_TEMP/ui.log"
       - name: Summary (errors and test results)
@@ -152,7 +191,8 @@ jobs:
             echo "== warnings (Swift)"; grep -E "\.swift:[0-9]+:[0-9]+: warning:" "$RUNNER_TEMP/xcodebuild.log" | sed -E 's#^.*/native-wgpu/##' | sort -u | head -40
             echo "== tests"; grep -E "Test Case .*(passed|failed)|error: -\[|XCTAssert|Executed" "$RUNNER_TEMP/xcodebuild.log" | head -60
             echo "== result"; grep -E "\*\* [A-Z ]+ \*\*" "$RUNNER_TEMP/xcodebuild.log" | tail -5
-            echo "== app log (simulator)"; xcrun simctl spawn "${UI_DEVICE:-$DEVICE}" log show --last 15m --style compact --predicate 'process == "Razorback"' 2>/dev/null | tail -60
+            echo "== refusals (UI tests)"; xcrun simctl spawn "${UI_DEVICE:-$DEVICE}" log show --last 15m --style compact --predicate 'eventMessage CONTAINS "Razorback: HTTP"' 2>/dev/null | head -40
+                        echo "== app log (simulator)"; xcrun simctl spawn "${UI_DEVICE:-$DEVICE}" log show --last 15m --style compact --predicate 'process == "Razorback"' 2>/dev/null | tail -60
           } > "$RUNNER_TEMP/summary.txt" 2>/dev/null || true
           cat "$RUNNER_TEMP/summary.txt"
       - name: Screenshots

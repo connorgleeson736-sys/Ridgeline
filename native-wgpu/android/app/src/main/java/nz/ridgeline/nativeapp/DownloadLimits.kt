@@ -1,7 +1,7 @@
 package nz.ridgeline.nativeapp
 
 /** Network transfers only; cache reads, decoding and uploads have separate caps. */
-data class DownloadLimits(val moving:Int=8,val stationary:Int=12,val background:Int=2) {
+data class DownloadLimits(val moving:Int=15,val stationary:Int=20,val background:Int=2) {
     enum class Mode{MOVING,STATIONARY,BACKGROUND}
     fun normalized()=DownloadLimits(moving.coerceIn(1,MAX),stationary.coerceIn(1,MAX),background.coerceIn(1,MAX))
     fun value(mode:Mode)=when(mode){Mode.MOVING->moving;Mode.STATIONARY->stationary;Mode.BACKGROUND->background}

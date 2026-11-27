@@ -31,7 +31,9 @@ export default {
     // "Get notified" sign-ups: the one thing posted to the site.
     if (url.pathname === '/api/notify') return request.method === 'POST' ? notify(request, env) : new Response('Method not allowed', { status: 405 });
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
-    let path = decodeURIComponent(url.pathname);
+    // A malformed %-escape (a deliberately broken address) is a bad request, not a crash.
+    let path;
+    try { path = decodeURIComponent(url.pathname); } catch { return new Response('Bad request', { status: 400 }); }
     // DOC's current alerts (as functions/api/doc-alerts on Pages).
     const alerts = /^\/api\/doc-alerts\/([^/]+)$/.exec(path);
     if (alerts && request.method === 'GET') return docAlerts(alerts[1]);

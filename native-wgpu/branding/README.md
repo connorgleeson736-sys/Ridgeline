@@ -11,5 +11,5 @@ made from these two:
 
 `icons.py` writes the website's favicons and icons (website/src/img), the app's map
 button (assets/ui/ridgeline-kea.png) and launcher foreground (mipmap-*; its sky is
-drawable/ic_launcher_background.xml, #82BCFD to #C2E4FE), the store icons here and
+drawable/ic_launcher_background.xml, #82BCFD to #C2E4FE), the iOS app icon (ios/Razorback/Assets.xcassets), the store icons here and
 `ridgeline-icon-preview.png` (round, rounded and square, large and small).

@@ -13,7 +13,7 @@ class DemandBatchTest {
    val transport=TileTransport(object:TileBackend{
     override fun local(key:ResourceKey):TileBody?=null
     override fun network(key:ResourceKey,done:(Result<TileBody>)->Unit):()->Unit{starts.incrementAndGet();return{}}
-   },0)
+   },0,initialLimits=DownloadLimits(8,12,2))
    try{
     transport.movement(true)
     val owners=(0..7).map{i->transport.consumer().also{it.acquire(ResourceKey("active$i",false))}}.toMutableList()

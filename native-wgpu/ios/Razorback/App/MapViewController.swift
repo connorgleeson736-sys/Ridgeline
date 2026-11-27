@@ -32,6 +32,7 @@ final class MapViewController: UIViewController {
         // An accessibility element of its own (it is no longer the screen's root view).
         terrain.isAccessibilityElement = true; terrain.accessibilityLabel = "Map"; terrain.accessibilityTraits = .allowsDirectInteraction
         layersUi = LayersUi(root, terrain)
+        layersUi.coverageKey(terrain.loader.cacheCoverage)
         root.touchDown = { [weak self] p in self?.layersUi.touchDown(p) }
         location = LocationUi(terrain)
 

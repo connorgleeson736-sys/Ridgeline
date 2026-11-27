@@ -173,6 +173,26 @@ final class PrintPlanningTests: XCTestCase {
         } }
         XCTAssertTrue(PrintPlan.pageSize("A4", false) == (595, 842)); XCTAssertTrue(PrintPlan.pageSize("A4", true) == (842, 595))
     }
+    func testPdfMapsAre400DpiInPiecesThatCoverEveryPixelAndTile() throws {
+        let mapWidthPt = 595.0
+        let plan = try PrintPlan.plan(area, mapWidthPt, 19, dpi: PrintPlan.PDF_DPI, maxTiles: 1600, maxPixels: 64_000_000)
+        XCTAssertGreaterThanOrEqual(Double(plan.width) / (mapWidthPt / 72), 399)
+        let chunks = PrintPlan.chunks(plan)
+        XCTAssertGreaterThan(chunks.count, 1)
+        var covered = [Bool](repeating: false, count: plan.width * plan.height)
+        let n = Double(1 << plan.zoom)
+        for c in chunks {
+            XCTAssertLessThanOrEqual(c.width, PrintPlan.CHUNK_TILES * 256 + PrintPlan.OVERLAP + 1)
+            for y in c.top..<c.bottom { for x in c.left..<c.right { covered[y * plan.width + x] = true } }
+            func mx(_ p: Int) -> Double { plan.x0 + Double(p) / Double(plan.width) * (plan.x1 - plan.x0) }
+            func my(_ p: Int) -> Double { plan.y0 + Double(p) / Double(plan.height) * (plan.y1 - plan.y0) }
+            for (x, y) in [(c.left, c.top), (c.right - 1, c.bottom - 1)] {
+                XCTAssertTrue(c.tiles.contains { Int(floor(mx(x) * n)) == $0.x && Int(floor(my(y) * n)) == $0.y })
+            }
+        }
+        XCTAssertFalse(covered.contains(false))
+        XCTAssertEqual(Set(plan.tiles), Set(chunks.flatMap { $0.tiles }))
+    }
     func testScaleBarUsesRoundDistances() {
         XCTAssertEqual(2.0, PrintPlan.scaleKm(3.4), accuracy: 1e-9); XCTAssertEqual(5.0, PrintPlan.scaleKm(7.0), accuracy: 1e-9)
         XCTAssertEqual(0.5, PrintPlan.scaleKm(0.6), accuracy: 1e-9); XCTAssertEqual(10.0, PrintPlan.scaleKm(12.0), accuracy: 1e-9)

@@ -25,7 +25,7 @@ class PipelineWaitTest {
      return{if(event.cancel(false))active.decrementAndGet()}
     }
    }
-   val transport=TileTransport(backend,0);transport.movement(true);transport.imageryDemand(reserve)
+   val transport=TileTransport(backend,0,initialLimits=DownloadLimits(8,12,2));transport.movement(true);transport.imageryDemand(reserve)
    val terrain=(0..7).map{transport.consumer(it).also{owner->owner.acquire(ResourceKey("https://fixture.invalid/terrain/$it",false))}}
    try{
     val limit=System.nanoTime()+TimeUnit.SECONDS.toNanos(1)

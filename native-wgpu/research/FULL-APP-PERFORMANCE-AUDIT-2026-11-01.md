@@ -64,7 +64,7 @@ primarily lacked GPU byte budgeting was inaccurate. The remaining accounting gap
 is active work, physical texture pages, CPU copies and other allocations beyond
 that target. See F09 and the corrected [earlier audit](MAPLIBRE-GAPS-0.1.4.md).
 
-Some migration notes are stale: `GOAL.md` still describes a skirt-free checkpoint,
+Some migration notes are stale: `docs/history/GOAL.md` still describes a skirt-free checkpoint,
 while current code and later progress records implement selective skirts. This
 audit uses the current implementation; it does not recommend changing skirts,
 pixels, filtering, detail ceilings or resolution to hide a performance problem.

@@ -55,10 +55,12 @@ final class TeAraroa {
     }
 
     let name: String, total: Double, pieces: [Piece], sections: [Section], places: [Place], stops: [Stop], shops: [Shop]
+    /// Stops (by index) with shops listed at them: on the map, their shops replace them closer in.
+    let stocked: Set<Int>
     let bySlug: [String: Section]
     let mains: [Section], options: [Section]
     private init(_ name: String, _ total: Double, _ pieces: [Piece], _ sections: [Section], _ places: [Place], _ stops: [Stop], _ shops: [Shop]) {
-        self.name = name; self.total = total; self.pieces = pieces; self.sections = sections; self.places = places; self.stops = stops; self.shops = shops
+        self.name = name; self.total = total; self.pieces = pieces; self.sections = sections; self.places = places; self.stops = stops; self.shops = shops; stocked = Set(shops.map { $0.stop })
         var m: [String: Section] = [:]
         for s in sections { m[s.slug] = s }
         bySlug = m

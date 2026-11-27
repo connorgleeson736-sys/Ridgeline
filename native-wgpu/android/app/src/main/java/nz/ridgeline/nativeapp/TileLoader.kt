@@ -29,7 +29,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     private data class Source(val id:Id,val geometry:Boolean)
     // Automatic HTTP cache is disposable. Saved regions/packs are never evicted here.
     private val preferences=context.getSharedPreferences("display",0)
-    @Volatile private var downloadLimits=DownloadLimits(preferences.getInt("downloadMoving",DownloadLimits.DEFAULT.moving),preferences.getInt("downloadStationary",DownloadLimits.DEFAULT.stationary),preferences.getInt("downloadBackground",DownloadLimits.DEFAULT.background)).normalized()
+    // Fixed at the defaults (the sliders left Advanced): 15 moving, 20 still, 2 background.
+    @Volatile private var downloadLimits=DownloadLimits.DEFAULT
     fun downloadJobs(mode:DownloadLimits.Mode)=downloadLimits.value(mode)
     fun downloadJobs(mode:DownloadLimits.Mode,value:Int)=setDownloadLimits(downloadLimits.with(mode,value))
     fun resetDownloadJobs()=setDownloadLimits(DownloadLimits.DEFAULT)
@@ -49,7 +50,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         // Settings are part of the immutable plan key. Keep useful resident data.
         runCatching{scheduler.execute{viewRevision++;preparedRevision=-1;clearWarm();cameraChanged()}}
     }
-    val automaticCacheMiB get()=preferences.getInt("automaticCacheMiB",1000).coerceIn(0,1000)
+    /** Layers > Advanced: the automatic disk cache, 100 MiB unless changed. */
+    val automaticCacheMiB get()=preferences.getInt("automaticCacheMiB",100).coerceIn(0,1000)
     fun automaticCacheMiB(value:Int){preferences.edit().putInt("automaticCacheMiB",value.coerceIn(0,1000)).apply()}
     val automaticCacheBytes=AutomaticCacheBudget.bytes(automaticCacheMiB,context.cacheDir.usableSpace)
     private val preparedBytes=minOf(128L*1024*1024,automaticCacheBytes/8)
@@ -159,7 +161,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     /** The largest RAM cache this phone can hold (the slider's end). */
     val maxRamCacheMiB=RamCacheBudget.maximumMiB(heapMax,deviceRam)
     val recommendedRamCacheMiB=RamCacheBudget.recommended(am.memoryClass,am.isLowRamDevice).coerceAtMost(maxRamCacheMiB)
-    val ramCacheMiB get()=preferences.getInt("ramCacheMiB",recommendedRamCacheMiB).coerceIn(0,maxRamCacheMiB)
+    /** The RAM tile cache: the most this phone can hold (the slider left Advanced). */
+    val ramCacheMiB get()=maxRamCacheMiB
     @Volatile private var ramBudget=RamCacheBudget.split(ramCacheMiB,heapMax,deviceRam)
     fun ramCacheMiB(value:Int){
         val mib=value.coerceIn(0,maxRamCacheMiB)
@@ -200,13 +203,13 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     private val planCadence=PlanCadence()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     @Volatile private var warmWanted=emptySet<Source>()
-    @Volatile var prepareAhead=preferences.getBoolean("prepareAhead",false);private set
+    @Volatile var prepareAhead=false;private set
     fun prepareAhead(value:Boolean){prepareAhead=value;preferences.edit().putBoolean("prepareAhead",value).apply();clearWarm();cameraChanged()}
     /** After the view has loaded and the camera is still, keep coarser parent
      * terrain and imagery (2 and 3 levels up, a few screens wide) resident, so
      * panning lands on covered ground: frames stay in the camera-first path and
      * sharp tiles refine in pauses, as after zooming out and back in. */
-    @Volatile var parentPreload=preferences.getBoolean("parentPreload",true);private set
+    @Volatile var parentPreload=true;private set
     fun parentPreload(value:Boolean){parentPreload=value;preferences.edit().putBoolean("parentPreload",value).apply();clearWarm();cameraChanged()}
     /** Advanced view: tint the terrain by how detailed the stored imagery is
      * (disk cache and saved regions). Off: no work at all. */
@@ -880,6 +883,9 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                                 /** Lines whose elevation profiles must work offline (their preview's
                                  * elevation tiles, and the detailed one's to the region's detail). */
                                 profiles:List<List<Coordinate>> = emptyList(),
+                                /** A saved region this download replaces once it is complete (an edited
+                                 * region): files both use are kept; the old one's other files go with it. */
+                                replaces:String?=null,
                                 progress:(String)->Unit,done:()->Unit){
         val display=mapSettings.state.copy(base=base);val detail=if(display.base==MapSettings.Base.TOPO)minOf(maxZoom,TOPO_MAX_ZOOM)else maxZoom
         // A painted area downloads exactly its painted cells, each to its own detail.
@@ -949,6 +955,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 }
                 flushBatch(region)
                 offline.status(region,"Ready")
+                if(replaces!=null&&replaces!=region)offline.replace(replaces,region)
             }catch(e:Exception){runCatching{flushBatch(region)};offline.status(region,if(downloadCancel.get()||dead)"Partial · cancelled"else"Partial · source unavailable")}
             finally{regionBatch.remove();regionSources.remove();prefetch.close();if(regionPrefetch===prefetch)regionPrefetch=null;regionContext.remove();view.post{if(!dead)done()}}
         }

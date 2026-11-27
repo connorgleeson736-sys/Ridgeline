@@ -25,6 +25,8 @@ for name, px in (('mdpi', 108), ('hdpi', 162), ('xhdpi', 216), ('xxhdpi', 324), 
 b = w('native-wgpu/branding')
 full.save(f'{b}/razorback-logo-2048.png', optimize=True); bird.crop(bb).save(f'{b}/razorback-kea-transparent.png', optimize=True)
 square(1024).save(f'{b}/ridgeline-icon-1024.png', optimize=True); square(512).save(f'{b}/ridgeline-play-icon-512.png', optimize=True)
+# The iOS app icon: the same square, opaque (the App Store refuses alpha); iOS rounds its corners.
+square(1024).convert('RGB').save(w('native-wgpu/ios/Razorback/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png'), optimize=True)
 rounded(1024).save(f'{b}/ridgeline-logo-rounded-1024.png', optimize=True); bird.crop(bb).resize((821, round(821 * kea.size[1] / kea.size[0])), L).save(f'{b}/ridgeline-kea-transparent.png', optimize=True)
 # Preview: circle, rounded, square and small sizes, on dark and light.
 p = Image.new('RGB', (900, 470), (32, 35, 38)); d = ImageDraw.Draw(p)

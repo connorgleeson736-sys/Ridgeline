@@ -997,16 +997,19 @@ final class MapLayers {
                 func name(_ p: VectorTile.Point, _ text: String, _ color: Int32, _ priority: Double, _ key: String) {
                     var l = TopographyStyle.Label(point: p, text: text, size: 11, color: color, priority: priority); l.key = key; l.anchor = "top"; labels.append(l)
                 }
-                // Food stops (towns) from zoom 9; the shops and cafés at them replace them from zoom 16.
-                if zoom >= 9 && zoom < 16 { for (i, s) in trail.stops.enumerated() {
+                // Food stops (towns) from zoom 9. From the zoom track names start, each splits into its
+                // shops and cafés (named from 14); a stop with none listed (a box to send) keeps its dot.
+                let split = zoom >= Double(TopographyStyle.TRACK_NAME_ZOOM)
+                if zoom >= 9 { for (i, s) in trail.stops.enumerated() {
+                    if split && trail.stocked.contains(i) { continue }
                     let p = R.mercator(s.point); if !inside(p) { continue }
                     dot(p, zoom < 10 ? 2.6 : 3.6, R.foodColour(s.kind), 40.0, "\(R.TA_STOP):\(i)", s.kind == "box" ? R.TA_LINE : Int32(bitPattern: 0xFFFFFFFF))
                     if zoom >= 10 { name(p, s.name, Int32(bitPattern: 0xFFE7F7EC), 42.0, "\(R.TA_STOP)-name:\(i)") }
                 } }
-                if zoom >= 16 { for (i, x) in trail.shops.enumerated() {
+                if split { for (i, x) in trail.shops.enumerated() {
                     let p = R.mercator(x.point); if !inside(p) { continue }
                     dot(p, zoom < 14 ? 3 : 4.2, R.foodColour(x.kind), 44.0, "\(R.TA_SHOP):\(i)", Int32(bitPattern: 0xFFFFFFFF))
-                    name(p, x.name, Int32(bitPattern: 0xFFECF8EF), 46.0, "\(R.TA_SHOP)-name:\(i)")
+                    if zoom >= 14 { name(p, x.name, Int32(bitPattern: 0xFFECF8EF), 46.0, "\(R.TA_SHOP)-name:\(i)") }
                 } }
                 // Places to stay the map does not show itself (huts it does): campsites, holiday parks, lodges.
                 if zoom >= 10 { for (i, pl) in trail.places.enumerated() {

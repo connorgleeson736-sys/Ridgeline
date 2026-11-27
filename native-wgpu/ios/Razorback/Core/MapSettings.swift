@@ -3,6 +3,8 @@ import Foundation
 /// The default sky: the clear-sky gradient (zero alpha selects it in the renderer),
 /// deep blue overhead to pale haze at the horizon.
 let CLEAR_SKY: Int32 = 0x0078b5fe
+/// The night sky for dark mode: the renderer's night gradient (#0d1a26 overhead, as the website).
+let NIGHT_SKY: Int32 = 0x000d1a26
 
 /// Immutable render/layer policy; readers never query preferences in frame loops
 /// (MapSettings.kt). Stored in the same keys as the Android app's preferences.
@@ -75,13 +77,17 @@ final class MapSettings {
             hunting: bool("hunting", false), teAraroa: bool("teAraroa", true),
             topoSwitch: topo.isFinite ? topo.coerceIn(TopoLayers.MIN_SWITCH, TopoLayers.MAX_SWITCH) : .nan)
         if s.base == .TOPO { s.threeD = false }
+        // Natural colour, no soft shading and the clear sky (night in dark mode: TerrainView)
+        // are fixed; peak names follow the place names switch.
+        s.natural = true; s.hillshade = false; s.sky = CLEAR_SKY; s.peaks = s.names
         stateValue = s
-        progressiveTerrain = bool("progressiveTerrain", true)
+        progressiveTerrain = true
     }
     func progressiveTerrain(_ enabled: Bool) { progressiveTerrain = enabled; prefs.set(enabled, forKey: "progressiveTerrain") }
     func change(_ update: (State) -> State) {
         let before = state
         var after = update(before)
+        after.peaks = after.names
         after.threeD = after.threeD && after.base != .TOPO
         after.lastPhoto = after.base != .TOPO ? after.base : before.lastPhoto
         if after == before { return }

@@ -38,12 +38,12 @@ Legend: ☐ to do · ◐ in progress · ☑ ported and tested
 | DemSampling, RouteProfile, RouteController, RouteDatabase (RouteBlob) | Core/ (SQLite store: app) | ◐ |
 | GestureMotion (and TwoFingerGesture) | Core/GestureMotion.swift | ☑ |
 | MainActivity.kt | App/MapViewController.swift | ◐ |
-| TerrainView.kt | Map/TerrainView.swift, Map/TerrainGestures.swift (uploads, demand, style, gestures) | ◐ |
+| TerrainView.kt | Map/TerrainView.swift, Map/TerrainGestures.swift: uploads paced by UploadAdmission in rank order, provisional terrain interiors, demand, style, gestures, drawing only on change (renderer frame wake and fade delay), detail focus (SurfaceFocus) and recentring, residency and coverage (ResidentCoverage) | ◐ (CI) |
 | DetailPolicy, SourceDemand | Core/TilePlanning.swift | ☑ |
-| TileLoader, TileTransport, HttpTileBackend, NativeImagery, caches | Map/TileLoader.swift, Map/NativeImagery.swift: LINZ terrain, corrected overview imagery, shading taken out, gap blending, prepared terrain and composed-imagery caches (Core/PreparedCache.swift, with HttpFreshness), idle parent preload and prepare-ahead (ParentPreload in Core/TilePlanning.swift), residency read back from the renderer | ◐ (CI) |
+| TileLoader, TileTransport, HttpTileBackend, NativeImagery, caches | Map/TileLoader.swift, Map/NativeImagery.swift: LINZ terrain, corrected overview imagery, shading taken out, gap blending, prepared terrain and composed-imagery caches (Core/PreparedCache.swift, with HttpFreshness), idle parent preload and prepare-ahead (ParentPreload in Core/TilePlanning.swift), residency read back from the renderer, coarse bootstrap and plan cache, progressive terrain (Core/MeasuredInterior.swift), shared elevation decodes, download-job limits, retry schedule, RAM tile cache, prediction, parked downloads, region prefetch, HTTP metrics (Core/Transport.swift) | ◐ (CI) |
 | MapLayers, LayerCover, FlatSelection, NativeLabels (placement, line packets), PaintedName (layout) | Core/MapLayers.swift, Core/MapLabels.swift, Core/MapLayerRules.swift, Core/PaintedName.swift — tested on Linux against real LINZ tiles | ☑ |
 | NativeLabels (atlas drawing), PaintedName (letter outlines) | Map/LabelRaster.swift (Core Text) | ◐ (CI) |
-| NativeUi, MapControls, LayersUi, LocationUi, HuntingDetails | UI/ (same names); main screen layout in App/MapViewController.swift | ◐ (CI; Advanced lacks download-job, RAM-cache, GPU-texture and imagery-ZIP options: URLSession and Metal manage those on iOS) |
+| NativeUi, MapControls, LayersUi, LocationUi, HuntingDetails | UI/ (same names); main screen layout in App/MapViewController.swift | ◐ (CI; Advanced has Android's options except the overview imagery ZIPs, left out on request; GPU textures applies after restart) |
 | TrackSheet (huts, tracks, DOC walks, Te Araroa pages, live alerts), ElevationProfileView (ProfileIndex in Core) | UI/TrackSheet.swift, UI/TrackSheet+TeAraroa.swift, UI/ElevationProfileView.swift | ◐ (CI; Te Araroa offline download with OfflineUi) |
 | PlannerUi (routes menu with search, route sheet, drawing along tracks, waypoint drag, GPX import/export/share), NativeSheet, RouteThumbnailView, RouteDatabase (SQLite) | UI/PlannerUi.swift, UI/NativeSheet.swift, App/RouteDatabase.swift | ◐ (CI) |
 | OfflineUi (paint and region tabs, saved regions, Save as PDF), RegionFrame | UI/OfflineUi.swift | ◐ (CI) |
@@ -52,3 +52,12 @@ Legend: ☐ to do · ◐ in progress · ☑ ported and tested
 
 Each ported file's Kotlin tests are ported too (CoreTests/, run with `swift test
 --build-system native` on Linux and by CI in the iOS Simulator).
+
+Android loader pieces with no separate Swift file, and why:
+TileTransport, HttpTileBackend, HedgedBodyCache, HttpCachePublisher and OkHttpCacheAccess
+(URLSession and its URLCache do the HTTP, caching and connection sharing);
+SharedLocalReads, DerivedReadGate, PreparedShortcut, PreparationControl,
+PublishedReadHandle, LatestCamera, BoundedWrites (Android thread-pool, SQLite-handle and
+GPU-thread plumbing; on iOS the prepared caches read directly, the camera lives on the
+main thread, and writes go through one bounded background queue);
+OverviewAttachments and OverviewDownload (imagery ZIPs: not wanted on iOS).

@@ -27,4 +27,25 @@ class PrintMapTest {
         val plan=PrintMap.plan(big,535.0,19)
         assertTrue(plan.tiles.size<=480);assertTrue(plan.width.toLong()*plan.height<=12_000_000)
     }
+    @Test fun pdfMapsAre400DpiInPiecesThatCoverEveryPixelAndTile(){
+        val mapWidthPt=595.0
+        val plan=PrintMap.plan(area,mapWidthPt,19,dpi=PrintMap.PDF_DPI,maxTiles=1600,maxPixels=64_000_000)
+        assertTrue("${plan.width/(mapWidthPt/72)} dpi",plan.width/(mapWidthPt/72)>=399)
+        val chunks=PrintMap.chunks(plan)
+        assertTrue(chunks.size>1)
+        // Every pixel is in a piece; pieces overlap only by the seam margin.
+        val covered=Array(plan.height){BooleanArray(plan.width)}
+        for(c in chunks){
+            assertTrue(c.width<=PrintMap.CHUNK_TILES*256+PrintMap.OVERLAP+1&&c.height<=PrintMap.CHUNK_TILES*256+PrintMap.OVERLAP+1)
+            for(y in c.top until c.bottom)for(x in c.left until c.right)covered[y][x]=true
+            // The piece's tiles reach every corner of it.
+            val n=(1 shl plan.zoom).toDouble()
+            fun mx(p:Int)=plan.x0+p.toDouble()/plan.width*(plan.x1-plan.x0)
+            fun my(p:Int)=plan.y0+p.toDouble()/plan.height*(plan.y1-plan.y0)
+            for((x,y)in listOf(c.left to c.top,c.right-1 to c.bottom-1))
+                assertTrue(c.tiles.any{floor(mx(x)*n).toInt()==it.x&&floor(my(y)*n).toInt()==it.y})
+        }
+        assertTrue(covered.all{row->row.all{it}})
+        assertEquals(plan.tiles.toSet(),chunks.flatMap{it.tiles}.toSet())
+    }
 }

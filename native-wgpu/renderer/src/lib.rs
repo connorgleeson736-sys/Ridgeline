@@ -2199,7 +2199,7 @@ impl Renderer {
                         // The clear sky clears to its horizon colour (seen below the
                         // horizon where no terrain is drawn); its gradient follows.
                         load: wgpu::LoadOp::Clear(if sky::gradient(self.map_style.sky) {
-                            wgpu::Color { r: sky::HORIZON[0] as f64 / 255., g: sky::HORIZON[1] as f64 / 255., b: sky::HORIZON[2] as f64 / 255., a: 1. }
+                            { let h = sky::horizon(self.map_style.sky); wgpu::Color { r: h[0] as f64 / 255., g: h[1] as f64 / 255., b: h[2] as f64 / 255., a: 1. } }
                         } else {
                             wgpu::Color {
                                 r: ((self.map_style.sky >> 16) & 255) as f64 / 255.,
@@ -2225,7 +2225,7 @@ impl Renderer {
                 multiview_mask: None,
             });
             if sky::gradient(self.map_style.sky) && self.map_style.three_d && sky::SkyGpu::visible(pitch) {
-                self.sky_gpu.draw(&self.queue, &mut pass, pitch);
+                self.sky_gpu.draw(&self.queue, &mut pass, pitch, self.map_style.sky);
             }
             let mut clipped_pipeline = None;
             pass.set_bind_group(0, &self.scene_bind, &[]);

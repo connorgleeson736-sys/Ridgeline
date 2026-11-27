@@ -10,7 +10,7 @@ import org.junit.Test
 class DownloadLimitsTest {
  private fun until(check:()->Boolean){val end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);while(!check()&&System.nanoTime()<end)Thread.sleep(1);assertTrue(check())}
  @Test fun limitsApplyLiveAcrossMovementGrowthShrinkAndOneSlotTerrain(){
-  assertEquals(DownloadLimits(8,12,2),DownloadLimits.DEFAULT)
+  assertEquals(DownloadLimits(15,20,2),DownloadLimits.DEFAULT)
   assertEquals(DownloadLimits(1,50,1),DownloadLimits(-1,500,0).normalized())
   val callbacks=ConcurrentHashMap<ResourceKey,(Result<TileBody>)->Unit>();val cancelled=AtomicInteger()
   val backend=object:TileBackend {

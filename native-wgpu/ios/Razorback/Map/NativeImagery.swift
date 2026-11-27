@@ -12,7 +12,8 @@ final class NativeImagery {
     private let linz: (Int, Int, Int) -> String
     private let settings: () -> MapSettings.State
     private let overviewBase: String
-    private let density: Double
+    /// Screen pixels per point (NZ Topo's layer choice); set by the map view once known.
+    var density: Double
     /// The catalogues, read once (under their own lock: decode workers share them).
     private let loadLock = NSLock()
     private var loaded: (catalog: JSONObject, atlas: JSONObject, shade: JSONObject?)?
@@ -42,6 +43,14 @@ final class NativeImagery {
     }
     /// Reads the catalogues (about 3 MB of JSON) ahead of the first imagery request.
     func initialize() { _ = catalogues() }
+    /// Whether the catalogues are read (never waits for them: planning runs on the main thread).
+    var ready: Bool { guard loadLock.try() else { return false }; defer { loadLock.unlock() }; return loaded != nil }
+    /// The bundled coarse overview tile covering a tile (zoom 8 or less): shown at once
+    /// in a new region, with no request to any server (NativeImagery.bootstrap).
+    func bootstrap(_ z: Int, _ x: Int, _ y: Int) -> TileId? {
+        guard let coarse = catalog.optJSONObject("coarse") else { return nil }
+        return SourceDemand.coarseAsset(TileId(z, x, y)) { coarse.has($0) }
+    }
 
     // ---- Decoding and drawing (RGBA, premultiplied: PixelPacking.rgbaOwned's layout) ----
     private func image(_ data: Data) throws -> CGImage {

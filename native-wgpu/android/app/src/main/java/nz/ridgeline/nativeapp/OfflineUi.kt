@@ -74,6 +74,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Painted areas download the imagery shown on the map, with NZ Topo and overlays. */
     private val paintBase get()=loader.mapSettings.state.base
     private var regionName=""
+    /** A saved region open for editing on the Paint tab: Save changes downloads the new area
+     * as that region (what is already on the phone is reused) and then replaces it. */
+    private class Editing(val id:String,val name:String,val base:MapSettings.Base,val overlays:Boolean,val draft:Map<Int,Int>)
+    private var editing:Editing?=null
     private var topoTab=false
     /** Map style before the Topo tab switched to NZ Topo in 2D; restored after. */
     private var styleBefore:MapSettings.State?=null
@@ -98,7 +102,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Back closes the offline bar. */
     fun back():Boolean{if(bar==null)return false;closeBar();return true}
     private var tick:Runnable?=null
-    private fun closeBar(){
+    private fun closeBar(endEdit:Boolean=true){
+        if(endEdit)endEditing()
         stopPainting();removeFrame();root.removeCallbacks(hideHint);hintView?.let{root.removeView(it)};hintView=null
         bar?.let{root.removeView(it)};bar=null;progressView=null;progressRow=null
         tick?.let{root.removeCallbacks(it)};tick=null
@@ -110,7 +115,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Opens the Te Araroa download chooser (TrackSheet); false while the trail loads. */
     var teAraroaDownload:()->Boolean={false}
     fun startRegion(){
-        closeBar()
+        closeBar(endEdit=false)
         val content=NativeUi.column(activity)
         val paintPane=paintPane()
         val topoPane=NativeUi.column(activity)
@@ -132,6 +137,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             if(topo){stopPainting();openTopo(topoPane)}else{removeFrame();restoreStyle();topoPane.removeAllViews();startPainting()}
         }
         for((i,v)in tabViews.withIndex()){v.setOnClickListener{if((i==1)!=topoTab)select(i==1)};tabs.addView(v,LinearLayout.LayoutParams(-2,dp(32)))}
+        editing?.let{e->topoTab=false;tabViews[1].visibility=View.GONE;tabViews[0].text="Editing ${e.name}";tabViews[0].maxLines=1;tabViews[0].ellipsize=android.text.TextUtils.TruncateAt.END;tabViews[0].maxWidth=dp(220)}
         val panel=bottomPanel(tabs,"Close offline maps",.45f,{closeBar()},content)
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel
         loader.coverageOverride=true
@@ -140,8 +146,79 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val poll=object:Runnable{override fun run(){if(bar!==panel)return;if(topoTab)refreshTopoInfo()else refreshOverlay(false);root.postDelayed(this,300)}}
         tick=poll;root.postDelayed(poll,300)
         loader.storedCoverage{stored=it;refreshOverlay(true)}
-        if(!topoTab)hint("Press and hold, then drag to paint")
     }
+    /** A saved region on the map: framed, its area shaded in the detail colours it
+     * was saved at (as on the Paint tab), with its name and a key. ✕ or Back closes. */
+    private fun viewRegion(region:OfflineStore.Region,meta:OfflineStore.Metadata){
+        closeBar()
+        val b=meta.bounds
+        val cells=meta.cells?.let{PaintedArea.decode(it)}
+        val whole=PaintedArea.detailForZoom(meta.zoom).coerceAtLeast(0)
+        val x0=(b.west+180)/360;val x1=(b.east+180)/360;val y0=CameraMath.mercatorY(b.north);val y1=CameraMath.mercatorY(b.south)
+        val cx=(x0+x1)/2;val cy=(y0+y1)/2;val half=max(x1-x0,y1-y0)/2*1.02
+        val content=NativeUi.column(activity)
+        val details=(cells?.values?.toSortedSet()?:sortedSetOf(whole)).toList()
+        val key=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
+        for(d in details){
+            key.addView(View(activity).apply{background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(PaintedArea.COLORS[d])}},LinearLayout.LayoutParams(dp(12),dp(12)).apply{marginEnd=dp(5)})
+            key.addView(NativeUi.text(activity,"${PaintedArea.NAMES[d]} · zoom ${PaintedArea.DETAILS[d]}",12.5f),LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(14)})
+        }
+        content.addView(HorizontalScrollView(activity).apply{isHorizontalScrollBarEnabled=false;addView(key)})
+        val kind=listOf(region.status.substringBefore(" ·"),String.format(java.util.Locale.ROOT,"%.1f MB",region.bytes/1048576.0)).filter{it.isNotBlank()}.joinToString(" · ")
+        content.addView(NativeUi.text(activity,kind,12f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(4),0,0)})
+        content.addView(NativeUi.button(activity,"Edit area"){editRegion(region,meta)}.apply{minimumHeight=0;minHeight=0;contentDescription="Edit ${region.name}"},LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(8)})
+        val heading=NativeUi.text(activity,region.name,16f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+        val panel=bottomPanel(heading,"Close ${region.name}",.3f,{closeBar()},content)
+        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel
+        loader.coverageOverride=true
+        terrain.coverage(null,null)
+        terrain.focus(listOf(Coordinate(b.west,b.south),Coordinate(b.east,b.north)),17.0)
+        runCatching{overlayWorker.execute{
+            val n=CacheCoverage.SIZE;val out=ByteArray(n*n*4);val grid=PaintedArea.GRID.toDouble()
+            for(row in 0 until n){val my=cy-half+(row+.5)/n*2*half
+                for(col in 0 until n){val mx=cx-half+(col+.5)/n*2*half
+                    val d=if(cells!=null){val x=floor(mx*grid).toInt();val y=floor(my*grid).toInt()
+                        if(x in 0 until PaintedArea.GRID&&y in 0 until PaintedArea.GRID)cells[PaintedArea.key(x,y)]?:-1 else -1}
+                        else if(mx in x0..x1&&my in y0..y1)whole else -1
+                    if(d<0)continue
+                    val color=PaintedArea.COLORS[d];val i=(row*n+col)*4
+                    out[i]=(color shr 16 and 255).toByte();out[i+1]=(color shr 8 and 255).toByte();out[i+2]=(color and 255).toByte();out[i+3]=120.toByte()
+                }}
+            root.post{if(bar===panel)terrain.coverage(out,doubleArrayOf(cx-half,cy-half,cx+half,cy+half))}
+        }}
+    }
+    /** Opens [region] on the Paint tab, its area painted at the detail it was saved at, to
+     * paint more, erase or change detail; Save changes replaces it. A rectangular region
+     * opens as its painted cells. */
+    private fun editRegion(region:OfflineStore.Region,meta:OfflineStore.Metadata){
+        if(downloading){Toast.makeText(activity,"Wait for the current download to finish.",Toast.LENGTH_SHORT).show();return}
+        val cells=meta.cells?.let{PaintedArea.decode(it)}?:rectangleCells(meta)
+        if(cells.isEmpty()){Toast.makeText(activity,"This region cannot be edited.",Toast.LENGTH_SHORT).show();return}
+        closeBar()
+        val base=runCatching{MapSettings.Base.valueOf(meta.basemap)}.getOrDefault(MapSettings.Base.LINZ)
+        editing=Editing(region.id,region.name,base,meta.overlays,area.snapshot())
+        area.replace(cells);topoTab=false
+        startRegion();scheduleEstimate()
+        terrain.focus(listOf(Coordinate(meta.bounds.west,meta.bounds.south),Coordinate(meta.bounds.east,meta.bounds.north)),17.0)
+    }
+    /** A rectangular region as painted cells, at the paint detail that keeps its zoom (zoom 16 becomes Maximum). */
+    private fun rectangleCells(meta:OfflineStore.Metadata):Map<Int,Int>{
+        val b=meta.bounds;val grid=PaintedArea.GRID.toDouble()
+        val detail=PaintedArea.DETAILS.indexOfFirst{it>=meta.zoom}.let{if(it<0)PaintedArea.DETAILS.lastIndex else it}
+        val x0=floor((b.west+180)/360*grid).toInt();val x1=floor((b.east+180)/360*grid).toInt()
+        val y0=floor(CameraMath.mercatorY(b.north)*grid).toInt();val y1=floor(CameraMath.mercatorY(b.south)*grid).toInt()
+        if((x1-x0+1).toLong()*(y1-y0+1)>400_000)return emptyMap()
+        val out=HashMap<Int,Int>()
+        for(y in y0..y1)for(x in x0..x1)out[PaintedArea.key(x,y)]=detail
+        return out
+    }
+    /** Ends an edit without saving (or after Save changes started): the user's own painting returns. */
+    private fun endEditing(){
+        val e=editing?:return;editing=null
+        area.replace(e.draft);undoButton?.isEnabled=area.canUndo();scheduleEstimate();refreshOverlay(true)
+    }
+    /** After an edit is saved the bar stays open on an ordinary Paint tab. */
+    private fun tabsAfterEdit(){if(bar!=null)startRegion()}
     /** Saved regions, refreshed after downloads and edits (the drawer's list). */
     private var refreshRegions:()->Unit={}
     private val thumbs=java.util.concurrent.Executors.newSingleThreadExecutor{r->Thread({android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);r.run()},"RidgelineRegionThumbs").apply{isDaemon=true}}
@@ -172,7 +249,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         details.addView(NativeUi.text(activity,listOf(kind,region.status.substringBefore(" ·"),String.format(java.util.Locale.ROOT,"%.1f MB",region.bytes/1048576.0)).filter{it.isNotBlank()}.joinToString(" · "),11.5f).apply{setTextColor(android.graphics.Color.rgb(120,132,124))})
         heading.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(8)});view.addView(heading)
         val actions=LinearLayout(activity).apply{setPadding(0,dp(4),0,0)}
-        if(meta!=null)actions.addView(link("View"){close();terrain.focus(listOf(Coordinate(meta.bounds.west,meta.bounds.south),Coordinate(meta.bounds.east,meta.bounds.north)))})
+        if(meta!=null)actions.addView(link("View"){close();viewRegion(region,meta)})
         if(meta!=null&&!downloading&&region.status.startsWith("Partial"))actions.addView(link("Resume"){resume(region,meta)})
         actions.addView(link("Rename"){
             val input=EditText(activity).apply{setSingleLine();setText(region.name);filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
@@ -298,16 +375,13 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun paintPane():LinearLayout{
         val pane=NativeUi.column(activity)
         // Brush colours (detail) and the eraser.
-        val chips=LinearLayout(activity)
-        swatches=PaintedArea.NAMES.indices.map{i->swatch(i).also{v->v.setOnClickListener{brush=i;erasing=false;prefs.edit().putInt("brush",i).apply();showBrush();hint("Hold, then drag to paint ${PaintedArea.NAMES[i]} detail")}}}
+        // Not baseline-aligned: the Erase label would otherwise sit lower than the swatches and lose its bottom edge.
+        val chips=LinearLayout(activity).apply{isBaselineAligned=false}
+        swatches=PaintedArea.NAMES.indices.map{i->swatch(i).also{v->v.setOnClickListener{brush=i;erasing=false;prefs.edit().putInt("brush",i).apply();showBrush()}}}
         for((i,v)in swatches.withIndex())chips.addView(v,LinearLayout.LayoutParams(0,dp(52),1f).apply{if(i>0)marginStart=dp(4)})
-        val eraser=TextView(activity).apply{text="Erase";textSize=12f;gravity=Gravity.CENTER;isClickable=true;setTextColor(NativeUi.ink);setOnClickListener{erasing=true;showBrush();hint("Hold, then drag to erase")};contentDescription="Eraser"}
+        val eraser=TextView(activity).apply{text="Erase";textSize=12f;gravity=Gravity.CENTER;isClickable=true;setTextColor(NativeUi.ink);setOnClickListener{erasing=true;showBrush()};contentDescription="Eraser"}
         eraseChip=eraser
         chips.addView(eraser,LinearLayout.LayoutParams(0,dp(52),1f).apply{marginStart=dp(4)})
-        // The colours explained.
-        val key=TextView(activity).apply{text="?";textSize=15f;gravity=Gravity.CENTER;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.ink);isClickable=true
-            contentDescription="What the colours mean";background=chipBackground(false);setOnClickListener{colourKey()}}
-        chips.addView(key,LinearLayout.LayoutParams(dp(36),dp(52)).apply{marginStart=dp(4)})
         pane.addView(chips)
         // Tools.
         val undo=NativeUi.button(activity,"Undo"){if(area.undo())areaChanged(true)};undoButton=undo
@@ -320,25 +394,12 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             LinearLayout.LayoutParams(-1,dp(36)).apply{topMargin=dp(6)})
         val line=NativeUi.text(activity,"",12.5f).apply{setPadding(0,dp(6),0,dp(6))};info=line
         pane.addView(line)
-        val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setText(regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
-        val download=NativeUi.button(activity,"Download",true){downloadPainted(name.text.toString())}
+        val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
+        val download=NativeUi.button(activity,if(editing!=null)"Save changes" else "Download",true){downloadPainted(name.text.toString())}
         pane.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
             addView(name,LinearLayout.LayoutParams(0,-2,1f));addView(download,LinearLayout.LayoutParams(dp(116),dp(44)).apply{marginStart=dp(8)})})
         showBrush();updatePaintInfo()
         return pane
-    }
-    /** What the map's colours mean on the Paint tab. */
-    private fun colourKey(){
-        val box=NativeUi.column(activity).apply{setPadding(dp(20),dp(8),dp(20),dp(4))}
-        val zoomText=arrayOf("roads, rivers and the lie of the land","tracks and huts","good detail for walking","the finest imagery and topo")
-        for(i in PaintedArea.NAMES.indices){
-            val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(6),0,dp(6))}
-            row.addView(View(activity).apply{background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(PaintedArea.COLORS[i])}},LinearLayout.LayoutParams(dp(16),dp(16)).apply{marginEnd=dp(12)})
-            row.addView(NativeUi.text(activity,"${PaintedArea.NAMES[i]} · zoom ${PaintedArea.DETAILS[i]}: ${zoomText[i]}",14f),LinearLayout.LayoutParams(0,-2,1f))
-            box.addView(row)
-        }
-        box.addView(NativeUi.text(activity,"\nStrong colour: the area you've painted, to be downloaded at that detail.\n\nFaint colour: already saved on this phone, at that detail.\n\nNo colour: nothing saved yet. Higher detail takes more space.",13.5f))
-        AlertDialog.Builder(activity).setTitle("Map colours").setView(ScrollView(activity).apply{addView(box)}).setPositiveButton("OK",null).show()
     }
     /** A detail colour: dot and name; outlined when it is the brush. */
     private fun swatch(i:Int)=LinearLayout(activity).apply{
@@ -405,14 +466,15 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(settled){scheduleEstimate();saveDraft()}
     }
     private val draftWriter=java.util.concurrent.Executors.newSingleThreadExecutor()
-    private fun saveDraft(){val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draftRun,800);draftRevision=revision}
+    private fun saveDraft(){if(editing!=null)return // a saved region being edited is not the draft
+val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draftRun,800);draftRevision=revision}
     private var draftRevision=-1L
     private val draftRun=Runnable{val cells=area.snapshot();runCatching{draftWriter.execute{prefs.edit().putString("cells",if(cells.isEmpty())null else PaintedArea.encode(cells)).apply()}}}
     // Live estimate, off the UI thread.
     private val estimator=java.util.concurrent.Executors.newSingleThreadExecutor()
     private var estimate:TileLoader.RegionEstimate?=null;private var estimateTiles=0;private var estimateRevision=-1L
     private fun scheduleEstimate(){
-        val revision=area.revision;val cells=area.snapshot();val base=paintBase;val topo=true
+        val revision=area.revision;val cells=area.snapshot();val base=editing?.base?:paintBase;val topo=editing?.overlays?:true
         runCatching{estimator.execute{
             val tiles=PaintedArea.tilesOf(cells)
             val e=if(tiles.size<=TileLoader.MAX_PAINTED_TILES)loader.estimateTiles(tiles,base,topo)else null
@@ -423,24 +485,32 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val line=info?:return
         line.setTextColor(NativeUi.ink)
         line.text=when{
-            area.isEmpty()->"Press and hold, then drag to paint"
+            area.isEmpty()->""
             estimateRevision!=area.revision&&estimate==null->"Estimating…"
             estimateTiles>TileLoader.MAX_PAINTED_TILES->{line.setTextColor(NativeUi.orange);"Too large: paint a smaller area or a lower detail"}
             else->estimate?.let{String.format(java.util.Locale.ROOT,"About %.0f MB · %,d files",it.mib,it.files)}?:""
         }
+        line.visibility=if(line.text.isEmpty())View.GONE else View.VISIBLE
         undoButton?.isEnabled=area.canUndo()
     }
     private fun downloadPainted(name:String){
         if(downloading){Toast.makeText(activity,"A region is already downloading.",Toast.LENGTH_SHORT).show();return}
         val cells=area.snapshot();val bounds=PaintedArea.boundsOf(cells)
         if(bounds==null){Toast.makeText(activity,"Paint the area you want first.",Toast.LENGTH_SHORT).show();return}
-        regionName=name
-        val title=name.ifBlank{"Painted area "+java.text.SimpleDateFormat("d MMM",java.util.Locale.getDefault()).format(java.util.Date())}
+        val edit=editing
+        if(edit==null)regionName=name
+        val title=name.ifBlank{edit?.name?:("Painted area "+java.text.SimpleDateFormat("d MMM",java.util.Locale.getDefault()).format(java.util.Date()))}
         try{
             downloading=true;progressText="Preparing…";showProgress()
-            loader.downloadRegion(title,bounds,cells.values.maxOf{PaintedArea.DETAILS[it]},paintBase,true,painted=cells,progress={progressText=it;showProgress()}){downloadDone()}
-            // The painting is now a saved region: clear it (Undo brings it back).
-            area.clear();areaChanged(true)
+            loader.downloadRegion(title,bounds,cells.values.maxOf{PaintedArea.DETAILS[it]},edit?.base?:paintBase,edit?.overlays?:true,painted=cells,replaces=edit?.id,progress={progressText=it;showProgress()}){downloadDone()}
+            if(edit!=null){
+                // The edit is saving: back to the painting the user had before it.
+                endEditing();tabsAfterEdit()
+                Toast.makeText(activity,"Saving changes to ${edit.name}",Toast.LENGTH_SHORT).show()
+            }else{
+                // The painting is now a saved region: clear it (Undo brings it back).
+                area.clear();areaChanged(true)
+            }
         }catch(e:Exception){downloading=false;showProgress();info?.let{it.setTextColor(NativeUi.orange);it.text=e.message?:"Could not start the download."}}
     }
     private fun paintRoute(){
@@ -511,9 +581,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             if(pageSize==CUSTOM)overlay.custom()else overlay.page(pageSize,landscape)
             orientation.isEnabled=pageSize!=CUSTOM;orientation.alpha=if(pageSize==CUSTOM).4f else 1f
         }
-        pane.addView(row(spinner(pageNames,pageNames.indexOf(pageSize).coerceAtLeast(0)){pageSize=pageNames[it];applyPage()},orientation))
         val name=EditText(activity).apply{setSingleLine();hint="Region name";setText(regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
         pane.addView(name,LinearLayout.LayoutParams(-1,-2))
+        pane.addView(row(spinner(pageNames,pageNames.indexOf(pageSize).coerceAtLeast(0)){pageSize=pageNames[it];applyPage()},orientation))
         val detail=spinner(zoomNames,zoomChoice){zoomChoice=it;prefs.edit().putInt("regionZoom",it).apply();refreshTopoInfo()}
         val include=CheckBox(activity).apply{text="NZ Topo & overlays";isChecked=regionOverlays;textSize=13f;setOnCheckedChangeListener{_,c->regionOverlays=c;prefs.edit().putBoolean("regionOverlays",c).apply();refreshTopoInfo()}}
         fun topoOnly(){val topo=regionBases[baseChoice]==MapSettings.Base.TOPO;detail.visibility=if(topo)View.INVISIBLE else View.VISIBLE;include.visibility=if(topo)View.GONE else View.VISIBLE}
@@ -523,8 +593,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             if(loader.mapSettings.state.base!=regionBases[it])loader.mapSettings.change{s->s.copy(base=regionBases[it])}
             topoOnly();refreshTopoInfo()},detail))
         pane.addView(include);topoOnly()
-        val line=NativeUi.text(activity,"",12.5f).apply{setPadding(0,dp(4),0,dp(4))};topoInfo=line
-        pane.addView(line)
+        val line=NativeUi.text(activity,"",12.5f).apply{setPadding(0,dp(6),0,dp(4))};topoInfo=line
         // Exact coordinates, folded away.
         val coords=listOf("West","South","East","North").map{EditText(activity).apply{hint=it;textSize=13f;inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED}}
         var coordsEdited=false
@@ -566,6 +635,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         }
         pane.addView(CheckBox(activity).apply{text="Magnetic grid on PDF";isChecked=prefs.getBoolean("magneticGrid",false);textSize=13f;setOnCheckedChangeListener{_,c->prefs.edit().putBoolean("magneticGrid",c).apply()}})
         pane.addView(LinearLayout(activity).apply{setPadding(0,dp(2),0,0);addView(pdf,LinearLayout.LayoutParams(0,dp(44),1f).apply{marginEnd=dp(8)});addView(download,LinearLayout.LayoutParams(0,dp(44),1f))})
+        // The size, under the buttons.
+        pane.addView(line)
         pane.addView(toggle("Coordinates",grid));pane.addView(grid)
         overlay.post{bar?.height?.takeIf{it>0}?.let{overlay.bottomInset=it};if(pageSize==CUSTOM){overlay.page("A4",landscape);overlay.custom()}else overlay.page(pageSize,landscape);orientation.isEnabled=pageSize!=CUSTOM;orientation.alpha=if(pageSize==CUSTOM).4f else 1f;refreshTopoInfo()}
     }
@@ -599,7 +670,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
 
     // ---- Save as PDF: the framed area on the chosen page, from map tiles at print resolution. ----
     private val pdfRequest=4302
-    private class PendingPdf(val map:android.graphics.Bitmap,val plan:PrintMap.Plan,val frame:PdfLayout.Frame,val title:String,val paper:String,val landscape:Boolean,val base:MapSettings.Base,val declination:Double?)
+    private class PendingPdf(val pieces:List<PrintMap.Piece>,val plan:PrintMap.Plan,val frame:PdfLayout.Frame,val title:String,val paper:String,val landscape:Boolean,val base:MapSettings.Base,val declination:Double?)
     private var pendingPdf:PendingPdf?=null
     private val magnetic by lazy{runCatching{MagneticModel(activity.assets.open("wmm/WMM2025.COF").bufferedReader().use{it.readText()})}.getOrNull()}
     private fun savePdf(bounds:TileLoader.Bounds,title:String){
@@ -616,40 +687,42 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val (pw,_)=PdfLayout.pageSize(paper,wide)
         // Tiles for the north-up box around the (possibly turned) frame, at print resolution.
         val boxWidth=(bounds.east-bounds.west)/360
-        val plan=PrintMap.plan(bounds,boxWidth/width*pw,loader.printMaxZoom(base),maxTiles=720,maxPixels=16_000_000)
+        val plan=PrintMap.plan(bounds,boxWidth/width*pw,loader.printMaxZoom(base),dpi=PrintMap.PDF_DPI,maxTiles=1600,maxPixels=64_000_000)
         val declination=if(prefs.getBoolean("magneticGrid",false))magnetic?.declination(latitude,cx*360-180,MagneticModel.year(System.currentTimeMillis())) else null
         val route=routes?.state?.points.orEmpty()
         val cancelled=java.util.concurrent.atomic.AtomicBoolean()
         val status=TextView(activity).apply{setPadding(dp(20),dp(14),dp(20),dp(6));text="Preparing the map…"}
         val dialog=AlertDialog.Builder(activity).setTitle("Save as PDF").setView(status).setNegativeButton("Cancel"){_,_->cancelled.set(true)}.create().apply{setCancelable(false);show()}
         Thread{
-            val map=runCatching{PrintMap.render(plan,{z,x,y->if(cancelled.get())null else loader.printTile(base,z,x,y)},route,(plan.width/(boxWidth/width*pw)*2.2).toFloat()){i,n->
+            val dir=pdfPieces.also{it.deleteRecursively()}
+            val pieces=runCatching{PrintMap.renderPieces(plan,{z,x,y->if(cancelled.get())null else loader.printTile(base,z,x,y)},route,(plan.width/(boxWidth/width*pw)*2.2).toFloat(),dir){i,n->
                 if(i%4==0)activity.runOnUiThread{status.text=String.format(java.util.Locale.ROOT,"Preparing the map · %d%%",i*100/max(1,n))}
                 !cancelled.get()}}.getOrNull()
             activity.runOnUiThread{
                 dialog.dismiss()
-                if(map==null){if(!cancelled.get())Toast.makeText(activity,"Could not prepare the map.",Toast.LENGTH_LONG).show();return@runOnUiThread}
-                pendingPdf?.map?.recycle();pendingPdf=PendingPdf(map,plan,PdfLayout.Frame(cx,cy,width,height,bearing,widthMeters),title,paper,wide,base,declination)
+                if(pieces==null){dir.deleteRecursively();if(!cancelled.get())Toast.makeText(activity,"Could not prepare the map.",Toast.LENGTH_LONG).show();return@runOnUiThread}
+                pendingPdf=PendingPdf(pieces,plan,PdfLayout.Frame(cx,cy,width,height,bearing,widthMeters),title,paper,wide,base,declination)
                 val intent=android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(android.content.Intent.CATEGORY_OPENABLE);type="application/pdf";putExtra(android.content.Intent.EXTRA_TITLE,title.replace(Regex("[\\\\/:*?\"<>|]"),"_")+".pdf")}
                 runCatching{activity.startActivityForResult(intent,pdfRequest)}.onFailure{Toast.makeText(activity,"No file picker is available.",Toast.LENGTH_LONG).show()}
             }
         }.apply{name="RidgelinePdf"}.start()
     }
+    /** The map's JPEG pieces while a PDF is being saved. */
+    private val pdfPieces get()=java.io.File(activity.cacheDir,"pdf-pieces")
     private fun writePdf(uri:android.net.Uri){
         val job=pendingPdf?:return;pendingPdf=null
         Thread{
             val ok=runCatching{
-                val doc=PdfLayout.render(job.map,job.plan,job.frame,job.paper,job.landscape,PdfLayout.attribution(job.base),job.declination)
-                try{activity.contentResolver.openOutputStream(uri)!!.use{doc.writeTo(it)}}finally{doc.close()}
+                activity.contentResolver.openOutputStream(uri)!!.buffered().use{PdfLayout.write(it,job.pieces,job.plan,job.frame,job.paper,job.landscape,PdfLayout.attribution(job.base),job.declination)}
             }.isSuccess
-            job.map.recycle()
+            pdfPieces.deleteRecursively()
             activity.runOnUiThread{Toast.makeText(activity,if(ok)"PDF saved" else "Could not save the PDF.",Toast.LENGTH_SHORT).show()}
         }.start()
     }
     fun pdfResult(request:Int,result:Int,data:android.content.Intent?){
         if(request!=pdfRequest)return
         val uri=data?.data
-        if(result!=Activity.RESULT_OK||uri==null){pendingPdf?.map?.recycle();pendingPdf=null;return}
+        if(result!=Activity.RESULT_OK||uri==null){pendingPdf=null;Thread{pdfPieces.deleteRecursively()}.start();return}
         writePdf(uri)
     }
     private companion object{const val CUSTOM="Custom"

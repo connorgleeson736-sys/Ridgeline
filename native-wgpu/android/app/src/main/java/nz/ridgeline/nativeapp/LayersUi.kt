@@ -128,18 +128,12 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         legend(parent,"Topographic overlays")
         if(state.base==MapSettings.Base.TOPO)parent.addView(NativeUi.text(activity,"NZ Topo includes printed labels. Overlay choices resume on aerial imagery.",13f).apply{setTextColor(NativeUi.muted)})
         check(parent,"Roads & road names",state.roads){v->settings.change{it.copy(roads=v)}}
-        check(parent,"Place & water names",state.names){v->settings.change{it.copy(names=v)}}
+        check(parent,"Place, peak & water names",state.names){v->settings.change{it.copy(names=v,peaks=v)}}
         check(parent,"Mapped walking tracks",state.tracks,trackKey()){v->settings.change{it.copy(tracks=v)}}
         check(parent,"Huts & bivouacs",state.huts,hutKey()){v->settings.change{it.copy(huts=v)}}
         check(parent,"Contour lines & heights",state.contours){v->settings.change{it.copy(contours=v)}}
         check(parent,"Hunting permit areas",state.hunting,huntingKey()){v->settings.change{it.copy(hunting=v)}}
         check(parent,"Te Araroa",state.teAraroa,teAraroaKey()){v->settings.change{it.copy(teAraroa=v)}}
-        parent.addView(NativeUi.text(activity,"Highways and major names appear first. Zoom in for smaller roads, road names, lesser peaks, local tracks and bivouacs.",14f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(10),0,dp(8))})
-        parent.addView(NativeUi.text(activity,"Check DOC alerts ↗",14f).apply{
-            paintFlags=paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG;setTextColor(if(NativeUi.dark)Color.rgb(126,196,146)else Color.rgb(58,110,76));minHeight=dp(40);gravity=Gravity.CENTER_VERTICAL;isClickable=true
-            setOnClickListener{runCatching{activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://www.doc.govt.nz/parks-and-recreation/know-before-you-go/alerts/")))}}
-        })
-        parent.addView(NativeUi.text(activity,(if(state.threeD)"3D terrain"else"2D map")+" · Native",12f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(10),0,0)})
     }
     /** Capacitor legend keys: dashed orange track, ochre hut dot. */
     private fun trackKey()=object:android.graphics.drawable.Drawable(){
@@ -169,48 +163,44 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:android.graphics.ColorFilter?){}
         @Deprecated("Drawable API") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
     }
+    /** Only what is worth changing: everything else keeps its tested default. */
+    /** The stored-detail colours (Little to Detailed), on the map above the scale bar while
+     * Show stored map detail is on. */
+    private var coverageKeyView:View?=null
+    fun coverageKey(on:Boolean){
+        coverageKeyView?.let{root.removeView(it)};coverageKeyView=null
+        if(!on)return
+        val key=LinearLayout(activity).apply{
+            gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(4),dp(8),dp(4));background=NativeUi.background(activity,NativeUi.glass,12)
+            contentDescription="Stored map detail: red little, through yellow, to green detailed"
+            addView(NativeUi.text(activity,"Little",11f))
+            addView(View(activity).apply{background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,(intArrayOf(-1)+(10..17).toList().toIntArray()).map{CacheCoverage.color(it) or (0xff shl 24)}.toIntArray()).apply{cornerRadius=dp(3).toFloat()}},LinearLayout.LayoutParams(dp(96),dp(8)).apply{marginStart=dp(6);marginEnd=dp(6)})
+            addView(NativeUi.text(activity,"Detailed",11f))
+        }
+        // Just above the map (index 1): bars and menus stay in front of it.
+        root.addView(key,minOf(1,root.childCount),FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply{marginStart=dp(12);bottomMargin=dp(40)})
+        coverageKeyView=key
+    }
     private fun advanced(parent:LinearLayout){
         val state=settings.state;NativeUi.space(parent,6)
-        check(parent,"Imagery source borders",state.borders){v->settings.change{it.copy(borders=v)}}
-        parent.addView(NativeUi.text(activity,"Subtle source boundaries and labels along the line. Saved on this device.",12f).apply{setTextColor(NativeUi.muted)})
-        check(parent,"Peak labels",state.peaks){v->settings.change{it.copy(peaks=v)}}
-        check(parent,"Natural imagery colour",state.natural){v->settings.change{it.copy(natural=v)}}
-        check(parent,"Soft terrain shading",state.hillshade){v->settings.change{it.copy(hillshade=v)}}
-        legend(parent,"Sky colour")
-        val names=arrayOf("Clear sky","Mist","Alpine blue","Clear blue","Warm haze","Slate","Night","Custom colour")
-        val colors=intArrayOf(CLEAR_SKY,0xffbdcbd0.toInt(),0xffadc9db.toInt(),0xff88c6fc.toInt(),0xffe8d9c4.toInt(),0xff697b89.toInt(),0xff17242f.toInt())
-        parent.addView(NativeUi.button(activity,names[colors.indexOf(state.sky).takeIf{it>=0}?:7]){
-            AlertDialog.Builder(activity).setTitle("Sky colour").setItems(names){_,i->if(i<colors.size){settings.change{it.copy(sky=colors[i])};render()}else{val input=EditText(activity).apply{setSingleLine();hint="#bdcbd0";setText(String.format("#%06x",state.sky and 0xffffff))};val dialog=AlertDialog.Builder(activity).setTitle("Custom sky colour").setView(input).setPositiveButton("Apply",null).setNegativeButton("Cancel",null).create();dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{try{val color=Color.parseColor(input.text.toString());settings.change{it.copy(sky=color)};dialog.dismiss();render()}catch(_:Exception){input.error="Enter a colour such as #bdcbd0"}}};dialog.show()}}.show()
+        // Theme: automatic follows the phone; the map's sky follows the theme.
+        legend(parent,"Theme")
+        val display=activity.getSharedPreferences("display",0);val theme=display.getInt("theme",0)
+        // Not baseline-aligned: the selected (filled) button's text sits differently and
+        // pulled it below the other two.
+        parent.addView(LinearLayout(activity).apply{isBaselineAligned=false
+            for((i,label)in listOf("Automatic","Light","Dark").withIndex())addView(NativeUi.button(activity,label,i==theme){
+                if(display.getInt("theme",0)!=i){display.edit().putInt("theme",i).commit();dismiss();(activity as? MainActivity)?.restartForTheme()?:activity.recreate()}
+            }.apply{minimumHeight=0;minHeight=0;maxLines=1;contentDescription="Theme: $label"},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})
         })
         legend(parent,"Terrain relief");slider(parent,"Terrain relief",10,((state.relief-1)*10).toInt(),{String.format(java.util.Locale.ROOT,"%.1f×",1+it/10f)}){v->settings.change{it.copy(relief=1+v/10f)}}
-        parent.addView(NativeUi.text(activity,"Relief affects the 3D view. Route distances and elevation statistics use real heights.",11f));NativeUi.divider(parent)
-        for(mode in DownloadLimits.Mode.entries){val label=when(mode){DownloadLimits.Mode.MOVING->"Download jobs while moving";DownloadLimits.Mode.STATIONARY->"Download jobs while stationary";DownloadLimits.Mode.BACKGROUND->"Additional background jobs"};slider(parent,label,49,loader.downloadJobs(mode)-1,{(it+1).toString()}){loader.downloadJobs(mode,it+1)}}
-        parent.addView(NativeUi.button(activity,"Reset download jobs"){loader.resetDownloadJobs();render()})
-        parent.addView(NativeUi.text(activity,"More jobs share bandwidth. Routes, names and map backgrounds use the same bounded transport and cache.",11f))
         NativeUi.divider(parent)
-        // Up to what this phone can hold (it went to 1000 MiB, beyond the app's memory).
-        slider(parent,"Combined RAM tile cache",loader.maxRamCacheMiB,loader.ramCacheMiB,{"$it MiB"}){loader.ramCacheMiB(it)}
-        slider(parent,"Automatic disk cache",1000,loader.automaticCacheMiB,{"$it MiB · applies after restart"}){loader.automaticCacheMiB(it)}
-        check(parent,"Progressive terrain",settings.progressiveTerrain){loader.progressiveTerrain(it)}
-        check(parent,"Prepare nearby terrain while idle",loader.prepareAhead){loader.prepareAhead(it)}
-        check(parent,"Preload coarser surrounding tiles",loader.parentPreload){loader.parentPreload(it)}
-        parent.addView(NativeUi.text(activity,"After the view loads, keeps lower-detail terrain and imagery for the surrounding area ready, so moving stays smooth while sharp tiles load.",12f).apply{setTextColor(NativeUi.muted)})
-        check(parent,"Lower resolution while moving",terrain.motionResolution){terrain.motionResolution=it}
-        parent.addView(NativeUi.text(activity,"Draws fewer pixels while you pan, zoom or rotate, then a full-resolution frame as soon as the map stops. Smoother movement on slower phones.",12f).apply{setTextColor(NativeUi.muted)})
-        check(parent,"Show stored map detail",loader.cacheCoverage){loader.cacheCoverage(it)}
-        parent.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
-            addView(NativeUi.text(activity,"Little",11f).apply{setTextColor(NativeUi.muted)})
-            addView(View(activity).apply{background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,(intArrayOf(-1)+(10..17).toList().toIntArray()).map{CacheCoverage.color(it) or (0xff shl 24)}.toIntArray()).apply{cornerRadius=dp(3).toFloat()}},LinearLayout.LayoutParams(0,dp(10),1f).apply{setMargins(dp(8),0,dp(8),0)})
-            addView(NativeUi.text(activity,"Detailed",11f).apply{setTextColor(NativeUi.muted)})
-        })
-        parent.addView(NativeUi.text(activity,"Tints the terrain by how detailed the imagery stored on this phone is (automatic cache and saved regions): red little or none, through yellow, to green detailed. Shows what will be sharp offline.",12f).apply{setTextColor(NativeUi.muted)})
+        check(parent,"Imagery source borders",state.borders){v->settings.change{it.copy(borders=v)}}
+        check(parent,"Show stored map detail",loader.cacheCoverage){loader.cacheCoverage(it);coverageKey(it)}
         check(parent,"Downloaded maps only",loader.offlineOnly){loader.offlineOnly(it)}
         check(parent,"Power saving",terrain.powerSaving){terrain.powerSaving=it;loader.powerSaving=it}
-        parent.addView(NativeUi.text(activity,"Saves battery: draws the map at up to 20 frames a second and lower resolution, updates labels and map layers less often, and stops preparing nearby areas in the background. Maps load as you look at them.",11.5f).apply{setTextColor(NativeUi.muted);setPadding(0,0,0,dp(6))})
-        parent.addView(NativeUi.button(activity,"Offline maps"){dismiss();offline.startRegion()})
-        parent.addView(NativeUi.button(activity,"GPU textures: "+arrayOf("Automatic","Compatibility","Texture arrays")[loader.textureBackend.coerceIn(0,2)]){offline.gpuTextures{render()}})
-        parent.addView(NativeUi.button(activity,"Overview imagery ZIPs (${loader.overviews.list().size}/${loader.overviews.total})"){dismiss();offline.imageryPacks()})
-        parent.addView(NativeUi.button(activity,"Loading diagnostics"){offline.diagnostics()})
+        slider(parent,"Automatic disk cache",1000,loader.automaticCacheMiB,{"$it MiB"}){loader.automaticCacheMiB(it)}
+        NativeUi.divider(parent)
         parent.addView(NativeUi.button(activity,"About & licences"){
             val text=NativeUi.text(activity,"Razorback Maps\n3D topo maps and route planner for New Zealand · razorbackmaps.co.nz\n\nLINZ imagery, elevation and topographic data · CC BY 4.0. Esri World Imagery and contributors. Hunting permit areas, track summaries and huts: Department of Conservation · CC BY 4.0, shown live from DOC; a guide only.\n\nMapLibre adaptation notice:\n"+activity.assets.open("licenses/maplibre-gl-js.txt").bufferedReader().use{it.readText()},12f).apply{setPadding(dp(16),dp(12),dp(16),dp(12));setTextIsSelectable(true)}
             AlertDialog.Builder(activity).setTitle("About Razorback Maps").setView(ScrollView(activity).apply{addView(text)}).setPositiveButton("Close",null).show()
