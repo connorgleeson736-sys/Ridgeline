@@ -24,6 +24,10 @@ overview index and compiled walks from `native-wgpu/`, `capacitor/` and
   - `LINZ_API_KEY`: the LINZ Basemaps key the site uses. Restrict it to
     `razorbackmaps.co.nz` in the LINZ Basemaps key settings. Required: the
     build stops without it.
+  - `ESRI_API_KEY`: an ArcGIS Location Platform key with the basemap tiles
+    privilege, restricted to the site's addresses. World Imagery (the Satellite
+    base and LINZ's gaps) then comes from Esri's keyed tile service; without it,
+    from the public services.arcgisonline.com.
   - `SITE_LEGAL_NAME`: the business's legal name, for the footer and
     privacy policy.
   - `SITE_EMAIL`: the support address (defaults to support@razorbackmaps.co.nz).

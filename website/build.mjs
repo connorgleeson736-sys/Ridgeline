@@ -42,6 +42,10 @@ if (!linzKey) throw new Error('No LINZ API key (set LINZ_API_KEY)');
 // Esri in 22 West Coast tiles too). On by default (an Esri licence is being arranged);
 // ESRI_IMAGERY=0 builds the map without the Satellite base and gap filling.
 const esri = process.env.ESRI_IMAGERY !== '0';
+// An ArcGIS Location Platform key (basemap tiles privilege, restricted to the site's
+// addresses): World Imagery from Esri's keyed tile service. Without it, the public
+// services.arcgisonline.com tiles as before.
+const esriKey = (process.env.ESRI_API_KEY || '').trim();
 // The overview imagery with LINZ's shading already taken out (tools/correct-overview.py):
 // hosted under /ctiles/, coarse tiles from imagery-corrected/. Off: the originals,
 // corrected in the browser like LINZ's own tiles.
@@ -67,7 +71,7 @@ const dataVersion = (() => {
   for (const f of [join(appAssets, 'topography-style.json'), join(appAssets, 'search/places.tsv'), join(appAssets, 'walks/walks.json'), join(repo, 'capacitor/overview-catalog.json'), join(repo, 'native-wgpu/assets/overviews/north-island.json'), join(repo, 'public/south-overviews.js'), join(repo, 'public/gap-imagery-atlas.js')]) if (existsSync(f)) h.update(readFileSync(f));
   return h.digest('hex').slice(0, 10);
 })();
-const config = `export default ${JSON.stringify({ linzKey, overviewUrl, playUrl: SITE.playUrl, betaUrl: SITE.betaUrl, version: SITE.updated, dataVersion, esri, overviewCorrected, overviewTiles })};\n`;
+const config = `export default ${JSON.stringify({ linzKey, esriKey: esri ? esriKey : '', overviewUrl, playUrl: SITE.playUrl, betaUrl: SITE.betaUrl, version: SITE.updated, dataVersion, esri, overviewCorrected, overviewTiles })};\n`;
 const jsVersion = createHash('sha256').update(hashOf(join(src, 'js'))).update(config).digest('hex').slice(0, 10);
 const cssVersion = hashOf(join(src, 'css'));
 const jsOut = join(out, 'js', jsVersion), cssOut = join(out, 'css', cssVersion);
@@ -296,7 +300,7 @@ writeFileSync(join(data, 'gaps-index.json'), JSON.stringify({ z: gaps.z, keys: O
 if (existsSync(join(here, 'data/shade-index.json'))) writeFileSync(join(data, 'shade.json'), readFileSync(join(here, 'data/shade-index.json')));
 
 // ---- Hosting: headers, sitemap, robots ----
-const connect = ["'self'", 'https://basemaps.linz.govt.nz', 'https://services1.arcgis.com', ...(esri ? ['https://services.arcgisonline.com'] : [])];
+const connect = ["'self'", 'https://basemaps.linz.govt.nz', 'https://services1.arcgis.com', ...(esri ? [esriKey ? 'https://ibasemaps-api.arcgis.com' : 'https://services.arcgisonline.com'] : [])];
 if (overviewUrl) connect.push(new URL(overviewUrl).origin);
 const csp = [
   "default-src 'self'",
@@ -341,4 +345,4 @@ const urls = pages.filter((p) => !p.startsWith('404')).map((p) => SITE.domain + 
 writeFileSync(join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${u}</loc></url>`).join('\n')}\n</urlset>\n`);
 // NOINDEX=1: a test copy (pages.dev) that search engines leave alone.
 writeFileSync(join(out, 'robots.txt'), process.env.NOINDEX ? 'User-agent: *\nDisallow: /\n' : `User-agent: *\nAllow: /\nSitemap: ${SITE.domain}/sitemap.xml\n`);
-console.log(JSON.stringify({ pages: pages.length, js: jsVersion, css: cssVersion, walks: Object.keys(meta).length, overviewTiles: Object.keys(overview.tiles).length, coarse: Object.keys(overview.coarse).length, esri, overviewCorrected, tilesPath: overviewTiles }));
+console.log(JSON.stringify({ pages: pages.length, js: jsVersion, css: cssVersion, walks: Object.keys(meta).length, overviewTiles: Object.keys(overview.tiles).length, coarse: Object.keys(overview.coarse).length, esri, overviewCorrected, esriKeyed: esri && !!esriKey, tilesPath: overviewTiles }));

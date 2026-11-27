@@ -18,7 +18,10 @@ const base = (config.overviewUrl || '').replace(/\/$/, '');
 // The overview tiles with LINZ's shading already taken out (tools/correct-overview.py),
 // at quality 95 unless the build says otherwise.
 const TILES = config.overviewTiles || (config.overviewCorrected ? 'ctiles' : 'tiles');
-const ESRI = 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile';
+// World Imagery: Esri's keyed tile service with the site's key (build ESRI_API_KEY),
+// else the public one.
+const ESRI = config.esriKey ? 'https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile' : 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile';
+const ESRI_TOKEN = config.esriKey ? `?token=${encodeURIComponent(config.esriKey)}` : '';
 
 let overview = null, overviewLoading = null;
 export function loadOverview() {
@@ -119,7 +122,7 @@ async function plan(z, x, y) {
 }
 function esriTile(z, x, y) {
   const ez = Math.min(z, 18), f = 2 ** (z - ez);
-  return { url: `${ESRI}/${ez}/${Math.floor(y / f)}/${Math.floor(x / f)}`, crop: f > 1 ? [((x % f) * 256) / f, ((y % f) * 256) / f, 256 / f] : null };
+  return { url: `${ESRI}/${ez}/${Math.floor(y / f)}/${Math.floor(x / f)}${ESRI_TOKEN}`, crop: f > 1 ? [((x % f) * 256) / f, ((y % f) * 256) / f, 256 / f] : null };
 }
 
 async function bytes(url, signal) {
