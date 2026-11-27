@@ -637,12 +637,20 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         surfaceFocus.clear();gestureEpoch++;anchorPending=false;gestureActive=false;input.removeCallbacksAndMessages(null)
         live=false;submittedPose=null;generation.incrementAndGet();residency=Residency(LongArray(0),LongArray(0));queued.set(false)
         val done=CountDownLatch(1)
-        gpu.post{gpu.removeCallbacks(adaptiveWake);gpu.removeCallbacks(focusWake);gpu.removeCallbacks(retryWake);choreographer.removeFrameCallback(vsync);if(handle!=0L)NativeBridge.destroy(handle);handle=0L;done.countDown()}
+        // After close() the GPU thread has quit and drops posts: waiting then blocked
+        // the main thread for 5 s on every restart (the renderer was already destroyed).
+        if(!gpu.post{gpu.removeCallbacks(adaptiveWake);gpu.removeCallbacks(focusWake);gpu.removeCallbacks(retryWake);choreographer.removeFrameCallback(vsync);if(handle!=0L)NativeBridge.destroy(handle);handle=0L;done.countDown()})done.countDown()
         done.await(5,TimeUnit.SECONDS)
     }
     fun setActive(value:Boolean){
-        if(!value){stopMotion();gestureEpoch++;gestureActive=false;val pose=cameraPose;cameraPreferences.edit().putLong("lon",pose.longitude.toBits()).putLong("lat",pose.latitude.toBits()).putLong("zoom",pose.zoom.toBits()).putFloat("bearing",pose.bearing).putFloat("pitch",pose.pitch).putFloat("elevation",pose.elevation).apply()}
+        if(!value){stopMotion();gestureEpoch++;gestureActive=false;savePose(false)}
         active=value;cancelFrames();if(value&&live)requestFrame()}
+    /** Keeps the camera for the next start; [now] writes it before returning (a restart follows). */
+    fun savePose(now:Boolean){
+        val pose=cameraPose
+        val edit=cameraPreferences.edit().putLong("lon",pose.longitude.toBits()).putLong("lat",pose.latitude.toBits()).putLong("zoom",pose.zoom.toBits()).putFloat("bearing",pose.bearing).putFloat("pitch",pose.pitch).putFloat("elevation",pose.elevation)
+        if(now)edit.commit()else edit.apply()
+    }
     fun textureBackend(mode:Int){context.getSharedPreferences("display",0).edit().putInt("textureBackend",mode.coerceIn(0,2)).apply();gpu.post{lastRecovery=0L;recoverGpu()}}
     fun memoryPressure(){gpu.post{
         if(handle!=0L){NativeBridge.releaseUnused(handle);refreshResidency();safetyPose=null}

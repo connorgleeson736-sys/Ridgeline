@@ -220,6 +220,30 @@ final class LayersUi {
         c.setStrokeColor(NativeUi.rgb(60, 60, 40).cgColor); c.setLineWidth(1); c.strokeEllipse(in: dot)
     }
     /// Only what is worth changing: everything else keeps its tested default.
+    /// The stored-detail colours (Little to Detailed), on the map above the scale bar while
+    /// Show stored map detail is on.
+    private var coverageKeyView: UIView?
+    func coverageKey(_ on: Bool) {
+        coverageKeyView?.removeFromSuperview(); coverageKeyView = nil
+        guard on else { return }
+        let row = NativeUi.row(spacing: 6)
+        row.addArrangedSubview(NativeUi.text("Little", 11))
+        let bar = GradientView(([-1] + Array(10...17)).map { OfflineUi.color(CacheCoverage.color($0)) })
+        (bar.layer as? CAGradientLayer)?.startPoint = CGPoint(x: 0, y: 0.5); (bar.layer as? CAGradientLayer)?.endPoint = CGPoint(x: 1, y: 0.5)
+        bar.layer.cornerRadius = 3; bar.clipsToBounds = true
+        bar.widthAnchor.constraint(equalToConstant: 96).isActive = true; bar.heightAnchor.constraint(equalToConstant: 8).isActive = true
+        row.addArrangedSubview(bar)
+        row.addArrangedSubview(NativeUi.text("Detailed", 11))
+        let key = UIView(); key.backgroundColor = NativeUi.glass; key.layer.cornerRadius = 12; key.isUserInteractionEnabled = false
+        key.pin(row, top: 4, leading: 8, bottom: 4, trailing: 8)
+        key.isAccessibilityElement = true; key.accessibilityLabel = "Stored map detail: red little, through yellow, to green detailed"
+        // Just above the map: bars and menus stay in front of it.
+        root.insertSubview(key, at: min(1, root.subviews.count))
+        key.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([key.leadingAnchor.constraint(equalTo: root.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+                                     key.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.bottomAnchor, constant: -40)])
+        coverageKeyView = key
+    }
     private func advancedTab(_ parent: UIStackView) {
         let state = settings.state
         let loader = terrain.loader
@@ -234,28 +258,15 @@ final class LayersUi {
             themes.addArrangedSubview(b)
         }
         parent.addArrangedSubview(themes)
-        note(parent, "Automatic follows the phone's dark mode. The 3D sky turns to night in dark mode.", 12, top: 4)
         legend(parent, "Terrain relief")
         slider(parent, "Terrain relief", 10, Int((state.relief - 1) * 10), { String(format: "%.1f×", 1 + Float($0) / 10) }) { [weak self] v in
             self?.settings.change { var s = $0; s.relief = 1 + Float(v) / 10; return s } }
-        parent.addArrangedSubview(NativeUi.text("Relief affects the 3D view. Route distances and elevation statistics use real heights.", 11))
         parent.addArrangedSubview(NativeUi.divider())
         check(parent, "Imagery source borders", state.borders, set { $0.borders = $1 })
-        note(parent, "Subtle source boundaries and labels along the line.", 12)
-        check(parent, "Show stored map detail", loader.cacheCoverage) { loader.cacheCoverage($0) }
-        let scale = NativeUi.row(spacing: 8)
-        scale.addArrangedSubview(NativeUi.text("Little", 11, color: NativeUi.muted))
-        let bar = GradientView(([-1] + Array(10...17)).map { OfflineUi.color(CacheCoverage.color($0)) })
-        (bar.layer as? CAGradientLayer)?.startPoint = CGPoint(x: 0, y: 0.5); (bar.layer as? CAGradientLayer)?.endPoint = CGPoint(x: 1, y: 0.5)
-        bar.layer.cornerRadius = 3; bar.clipsToBounds = true; bar.heightAnchor.constraint(equalToConstant: 10).isActive = true
-        scale.addArrangedSubview(bar)
-        scale.addArrangedSubview(NativeUi.text("Detailed", 11, color: NativeUi.muted))
-        parent.addArrangedSubview(scale)
-        note(parent, "Tints the terrain by how detailed the imagery stored on this phone is: red little or none, through yellow, to green detailed. Shows what will be sharp offline.", 12)
+        check(parent, "Show stored map detail", loader.cacheCoverage) { [weak self] in loader.cacheCoverage($0); self?.coverageKey($0) }
         check(parent, "Downloaded maps only", loader.offlineOnly) { loader.offlineOnly($0) }
         check(parent, "Power saving", terrain.powerSaving) { [weak self] in self?.terrain.powerSaving = $0 }
-        note(parent, "Saves battery: draws the map at up to 20 frames a second and lower resolution, and updates labels and map layers less often. Maps load as you look at them.", 11.5)
-        slider(parent, "Automatic disk cache", 1000, loader.automaticCacheMiB, release: true, { "\($0) MiB · applies after restart" }) { loader.automaticCacheMiB($0) }
+        slider(parent, "Automatic disk cache", 1000, loader.automaticCacheMiB, release: true, { "\($0) MiB" }) { loader.automaticCacheMiB($0) }
         parent.addArrangedSubview(NativeUi.divider())
         parent.addArrangedSubview(NativeUi.button("About & licences") { [weak self] in self?.about() })
         parent.addArrangedSubview(NativeUi.text("LINZ topographic data · CC BY 4.0. Mapped tracks and huts are not a condition or availability report.", 11))

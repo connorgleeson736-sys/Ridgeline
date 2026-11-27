@@ -164,6 +164,23 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         @Deprecated("Drawable API") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
     }
     /** Only what is worth changing: everything else keeps its tested default. */
+    /** The stored-detail colours (Little to Detailed), on the map above the scale bar while
+     * Show stored map detail is on. */
+    private var coverageKeyView:View?=null
+    fun coverageKey(on:Boolean){
+        coverageKeyView?.let{root.removeView(it)};coverageKeyView=null
+        if(!on)return
+        val key=LinearLayout(activity).apply{
+            gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(4),dp(8),dp(4));background=NativeUi.background(activity,NativeUi.glass,12)
+            contentDescription="Stored map detail: red little, through yellow, to green detailed"
+            addView(NativeUi.text(activity,"Little",11f))
+            addView(View(activity).apply{background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,(intArrayOf(-1)+(10..17).toList().toIntArray()).map{CacheCoverage.color(it) or (0xff shl 24)}.toIntArray()).apply{cornerRadius=dp(3).toFloat()}},LinearLayout.LayoutParams(dp(96),dp(8)).apply{marginStart=dp(6);marginEnd=dp(6)})
+            addView(NativeUi.text(activity,"Detailed",11f))
+        }
+        // Just above the map (index 1): bars and menus stay in front of it.
+        root.addView(key,minOf(1,root.childCount),FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply{marginStart=dp(12);bottomMargin=dp(40)})
+        coverageKeyView=key
+    }
     private fun advanced(parent:LinearLayout){
         val state=settings.state;NativeUi.space(parent,6)
         // Theme: automatic follows the phone; the map's sky follows the theme.
@@ -171,25 +188,16 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         val display=activity.getSharedPreferences("display",0);val theme=display.getInt("theme",0)
         parent.addView(LinearLayout(activity).apply{
             for((i,label)in listOf("Automatic","Light","Dark").withIndex())addView(NativeUi.button(activity,label,i==theme){
-                if(display.getInt("theme",0)!=i){display.edit().putInt("theme",i).apply();dismiss();activity.recreate()}
+                if(display.getInt("theme",0)!=i){display.edit().putInt("theme",i).commit();dismiss();(activity as? MainActivity)?.restartForTheme()?:activity.recreate()}
             }.apply{minimumHeight=0;minHeight=0;contentDescription="Theme: $label"},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})
         })
-        parent.addView(NativeUi.text(activity,"Automatic follows the phone's dark mode. The 3D sky turns to night in dark mode.",12f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(4),0,0)})
         legend(parent,"Terrain relief");slider(parent,"Terrain relief",10,((state.relief-1)*10).toInt(),{String.format(java.util.Locale.ROOT,"%.1f×",1+it/10f)}){v->settings.change{it.copy(relief=1+v/10f)}}
-        parent.addView(NativeUi.text(activity,"Relief affects the 3D view. Route distances and elevation statistics use real heights.",11f));NativeUi.divider(parent)
+        NativeUi.divider(parent)
         check(parent,"Imagery source borders",state.borders){v->settings.change{it.copy(borders=v)}}
-        parent.addView(NativeUi.text(activity,"Subtle source boundaries and labels along the line.",12f).apply{setTextColor(NativeUi.muted)})
-        check(parent,"Show stored map detail",loader.cacheCoverage){loader.cacheCoverage(it)}
-        parent.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
-            addView(NativeUi.text(activity,"Little",11f).apply{setTextColor(NativeUi.muted)})
-            addView(View(activity).apply{background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,(intArrayOf(-1)+(10..17).toList().toIntArray()).map{CacheCoverage.color(it) or (0xff shl 24)}.toIntArray()).apply{cornerRadius=dp(3).toFloat()}},LinearLayout.LayoutParams(0,dp(10),1f).apply{marginStart=dp(8);marginEnd=dp(8)})
-            addView(NativeUi.text(activity,"Detailed",11f).apply{setTextColor(NativeUi.muted)})
-        })
-        parent.addView(NativeUi.text(activity,"Tints the terrain by how detailed the imagery stored on this phone is: red little or none, through yellow, to green detailed. Shows what will be sharp offline.",12f).apply{setTextColor(NativeUi.muted)})
+        check(parent,"Show stored map detail",loader.cacheCoverage){loader.cacheCoverage(it);coverageKey(it)}
         check(parent,"Downloaded maps only",loader.offlineOnly){loader.offlineOnly(it)}
         check(parent,"Power saving",terrain.powerSaving){terrain.powerSaving=it;loader.powerSaving=it}
-        parent.addView(NativeUi.text(activity,"Saves battery: draws the map at up to 20 frames a second and lower resolution, updates labels and map layers less often, and stops preparing nearby areas in the background. Maps load as you look at them.",11.5f).apply{setTextColor(NativeUi.muted);setPadding(0,0,0,dp(6))})
-        slider(parent,"Automatic disk cache",1000,loader.automaticCacheMiB,{"$it MiB · applies after restart"}){loader.automaticCacheMiB(it)}
+        slider(parent,"Automatic disk cache",1000,loader.automaticCacheMiB,{"$it MiB"}){loader.automaticCacheMiB(it)}
         NativeUi.divider(parent)
         parent.addView(NativeUi.button(activity,"About & licences"){
             val text=NativeUi.text(activity,"Razorback Maps\n3D topo maps and route planner for New Zealand · razorbackmaps.co.nz\n\nLINZ imagery, elevation and topographic data · CC BY 4.0. Esri World Imagery and contributors. Hunting permit areas, track summaries and huts: Department of Conservation · CC BY 4.0, shown live from DOC; a guide only.\n\nMapLibre adaptation notice:\n"+activity.assets.open("licenses/maplibre-gl-js.txt").bufferedReader().use{it.readText()},12f).apply{setPadding(dp(16),dp(12),dp(16),dp(12));setTextIsSelectable(true)}

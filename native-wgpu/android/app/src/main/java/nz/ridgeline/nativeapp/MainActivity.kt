@@ -40,7 +40,18 @@ class MainActivity:Activity(){
     /** The app follows the phone's dark mode, also when it changes while open. */
     override fun onConfigurationChanged(config:android.content.res.Configuration){
         super.onConfigurationChanged(config)
-        if(dark(config)!=NativeUi.dark)recreate()
+        if(dark(config)!=NativeUi.dark){if(resumed)restartForTheme()else themeChanged=true}
+    }
+    private var resumed=false
+    private var themeChanged=false
+    /** A new theme: every view takes its colours when built, so the app starts again on
+     * them, where the map was. A fresh start, not recreate(): tearing the map's renderer
+     * and loader threads down and up again in one process crashed. */
+    internal fun restartForTheme(){
+        if(::terrain.isInitialized)terrain.savePose(true)
+        startActivity(android.content.Intent.makeRestartActivityTask(android.content.ComponentName(this,MainActivity::class.java)))
+        @Suppress("DEPRECATION") overridePendingTransition(0,0)
+        Runtime.getRuntime().exit(0)
     }
     override fun onCreate(state:Bundle?){
         NativeUi.dark=dark(resources.configuration)
@@ -193,6 +204,7 @@ class MainActivity:Activity(){
         }
         planner.onProfilePoint={terrain.inspect(it)}
         layersUi=LayersUi(this,root,terrain,loader,offlineUi){planner.newRoute()}
+        layersUi.coverageKey(loader.cacheCoverage)
         location=LocationUi(this,mapHost,terrain,false)
         // While drawing: a small note like the status message; tap it to finish.
         val drawingNote=TextView(this).apply{
@@ -247,14 +259,16 @@ class MainActivity:Activity(){
         if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN&&::layersUi.isInitialized)layersUi.touchDown(event.rawX,event.rawY)
         return super.dispatchTouchEvent(event)
     }
-    override fun onResume(){super.onResume();if(::terrain.isInitialized)terrain.setActive(true);if(::loader.isInitialized)loader.setActive(true);if(::mapLayers.isInitialized)mapLayers.setActive(true);if(::planner.isInitialized)planner.resume()}
+    override fun onResume(){super.onResume();resumed=true
+        if(themeChanged){themeChanged=false;if(dark(resources.configuration)!=NativeUi.dark){restartForTheme();return}}
+        if(::terrain.isInitialized)terrain.setActive(true);if(::loader.isInitialized)loader.setActive(true);if(::mapLayers.isInitialized)mapLayers.setActive(true);if(::planner.isInitialized)planner.resume()}
     @Deprecated("Legacy Android back dispatch")
     // API 33+ uses the OnBackInvokedDispatcher registered in onCreate above.
     @android.annotation.SuppressLint("GestureBackNavigation")
     override fun onBackPressed(){if((!::layersUi.isInitialized||!layersUi.dismiss())&&(!::trackSheet.isInitialized||!trackSheet.back())&&(!::offlineUi.isInitialized||!offlineUi.back())&&(!::planner.isInitialized||!planner.back()))super.onBackPressed()}
     override fun onRequestPermissionsResult(request:Int,permissions:Array<out String>,grants:IntArray){super.onRequestPermissionsResult(request,permissions,grants);if(::location.isInitialized&&grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})location.permission(request)}
     override fun onActivityResult(request:Int,result:Int,data:android.content.Intent?){super.onActivityResult(request,result,data);if(::planner.isInitialized)planner.result(request,result,data);if(::offlineUi.isInitialized)offlineUi.result(request,result,data)}
-    override fun onPause(){if(::mapLayers.isInitialized)mapLayers.setActive(false);if(::location.isInitialized)location.stop();if(::planner.isInitialized)planner.pause();if(::terrain.isInitialized)terrain.setActive(false);if(::loader.isInitialized)loader.setActive(false);super.onPause()}
+    override fun onPause(){resumed=false;if(::mapLayers.isInitialized)mapLayers.setActive(false);if(::location.isInitialized)location.stop();if(::planner.isInitialized)planner.pause();if(::terrain.isInitialized)terrain.setActive(false);if(::loader.isInitialized)loader.setActive(false);super.onPause()}
     override fun onTrimMemory(level:Int){
         super.onTrimMemory(level)
         if(level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW||level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL||level>=android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND){
