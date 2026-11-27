@@ -1,0 +1,83 @@
+# The Android app, built and signed on GitHub from encrypted repository secrets, so the
+# signing keys live with the repository's owner, not in any one machine or session.
+#   ANDROID_TEST_KEYSTORE      base64 of the test builds' keystore (the one installed
+#                              test builds expect; Android's debug passwords)
+#   ANDROID_UPLOAD_KEYSTORE    optional: base64 of the Play Store upload keystore
+#   ANDROID_UPLOAD_PASSWORD    its password (store and key)
+#   ANDROID_UPLOAD_KEY_ALIAS   its key alias
+#   LINZ_API_KEY               the LINZ Basemaps key compiled into the app
+# Runs when the app's version changes (build.gradle.kts) and on demand.
+name: Android
+on:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths:
+      - 'native-wgpu/android/app/build.gradle.kts'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ANDROID_TEST_KEYSTORE: ${{ secrets.ANDROID_TEST_KEYSTORE }}
+      ANDROID_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+      LINZ_API_KEY: ${{ secrets.LINZ_API_KEY }}
+      # The certificate installed test builds were signed with (its SHA-256).
+      TEST_SIGNER: c4e30ed357e8ed59b0bbc6cbd5725277cd196bfb091a9f3b07e270b91300fe46
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: Android NDK and Rust targets
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - name: Keys
+        id: keys
+        run: |
+          # Until the test key's secret is added there is nothing to sign with: skip, quietly.
+          if [ -z "$ANDROID_TEST_KEYSTORE" ]; then echo "::notice::Add the ANDROID_TEST_KEYSTORE secret (see the workflow's header) to build signed APKs."; echo "ready=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          [ -n "$LINZ_API_KEY" ] || echo "::warning::LINZ_API_KEY is empty: LINZ imagery will not load."
+          printf %s "$ANDROID_TEST_KEYSTORE" | base64 -d > "$RUNNER_TEMP/test.keystore"
+          if [ -n "$ANDROID_UPLOAD_KEYSTORE" ]; then printf %s "$ANDROID_UPLOAD_KEYSTORE" | base64 -d > "$RUNNER_TEMP/upload.keystore"; fi
+      - name: Test build (Rust tests, unit tests, lint, signed APK)
+        if: steps.keys.outputs.ready == 'true'
+        env:
+          RIDGELINE_SIGNING_KEYSTORE: ${{ runner.temp }}/test.keystore
+          RIDGELINE_BUNDLE_OVERVIEWS: '0'
+          RIDGELINE_ABIS: arm64-v8a,armeabi-v7a,x86_64
+          RIDGELINE_BUILD_TYPE: performance
+          RIDGELINE_GRADLE_PROPERTIES: -PridgelineApplicationId=nz.ridgeline.nativeapp.fullaudit
+        run: native-wgpu/tools/build-android.sh
+      - name: Same signer as installed test builds
+        if: steps.keys.outputs.ready == 'true'
+        run: |
+          signer=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs native-wgpu/artifacts/Ridgeline-Native-Performance.apk | grep -m1 "SHA-256 digest" | awk '{print $NF}')
+          [ "$signer" = "$TEST_SIGNER" ] || { echo "::error::Signed with a different key ($signer): it would not install over the test builds."; exit 1; }
+          version=$(grep -o 'versionName="[^"]*"' native-wgpu/android/app/build.gradle.kts | cut -d'"' -f2 | sed 's/-razorback//')
+          cp native-wgpu/artifacts/Ridgeline-Native-Performance.apk "Razorback-Maps-$version-Base.apk"
+          sha256sum "Razorback-Maps-$version-Base.apk" | tee "Razorback-Maps-$version-Base.apk.sha256"
+      - name: Play Store bundle (with the upload key, when it is set)
+        if: steps.keys.outputs.ready == 'true' && env.ANDROID_UPLOAD_KEYSTORE != ''
+        env:
+          RIDGELINE_UPLOAD_KEYSTORE: ${{ runner.temp }}/upload.keystore
+          RIDGELINE_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_PASSWORD }}
+          RIDGELINE_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+        run: native-wgpu/android/gradlew --max-workers=2 -p native-wgpu/android -PridgelineAbis=arm64-v8a,armeabi-v7a,x86_64 :app:bundleRelease
+      - name: Remove the keys
+        if: always()
+        run: rm -f "$RUNNER_TEMP/test.keystore" "$RUNNER_TEMP/upload.keystore"
+      - uses: actions/upload-artifact@v4
+        if: steps.keys.outputs.ready == 'true'
+        with:
+          name: android
+          path: |
+            Razorback-Maps-*-Base.apk*
+            native-wgpu/android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: warn
