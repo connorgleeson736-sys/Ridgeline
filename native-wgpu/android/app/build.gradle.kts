@@ -15,7 +15,7 @@ android {
  compileSdk=36
  defaultConfig { applicationId = explicitId ?: if (sideBySide) "nz.ridgeline.nativeapp.performance" else "nz.ridgeline.nativeapp"
   manifestPlaceholders["ridgelineAppLabel"] = explicitLabel ?: if (sideBySide) "Razorback Maps Performance" else "Razorback Maps"
-  minSdk=26; targetSdk=36; versionCode = 91; versionName="0.1.90-razorback"; ndk {abiFilters+=providers.gradleProperty("ridgelineAbis").getOrElse("arm64-v8a").split(",")} }
+  minSdk=26; targetSdk=36; versionCode = 92; versionName="0.1.91-razorback"; ndk {abiFilters+=providers.gradleProperty("ridgelineAbis").getOrElse("arm64-v8a").split(",")} }
  buildFeatures {buildConfig=true}
  defaultConfig {buildConfigField("String","LINZ_API_KEY","\"$linzApiKey\"")}
  // An optional external key makes signing reproducible without committing keys.

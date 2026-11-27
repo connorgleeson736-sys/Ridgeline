@@ -18,6 +18,10 @@ final class OfflineUi: NSObject {
     private var progressText = ""
     private let prefs = UserDefaults(suiteName: "offline-paint") ?? .standard
     private var regionName = ""
+    /// A saved region open for editing on the Paint tab: Save changes downloads the new area as
+    /// that region (what is already on the phone is reused) and then replaces it.
+    private struct Editing { let id: String; let name: String; let base: MapSettings.Base; let overlays: Bool; let draft: [Int: Int] }
+    private var editing: Editing?
     private var topoTab = false
     /// The map's 2D/3D before the Region tab turned it 2D; restored after.
     private var threeDBefore: Bool?
@@ -121,7 +125,8 @@ final class OfflineUi: NSObject {
     /// Closes the offline bar (Android's back).
     func back() -> Bool { if bar == nil { return false }; closeBar(); return true }
     var isOpen: Bool { bar != nil }
-    private func closeBar() {
+    private func closeBar(endEdit: Bool = true) {
+        if endEdit { endEditing() }
         stopPainting(); removeFrame(); hintView?.removeFromSuperview(); hintView = nil
         bar?.removeFromSuperview(); bar = nil; progressLabel = nil; progressRow = nil
         tick?.invalidate(); tick = nil
@@ -134,7 +139,7 @@ final class OfflineUi: NSObject {
     private func removeFrame() { frame?.removeFromSuperview(); frame = nil }
     /// Opens the offline bar.
     func startRegion() {
-        closeBar()
+        closeBar(endEdit: false)
         let content = NativeUi.column()
         let paint = makePaintPane(), topo = NativeUi.column()
         paintPane = paint; topoPane = topo
@@ -161,6 +166,11 @@ final class OfflineUi: NSObject {
             b.accessibilityTraits = .button
             tabs.addArrangedSubview(b)
             return b
+        }
+        if let e = editing {
+            topoTab = false; tabViews[1].isHidden = true
+            tabViews[0].setTitle("Editing \(e.name)", for: .normal); tabViews[0].titleLabel?.lineBreakMode = .byTruncatingTail
+            tabViews[0].widthAnchor.constraint(lessThanOrEqualToConstant: 230).isActive = true
         }
         let panel = bottomPanel(tabBox, "Close offline maps", 0.45, { [weak self] in self?.closeBar() }, content)
         bar = panel
@@ -344,6 +354,9 @@ final class OfflineUi: NSObject {
         let line = [status, String(format: "%.1f MB", Double(region.bytes) / 1048576)].filter { !$0.isBlank }.joined(separator: " · ")
         let info = NativeUi.text(line, 12, color: NativeUi.muted)
         let infoWrap = UIView(); infoWrap.pin(info, top: 4, leading: 0, bottom: 0, trailing: 0); content.addArrangedSubview(infoWrap)
+        let editButton = smallButton("Edit area", height: 40) { [weak self] in self?.editRegion(region, meta) }
+        editButton.accessibilityLabel = "Edit \(region.name)"
+        let editWrap = UIView(); editWrap.pin(editButton, top: 8, leading: 0, bottom: 0, trailing: 0); content.addArrangedSubview(editWrap)
         let heading = NativeUi.text(region.name, 16, bold: true); heading.numberOfLines = 1; heading.lineBreakMode = .byTruncatingTail
         let panel = bottomPanel(heading, "Close \(region.name)", 0.3, { [weak self] in self?.closeBar() }, content)
         bar = panel
@@ -372,6 +385,37 @@ final class OfflineUi: NSObject {
                 self.terrain.coverage(out, [cx - half, cy - half, cx + half, cy + half])
             }
         }
+    }
+    /// Opens [region] on the Paint tab, its area painted at the detail it was saved at, to paint
+    /// more, erase or change detail; Save changes replaces it. A rectangular region opens as its
+    /// painted cells.
+    private func editRegion(_ region: OfflineStore.Region, _ meta: OfflineStore.Metadata) {
+        if downloading { toast("Wait for the current download to finish.", long: false); return }
+        let cells = meta.cells.flatMap { PaintedArea.decode($0) } ?? rectangleCells(meta)
+        if cells.isEmpty { toast("This region cannot be edited.", long: false); return }
+        closeBar()
+        editing = Editing(id: region.id, name: region.name, base: MapSettings.Base(rawValue: meta.basemap) ?? .LINZ, overlays: meta.overlays, draft: area.snapshot())
+        area.replace(cells); topoTab = false
+        startRegion(); scheduleEstimate()
+        terrain.focus([Coordinate(meta.bounds.west, meta.bounds.south), Coordinate(meta.bounds.east, meta.bounds.north)], maximumZoom: 17)
+    }
+    /// A rectangular region as painted cells, at the paint detail that keeps its zoom (zoom 16 becomes Maximum).
+    private func rectangleCells(_ meta: OfflineStore.Metadata) -> [Int: Int] {
+        let b = meta.bounds, grid = Double(PaintedArea.GRID)
+        let detail = PaintedArea.DETAILS.firstIndex { $0 >= meta.zoom } ?? PaintedArea.DETAILS.count - 1
+        let x0 = Int(floor((b.west + 180) / 360 * grid)), x1 = Int(floor((b.east + 180) / 360 * grid))
+        let y0 = Int(floor(CameraMath.mercatorY(b.north) * grid)), y1 = Int(floor(CameraMath.mercatorY(b.south) * grid))
+        if x1 < x0 || y1 < y0 || (x1 - x0 + 1) * (y1 - y0 + 1) > 400_000 { return [:] }
+        var out: [Int: Int] = [:]
+        for y in y0...y1 { for x in x0...x1 { out[PaintedArea.key(x, y)] = detail } }
+        return out
+    }
+    /// Ends an edit without saving (or after Save changes started): the user's own painting returns.
+    private func endEditing() {
+        guard let e = editing else { return }
+        editing = nil
+        area.replace(e.draft); undoButton?.isEnabled = area.canUndo(); undoButton?.alpha = area.canUndo() ? 1 : 0.45
+        scheduleEstimate(); refreshOverlay(true)
     }
     private func renameRegion(_ region: OfflineStore.Region) {
         let a = UIAlertController(title: "Rename region", message: nil, preferredStyle: .alert)
@@ -508,8 +552,8 @@ final class OfflineUi: NSObject {
         let taWrap = UIView(); taWrap.pin(ta, top: 6, leading: 0, bottom: 0, trailing: 0); pane.addArrangedSubview(taWrap)
         let line = NativeUi.text("", 12.5); info = line
         let lineWrap = UIView(); lineWrap.pin(line, top: 6, leading: 0, bottom: 6, trailing: 0); pane.addArrangedSubview(lineWrap)
-        let name = field("Name (optional)", regionName); nameField = name
-        let download = smallButton("Download", primary: true, height: 44) { [weak self] in self?.downloadPainted(name.text ?? "") }
+        let name = field("Name (optional)", editing?.name ?? regionName); nameField = name
+        let download = smallButton(editing != nil ? "Save changes" : "Download", primary: true, height: 44) { [weak self] in self?.downloadPainted(name.text ?? "") }
         download.widthAnchor.constraint(equalToConstant: 116).isActive = true
         let bottom = NativeUi.row(spacing: 8)
         bottom.addArrangedSubview(name); bottom.addArrangedSubview(download)
@@ -607,6 +651,7 @@ final class OfflineUi: NSObject {
     private var draftWork: DispatchWorkItem?
     private func saveDraft() {
         draftWork?.cancel()
+        if editing != nil { return } // a saved region being edited is not the draft
         let w = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
             let cells = self.area.snapshot()
@@ -624,10 +669,10 @@ final class OfflineUi: NSObject {
     private var estimateRevision: Int64 = -1
     private func scheduleEstimate() {
         let loader = self.loader
-        let revision = area.revision, cells = area.snapshot(), base = loader.settings.base
+        let revision = area.revision, cells = area.snapshot(), base = editing?.base ?? loader.settings.base, topo = editing?.overlays ?? true
         estimator.async { [weak self] in
             let tiles = PaintedArea.tilesOf(cells)
-            let e = tiles.count <= TileLoader.MAX_PAINTED_TILES ? loader.estimate(tiles, base, true) : nil
+            let e = tiles.count <= TileLoader.MAX_PAINTED_TILES ? loader.estimate(tiles, base, topo) : nil
             DispatchQueue.main.async {
                 guard let self = self, self.area.revision == revision else { return }
                 self.estimate = e; self.estimateTiles = tiles.count; self.estimateRevision = revision; self.updatePaintInfo()
@@ -650,15 +695,23 @@ final class OfflineUi: NSObject {
         if downloading { toast("A region is already downloading.", long: false); return }
         let cells = area.snapshot()
         guard let bounds = PaintedArea.boundsOf(cells), let top = cells.values.max() else { toast("Paint the area you want first.", long: false); return }
-        regionName = name
+        let edit = editing
+        if edit == nil { regionName = name }
         let f = DateFormatter(); f.dateFormat = "d MMM"
-        let title = name.isBlank ? "Painted area " + f.string(from: Date()) : name
+        let title = name.isBlank ? (edit?.name ?? "Painted area " + f.string(from: Date())) : name
         do {
             downloading = true; progressText = "Preparing…"; showProgress()
-            try loader.downloadRegion(title, bounds, PaintedArea.DETAILS[top], base: loader.settings.base, includeTopo: true, painted: cells,
+            try loader.downloadRegion(title, bounds, PaintedArea.DETAILS[top], base: edit?.base ?? loader.settings.base, includeTopo: edit?.overlays ?? true, painted: cells,
+                                      replaces: edit?.id,
                                       progress: { [weak self] p in self?.progressText = p; self?.showProgress() }) { [weak self] in self?.downloadDone() }
-            // The painting is now a saved region: clear it (Undo brings it back).
-            area.clear(); areaChanged(true)
+            if let edit = edit {
+                // The edit is saving: back to the painting the user had before it.
+                endEditing(); if bar != nil { startRegion() }
+                toast("Saving changes to \(edit.name)", long: false)
+            } else {
+                // The painting is now a saved region: clear it (Undo brings it back).
+                area.clear(); areaChanged(true)
+            }
         } catch {
             downloading = false; showProgress()
             info?.textColor = NativeUi.orange; info?.text = "\(error)"

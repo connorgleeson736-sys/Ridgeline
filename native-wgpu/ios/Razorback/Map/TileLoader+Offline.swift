@@ -80,6 +80,7 @@ extension TileLoader {
     /// elevation profiles must work offline. [progress] and [done] run on the main thread.
     func downloadRegion(_ name: String, _ bounds: GeoBounds, _ maxZoom: Int, base: MapSettings.Base, includeTopo: Bool = true, resume: String? = nil,
                         painted: [Int: Int]? = nil, extra: (((String) -> Data?) -> Void)? = nil, profiles: [[Coordinate]] = [],
+                        replaces: String? = nil,
                         progress: @escaping (String) -> Void, done: @escaping () -> Void) throws {
         var display = settings; display.base = base
         let detail = base == .TOPO ? min(maxZoom, TOPO_MAX_ZOOM) : maxZoom
@@ -185,6 +186,8 @@ extension TileLoader {
             prefetching.wait()
             batch.flush()
             self.offline.status(region, status)
+            // An edited region: complete, it takes the old one's place (OfflineStore.replace).
+            if status == "Ready", let old = replaces, old != region { self.offline.replace(old, region) }
             Thread.current.threadDictionary[TileLoader.REGION] = nil
             state.finish()
             DispatchQueue.main.async { done() }

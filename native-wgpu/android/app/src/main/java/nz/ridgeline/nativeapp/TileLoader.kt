@@ -883,6 +883,9 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                                 /** Lines whose elevation profiles must work offline (their preview's
                                  * elevation tiles, and the detailed one's to the region's detail). */
                                 profiles:List<List<Coordinate>> = emptyList(),
+                                /** A saved region this download replaces once it is complete (an edited
+                                 * region): files both use are kept; the old one's other files go with it. */
+                                replaces:String?=null,
                                 progress:(String)->Unit,done:()->Unit){
         val display=mapSettings.state.copy(base=base);val detail=if(display.base==MapSettings.Base.TOPO)minOf(maxZoom,TOPO_MAX_ZOOM)else maxZoom
         // A painted area downloads exactly its painted cells, each to its own detail.
@@ -952,6 +955,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 }
                 flushBatch(region)
                 offline.status(region,"Ready")
+                if(replaces!=null&&replaces!=region)offline.replace(replaces,region)
             }catch(e:Exception){runCatching{flushBatch(region)};offline.status(region,if(downloadCancel.get()||dead)"Partial · cancelled"else"Partial · source unavailable")}
             finally{regionBatch.remove();regionSources.remove();prefetch.close();if(regionPrefetch===prefetch)regionPrefetch=null;regionContext.remove();view.post{if(!dead)done()}}
         }
