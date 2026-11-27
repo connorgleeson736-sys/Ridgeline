@@ -34,9 +34,9 @@ jobs:
         with: { distribution: temurin, java-version: '21' }
       - name: Android NDK, Rust targets and a software GPU
         run: |
-          # The renderer's GPU tests need a Vulkan device; the runner has none, so Mesa's
-          # software one (lavapipe), as on the machines the app has been built on.
-          sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers libvulkan1 > /dev/null
+          # The renderer's GPU tests run on Vulkan and OpenGL ES; the runner has neither, so
+          # Mesa's software ones (lavapipe, llvmpipe via EGL), as on the build machine.
+          sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers libvulkan1 libegl1 libegl-mesa0 libgl1-mesa-dri libgles2 > /dev/null
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "platforms;android-36" "build-tools;36.0.0" > /dev/null
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
