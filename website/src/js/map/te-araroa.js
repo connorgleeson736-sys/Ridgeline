@@ -102,7 +102,9 @@ export function features(d) {
   for (const s of d.sections) if (s.alternative && s.line) lines.push({ type: 'Feature', properties: { kind: 'option', section: s.slug }, geometry: { type: 'MultiLineString', coordinates: s.line } });
   // Places known only by their town are listed with their section, not drawn.
   const places = d.places.map((p, i) => ({ p, i })).filter(({ p }) => !p.approx).map(({ p, i }) => ({ type: 'Feature', properties: { i, name: p.name, type: p.type, hut: /^hut$/i.test(p.type) }, geometry: { type: 'Point', coordinates: p.point } }));
-  const stops = d.resupply.map((r, i) => ({ type: 'Feature', properties: { i, name: r.name, level: r.level, kind: r.kind || (r.level === 'full' ? 'supermarket' : r.level === 'box' ? 'box' : 'store') }, geometry: { type: 'Point', coordinates: r.point } }));
+  // stocked: shops are listed at the stop, so closer in its shops replace it (style.js).
+  const stocked = new Set((d.shops || []).map((x) => x.stop));
+  const stops = d.resupply.map((r, i) => ({ type: 'Feature', properties: { i, name: r.name, level: r.level, stocked: stocked.has(i), kind: r.kind || (r.level === 'full' ? 'supermarket' : r.level === 'box' ? 'box' : 'store') }, geometry: { type: 'Point', coordinates: r.point } }));
   // "Te Araroa" once on each island, fixed at the middle of the island's trail, written
   // along it: a smoothed copy of the trail about that point, one per zoom band (longer and
   // smoother further out), each short enough to sit within one tile and its buffer, so

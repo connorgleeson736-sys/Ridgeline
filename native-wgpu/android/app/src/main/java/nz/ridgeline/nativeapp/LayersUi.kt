@@ -186,10 +186,12 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         // Theme: automatic follows the phone; the map's sky follows the theme.
         legend(parent,"Theme")
         val display=activity.getSharedPreferences("display",0);val theme=display.getInt("theme",0)
-        parent.addView(LinearLayout(activity).apply{
+        // Not baseline-aligned: the selected (filled) button's text sits differently and
+        // pulled it below the other two.
+        parent.addView(LinearLayout(activity).apply{isBaselineAligned=false
             for((i,label)in listOf("Automatic","Light","Dark").withIndex())addView(NativeUi.button(activity,label,i==theme){
                 if(display.getInt("theme",0)!=i){display.edit().putInt("theme",i).commit();dismiss();(activity as? MainActivity)?.restartForTheme()?:activity.recreate()}
-            }.apply{minimumHeight=0;minHeight=0;contentDescription="Theme: $label"},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})
+            }.apply{minimumHeight=0;minHeight=0;maxLines=1;contentDescription="Theme: $label"},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})
         })
         legend(parent,"Terrain relief");slider(parent,"Terrain relief",10,((state.relief-1)*10).toInt(),{String.format(java.util.Locale.ROOT,"%.1f×",1+it/10f)}){v->settings.change{it.copy(relief=1+v/10f)}}
         NativeUi.divider(parent)
