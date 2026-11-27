@@ -239,7 +239,7 @@ ${near.length ? `<h3>Walks nearby</h3>${linkList(near.map(([v, d]) => `<li><a hr
 ${hutsNear.length ? `<h3>Huts nearby</h3>${linkList(hutsNear.map(([h, d]) => `<li><a href="${hutUrl(h)}">${esc(h.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
 <p class="fine">Walk details from DOC (CC BY 4.0). <a href="${doc}" rel="noopener">DOC's page for this walk ↗</a></p>`;
     out.push({ rel: `walks/${w.slug}/index.html`, html: mapPage({
-      path: walkUrl(w), title: `${w.name} – map, huts and distance | Razorback Maps`, description: desc, h1: w.name, image: w.image,
+      path: walkUrl(w), title: `${w.name} – 3D map and elevation profile`, description: desc, h1: w.name, image: w.image,
       open: `w=${w.guid}`, view: viewOf(w.lines, w.point, 12.5), panel: 'walk', article,
       crumbs: [['Razorback Maps', '/'], ...regionCrumb(w.region), [w.name, walkUrl(w)]],
       sub: ['DOC walk', w.region].filter(Boolean).join(' · '),
@@ -296,7 +296,7 @@ ${dws.length ? `<h3>DOC walks on this section</h3>${linkList(dws.map((w) => `<li
 ${prev || next ? `<nav class="prev-next">${prev ? `<a href="${taUrl(prev)}">← ${esc(prev.name)}</a>` : '<span></span>'}${next ? `<a href="${taUrl(next)}">${esc(next.name)} →</a>` : ''}</nav>` : ''}
 <p class="fine">Section notes from the Te Araroa Trust (CC BY 4.0).</p>`;
     out.push({ rel: `te-araroa/${s.slug}/index.html`, html: mapPage({
-      path: taUrl(s), title: `Te Araroa: ${s.name} – map, huts and food | Razorback Maps`, description: desc, h1: `Te Araroa: ${s.name}`,
+      path: taUrl(s), title: `Te Araroa: ${s.name} – 3D map and elevation profile`, description: desc, h1: `Te Araroa: ${s.name}`,
       open: `ta=${s.slug}`, view: viewOf(lines, null), panel: 'te-araroa', panelTitle: s.name, article,
       crumbs: [['Razorback Maps', '/'], ['Te Araroa', TA_URL], [s.name, taUrl(s)]],
       sub: s.alternative ? `Te Araroa alternative · ${s.region || island}` : `Te Araroa section ${s.n} · ${s.region || island}`,
