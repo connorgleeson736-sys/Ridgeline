@@ -873,6 +873,9 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     fun renameRegion(id:String,name:String,callback:()->Unit){offlineQueries.execute{offline.rename(id,name);view.post{if(!dead)callback()}}}
     fun removeRegion(id:String,callback:()->Unit){downloadJobs.execute{offline.delete(id);view.post{if(!dead)callback()}}}
     fun cancelDownload(){downloadCancel.set(true);regionPrefetch?.close();downloadLease?.release(true)}
+    /** How the last region download ended: "Ready", "cancelled" (Stop) or "failed". Read in
+     * its done callback (a download in parts goes on only after "Ready"). */
+    @Volatile var lastDownloadOutcome="Ready";private set
     /** [base]: imagery to download; [includeTopo]: also NZ Topo and the mapped
      * overlays (Capacitor's option); [resume]: continue that region in place. */
     internal fun downloadRegion(name:String,bounds:Bounds,maxZoom:Int,base:MapSettings.Base=mapSettings.state.base,includeTopo:Boolean=true,resume:String?=null,
@@ -956,7 +959,9 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 flushBatch(region)
                 offline.status(region,"Ready")
                 if(replaces!=null&&replaces!=region)offline.replace(replaces,region)
-            }catch(e:Exception){runCatching{flushBatch(region)};offline.status(region,if(downloadCancel.get()||dead)"Partial · cancelled"else"Partial · source unavailable")}
+                lastDownloadOutcome="Ready"
+            }catch(e:Exception){runCatching{flushBatch(region)};val stopped=downloadCancel.get()||dead;lastDownloadOutcome=if(stopped)"cancelled" else "failed"
+                offline.status(region,if(stopped)"Partial · cancelled"else"Partial · source unavailable")}
             finally{regionBatch.remove();regionSources.remove();prefetch.close();if(regionPrefetch===prefetch)regionPrefetch=null;regionContext.remove();view.post{if(!dead)done()}}
         }
     }

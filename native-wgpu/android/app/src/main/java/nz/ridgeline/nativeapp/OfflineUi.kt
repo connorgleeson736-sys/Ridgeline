@@ -108,6 +108,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         bar?.let{root.removeView(it)};bar=null;progressView=null;progressRow=null
         tick?.let{root.removeCallbacks(it)};tick=null
         restoreStyle();loader.coverageOverride=false
+        showStatusChip()
     }
     private fun restoreStyle(){styleBefore?.let{before->styleBefore=null;loader.mapSettings.change{it.copy(threeD=before.threeD)}}}
     private fun removeFrame(){frame?.let{root.removeView(it)};frame=null}
@@ -293,7 +294,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val base=runCatching{MapSettings.Base.valueOf(meta.basemap)}.getOrDefault(MapSettings.Base.LINZ)
         val cells=meta.cells?.let{PaintedArea.decode(it)}
         if(meta.cells!=null&&cells==null){Toast.makeText(activity,"This region can't be resumed.",Toast.LENGTH_LONG).show();return}
-        downloading=true;progressText="Resuming…";showProgress()
+        downloading=true;downloadTitle=region.name;progressText="Resuming…";showProgress()
         // The region's own choices, not the panel's current ones.
         runCatching{loader.downloadRegion(region.name,meta.bounds,meta.zoom,base,meta.overlays,resume=region.id,painted=cells,progress={progressText=it;showProgress()}){downloadDone()}}
             .onFailure{downloading=false;showProgress();Toast.makeText(activity,it.message?:"Could not resume.",Toast.LENGTH_LONG).show()}
@@ -305,7 +306,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     internal fun startCorridor(title:String,cells:Map<Int,Int>,base:MapSettings.Base,extra:((String)->ByteArray?)->Unit,profiles:List<List<Coordinate>>,progress:(String)->Unit,done:()->Unit):Boolean{
         if(downloading)return false
         val bounds=PaintedArea.boundsOf(cells)?:return false
-        downloading=true;progressText="Preparing…";showProgress();progress(progressText)
+        downloading=true;downloadTitle=title;progressText="Preparing…";showProgress();progress(progressText)
         try{
             loader.downloadRegion(title,bounds,cells.values.maxOf{PaintedArea.DETAILS[it]},base,true,painted=cells,extra=extra,profiles=profiles,
                 progress={progressText=it;showProgress();progress(it)}){downloadDone();done()}
@@ -343,7 +344,29 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** Adds [view] above the map but under the offline bar. */
     private fun addOverMap(view:View){root.addView(view,bar?.let{root.indexOfChild(it)}?.takeIf{it>=0}?:root.childCount,FrameLayout.LayoutParams(-1,-1))}
-    private fun showProgress(){progressRow?.visibility=if(downloading)View.VISIBLE else View.GONE;progressView?.text=if(downloading)"Downloading · $progressText" else ""}
+    private fun showProgress(){progressRow?.visibility=if(downloading)View.VISIBLE else View.GONE;progressView?.text=if(downloading)"Downloading · ${withPercent(progressText)}" else "";showStatusChip()}
+    /** The download's name, for the status on the map. */
+    private var downloadTitle=""
+    /** "1,234 / 5,678" with its percentage added. */
+    private fun withPercent(text:String):String{
+        val m=Regex("([\\d,]+) / ([\\d,]+)").find(text)?:return text
+        val done=m.groupValues[1].replace(",","").toDoubleOrNull()?:return text;val total=m.groupValues[2].replace(",","").toDoubleOrNull()?:return text
+        return if(total>0)"$text (${(done*100/total).toInt().coerceIn(0,100)}%)" else text
+    }
+    /** Download status on the map, wherever you are, while the Offline maps panel (which
+     * shows its own progress row) is closed; tap it to open the panel. */
+    private var statusChip:TextView?=null
+    private fun showStatusChip(){
+        if(!downloading||bar!=null){statusChip?.let{root.removeView(it)};statusChip=null;return}
+        val chip=statusChip?:TextView(activity).apply{
+            textSize=12f;setPadding(dp(12),dp(7),dp(12),dp(7));setTextColor(NativeUi.ink);elevation=dp(4).toFloat();maxLines=2
+            background=NativeUi.background(activity,NativeUi.glass,14);isClickable=true;setOnClickListener{startRegion()}
+            contentDescription="Download status. Opens Offline maps."
+            root.addView(this,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{topMargin=dp(100);leftMargin=dp(16);rightMargin=dp(16)})
+        }.also{statusChip=it}
+        val name=downloadTitle.ifBlank{"map"}
+        chip.text="Downloading $name · ${withPercent(progressText)}"
+    }
     /** Bottom bar in the route bar's style: paper, rounded top, [heading] and ✕,
      * scrolling content up to [maxFraction] of the screen. */
     private fun bottomPanel(heading:View,closeLabel:String,maxFraction:Float,close:()->Unit,content:LinearLayout):LinearLayout{
@@ -501,7 +524,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         if(edit==null)regionName=name
         val title=name.ifBlank{edit?.name?:("Painted area "+java.text.SimpleDateFormat("d MMM",java.util.Locale.getDefault()).format(java.util.Date()))}
         try{
-            downloading=true;progressText="Preparing…";showProgress()
+            downloading=true;downloadTitle=title;progressText="Preparing…";showProgress()
             loader.downloadRegion(title,bounds,cells.values.maxOf{PaintedArea.DETAILS[it]},edit?.base?:paintBase,edit?.overlays?:true,painted=cells,replaces=edit?.id,progress={progressText=it;showProgress()}){downloadDone()}
             if(edit!=null){
                 // The edit is saving: back to the painting the user had before it.
@@ -629,7 +652,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
             try{
                 val b=bounds();loader.regionEstimate(b,zoom(),regionBases[baseChoice],regionOverlays)
                 regionName=name.text.toString();val title=regionName.ifBlank{"Region "+java.text.SimpleDateFormat("d MMM HH:mm",java.util.Locale.getDefault()).format(java.util.Date())}
-                downloading=true;progressText="Preparing…";showProgress()
+                downloading=true;downloadTitle=title;progressText="Preparing…";showProgress()
                 loader.downloadRegion(title,b,zoom(),regionBases[baseChoice],regionOverlays,progress={progressText=it;showProgress()}){downloadDone()}
             }catch(e:Exception){downloading=false;showProgress();line.setTextColor(NativeUi.orange);line.text=e.message?:"Region could not be started."}
         }

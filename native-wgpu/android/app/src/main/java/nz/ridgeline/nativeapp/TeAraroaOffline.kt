@@ -30,4 +30,28 @@ internal object TeAraroaOffline {
         return order.subList(start,minOf(order.size,start+count))
     }
     fun island(d:TeAraroa,island:String)=d.mains.filter{it.island.equals(island,true)}.sortedBy{it.from}
+    /** The main sections from [first] to [last] inclusive, in walking order (either may come first). */
+    fun range(d:TeAraroa,first:TeAraroa.Section,last:TeAraroa.Section,nobo:Boolean):List<TeAraroa.Section>{
+        val order=d.walking(d.mains.sortedBy{it.from},nobo)
+        val a=order.indexOfFirst{it.slug==first.slug};val b=order.indexOfFirst{it.slug==last.slug}
+        if(a<0||b<0)return listOf(first,last).distinctBy{it.slug}
+        return order.subList(minOf(a,b),maxOf(a,b)+1)
+    }
+    /** Tiles one download of [mains] (with their bypasses) at [detail] would hold. */
+    fun tiles(d:TeAraroa,mains:List<TeAraroa.Section>,detail:Int)=PaintedArea.tilesOf(cells(d,withBypasses(d,mains),detail)).size
+    /** [mains] (in order) split into consecutive parts that each fit one download
+     * ([limit] tiles): a whole island at maximum detail is several downloads, one
+     * after another, instead of "too large". A section that alone is over the limit
+     * is a part of its own (its download refuses it; the caller says so). */
+    fun parts(d:TeAraroa,mains:List<TeAraroa.Section>,detail:Int,limit:Int):List<List<TeAraroa.Section>>{
+        if(mains.isEmpty())return emptyList()
+        if(tiles(d,mains,detail)<=limit)return listOf(mains)
+        val out=ArrayList<List<TeAraroa.Section>>();var group=ArrayList<TeAraroa.Section>()
+        for(s in mains){
+            val trial=group+s
+            if(group.isNotEmpty()&&tiles(d,trial,detail)>limit){out.add(group);group=arrayListOf(s)}else group=ArrayList(trial)
+        }
+        if(group.isNotEmpty())out.add(group)
+        return out
+    }
 }

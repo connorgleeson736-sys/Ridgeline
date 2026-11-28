@@ -56,4 +56,28 @@ class TeAraroaOfflineTest {
         assertTrue(System.currentTimeMillis()-s.load("https://example.org/a")!!.second<60_000)
         dir.deleteRecursively()
     }
+    @Test fun fromOneSectionToAnotherInWalkingOrder(){
+        val order=d.mains.sortedBy{it.from}
+        val a=order[3];val b=order[7]
+        assertEquals(order.subList(3,8).map{it.slug},TeAraroaOffline.range(d,a,b,false).map{it.slug})
+        // Chosen the other way round, the same stretch.
+        assertEquals(order.subList(3,8).map{it.slug}.toSet(),TeAraroaOffline.range(d,b,a,false).map{it.slug}.toSet())
+        assertEquals(listOf(a.slug),TeAraroaOffline.range(d,a,a,true).map{it.slug})
+    }
+    @Test fun anIslandAtMaximumDetailIsSplitIntoPartsThatEachFit(){
+        val limit=TileLoader.MAX_PAINTED_TILES
+        for(island in listOf("NI","SI")){
+            val mains=TeAraroaOffline.island(d,island)
+            val parts=TeAraroaOffline.parts(d,mains,3,limit)
+            println("Te Araroa $island at maximum detail: ${parts.size} parts, ${parts.map{TeAraroaOffline.tiles(d,it,3)}} tiles")
+            assertTrue("$island needs more than one part",parts.size>1)
+            // Every section once, in order, and each part within one download.
+            assertEquals(mains.map{it.slug},parts.flatten().map{it.slug})
+            for(part in parts)assertTrue(TeAraroaOffline.tiles(d,part,3)<=limit)
+        }
+        // Small enough: one part, as before.
+        val few=TeAraroaOffline.island(d,"SI").take(2)
+        assertEquals(1,TeAraroaOffline.parts(d,few,3,limit).size)
+    }
 }
+
