@@ -46,7 +46,17 @@ final class OfflineStore {
     }
     private func bind(_ s: OpaquePointer, _ i: Int32, _ text: String) { sqlite3_bind_text(s, i, text, -1, OfflineStore.TRANSIENT) }
     private func text(_ s: OpaquePointer, _ i: Int32) -> String? { sqlite3_column_text(s, i).map { String(cString: $0) } }
-    private func key(_ url: String) -> String { SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined() }
+    /// A stored file's key: its address without the API key (OfflineStore.storedUrl).
+    private func key(_ url: String) -> String { digest(OfflineStore.storedUrl(url)) }
+    private func digest(_ url: String) -> String { SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined() }
+    /// A file's address as stored offline: without its API key (LINZ's "api=" parameter),
+    /// so a new key still finds the regions saved with an earlier one (as Android's storedUrl).
+    static func storedUrl(_ url: String) -> String {
+        let r = url.replacingOccurrences(of: "([?&])api=[^&#]*&?", with: "$1", options: .regularExpression)
+        var end = r.endIndex
+        while end > r.startIndex, "?&".contains(r[r.index(before: end)]) { end = r.index(before: end) }
+        return String(r[..<end])
+    }
     private func encode(_ m: Metadata) -> String {
         var o: [String: Any] = ["west": m.bounds.west, "south": m.bounds.south, "east": m.bounds.east, "north": m.bounds.north, "zoom": m.zoom, "basemap": m.basemap, "overlays": m.overlays]
         if let c = m.cells { o["cells"] = c }
@@ -73,12 +83,17 @@ final class OfflineStore {
     /// The stored body for [url], if a saved region has it.
     func read(_ url: String) -> Data? {
         lock.lock(); defer { lock.unlock() }
-        guard db != nil, hasResources(), let s = prepare("SELECT body FROM resources WHERE key=?") else { return nil }
-        defer { sqlite3_finalize(s) }
-        bind(s, 1, key(url))
-        guard sqlite3_step(s) == SQLITE_ROW else { return nil }
-        let n = Int(sqlite3_column_bytes(s, 0))
-        return n > 0 ? Data(bytes: sqlite3_column_blob(s, 0), count: n) : Data()
+        guard db != nil, hasResources() else { return nil }
+        func find(_ k: String) -> Data? {
+            guard let s = prepare("SELECT body FROM resources WHERE key=?") else { return nil }
+            defer { sqlite3_finalize(s) }
+            bind(s, 1, k)
+            guard sqlite3_step(s) == SQLITE_ROW else { return nil }
+            let n = Int(sqlite3_column_bytes(s, 0))
+            return n > 0 ? Data(bytes: sqlite3_column_blob(s, 0), count: n) : Data()
+        }
+        // Files saved before keys left out the API key were keyed by the whole address.
+        return find(key(url)) ?? (OfflineStore.storedUrl(url) != url ? find(digest(url)) : nil)
     }
     func begin(_ name: String, _ metadata: Metadata?) -> String {
         lock.lock(); defer { lock.unlock() }

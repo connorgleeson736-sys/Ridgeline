@@ -36,7 +36,9 @@ class OfflineStore(context:Context,name:String="offline-v1.sqlite"):SQLiteOpenHe
         db.execSQL("CREATE INDEX membership_key ON membership(key)")
     }
     override fun onUpgrade(db:SQLiteDatabase,old:Int,new:Int){check(old==1&&new==2){"Unsupported offline schema"};db.execSQL("ALTER TABLE regions ADD COLUMN metadata TEXT")}
-    private fun key(url:String):String {
+    /** A stored file's key: its address without the API key ([storedUrl]). */
+    private fun key(url:String):String=digest(storedUrl(url))
+    private fun digest(url:String):String {
         val digest=MessageDigest.getInstance("SHA-256").digest(url.toByteArray());val hex="0123456789abcdef"
         return buildString(64){for(byte in digest){val n=byte.toInt() and 255;append(hex[n ushr 4]);append(hex[n and 15])}}
     }
@@ -44,7 +46,9 @@ class OfflineStore(context:Context,name:String="offline-v1.sqlite"):SQLiteOpenHe
 
     fun read(url:String):ByteArray?{
         if(resourceState.get()==0||!hasResources())return null
-        return readHandle.get().query("resources",arrayOf("body"),"key=?",arrayOf(key(url)),null,null,null).use{if(it.moveToFirst())it.getBlob(0)else null}
+        fun find(k:String)=readHandle.get().query("resources",arrayOf("body"),"key=?",arrayOf(k),null,null,null).use{if(it.moveToFirst())it.getBlob(0)else null}
+        // Files saved before keys left out the API key were keyed by the whole address.
+        return find(key(url))?:if(storedUrl(url)!=url)find(digest(url))else null
     }
     @Synchronized fun begin(name:String,metadata:Metadata?=null):String {
         val id=UUID.randomUUID().toString();val db=writableDatabase;readHandle.publish(db);db.insertOrThrow("regions",null,ContentValues().apply{put("id",id);put("name",name);put("status","Downloading");if(metadata!=null)put("metadata",encode(metadata))});return id
@@ -92,3 +96,8 @@ class OfflineStore(context:Context,name:String="offline-v1.sqlite"):SQLiteOpenHe
     @Synchronized fun delete(id:String){val db=writableDatabase;db.beginTransaction();try{db.delete("membership","region=?",arrayOf(id));db.delete("regions","id=?",arrayOf(id));db.execSQL("DELETE FROM resources WHERE NOT EXISTS(SELECT 1 FROM membership m WHERE m.key=resources.key)");db.setTransactionSuccessful()}finally{db.endTransaction()}}
     @Synchronized override fun close(){readHandle.clear();super.close()}
 }
+/** A file's address as stored offline: without its API key (LINZ's "api=" parameter),
+ * so a new key (a rotated or build-time LINZ_API_KEY) still finds the regions saved
+ * with an earlier one. Downloads were keyed by the whole address, key included, and
+ * all went missing offline when the app's key changed. */
+internal fun storedUrl(url:String):String=url.replace(Regex("([?&])api=[^&#]*&?"),"$1").trimEnd('?','&')
