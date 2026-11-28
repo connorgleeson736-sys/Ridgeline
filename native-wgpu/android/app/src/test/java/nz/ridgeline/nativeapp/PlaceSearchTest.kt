@@ -27,7 +27,7 @@ class PlaceSearchTest {
         search.search("warm",queenstown)
         val start=System.nanoTime();repeat(10){search.search("gillespie p",queenstown)}
         val ms=(System.nanoTime()-start)/10/1_000_000.0
-        assertTrue("$ms ms per search",ms<60)
+        assertTrue("$ms ms per search (limit ${60*SPEED_ROOM})",ms<60*SPEED_ROOM)
     }
 }
 class PlaceSearchLoadTimeTest {
@@ -35,6 +35,10 @@ class PlaceSearchLoadTimeTest {
         val lines=File("src/main/assets/search/places.tsv").readLines()
         // Warm: no regular expressions or double normalisation per name (was ~250 ms here).
         val ms=(0 until 3).map{val start=System.nanoTime();PlaceSearch(lines.asSequence());(System.nanoTime()-start)/1_000_000}.last()
-        assertTrue("$ms ms to build the index",ms<150)
+        assertTrue("$ms ms to build the index (limit ${150*SPEED_ROOM})",ms<150*SPEED_ROOM)
     }
 }
+/** Speed limits are for a developer's machine. GitHub's shared build machines
+ * (GITHUB_ACTIONS=true) are several times slower and busy with other work, so
+ * there the limits get three times the room; local builds keep the strict ones. */
+internal val SPEED_ROOM=if(System.getenv("GITHUB_ACTIONS")=="true")3 else 1
