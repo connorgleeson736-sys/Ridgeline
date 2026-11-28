@@ -5,6 +5,7 @@
 #   ANDROID_UPLOAD_KEYSTORE    optional: base64 of the Play Store upload keystore
 #   ANDROID_UPLOAD_PASSWORD    its password (store and key)
 #   ANDROID_UPLOAD_KEY_ALIAS   its key alias
+#   ANDROID_UPLOAD_KEY_PASSWORD  optional: the key's own password, if not the store's
 #   LINZ_API_KEY               the LINZ Basemaps key compiled into the app
 # Runs when the app's version changes (build.gradle.kts) and on demand.
 name: Android
@@ -76,7 +77,11 @@ jobs:
           RIDGELINE_UPLOAD_KEYSTORE: ${{ runner.temp }}/upload.keystore
           RIDGELINE_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_PASSWORD }}
           RIDGELINE_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
-        run: native-wgpu/android/gradlew --max-workers=2 -p native-wgpu/android -PridgelineAbis=arm64-v8a,armeabi-v7a,x86_64 :app:bundleRelease
+          UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+        run: |
+          # The key's own password, when it differs from the store's (else the store's is used).
+          if [ -n "$UPLOAD_KEY_PASSWORD" ]; then export RIDGELINE_UPLOAD_KEY_PASSWORD="$UPLOAD_KEY_PASSWORD"; fi
+          native-wgpu/android/gradlew --max-workers=2 -p native-wgpu/android -PridgelineAbis=arm64-v8a,armeabi-v7a,x86_64 :app:bundleRelease
       - name: Remove the keys
         if: always()
         run: rm -f "$RUNNER_TEMP/test.keystore" "$RUNNER_TEMP/upload.keystore"
