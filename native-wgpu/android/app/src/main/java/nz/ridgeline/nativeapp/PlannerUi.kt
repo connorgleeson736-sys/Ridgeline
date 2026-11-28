@@ -87,6 +87,10 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     internal var extraResults:(String,Coordinate)->List<PlaceSearch.Result> = {_,_->emptyList()}
     /** Fills the drawer's saved-regions section under the routes (OfflineUi). */
     var savedRegions:(LinearLayout,()->Unit)->Unit={_,_->}
+    /** Saved regions left unfinished, flagged beside "Download offline region". */
+    private var unfinished=0;private var unfinishedView:TextView?=null
+    fun setUnfinished(count:Int){unfinished=count;showUnfinished()}
+    private fun showUnfinished(){unfinishedView?.apply{visibility=if(unfinished>0)View.VISIBLE else View.GONE;text="⚠ $unfinished";contentDescription="$unfinished unfinished offline region${if(unfinished==1)"" else "s"}, listed above"}}
     var onProfilePoint:(Coordinate?)->Unit={}
     var onDrawing:(Boolean)->Unit={}
     /** Bottom map controls move above the route sheet's overlapping edge. */
@@ -444,8 +448,13 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         sidebar.addView(ScrollView(activity).apply{addView(NativeUi.column(activity).apply{addView(results);addView(drawerList);addView(regions)})},LinearLayout.LayoutParams(-1,0,1f))
         savedRegions(regions){dismissDrawer()}
         val offlineButton=NativeUi.button(activity,"Download offline region",true){dismissDrawer();onOffline()}.apply{textSize=13f}
-        sidebar.addView(offlineButton,LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(8)})
-        routesContent=listOf(heading,importButton,gap,createButton,drawerList!!,regions,offlineButton)
+        // Beside it, a small warning while saved regions are unfinished (they are listed above).
+        val warning=TextView(activity).apply{textSize=12f;setTextColor(NativeUi.orange);setTypeface(null,android.graphics.Typeface.BOLD);gravity=Gravity.CENTER;setPadding(dp(8),0,dp(4),0);visibility=View.GONE}
+        unfinishedView=warning;showUnfinished()
+        val offlineRow=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
+            addView(offlineButton,LinearLayout.LayoutParams(0,dp(40),1f));addView(warning,LinearLayout.LayoutParams(-2,dp(40)))}
+        sidebar.addView(offlineRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        routesContent=listOf(heading,importButton,gap,createButton,drawerList!!,regions,offlineRow)
         loadSearch()
         overlay.addView(sidebar,FrameLayout.LayoutParams(minOf(dp(300),activity.resources.displayMetrics.widthPixels-dp(64)),-1,Gravity.START).apply{setMargins(dp(10),dp(10),0,dp(10))})
         // Above any bottom bar (they are raised 12 dp), as the layers panel: the menu

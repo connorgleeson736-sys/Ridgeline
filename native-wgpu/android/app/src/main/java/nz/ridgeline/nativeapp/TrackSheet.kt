@@ -968,7 +968,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         taTop.addView(tabs,LinearLayout.LayoutParams(-1,-2));taTop.addView(list,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)});taTop.visibility=View.VISIBLE
         show(tab)
         fine.text="From Te Araroa Trust (teararoa.org.nz, CC BY 4.0); food stops from walkers' resupply guides.";fine.visibility=View.VISIBLE
-        offlineButton.visibility=View.VISIBLE;offlineButton.setOnClickListener{taOffline(d,null)}
+        offlineButton.visibility=View.VISIBLE;offlineButton.setOnClickListener{onOpenTaOffline(null)}
         middle(id)
     }
     /** One section (or bypass): previous and next, profile, introduction, live alerts,
@@ -1034,7 +1034,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         }
         link=TeAraroa.sectionPage(slug);page.text="Te Araroa page";page.visibility=View.VISIBLE;page.setOnClickListener{open(link)}
         if(line.size>=2){saveButton.visibility=View.VISIBLE;saveButton.setOnClickListener{saveRoute("Te Araroa: ${s.name}",DocTracks.simplify(line,2000))}}
-        offlineButton.visibility=View.VISIBLE;offlineButton.setOnClickListener{taOffline(d,s)}
+        offlineButton.visibility=View.VISIBLE;offlineButton.setOnClickListener{onOpenTaOffline(s.slug)}
         fine.text="From Te Araroa Trust (teararoa.org.nz, CC BY 4.0). Alerts are live.";fine.visibility=View.VISIBLE
         middle(id)
     }
@@ -1155,125 +1155,37 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     /** Starts a region download (OfflineUi.startCorridor); false if one is running. */
     var onOfflineDownload:(String,Map<Int,Int>,MapSettings.Base,((String)->ByteArray?)->Unit,List<List<Coordinate>>,(String)->Unit,()->Unit)->Boolean={_,_,_,_,_,_,_->false}
     @Volatile private var taDownloading=false
-    /** [from]: the section open (null: the trail's page). */
-    /** The Te Araroa download chooser for the whole trail (the Offline maps page). */
-    fun downloadTeAraroa():Boolean{val d=teAraroa?:return false;taOffline(d,null);return true}
-    private fun taOffline(d:TeAraroa,from:TeAraroa.Section?){
-        if(taDownloading){Toast.makeText(activity,"A Te Araroa download is already running.",Toast.LENGTH_SHORT).show();return}
-        // The trail on the map while choosing, so the stretch being downloaded can be seen.
-        if(!loader.mapSettings.state.teAraroa)loader.mapSettings.change{it.copy(teAraroa=true)}
-        val island=from?.island?:""
-        val islandName=if(island=="SI")"South Island" else "North Island"
-        val scopes=ArrayList<Pair<String,()->List<TeAraroa.Section>>>()
-        if(from!=null){
-            scopes+="This section · ${from.name.let{if(it.length<=32)it else it.take(31)+"…"}}" to {listOf(from)}
-            if(!from.alternative)scopes+="This and the next 4 sections" to {TeAraroaOffline.following(d,from,5,nobo)}
-            scopes+="All of the $islandName" to {TeAraroaOffline.island(d,island.ifBlank{"NI"})}
-        }else{
-            scopes+="North Island" to {TeAraroaOffline.island(d,"NI")}
-            scopes+="South Island" to {TeAraroaOffline.island(d,"SI")}
-        }
-        scopes+="The whole trail" to {d.mains.sortedBy{it.from}}
-        val range="Choose sections (from – to)…"
-        val labels=listOf(range)+scopes.map{it.first}
-        AlertDialog.Builder(activity).setTitle("Download Te Araroa for offline")
-            .setItems(labels.toTypedArray()){_,i->
-                if(i==0)chooseTaRange(d,from)
-                else{val (label,pick)=scopes[i-1];chooseTaDetail(d,from,label,pick())}
-            }.setNegativeButton("Cancel"){_,_->endTaPreview(d,from)}.setOnCancelListener{endTaPreview(d,from)}.show()
-    }
-    /** "From section … to section …": two lists in walking order (the second from the first on). */
-    private fun chooseTaRange(d:TeAraroa,from:TeAraroa.Section?){
-        val order=d.walking(d.mains.sortedBy{it.from},nobo)
-        fun name(s:TeAraroa.Section)="${s.n}. ${s.name}"
-        AlertDialog.Builder(activity).setTitle("From section").setItems(order.map(::name).toTypedArray()){_,i->
-            val first=order[i];previewTa(d,listOf(first))
-            val rest=order.subList(i,order.size)
-            AlertDialog.Builder(activity).setTitle("To section").setItems(rest.map(::name).toTypedArray()){_,k->
-                val last=rest[k];val chosen=TeAraroaOffline.range(d,first,last,nobo)
-                val label=if(first.slug==last.slug)first.name else "${first.n}–${last.n}"
-                chooseTaDetail(d,from,if(first.slug==last.slug)label else "sections $label",chosen)
-            }.setNegativeButton("Cancel"){_,_->endTaPreview(d,from)}.setOnCancelListener{endTaPreview(d,from)}.show()
-        }.setNegativeButton("Cancel"){_,_->endTaPreview(d,from)}.setOnCancelListener{endTaPreview(d,from)}.show()
-    }
-    /** The chosen stretch highlighted on the map and in view. */
-    private fun previewTa(d:TeAraroa,sections:List<TeAraroa.Section>){
-        val mains=sections.filter{!it.alternative}.sortedBy{it.from}
-        val line=mains.flatMap{d.line(it)}
-        if(line.size<2)return
-        onLine(line,null);onFit(line)
-    }
-    /** After a cancelled choice: the section's page shows its own line again; from Offline maps, none. */
-    private fun endTaPreview(d:TeAraroa,from:TeAraroa.Section?){
-        if(from!=null){val l=d.line(from);if(l.size>=2)onLine(l,null)}else onLine(null,null)
-    }
-    private fun chooseTaDetail(d:TeAraroa,from:TeAraroa.Section?,label:String,picked:List<TeAraroa.Section>){
-        previewTa(d,picked)
-        val mains=picked.filter{!it.alternative}.ifEmpty{picked}
-        val details=listOf(
-            "Standard · zoom 14 · tracks, huts and terrain clear" to 1,
-            "Detailed · zoom 15 · sharper photos, larger download" to 2,
-            "Maximum · zoom 17 · finest photos, much larger download" to 3)
-        AlertDialog.Builder(activity).setTitle("Map detail along the trail").setItems(details.map{it.first}.toTypedArray()){_,k->
-            confirmTaOffline(d,from,label,mains,details[k].second)}.setNegativeButton("Cancel"){_,_->endTaPreview(d,from)}.setOnCancelListener{endTaPreview(d,from)}.show()
-    }
-    private fun confirmTaOffline(d:TeAraroa,from:TeAraroa.Section?,label:String,mains:List<TeAraroa.Section>,detail:Int){
-        val base=loader.mapSettings.state.let{if(it.base==MapSettings.Base.TOPO)it.lastPhoto else it.base}
-        val wait=Toast.makeText(activity,"Working out the size…",Toast.LENGTH_SHORT);wait.show()
-        runCatching{parse.execute{
-            // More than one download holds: consecutive parts, downloaded one after another.
-            val parts=TeAraroaOffline.parts(d,mains,detail,TileLoader.MAX_PAINTED_TILES)
-            val oversized=parts.firstOrNull{it.size==1&&TeAraroaOffline.tiles(d,it,detail)>TileLoader.MAX_PAINTED_TILES}
-            var mib=0.0;var files=0L;var known=true
-            if(oversized==null)for(part in parts){
-                val tiles=PaintedArea.tilesOf(TeAraroaOffline.cells(d,TeAraroaOffline.withBypasses(d,part),detail))
-                val e=runCatching{loader.estimateTiles(tiles,base,true)}.getOrNull()
-                if(e==null)known=false else{mib+=e.mib;files+=e.files}
-            }
-            main.post{
-                if(oversized!=null){
-                    AlertDialog.Builder(activity).setTitle("Too large").setMessage("Section ${oversized[0].n} (${oversized[0].name}) alone is more than one download can hold at this detail. Choose a lower detail for it.")
-                        .setPositiveButton("OK"){_,_->endTaPreview(d,from)}.show();return@post}
-                val bypasses=TeAraroaOffline.withBypasses(d,mains).size-mains.size
-                val size=if(known)String.format(java.util.Locale.ROOT,"About %,.0f MB · %,d files",mib,files) else "Size not known yet"
-                val split=if(parts.size>1)" · in ${parts.size} parts, one after another" else ""
-                val what="Downloads the map in a ${(TeAraroaOffline.DETAIL_HALF_METERS*2/1000).toInt()} km strip along the trail at ${PaintedArea.NAMES[detail].lowercase()} detail " +
-                    "(aerial photos, 3D terrain, topo map and map names), and ${(TeAraroaOffline.OVERVIEW_HALF_METERS*2/1000).toInt()} km wide at overview detail for nearby towns and roads; " +
-                    "DOC huts along the way with their pages; and the Trust's alerts as of today. Trail notes, food stops and campsites are already in the app."
-                val message="${mains.size} section${if(mains.size==1)"" else "s"}${if(bypasses>0)" and $bypasses bypass${if(bypasses==1)"" else "es"}" else ""} · $size$split\n\n$what\n\nKeep Razorback open while it downloads (progress shows at the top of the map)."
-                AlertDialog.Builder(activity).setTitle("Te Araroa · $label").setMessage(message)
-                    .setNegativeButton("Cancel"){_,_->endTaPreview(d,from)}.setOnCancelListener{endTaPreview(d,from)}
-                    .setPositiveButton("Download"){_,_->startTaParts(d,label,parts,detail,base)}.show()
-            }
-        }}
-    }
-    /** Downloads [parts] one after another (each its own saved region); stops when one is stopped or fails. */
-    private fun startTaParts(d:TeAraroa,label:String,parts:List<List<TeAraroa.Section>>,detail:Int,base:MapSettings.Base){
-        fun status(text:String){offlineStatus.text=text;offlineStatus.visibility=View.VISIBLE}
+    /** Opens the Te Araroa offline bar (OfflineUi.openTeAraroa), on the leg holding the section [slug] if given. */
+    var onOpenTaOffline:(String?)->Unit={}
+    /** One region of a Te Araroa download: its name, the sections whose huts and alerts
+     * come with it, and its map cells (worked out off the main thread). */
+    class TaPart(val title:String,val sections:List<TeAraroa.Section>,val cells:()->Map<Int,Int>)
+    /** Downloads [parts] one after another (each its own saved region); stops when one
+     * is stopped or fails. [finished]: true when all are saved, and a line to show. */
+    fun downloadTaParts(parts:List<TaPart>,base:MapSettings.Base,finished:(Boolean,String)->Unit):Boolean{
+        val d=teAraroa?:return false
+        if(taDownloading||parts.isEmpty())return false
         fun run(k:Int){
-            val title=if(parts.size==1)"Te Araroa · $label" else "Te Araroa · $label · part ${k+1} of ${parts.size}"
+            val part=parts[k]
             runCatching{parse.execute{
-                val sections=TeAraroaOffline.withBypasses(d,parts[k])
-                val cells=TeAraroaOffline.cells(d,sections,detail)
+                val cells=part.cells()
                 main.post{
-                    val started=startTaOffline(d,title,sections,cells,base){
+                    val started=startTaOffline(d,part.title,part.sections,cells,base){
                         when{
                             loader.lastDownloadOutcome!="Ready"->{taDownloading=false
                                 val why=if(loader.lastDownloadOutcome=="cancelled")"stopped" else "could not finish (no connection or the map server is busy)"
-                                status("$title $why. Offline maps lists what was saved; resume it there.")
-                                Toast.makeText(activity,"$title $why.",Toast.LENGTH_LONG).show()}
+                                finished(false,"${part.title} $why. Offline maps lists what was saved; resume it there.")}
                             k+1<parts.size->run(k+1)
-                            else->{taDownloading=false;status("Te Araroa · $label is saved for offline (Offline maps lists it).")
-                                Toast.makeText(activity,"Te Araroa · $label downloaded for offline.",Toast.LENGTH_LONG).show()}
+                            else->{taDownloading=false;finished(true,if(parts.size==1)"${part.title} is saved for offline." else "All ${parts.size} parts are saved for offline.")}
                         }
                     }
-                    if(!started){taDownloading=false;Toast.makeText(activity,"Another map download is running. Try again when it finishes.",Toast.LENGTH_LONG).show()}
+                    if(!started){taDownloading=false;finished(false,"Another map download is running. Try again when it finishes.")}
                 }
-            }}.onFailure{taDownloading=false}
+            }}.onFailure{taDownloading=false;finished(false,"Could not start the download.")}
         }
-        taDownloading=true;status("Downloading Te Araroa · $label · preparing…")
-        run(0)
+        taDownloading=true;run(0);return true
     }
+
     /** One region of a Te Araroa download: the map [cells] and what a walker needs along [sections]. */
     private fun startTaOffline(d:TeAraroa,title:String,sections:List<TeAraroa.Section>,cells:Map<Int,Int>,base:MapSettings.Base,done:()->Unit):Boolean{
         val extra:((String)->ByteArray?)->Unit={get->

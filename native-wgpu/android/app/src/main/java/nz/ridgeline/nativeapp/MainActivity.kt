@@ -118,7 +118,12 @@ class MainActivity:Activity(){
         // Tap a track name for its summary; tap inside a hunting permit area for its details.
         // A tap elsewhere leaves an open summary as it is (it closes with its X).
         trackSheet=TrackSheet(this,root,loader,mapHost)
-        offlineUi.teAraroaDownload={trackSheet.downloadTeAraroa()}
+        // Te Araroa offline: its own bottom bar (OfflineUi), downloading through the sheet's walker data.
+        offlineUi.teAraroaData={trackSheet.teAraroa}
+        offlineUi.onHighlight={line->planner.highlightTrack(line,null)}
+        offlineUi.teAraroaParts={parts,base,done->trackSheet.downloadTaParts(parts,base,done)}
+        offlineUi.onUnfinished={planner.setUnfinished(it)}
+        trackSheet.onOpenTaOffline={slug->trackSheet.hide();layersUi.dismiss();offlineUi.openTeAraroa(slug)}
         loader.powerSaving=terrain.powerSaving
         trackSheet.onLine={line,part->planner.highlightTrack(line,part)}
         trackSheet.onClosed={planner.relayout()}

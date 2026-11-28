@@ -79,5 +79,26 @@ class TeAraroaOfflineTest {
         val few=TeAraroaOffline.island(d,"SI").take(2)
         assertEquals(1,TeAraroaOffline.parts(d,few,3,limit).size)
     }
+    @Test fun theTrailAsLegsBetweenFoodStops(){
+        val legs=TeAraroaOffline.legs(d)
+        for(l in legs)println("${l.island} ${l.from} → ${l.to}: ${l.length.toInt()} km, ${"%.1f".format(l.days.first)}–${"%.1f".format(l.days.second)} days, ${l.sections.size} sections")
+        // The whole trail, in order, without gaps, Cape Reinga to Bluff.
+        assertEquals(0.0,legs.first().start,.001);assertEquals(d.total,legs.last().end,.001)
+        // Each leg starts where the one before ends (but for the ferry across Cook Strait).
+        for(i in 1 until legs.size)if(legs[i].island==legs[i-1].island)assertEquals(legs[i-1].end,legs[i].start,.001)
+        assertEquals("Wellington",legs.last{it.island=="NI"}.to);assertEquals("Ship Cove",legs.first{it.island=="SI"}.from)
+        // North Island legs, then South Island legs; none crosses between them.
+        assertEquals(legs.map{it.island},legs.map{it.island}.sorted())
+        // Carries of a day or two are joined (only an island's single short stretch may stay short).
+        val short=legs.filter{it.days.second<=TeAraroaOffline.SHORT_LEG_DAYS}
+        assertTrue("short legs: ${short.map{it.from+" → "+it.to}}",short.size<=2)
+        // Each leg fits one download even at maximum detail, and its line follows the trail.
+        for(l in legs){assertTrue(TeAraroaOffline.legTiles(d,listOf(l),3)<=TileLoader.MAX_PAINTED_TILES);assertTrue(TeAraroaOffline.legLine(d,l).size>=2)}
+        // An island at maximum detail: parts of whole legs, each within one download.
+        val si=legs.filter{it.island=="SI"}
+        val parts=TeAraroaOffline.legParts(d,si,3,TileLoader.MAX_PAINTED_TILES)
+        assertTrue(parts.size>1);assertEquals(si.map{it.key},parts.flatten().map{it.key})
+        for(p in parts)assertTrue(TeAraroaOffline.legTiles(d,p,3)<=TileLoader.MAX_PAINTED_TILES)
+    }
 }
 
