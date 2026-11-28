@@ -68,6 +68,10 @@ jobs:
           sha256sum "Razorback-Maps-$version-Base.apk" | tee "Razorback-Maps-$version-Base.apk.sha256"
       - name: Play Store bundle (with the upload key, when it is set)
         if: steps.keys.outputs.ready == 'true' && env.ANDROID_UPLOAD_KEYSTORE != ''
+        # The test APK above does not depend on the upload key: a bundle that cannot be
+        # signed (an unreadable ANDROID_UPLOAD_KEYSTORE) is reported, and the APK is
+        # still kept as the run's download.
+        continue-on-error: true
         env:
           RIDGELINE_UPLOAD_KEYSTORE: ${{ runner.temp }}/upload.keystore
           RIDGELINE_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_PASSWORD }}
