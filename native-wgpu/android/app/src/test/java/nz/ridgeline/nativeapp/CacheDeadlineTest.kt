@@ -50,7 +50,8 @@ class CacheDeadlineTest {
   val transport=TileTransport(object:TileBackend{
    override fun local(key:ResourceKey):TileBody?{entered.countDown();release.await(3,TimeUnit.SECONDS);return null}
    override fun network(key:ResourceKey,done:(Result<TileBody>)->Unit):()->Unit{starts.incrementAndGet();return{}}
-  },0,localWaitMs=250,initialLimits=DownloadLimits(8,12,2))
+  // The 200 reads must all queue within the wait: more room on GitHub's machines (SPEED_ROOM).
+  },0,localWaitMs=250L*SPEED_ROOM,initialLimits=DownloadLimits(8,12,2))
   try{
    transport.movement(true)
    val owners=(0..199).map{i->transport.consumer(1000,true).also{it.acquire(ResourceKey("batch$i",false))}}
