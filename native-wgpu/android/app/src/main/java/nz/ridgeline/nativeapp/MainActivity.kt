@@ -123,7 +123,9 @@ class MainActivity:Activity(){
         offlineUi.onHighlight={line->planner.highlightTrack(line,null)}
         offlineUi.teAraroaParts={parts,base,done->trackSheet.downloadTaParts(parts,base,done)}
         offlineUi.onUnfinished={planner.setUnfinished(it)}
-        trackSheet.onOpenTaOffline={slug->trackSheet.hide();layersUi.dismiss();offlineUi.openTeAraroa(slug)}
+        // ← on the Te Araroa page returns to the section (or the trail's page) it was opened from.
+        trackSheet.onOpenTaOffline={slug->trackSheet.hide();layersUi.dismiss()
+            offlineUi.openTeAraroa(slug){if(slug!=null)trackSheet.showTaSection(slug)else trackSheet.showTeAraroa()}}
         loader.powerSaving=terrain.powerSaving
         trackSheet.onLine={line,part->planner.highlightTrack(line,part)}
         trackSheet.onClosed={planner.relayout()}
