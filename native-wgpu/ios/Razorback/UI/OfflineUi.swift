@@ -167,12 +167,11 @@ final class OfflineUi: NSObject {
             tabs.addArrangedSubview(b)
             return b
         }
-        if let e = editing {
+        if editing != nil {
             topoTab = false; tabViews[1].isHidden = true
-            tabViews[0].setTitle("Editing \(e.name)", for: .normal); tabViews[0].titleLabel?.lineBreakMode = .byTruncatingTail
-            tabViews[0].widthAnchor.constraint(lessThanOrEqualToConstant: 230).isActive = true
         }
-        let panel = bottomPanel(tabBox, "Close offline maps", 0.45, { [weak self] in self?.closeBar() }, content)
+        let title = NativeUi.text(editing.map { "Editing \($0.name)" } ?? "Offline maps", 15.5, bold: true); title.numberOfLines = 1; title.lineBreakMode = .byTruncatingTail
+        let panel = bottomPanel(title, "Close offline maps", 0.45, { [weak self] in self?.closeBar() }, content, under: tabBox)
         bar = panel
         loader.coverageOverride = true
         select(topoTab)
@@ -195,33 +194,75 @@ final class OfflineUi: NSObject {
         if topo { stopPainting(); if let pane = topoPane { openTopo(pane) } }
         else { removeFrame(); restoreStyle(); topoPane?.arrangedSubviews.forEach { $0.removeFromSuperview() }; startPainting() }
     }
-    /// Bottom bar in the route bar's style: paper, rounded top, [heading] and ✕,
-    /// scrolling content up to [maxFraction] of the screen.
-    private func bottomPanel(_ heading: UIView, _ closeLabel: String, _ maxFraction: CGFloat, _ close: @escaping () -> Void, _ content: UIStackView) -> UIView {
+    /// Bottom bar in the route bar's style: paper, rounded top, a 28 pt grip row holding
+    /// [heading] and ✕ (as the route and track bars), scrolling content up to [maxFraction]
+    /// of the screen. Drags on the top of the bar tuck it down to its grip row and back.
+    private func bottomPanel(_ heading: UIView, _ closeLabel: String, _ maxFraction: CGFloat, _ close: @escaping () -> Void, _ content: UIStackView, under: UIView? = nil) -> UIView {
         let panel = UIView(); panel.backgroundColor = NativeUi.paper
         panel.layer.cornerRadius = 20; panel.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]; panel.elevate(12)
         panel.tag = OfflineUi.BAR
-        let column = NativeUi.column()
-        let top = NativeUi.row(spacing: 0)
-        top.addArrangedSubview(heading); top.addArrangedSubview(UIView())
-        let x = ActionButton(type: .system); x.setTitle("✕", for: .normal); x.titleLabel?.font = NativeUi.font(18); x.setTitleColor(NativeUi.muted, for: .normal)
+        let grip = UIView()
+        let bar = UIView(); bar.backgroundColor = NativeUi.grip; bar.layer.cornerRadius = 2
+        grip.pin(bar, top: 6, width: 32, height: 4, centerX: true)
+        let x = ActionButton(type: .system); x.setTitle("✕", for: .normal); x.titleLabel?.font = NativeUi.font(17); x.setTitleColor(NativeUi.muted, for: .normal)
         x.accessibilityLabel = closeLabel; x.action = close
-        x.widthAnchor.constraint(equalToConstant: 44).isActive = true; x.heightAnchor.constraint(equalToConstant: 40).isActive = true
-        top.addArrangedSubview(x)
-        column.addArrangedSubview(top); column.setCustomSpacing(6, after: top)
+        grip.pin(x, top: 0, bottom: 0, trailing: 0, width: 46)
+        grip.pin(heading, leading: 16); heading.centerYAnchor.constraint(equalTo: grip.centerYAnchor, constant: 3).isActive = true
+        heading.trailingAnchor.constraint(lessThanOrEqualTo: x.leadingAnchor, constant: -4).isActive = true
+        panel.pin(grip, top: 0, leading: 0, trailing: 0, height: OfflineUi.GRIP + 8)
         let scroll = UIScrollView(); scroll.showsVerticalScrollIndicator = true; scroll.keyboardDismissMode = .interactive
         scroll.pin(content, top: 0, leading: 0, bottom: 0, trailing: 0)
         content.widthAnchor.constraint(equalTo: scroll.widthAnchor).isActive = true
         let fit = scroll.heightAnchor.constraint(equalTo: content.heightAnchor); fit.priority = .defaultHigh; fit.isActive = true
-        column.addArrangedSubview(scroll)
-        panel.pin(column, top: 8, leading: 16, trailing: 12)
-        column.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -10).isActive = true
+        panel.pin(scroll, leading: 16, trailing: 12)
+        if let u = under {
+            panel.pin(u, leading: 16); u.topAnchor.constraint(equalTo: grip.bottomAnchor, constant: 2).isActive = true
+            u.trailingAnchor.constraint(lessThanOrEqualTo: panel.trailingAnchor, constant: -12).isActive = true
+            scroll.topAnchor.constraint(equalTo: u.bottomAnchor, constant: 8).isActive = true
+        } else { scroll.topAnchor.constraint(equalTo: grip.bottomAnchor, constant: 2).isActive = true }
+        scroll.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -10).isActive = true
         root.pin(panel, leading: 0, bottom: 0, trailing: 0)
         scroll.heightAnchor.constraint(lessThanOrEqualTo: root.safeAreaLayoutGuide.heightAnchor, multiplier: maxFraction).isActive = true
+        // Drags: on the grip row anywhere, and vertical drags in the bar's top [DRAG_ZONE] pt.
+        let drag = PanelDrag(panel, grip: grip); panelDrag = drag
+        let pan = UIPanGestureRecognizer(target: drag, action: #selector(PanelDrag.pan(_:))); pan.delegate = drag
+        panel.addGestureRecognizer(pan)
+        grip.addGestureRecognizer(UITapGestureRecognizer(target: drag, action: #selector(PanelDrag.tap)))
         // Under the menus (the layers panel and the routes drawer stay in front).
         root.bringSubviewToFront(panel)
         for v in root.subviews where v is PassThroughView || v.tag == NativeSheet.FRONT { root.bringSubviewToFront(v) }
         return panel
+    }
+    static let GRIP: CGFloat = 28
+    static let DRAG_ZONE: CGFloat = 114
+    private var panelDrag: PanelDrag?
+    /// Moves an offline bar between open and tucked (only its grip row showing).
+    private final class PanelDrag: NSObject, UIGestureRecognizerDelegate {
+        weak var panel: UIView?; weak var grip: UIView?
+        private var start: CGFloat = 0
+        init(_ panel: UIView, grip: UIView) { self.panel = panel; self.grip = grip }
+        private var tucked: CGFloat { guard let p = panel, let g = grip else { return 0 }; return max(0, p.bounds.height - g.frame.maxY - p.safeAreaInsets.bottom - 4) }
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer, let p = panel else { return false }
+            let at = pan.location(in: p), v = pan.velocity(in: p)
+            if let gr = grip, at.y < gr.frame.maxY { return true }
+            return at.y < OfflineUi.DRAG_ZONE && abs(v.y) > abs(v.x) * 1.2
+        }
+        private func settle(_ y: CGFloat) {
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) { self.panel?.transform = CGAffineTransform(translationX: 0, y: y) }
+        }
+        @objc func tap() { guard let p = panel else { return }; settle(p.transform.ty > 1 ? 0 : tucked) }
+        @objc func pan(_ g: UIPanGestureRecognizer) {
+            guard let p = panel else { return }
+            switch g.state {
+            case .began: p.layer.removeAllAnimations(); start = p.transform.ty
+            case .changed: p.transform = CGAffineTransform(translationX: 0, y: min(max(0, start + g.translation(in: p.superview).y), tucked))
+            case .ended, .cancelled, .failed:
+                let v = g.velocity(in: p.superview).y, y = p.transform.ty
+                settle(v > 300 ? tucked : v < -300 ? 0 : (y > tucked / 2 ? tucked : 0))
+            default: break
+            }
+        }
     }
     /// The offline bar's tag (other bars keep the menus and this in front of them).
     static let BAR = 7302
@@ -598,6 +639,7 @@ final class OfflineUi: NSObject {
         UIColor(red: CGFloat(argb >> 16 & 255) / 255, green: CGFloat(argb >> 8 & 255) / 255, blue: CGFloat(argb & 255) / 255, alpha: alpha)
     }
     private func startPainting() {
+        hint("Hold, then drag to paint · two fingers move the map")
         if cursor == nil { let c = BrushCursor(); cursor = c; addOverMap(c); showBrush() }
         paintTabOn = true
         terrain.paintTouch = { [weak self] phase, x, y in self?.paintTouch(phase, x, y) }
