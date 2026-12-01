@@ -16,10 +16,12 @@ read -ra RIDGELINE_GRADLE_ARGS <<< "${RIDGELINE_GRADLE_PROPERTIES:-}"
 # RIDGELINE_TESTS_NONBLOCKING=1 (the GitHub build): failed tests or lint are reported
 # but the APK is still built; only a failed app build stops it. Locally they stop it.
 RIDGELINE_NONBLOCKING="${RIDGELINE_TESTS_NONBLOCKING:-0}";RIDGELINE_CHECKS_FAILED=()
+# RIDGELINE_SKIP_CHECKS=1: the APK only (the GitHub build runs the checks in a step of its own, after the APK is saved).
+RIDGELINE_SKIP="${RIDGELINE_SKIP_CHECKS:-0}"
 checks(){ if [[ "$RIDGELINE_NONBLOCKING" == 1 ]];then "$@"||RIDGELINE_CHECKS_FAILED+=("$1 ${*: -1}");else "$@";fi;}
 case "$RIDGELINE_PROFILE" in release) RIDGELINE_RELEASE_FLAG=(--release);; debug) RIDGELINE_RELEASE_FLAG=();; *) exit 2;; esac
 node "$RIDGELINE_NATIVE_ROOT/tools/package-assets.mjs"
-checks "$RIDGELINE_CARGO" test --locked --manifest-path "$RIDGELINE_NATIVE_ROOT/Cargo.toml" --workspace
+[[ "$RIDGELINE_SKIP" == 1 ]]||checks "$RIDGELINE_CARGO" test --locked --manifest-path "$RIDGELINE_NATIVE_ROOT/Cargo.toml" --workspace
 IFS=',' read -ra RIDGELINE_ABI_LIST <<< "$RIDGELINE_ABIS"
 for RIDGELINE_ABI in "${RIDGELINE_ABI_LIST[@]}"; do
  case "$RIDGELINE_ABI" in
@@ -46,7 +48,7 @@ RIDGELINE_GRADLEW="${RIDGELINE_GRADLE:-$RIDGELINE_NATIVE_ROOT/android/gradlew}"
 if [[ "$RIDGELINE_NONBLOCKING" == 1 ]]; then
  # The app first, so a failing test or lint cannot stop it; then the checks.
  "$RIDGELINE_GRADLEW" --max-workers="${RIDGELINE_GRADLE_WORKERS:-2}" -p "$RIDGELINE_NATIVE_ROOT/android" -PridgelineAbis="$RIDGELINE_ABIS" "${RIDGELINE_GRADLE_ARGS[@]}" ":app:assemble$RIDGELINE_VARIANT"
- checks "$RIDGELINE_GRADLEW" --continue --max-workers="${RIDGELINE_GRADLE_WORKERS:-2}" -p "$RIDGELINE_NATIVE_ROOT/android" -PridgelineAbis="$RIDGELINE_ABIS" "${RIDGELINE_GRADLE_ARGS[@]}" :app:testDebugUnitTest :app:lintDebug
+ [[ "$RIDGELINE_SKIP" == 1 ]]||checks "$RIDGELINE_GRADLEW" --continue --max-workers="${RIDGELINE_GRADLE_WORKERS:-2}" -p "$RIDGELINE_NATIVE_ROOT/android" -PridgelineAbis="$RIDGELINE_ABIS" "${RIDGELINE_GRADLE_ARGS[@]}" :app:testDebugUnitTest :app:lintDebug
 else
  "$RIDGELINE_GRADLEW" --max-workers="${RIDGELINE_GRADLE_WORKERS:-2}" -p "$RIDGELINE_NATIVE_ROOT/android" -PridgelineAbis="$RIDGELINE_ABIS" "${RIDGELINE_GRADLE_ARGS[@]}" :app:testDebugUnitTest :app:lintDebug ":app:assemble$RIDGELINE_VARIANT"
 fi
