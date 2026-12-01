@@ -168,7 +168,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         }
     }
     init{
-        grip.addView(View(activity).apply{background=NativeUi.background(activity,0xff8a9691.toInt(),3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER))
+        grip.addView(View(activity).apply{background=NativeUi.background(activity,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER))
         grip.addView(NativeUi.button(activity,"×"){closeOrReturn()}.apply{contentDescription="Close track summary";background=null;textSize=19f;setPadding(0,0,0,0)},FrameLayout.LayoutParams(dp(46),dp(28),Gravity.END))
         grip.addView(backButton,FrameLayout.LayoutParams(-2,dp(28),Gravity.START))
         // On a Te Araroa section Back always leads to the whole trail (as on the website), the map left where it is.

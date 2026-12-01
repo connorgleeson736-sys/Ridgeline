@@ -12,25 +12,28 @@ enum NativeUi {
         return rgb(Int((u >> 16) & 255), Int((u >> 8) & 255), Int(u & 255), Int(u >> 24))
     }
     private static func dynamic(_ light: UIColor, _ dark: UIColor) -> UIColor { UIColor { $0.userInterfaceStyle == .dark ? dark : light } }
-    static let paper = dynamic(rgb(250, 250, 245), rgb(27, 31, 29))
-    static let ink = dynamic(rgb(35, 61, 52), rgb(226, 233, 228))
-    static let muted = dynamic(rgb(101, 115, 105), rgb(152, 165, 157))
-    static let orange = rgb(232, 121, 68)
-    static let line = dynamic(rgb(214, 221, 210), rgb(64, 73, 68))
+    static let paper = dynamic(rgb(250, 250, 250), rgb(24, 25, 28))
+    static let ink = dynamic(rgb(34, 37, 42), rgb(230, 232, 235))
+    static let muted = dynamic(rgb(98, 103, 111), rgb(154, 160, 168))
+    /// The accent (signal red): ticks, progress, highlights.
+    static let orange = rgb(224, 62, 45)
+    static let line = dynamic(rgb(216, 219, 224), rgb(60, 64, 71))
     /// Buttons, fields and map controls.
-    static let surface = dynamic(.white, rgb(41, 47, 44))
+    static let surface = dynamic(.white, rgb(36, 38, 42))
     /// Chips, tabs, the search field and thumbnails.
-    static let chip = dynamic(rgb(236, 240, 232), rgb(48, 56, 52))
+    static let chip = dynamic(rgb(236, 238, 241), rgb(44, 47, 52))
     /// Notes over the map (status, credits, hints).
-    static let glass = dynamic(rgb(255, 255, 255, 235), rgb(30, 35, 33, 235))
+    static let glass = dynamic(rgb(255, 255, 255, 235), rgb(28, 29, 32, 235))
     /// Text on a filled (ink) control.
-    static let onInk = dynamic(.white, rgb(22, 26, 24))
+    static let onInk = dynamic(.white, rgb(22, 23, 26))
     /// Orange text links.
-    static let link = dynamic(rgb(196, 104, 46), rgb(238, 146, 98))
+    static let link = dynamic(rgb(194, 51, 31), rgb(240, 103, 90))
     /// Green text links (DOC alerts, resets).
     static let greenLink = dynamic(rgb(58, 110, 76), rgb(126, 196, 146))
-    static let hint = dynamic(rgb(132, 142, 136), rgb(128, 140, 133))
-    static let detail = dynamic(rgb(120, 132, 124), rgb(150, 162, 155))
+    static let hint = dynamic(rgb(138, 143, 151), rgb(128, 134, 142))
+    static let detail = dynamic(rgb(123, 128, 136), rgb(150, 156, 164))
+    /// The drag handle on bottom bars.
+    static let grip = dynamic(rgb(141, 145, 152), rgb(110, 115, 123))
 
     static func font(_ size: CGFloat, bold: Bool = false) -> UIFont { .systemFont(ofSize: size, weight: bold ? .bold : .regular) }
     static func text(_ value: String, _ size: CGFloat = 13, color: UIColor = ink, bold: Bool = false) -> UILabel {

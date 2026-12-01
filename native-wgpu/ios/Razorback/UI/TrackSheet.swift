@@ -103,7 +103,7 @@ final class TrackSheet: NSObject {
         panel.elevate(12); panel.isHidden = true
         skirt.backgroundColor = NativeUi.paper
         // Grip: the bar, Back (top left) and × (top right).
-        let bar = UIView(); bar.backgroundColor = NativeUi.rgb(138, 150, 145); bar.layer.cornerRadius = 2
+        let bar = UIView(); bar.backgroundColor = NativeUi.grip; bar.layer.cornerRadius = 2
         grip.pin(bar, width: 32, height: 4, centerX: true); bar.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
         let close = ActionButton(type: .system); close.setTitle("×", for: .normal); close.titleLabel?.font = NativeUi.font(22); close.setTitleColor(NativeUi.ink, for: .normal)
         close.accessibilityLabel = "Close track summary"; close.action = { [weak self] in self?.closeOrReturn() }

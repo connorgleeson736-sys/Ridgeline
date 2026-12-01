@@ -195,8 +195,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         }
         val scope=segmented(listOf("Whole trail","North Island","South Island"),{scopes.indexOf(taScope)}){i->
             taScope=scopes[i];taChosen.retainAll(inScope().map{it.key}.toSet());fillList();refreshEstimate();showOnMap(chosen(),true)}
-        content.addView(label("Detail along the trail"))
-        val cards=LinearLayout(activity).apply{isBaselineAligned=false}
+        val cards=LinearLayout(activity).apply{isBaselineAligned=false;setPadding(0,dp(2),0,0)}
         val detailCards=(1..3).map{k->detailCard(k)}
         fun styleDetails(){for((i,c)in detailCards.withIndex())styleCard(c,i+1==taDetail)}
         for((i,c)in detailCards.withIndex()){c.setOnClickListener{taDetail=i+1;styleDetails();fillList();refreshEstimate();showOnMap(chosen(),false)};cards.addView(c,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(6)})}
@@ -364,7 +363,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         details.addView(NativeUi.text(activity,region.name,13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2})
         val meta=region.metadata
         val kind=when{meta==null->"";meta.cells!=null->"Painted";else->when(meta.basemap){"TOPO"->"NZ Topo";"SATELLITE"->"Satellite";else->"Aerial"}+" · z${meta.zoom}"}
-        details.addView(NativeUi.text(activity,listOf(kind,region.status.substringBefore(" ·"),String.format(java.util.Locale.ROOT,"%.1f MB",region.bytes/1048576.0)).filter{it.isNotBlank()}.joinToString(" · "),11.5f).apply{setTextColor(android.graphics.Color.rgb(120,132,124))})
+        details.addView(NativeUi.text(activity,listOf(kind,region.status.substringBefore(" ·"),String.format(java.util.Locale.ROOT,"%.1f MB",region.bytes/1048576.0)).filter{it.isNotBlank()}.joinToString(" · "),11.5f).apply{setTextColor(NativeUi.detail)})
         if(unfinished(region))details.addView(NativeUi.text(activity,"⚠ Unfinished: only part of it is saved. Resume to finish it.",11.5f).apply{setTextColor(NativeUi.orange);setTypeface(null,android.graphics.Typeface.BOLD)})
         heading.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(8)});view.addView(heading)
         val actions=LinearLayout(activity).apply{setPadding(0,dp(4),0,0)}
@@ -460,6 +459,22 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         view.text=text;view.animate().cancel();view.alpha=0f;view.animate().alpha(1f).setDuration(200).start()
         root.postDelayed(hideHint,4000)
     }
+    /** "Hold, then drag to paint": shown over the map when the Paint tab opens. */
+    private var paintHintView:View?=null
+    private val hidePaintHint=Runnable{paintHintView?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction{paintHintView?.let{root.removeView(it)};paintHintView=null}?.start()}
+    private fun paintHint(){
+        root.removeCallbacks(hidePaintHint);paintHintView?.let{root.removeView(it)}
+        val view=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(9),dp(16),dp(9));elevation=dp(6).toFloat()
+            background=NativeUi.background(activity,NativeUi.ink,16)
+            addView(TextView(activity).apply{text="☝";textSize=17f;setTextColor(NativeUi.onInk)},LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(9)})
+            addView(NativeUi.column(activity).apply{
+                addView(TextView(activity).apply{text="Hold, then drag to paint";textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.onInk)})
+                addView(TextView(activity).apply{text="Two fingers move the map";textSize=12f;setTextColor(NativeUi.onInk);alpha=.85f})})
+            isClickable=true;setOnClickListener{hidePaintHint.run()}}
+        root.addView(view,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{topMargin=dp(62)})
+        paintHintView=view;view.alpha=0f;view.animate().alpha(1f).setDuration(200).start()
+        root.postDelayed(hidePaintHint,5000)
+    }
     /** Adds [view] above the map but under the offline bar. */
     private fun addOverMap(view:View){root.addView(view,bar?.let{root.indexOfChild(it)}?.takeIf{it>=0}?:root.childCount,FrameLayout.LayoutParams(-1,-1))}
     private fun showProgress(){progressRow?.visibility=if(downloading)View.VISIBLE else View.GONE
@@ -521,41 +536,68 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** Bottom bar in the route bar's style: paper, rounded top, [heading] and ✕,
      * scrolling content up to [maxFraction] of the screen. */
-    /** The offline pages' bottom sheet: a handle to drag it down out of the way (and back up;
-     * a tap toggles), an optional ← back to the page before, the heading, ✕, an optional row
-     * under the heading (tabs) and the scrolling [content]. */
+    /** The offline pages' bottom sheet, built like the route and track bars: a 28 dp grip
+     * row holding ← (where there is a page before), the heading and ×; a vertical drag on
+     * the grip row, or anywhere in the top [DRAG_ZONE_DP] of the sheet, moves it down out
+     * of the way and back up (a tap on the grip row toggles); then an optional row (tabs)
+     * and the scrolling [content]. */
     private fun bottomPanel(heading:View,closeLabel:String,maxFraction:Float,close:()->Unit,content:LinearLayout,back:(()->Unit)?=null,under:View?=null):LinearLayout{
-        val panel=NativeUi.column(activity).apply{
-            setPadding(dp(16),dp(4),dp(12),dp(14));isClickable=true;elevation=dp(12).toFloat()
-            background=android.graphics.drawable.GradientDrawable().apply{setColor(NativeUi.paper);val r=dp(22).toFloat();cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)}
-        }
-        val handle=android.widget.FrameLayout(activity).apply{contentDescription="Drag to move the panel";isClickable=true}
-        handle.addView(View(activity).apply{background=NativeUi.background(activity,NativeUi.line,3)},FrameLayout.LayoutParams(dp(40),dp(5),Gravity.CENTER))
-        panel.addView(handle,LinearLayout.LayoutParams(-1,dp(20)))
-        val top=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
-        if(back!=null)top.addView(TextView(activity).apply{text="←";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);contentDescription="Back"
-            background=NativeUi.pressable(activity,NativeUi.background(activity,NativeUi.chip,17));isClickable=true;setOnClickListener{back()}},LinearLayout.LayoutParams(dp(34),dp(34)).apply{marginEnd=dp(10)})
-        top.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
-        top.addView(TextView(activity).apply{text="✕";textSize=18f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);contentDescription=closeLabel;background=NativeUi.pressable(activity,null);isClickable=true;setOnClickListener{close()}},LinearLayout.LayoutParams(dp(40),dp(40)))
-        panel.addView(top,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
-        if(under!=null)panel.addView(under,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
-        val limit={((root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)*maxFraction}
-        panel.addView(object:ScrollView(activity){override fun onMeasure(w:Int,h:Int){super.onMeasure(w,MeasureSpec.makeMeasureSpec(limit().toInt(),MeasureSpec.AT_MOST))}}.apply{addView(content)},LinearLayout.LayoutParams(-1,-2))
-        // Dragging: the sheet follows the finger between open and tucked down to its heading.
-        fun tucked()=(panel.height-top.bottom-dp(6)).coerceAtLeast(0).toFloat()
+        val grip=FrameLayout(activity).apply{contentDescription="Move the panel";isClickable=true}
         var startY=0f;var startT=0f;var moved=false
-        val drag=View.OnTouchListener{_,e->
-            when(e.actionMasked){
-                android.view.MotionEvent.ACTION_DOWN->{startY=e.rawY;startT=panel.translationY;moved=false;true}
-                android.view.MotionEvent.ACTION_MOVE->{val dy=e.rawY-startY;if(kotlin.math.abs(dy)>dp(4))moved=true
-                    panel.translationY=(startT+dy).coerceIn(0f,tucked());true}
-                android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->{
-                    val end=tucked();val target=if(!moved)(if(panel.translationY>end/2)0f else end)else if(panel.translationY>end/2)end else 0f
-                    panel.animate().translationY(target).setDuration(180).start();true}
-                else->false
-            }
+        lateinit var panelRef:LinearLayout
+        fun tucked()=(panelRef.height-grip.bottom-dp(4)).coerceAtLeast(0).toFloat()
+        fun begin(rawY:Float){startY=rawY;startT=panelRef.translationY;moved=false;panelRef.animate().cancel()}
+        fun drag(rawY:Float){val dy=rawY-startY;if(abs(dy)>dp(4))moved=true;panelRef.translationY=(startT+dy).coerceIn(0f,tucked())}
+        fun finish(fromBody:Boolean){
+            val end=tucked();val t=panelRef.translationY
+            val target=if(!moved&&!fromBody)(if(t>end/2)0f else end)else if(t>end/2)end else 0f
+            panelRef.animate().translationY(target).setDuration(180).start()
         }
-        handle.setOnTouchListener(drag)
+        val panel=object:LinearLayout(activity){
+            private val slop=android.view.ViewConfiguration.get(context).scaledTouchSlop
+            private var downX=0f;private var downY=0f;private var candidate=false;private var owning=false
+            override fun onInterceptTouchEvent(event:android.view.MotionEvent):Boolean{
+                when(event.actionMasked){
+                    // The grip row handles its own drags; below it, a clearly vertical drag in the top of the sheet moves it.
+                    android.view.MotionEvent.ACTION_DOWN->{downX=event.rawX;downY=event.rawY;owning=false;candidate=event.y>=grip.bottom&&event.y<dp(DRAG_ZONE_DP)}
+                    android.view.MotionEvent.ACTION_MOVE->if(candidate&&!owning){val dy=event.rawY-downY;val dx=event.rawX-downX
+                        if(abs(dy)>slop&&abs(dy)>abs(dx)){owning=true;begin(downY);return true}}
+                    android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->candidate=false
+                }
+                return false
+            }
+            override fun onTouchEvent(event:android.view.MotionEvent):Boolean{
+                if(!owning)return super.onTouchEvent(event)
+                when(event.actionMasked){
+                    android.view.MotionEvent.ACTION_MOVE->drag(event.rawY)
+                    android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->{owning=false;finish(true)}
+                }
+                return true
+            }
+        }.apply{
+            orientation=LinearLayout.VERTICAL;setPadding(dp(16),0,dp(10),dp(12));isClickable=true;elevation=dp(12).toFloat()
+            background=android.graphics.drawable.GradientDrawable().apply{setColor(NativeUi.paper);val r=dp(20).toFloat();cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)}
+        }
+        panelRef=panel
+        // The grip row: handle in the middle, ← and the heading at the start, × at the end.
+        grip.addView(View(activity).apply{background=NativeUi.background(activity,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply{topMargin=dp(6)})
+        val start=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
+        if(back!=null)start.addView(TextView(activity).apply{text="←";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);contentDescription="Back"
+            background=NativeUi.pressable(activity,null);isClickable=true;setOnClickListener{back()}},LinearLayout.LayoutParams(dp(34),dp(GRIP_DP)))
+        (heading as? TextView)?.apply{textSize=15.5f;setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+        start.addView(heading,LinearLayout.LayoutParams(-2,-2).apply{marginStart=if(back!=null)dp(2)else 0})
+        grip.addView(start,FrameLayout.LayoutParams(-2,dp(GRIP_DP),Gravity.START or Gravity.CENTER_VERTICAL).apply{topMargin=dp(4);marginEnd=dp(52)})
+        grip.addView(TextView(activity).apply{text="×";textSize=20f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);contentDescription=closeLabel;background=NativeUi.pressable(activity,null);isClickable=true;setOnClickListener{close()}},
+            FrameLayout.LayoutParams(dp(46),dp(GRIP_DP),Gravity.END or Gravity.CENTER_VERTICAL).apply{topMargin=dp(4)})
+        panel.addView(grip,LinearLayout.LayoutParams(-1,dp(GRIP_DP+8)))
+        grip.setOnTouchListener{_,e->when(e.actionMasked){
+            android.view.MotionEvent.ACTION_DOWN->{begin(e.rawY);true}
+            android.view.MotionEvent.ACTION_MOVE->{drag(e.rawY);true}
+            android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->{finish(false);true}
+            else->true}}
+        if(under!=null)panel.addView(under,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6);marginEnd=dp(6)})
+        val limit={((root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)*maxFraction}
+        panel.addView(object:ScrollView(activity){override fun onMeasure(w:Int,h:Int){super.onMeasure(w,MeasureSpec.makeMeasureSpec(limit().toInt(),MeasureSpec.AT_MOST))}}.apply{addView(content)},LinearLayout.LayoutParams(-1,-2).apply{marginEnd=dp(6)})
         return panel
     }
     /** A small heading above a group (BRUSH DETAIL), with optional links on the right. */
@@ -630,8 +672,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // The paint controls, and in their place while choosing one, the routes to paint along.
         val controls=NativeUi.column(activity);paintControls=controls
         val routesTab=NativeUi.column(activity).apply{visibility=View.GONE};routesPane=routesTab
-        // Brush detail: a card per detail colour.
-        controls.addView(label("Brush detail","Clear" to {if(!area.isEmpty())AlertDialog.Builder(activity).setMessage("Clear the painted area?").setPositiveButton("Clear"){_,_->area.clear();areaChanged(true)}.setNegativeButton("Cancel",null).show()}))
+        // The brush: a card per detail colour.
         val cards=LinearLayout(activity).apply{isBaselineAligned=false}
         swatches=PaintedArea.NAMES.indices.map{i->detailCard(i).also{v->v.setOnClickListener{brush=i;erasing=false;prefs.edit().putInt("brush",i).apply();showBrush()}}}
         for((i,v)in swatches.withIndex())cards.addView(v,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(6)})
@@ -639,18 +680,19 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // Tools: Undo, the eraser (on or off), and painting along a route.
         val undo=NativeUi.button(activity,"↶ Undo"){if(area.undo())areaChanged(true)};undoButton=undo
         val erase=NativeUi.button(activity,"Erase"){erasing=!erasing;showBrush()}.apply{contentDescription="Eraser"};eraseChip=erase
+        val clear=NativeUi.button(activity,"Clear"){if(!area.isEmpty())AlertDialog.Builder(activity).setMessage("Clear the painted area?").setPositiveButton("Clear"){_,_->area.clear();areaChanged(true)}.setNegativeButton("Cancel",null).show()}
         val route=NativeUi.button(activity,"Along route…"){paintRoute()}
         controls.addView(LinearLayout(activity).apply{
-            for((i,v)in listOf(undo,erase,route).withIndex())addView(v.apply{minimumHeight=0;minHeight=0;textSize=13f},LinearLayout.LayoutParams(0,dp(40),if(i==2)1.3f else 1f).apply{if(i>0)marginStart=dp(8)})},
-            LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
+            for((i,v)in listOf(undo,erase,clear,route).withIndex())addView(v.apply{minimumHeight=0;minHeight=0;textSize=13f},LinearLayout.LayoutParams(0,dp(40),if(i==3)1.35f else 1f).apply{if(i>0)marginStart=dp(6)})},
+            LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
         val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
-        controls.addView(name,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+        controls.addView(name,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
         // The size and Download, at the bottom.
         val line=NativeUi.text(activity,"",12.5f).apply{maxLines=3};info=line
         val download=NativeUi.button(activity,if(editing!=null)"Save changes" else "Download",true){downloadPainted(name.text.toString())}.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD)};paintDownload=download
         controls.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
             addView(line,LinearLayout.LayoutParams(0,-2,1f));addView(download,LinearLayout.LayoutParams(dp(124),dp(46)).apply{marginStart=dp(10)})},
-            LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
+            LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
         pane.addView(controls);pane.addView(routesTab)
         showBrush();updatePaintInfo()
         return pane
@@ -663,11 +705,13 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     private fun startPainting(){
         if(cursor==null){val c=BrushCursor(activity);cursor=c;addOverMap(c);showBrush()}
+        paintHint()
         paintTabOn=true;terrain.paintTouch={phase,x,y->paintTouch(phase,x,y)}
         refreshOverlay(true)
     }
     private fun stopPainting(){
         paintTabOn=false;terrain.paintTouch=null;finishStroke(false)
+        root.removeCallbacks(hidePaintHint);paintHintView?.let{root.removeView(it)};paintHintView=null
         cursor?.let{root.removeView(it)};cursor=null
         terrain.coverage(null,null);overlayArea=null
     }
@@ -855,31 +899,75 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         terrain.coverage(null,null)
         val overlay=RegionFrame(activity);frame=overlay
         addOverMap(overlay)
-        val orientation=spinner(listOf("Portrait","Landscape"),if(landscape)1 else 0){landscape=it==1;if(pageSize!=CUSTOM)overlay.page(pageSize,landscape)}
-        fun applyPage(){
-            if(pageSize==CUSTOM)overlay.custom()else overlay.page(pageSize,landscape)
-            orientation.isEnabled=pageSize!=CUSTOM;orientation.alpha=if(pageSize==CUSTOM).4f else 1f
+        // A settings list: one row per choice, its value on the right; a tap picks.
+        val list=NativeUi.column(activity)
+        fun divider()=list.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
+        fun setting(title:String,tap:(()->Unit)?):TextView{
+            val value=TextView(activity).apply{textSize=14f;setTextColor(NativeUi.muted);gravity=Gravity.END;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+            val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(44)
+                addView(TextView(activity).apply{text=title;textSize=14.5f;setTextColor(NativeUi.ink)},LinearLayout.LayoutParams(-2,-2))
+                addView(value,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(12)})
+                addView(TextView(activity).apply{text=if(tap!=null)"›" else "";textSize=20f;setTextColor(NativeUi.hint)},LinearLayout.LayoutParams(dp(18),-2).apply{marginStart=dp(4)})
+                if(tap!=null){isClickable=true;setOnClickListener{tap()};contentDescription=title}}
+            if(list.childCount>0)divider();list.addView(row,LinearLayout.LayoutParams(-1,-2));return value
         }
-        val name=EditText(activity).apply{setSingleLine();hint="Region name";setText(regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
-        pane.addView(name,LinearLayout.LayoutParams(-1,-2))
-        pane.addView(row(spinner(pageNames,pageNames.indexOf(pageSize).coerceAtLeast(0)){pageSize=pageNames[it];applyPage()},orientation))
-        val detail=spinner(zoomNames,zoomChoice){zoomChoice=it;prefs.edit().putInt("regionZoom",it).apply();refreshTopoInfo()}
-        val include=CheckBox(activity).apply{text="NZ Topo & overlays";isChecked=regionOverlays;textSize=13f;setOnCheckedChangeListener{_,c->regionOverlays=c;prefs.edit().putBoolean("regionOverlays",c).apply();refreshTopoInfo()}}
-        fun topoOnly(){val topo=regionBases[baseChoice]==MapSettings.Base.TOPO;detail.visibility=if(topo)View.INVISIBLE else View.VISIBLE;include.visibility=if(topo)View.GONE else View.VISIBLE}
+        fun switch(title:String,on:Boolean,changed:(Boolean)->Unit):View{
+            val sw=Switch(activity).apply{isChecked=on;thumbTintList=android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(NativeUi.orange,NativeUi.surface))
+                trackTintList=android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(NativeUi.orange,NativeUi.grip))
+                setOnCheckedChangeListener{_,c->changed(c)}}
+            val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(44)
+                addView(TextView(activity).apply{text=title;textSize=14.5f;setTextColor(NativeUi.ink)},LinearLayout.LayoutParams(0,-2,1f))
+                addView(sw);setOnClickListener{sw.toggle()}}
+            if(list.childCount>0)divider();list.addView(row,LinearLayout.LayoutParams(-1,-2));return row
+        }
+        fun pick(title:String,items:List<String>,selected:Int,chosen:(Int)->Unit){
+            AlertDialog.Builder(activity).setTitle(title).setSingleChoiceItems(items.toTypedArray(),selected){d,i->d.dismiss();chosen(i)}.setNegativeButton("Cancel",null).show()
+        }
+        val baseNames=listOf("LINZ aerial","Satellite","NZ Topo")
         // The region's map content is the map's layer: choosing one shows it.
         baseChoice=regionBases.indexOf(loader.mapSettings.state.base).coerceAtLeast(0)
-        pane.addView(row(spinner(listOf("LINZ aerial","Satellite","NZ Topo"),baseChoice){baseChoice=it;prefs.edit().putInt("regionBase",it).apply()
+        lateinit var mapValue:TextView;lateinit var pageValue:TextView;lateinit var detailValue:TextView
+        lateinit var detailRow:View;lateinit var includeRow:View
+        fun pageText()=if(pageSize==CUSTOM)"Custom (drag the corners)" else "$pageSize · ${if(landscape)"landscape" else "portrait"}"
+        fun applyPage(){if(pageSize==CUSTOM)overlay.custom()else overlay.page(pageSize,landscape);pageValue.text=pageText()}
+        fun topoOnly(){
+            val topo=regionBases[baseChoice]==MapSettings.Base.TOPO
+            mapValue.text=baseNames[baseChoice]
+            detailValue.text=if(topo)"Full detail (NZ Topo)" else zoomNames[zoomChoice]
+            detailRow.isClickable=!topo;includeRow.visibility=if(topo)View.GONE else View.VISIBLE
+            (includeRow.parent as? android.view.ViewGroup)?.let{g->val i=g.indexOfChild(includeRow);g.getChildAt(i-1)?.visibility=includeRow.visibility}
+        }
+        mapValue=setting("Map"){pick("Map",baseNames,baseChoice){baseChoice=it;prefs.edit().putInt("regionBase",it).apply()
             if(loader.mapSettings.state.base!=regionBases[it])loader.mapSettings.change{s->s.copy(base=regionBases[it])}
-            topoOnly();refreshTopoInfo()},detail))
-        pane.addView(include);topoOnly()
-        val line=NativeUi.text(activity,"",12.5f).apply{setPadding(0,dp(6),0,dp(4))};topoInfo=line
+            topoOnly();refreshTopoInfo()}}
+        val pageItems=pageNames.flatMap{n->if(n==CUSTOM)listOf(n) else listOf("$n portrait","$n landscape")}
+        pageValue=setting("Page"){
+            val now=if(pageSize==CUSTOM)CUSTOM else "$pageSize ${if(landscape)"landscape" else "portrait"}"
+            pick("Page",pageItems,pageItems.indexOf(now)){i->val item=pageItems[i]
+                if(item==CUSTOM)pageSize=CUSTOM else{pageSize=item.substringBefore(' ');landscape=item.endsWith("landscape")}
+                applyPage()}}
+        detailValue=setting("Detail"){if(regionBases[baseChoice]!=MapSettings.Base.TOPO)pick("Detail",zoomNames,zoomChoice){zoomChoice=it;prefs.edit().putInt("regionZoom",it).apply();topoOnly();refreshTopoInfo()}}
+        detailRow=detailValue.parent as View
+        includeRow=switch("NZ Topo & overlays",regionOverlays){c->regionOverlays=c;prefs.edit().putBoolean("regionOverlays",c).apply();refreshTopoInfo()}
+        switch("Magnetic grid on PDF",prefs.getBoolean("magneticGrid",false)){c->prefs.edit().putBoolean("magneticGrid",c).apply()}
+        val name=EditText(activity).apply{setSingleLine();hint="Region name";setText(regionName);textSize=14.5f;background=null;setPadding(0,0,0,0);setTextColor(NativeUi.ink);setHintTextColor(NativeUi.hint)
+            filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
+        divider();list.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(44)
+            addView(TextView(activity).apply{text="Name";textSize=14.5f;setTextColor(NativeUi.ink)},LinearLayout.LayoutParams(-2,-2))
+            addView(name,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(16)})},LinearLayout.LayoutParams(-1,-2))
         // Exact coordinates, folded away.
         val coords=listOf("West","South","East","North").map{EditText(activity).apply{hint=it;textSize=13f;inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED}}
         var coordsEdited=false
         fun showCoords(b:TileLoader.Bounds){listOf(b.west,b.south,b.east,b.north).forEachIndexed{i,v->coords[i].setText(String.format(java.util.Locale.ROOT,"%.5f",v))};coordsEdited=false}
         for(field in coords)field.addTextChangedListener(object:android.text.TextWatcher{override fun beforeTextChanged(a:CharSequence?,b:Int,c:Int,d:Int){};override fun onTextChanged(a:CharSequence?,b:Int,c:Int,d:Int){if(field.hasFocus())coordsEdited=true};override fun afterTextChanged(e:android.text.Editable?){if(field.hasFocus())refreshTopoInfo()}})
-        val grid=GridLayout(activity).apply{columnCount=2}
+        val grid=GridLayout(activity).apply{columnCount=2;visibility=View.GONE}
         coords.forEachIndexed{i,field->grid.addView(field,GridLayout.LayoutParams().apply{width=0;columnSpec=GridLayout.spec(i%2,1f)})}
+        val coordsValue=setting("Exact coordinates"){grid.visibility=if(grid.visibility==View.GONE)View.VISIBLE else View.GONE}
+        coordsValue.text="Optional"
+        list.addView(grid,LinearLayout.LayoutParams(-1,-2))
+        pane.addView(list,LinearLayout.LayoutParams(-1,-2))
+        topoOnly()
+        val line=NativeUi.text(activity,"",12.5f);topoInfo=line
         fun bounds():TileLoader.Bounds{
             if(coordsEdited){
                 val v=coords.map{it.text.toString().toDoubleOrNull()?:error("Enter valid coordinates.")}
@@ -891,15 +979,15 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         var lastBounds:TileLoader.Bounds?=null
         refreshTopoInfo={
             line.setTextColor(NativeUi.ink)
-            line.text=try{
+            try{
                 val b=bounds();val (w,h)=extentKm(b)
                 if(!coordsEdited&&b!=lastBounds)showCoords(b);lastBounds=b
                 val e=loader.regionEstimate(b,zoom(),regionBases[baseChoice],regionOverlays)
-                String.format(java.util.Locale.ROOT,"%s × %s km · about %.0f MB · %,d files",km(w),km(h),e.mib,e.files)
-            }catch(e:Exception){line.setTextColor(NativeUi.orange);e.message?:"Choose a smaller area."}
+                twoLines(line,String.format(java.util.Locale.ROOT,"About %.0f MB",e.mib),String.format(java.util.Locale.ROOT,"%s × %s km · %,d files",km(w),km(h),e.files))
+            }catch(e:Exception){line.setTextColor(NativeUi.orange);line.text=e.message?:"Choose a smaller area."}
         }
         overlay.onChange={refreshTopoInfo()}
-        val pdf=button("Save as PDF"){
+        val pdf=NativeUi.button(activity,"PDF"){
             regionName=name.text.toString()
             try{savePdf(bounds(),regionName.ifBlank{"Razorback map"})}catch(e:Exception){Toast.makeText(activity,e.message?:"Could not save the PDF.",Toast.LENGTH_LONG).show()}
         }
@@ -912,12 +1000,13 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
                 loader.downloadRegion(title,b,zoom(),regionBases[baseChoice],regionOverlays,progress={progressText=it;showProgress()}){downloadDone()}
             }catch(e:Exception){downloading=false;showProgress();line.setTextColor(NativeUi.orange);line.text=e.message?:"Region could not be started."}
         }
-        pane.addView(CheckBox(activity).apply{text="Magnetic grid on PDF";isChecked=prefs.getBoolean("magneticGrid",false);textSize=13f;setOnCheckedChangeListener{_,c->prefs.edit().putBoolean("magneticGrid",c).apply()}})
-        pane.addView(LinearLayout(activity).apply{setPadding(0,dp(2),0,0);addView(pdf,LinearLayout.LayoutParams(0,dp(44),1f).apply{marginEnd=dp(8)});addView(download,LinearLayout.LayoutParams(0,dp(44),1f))})
-        // The size, under the buttons.
-        pane.addView(line)
-        pane.addView(toggle("Coordinates",grid));pane.addView(grid)
-        overlay.post{bar?.height?.takeIf{it>0}?.let{overlay.bottomInset=it};if(pageSize==CUSTOM){overlay.page("A4",landscape);overlay.custom()}else overlay.page(pageSize,landscape);orientation.isEnabled=pageSize!=CUSTOM;orientation.alpha=if(pageSize==CUSTOM).4f else 1f;refreshTopoInfo()}
+        // Footer: the size on the left, PDF and Download on the right.
+        pane.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
+            addView(line,LinearLayout.LayoutParams(0,-2,1f))
+            addView(pdf,LinearLayout.LayoutParams(dp(72),dp(46)).apply{marginStart=dp(8)})
+            addView(download,LinearLayout.LayoutParams(dp(116),dp(46)).apply{marginStart=dp(8)})},
+            LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+        overlay.post{bar?.height?.takeIf{it>0}?.let{overlay.bottomInset=it};if(pageSize==CUSTOM){overlay.page("A4",landscape);overlay.custom()}else overlay.page(pageSize,landscape);pageValue.text=pageText();refreshTopoInfo()}
     }
     /** The frame's four corners on the map (Mercator), clockwise from the top
      * left as on screen; they need not be north-up (the map may be turned). */
@@ -1004,7 +1093,10 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         if(result!=Activity.RESULT_OK||uri==null){pendingPdf=null;Thread{pdfPieces.deleteRecursively()}.start();return}
         writePdf(uri)
     }
-    private companion object{const val CUSTOM="Custom"
+    private companion object{
+        /** As the route and track bars (NativeSheet): the grip row, and how far down a drag may start. */
+        const val GRIP_DP=28;const val DRAG_ZONE_DP=114
+        const val CUSTOM="Custom"
         /** Half the width of a corridor painted along a route. */
         const val ROUTE_HALF_WIDTH=500.0}
 }

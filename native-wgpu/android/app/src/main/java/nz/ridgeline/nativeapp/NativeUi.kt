@@ -11,24 +11,27 @@ import android.widget.*
 internal object NativeUi {
     /** Dark colours when the phone is in dark mode (MainActivity sets this before any view). */
     @Volatile var dark=false
-    val paper get()=if(dark)Color.rgb(27,31,29) else Color.rgb(250,250,245)
-    val ink get()=if(dark)Color.rgb(226,233,228) else Color.rgb(35,61,52)
-    val muted get()=if(dark)Color.rgb(152,165,157) else Color.rgb(101,115,105)
-    val orange=Color.rgb(232,121,68)
-    val line get()=if(dark)Color.rgb(64,73,68) else Color.rgb(214,221,210)
+    val paper get()=if(dark)Color.rgb(24,25,28) else Color.rgb(250,250,250)
+    val ink get()=if(dark)Color.rgb(230,232,235) else Color.rgb(34,37,42)
+    val muted get()=if(dark)Color.rgb(154,160,168) else Color.rgb(98,103,111)
+    /** The accent (signal red): ticks, progress, highlights. */
+    val orange=Color.rgb(224,62,45)
+    val line get()=if(dark)Color.rgb(60,64,71) else Color.rgb(216,219,224)
     /** Buttons, fields and map controls. */
-    val surface get()=if(dark)Color.rgb(41,47,44) else Color.WHITE
+    val surface get()=if(dark)Color.rgb(36,38,42) else Color.WHITE
     /** Chips, tabs, the search field and thumbnails. */
-    val chip get()=if(dark)Color.rgb(48,56,52) else Color.rgb(236,240,232)
+    val chip get()=if(dark)Color.rgb(44,47,52) else Color.rgb(236,238,241)
     /** Notes over the map (status, credits, hints). */
-    val glass get()=if(dark)Color.argb(235,30,35,33) else Color.argb(235,255,255,255)
+    val glass get()=if(dark)Color.argb(235,28,29,32) else Color.argb(235,255,255,255)
     /** Text on a filled (ink) control. */
-    val onInk get()=if(dark)Color.rgb(22,26,24) else Color.WHITE
+    val onInk get()=if(dark)Color.rgb(22,23,26) else Color.WHITE
     /** Orange text links. */
-    val link get()=if(dark)Color.rgb(238,146,98) else Color.rgb(196,104,46)
+    val link get()=if(dark)Color.rgb(240,103,90) else Color.rgb(194,51,31)
     /** Field hints and secondary details. */
-    val hint get()=if(dark)Color.rgb(128,140,133) else Color.rgb(132,142,136)
-    val detail get()=if(dark)Color.rgb(150,162,155) else Color.rgb(120,132,124)
+    val hint get()=if(dark)Color.rgb(128,134,142) else Color.rgb(138,143,151)
+    val detail get()=if(dark)Color.rgb(150,156,164) else Color.rgb(123,128,136)
+    /** The drag handle on bottom bars. */
+    val grip get()=if(dark)Color.rgb(110,115,123) else Color.rgb(141,145,152)
     fun dp(context:Context,value:Int)=(value*context.resources.displayMetrics.density+.5f).toInt()
     fun background(context:Context,color:Int=paper,radius:Int=10,stroke:Boolean=false)=GradientDrawable().apply{
         setColor(color);cornerRadius=dp(context,radius).toFloat();if(stroke)setStroke(dp(context,1),line)
