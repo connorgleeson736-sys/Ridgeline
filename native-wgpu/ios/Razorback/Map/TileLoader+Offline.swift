@@ -189,8 +189,9 @@ extension TileLoader {
             // An edited region: complete, it takes the old one's place (OfflineStore.replace).
             if status == "Ready", let old = replaces, old != region { self.offline.replace(old, region) }
             Thread.current.threadDictionary[TileLoader.REGION] = nil
+            let outcome = status == "Ready" ? "Ready" : state.cancelled ? "cancelled" : "failed"
             state.finish()
-            DispatchQueue.main.async { done() }
+            DispatchQueue.main.async { self.lastDownloadOutcome = outcome; done() }
         }
     }
     static func grouped(_ n: Int) -> String {

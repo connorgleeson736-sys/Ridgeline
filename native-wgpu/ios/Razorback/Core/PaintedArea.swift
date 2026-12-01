@@ -317,6 +317,121 @@ enum TeAraroaOffline {
     static func island(_ d: TeAraroa, _ island: String) -> [TeAraroa.Section] {
         d.mains.filter { $0.island.lowercased() == island.lowercased() }.sortedBy { $0.from }
     }
+    /// A stretch of the trail between food stops (TeAraroa.carries), southbound km [start]
+    /// to [end]; carries of a day or two are joined with the next, so each is a worthwhile
+    /// download. Never crosses from one island to the other.
+    final class Leg {
+        let from: String, to: String, start: Double, end: Double, days: (Double, Double), island: String, sections: [TeAraroa.Section]
+        init(_ from: String, _ to: String, _ start: Double, _ end: Double, _ days: (Double, Double), _ island: String, _ sections: [TeAraroa.Section]) {
+            self.from = from; self.to = to; self.start = start; self.end = end; self.days = days; self.island = island; self.sections = sections
+        }
+        var length: Double { end - start }
+        var key: String { "\(island):\(Int(start))-\(Int(end))" }
+    }
+    /// Carries of at most this many days (the longer estimate) join the next.
+    static let SHORT_LEG_DAYS = 2.0
+    /// The trail as legs between food stops, southbound, from Cape Reinga to Bluff.
+    static func legs(_ d: TeAraroa) -> [Leg] {
+        // The islands' own ends too (the North Island's at Wellington, the South Island's from
+        // Ship Cove): no leg crosses Cook Strait, and none spans the ferry.
+        let niEnd = d.mains.filter { $0.island.lowercased() == "ni" }.map { $0.to }.max()
+        let siStart = d.mains.filter { $0.island.lowercased() == "si" }.map { $0.from }.min()
+        var ends: [(Double, String)] = [(0.0, "Cape Reinga")]
+        func add(_ km: Double, _ name: String) { if km - ends.last!.0 >= 0.5 && d.total - km >= 0.5 { ends.append((km, name)) } }
+        for s in d.stops.filter({ $0.onTrail }).sortedBy({ $0.km }) {
+            if let ni = niEnd, let si = siStart {
+                if s.km > ni - 0.5 && ends.last!.0 < ni - 0.5 { add(ni, "Wellington"); add(si, "Ship Cove") }
+                if s.km > ni - 0.5 && s.km < si + 0.5 { continue }
+            }
+            add(s.km, s.name)
+        }
+        ends.append((d.total, "Bluff"))
+        func island(_ a: Double, _ b: Double) -> String {
+            let m = (a + b) / 2
+            let s = d.mains.first { m >= $0.from && m <= $0.to } ?? d.mains.min { min(abs($0.from - m), abs($0.to - m)) < min(abs($1.from - m), abs($1.to - m)) }
+            return s?.island.uppercased() ?? "NI"
+        }
+        func leg(_ a: (Double, String), _ b: (Double, String), _ isl: String) -> Leg {
+            Leg(a.1, b.1, a.0, b.0, d.days(a.0, b.0), isl, d.mains.filter { min(b.0, $0.to) - max(a.0, $0.from) > 0.3 }.sortedBy { $0.from })
+        }
+        var out: [Leg] = []
+        var start = ends[0], startIsland = island(ends[0].0, ends[1].0)
+        for i in 1..<ends.count {
+            let end = ends[i], next: (Double, String)? = i + 1 < ends.count ? ends[i + 1] : nil
+            if let ni = niEnd, let si = siStart, start.0 >= ni - 0.5 && end.0 <= si + 0.5 && si - ni > 0.5 {
+                start = end; if let n = next { startIsland = island(end.0, n.0) }; continue
+            }
+            let current = leg(start, end, startIsland)
+            let nextIsland = next.map { island(end.0, $0.0) }
+            // Long enough, the last one, or the next stretch is on the other island: a leg ends here.
+            if current.days.1 > SHORT_LEG_DAYS || next == nil || nextIsland != startIsland {
+                out.append(current); start = end; if let n = nextIsland { startIsland = n }
+            }
+        }
+        // A short last stretch of an island joins the one before it.
+        var merged: [Leg] = []
+        for l in out {
+            if let prev = merged.last, prev.island == l.island && l.days.1 <= SHORT_LEG_DAYS { merged[merged.count - 1] = leg((prev.start, prev.from), (l.end, l.to), prev.island) }
+            else { merged.append(l) }
+        }
+        // The South Island's trail starts at Ship Cove (its km follow straight on from Wellington's).
+        if let first = merged.firstIndex(where: { $0.island == "SI" }), merged[first].from != "Ship Cove" {
+            let l = merged[first]; merged[first] = Leg("Ship Cove", l.to, l.start, l.end, l.days, l.island, l.sections)
+        }
+        return merged
+    }
+    /// The trail line along [leg] (the parts of its sections between its ends).
+    static func legLine(_ d: TeAraroa, _ leg: Leg) -> [Coordinate] {
+        var out: [Coordinate] = []
+        for s in leg.sections {
+            let line = d.line(s); if line.count < 2 || s.to <= s.from { continue }
+            let f0 = ((max(leg.start, s.from) - s.from) / (s.to - s.from)).coerceIn(0.0, 1.0), f1 = ((min(leg.end, s.to) - s.from) / (s.to - s.from)).coerceIn(0.0, 1.0)
+            if f1 > f0 { out += slice(line, f0, f1) }
+        }
+        return out
+    }
+    /// The part of [line] from fraction [f0] to [f1] of its length.
+    static func slice(_ line: [Coordinate], _ f0: Double, _ f1: Double) -> [Coordinate] {
+        var cum = [Double](repeating: 0, count: line.count)
+        for i in 1..<line.count {
+            let a = line[i - 1], b = line[i], k = cos((a.latitude + b.latitude) / 2 * .pi / 180)
+            cum[i] = cum[i - 1] + hypot((b.longitude - a.longitude) * k, b.latitude - a.latitude)
+        }
+        let total = cum.last!; if total <= 0 { return line }
+        func at(_ t: Double) -> Coordinate {
+            let target = t * total; var i = 1
+            while i < line.count - 1 && cum[i] < target { i += 1 }
+            let span = cum[i] - cum[i - 1], f = span > 0 ? (target - cum[i - 1]) / span : 0, a = line[i - 1], b = line[i]
+            return Coordinate(a.longitude + (b.longitude - a.longitude) * f, a.latitude + (b.latitude - a.latitude) * f)
+        }
+        let inner = line.indices.filter { cum[$0] > f0 * total && cum[$0] < f1 * total }.map { line[$0] }
+        return [at(f0)] + inner + [at(f1)]
+    }
+    /// The bypasses (options) beside [legs].
+    static func legBypasses(_ d: TeAraroa, _ legs: [Leg]) -> [TeAraroa.Section] {
+        d.options.filter { o in legs.contains { l in min(o.to, l.end) - max(o.from, l.start) > 0.3 } }
+    }
+    /// Cells to download along [legs]: overview band first, the detail band over it.
+    static func legCells(_ d: TeAraroa, _ legs: [Leg], _ detail: Int) -> [Int: Int] {
+        let area = PaintedArea()
+        let lines = legs.map { legLine(d, $0) }.filter { $0.count >= 2 } + legBypasses(d, legs).flatMap { d.lines($0) }.filter { $0.count >= 2 }
+        for l in lines { area.corridor(l, OVERVIEW_HALF_METERS, 0) }
+        for l in lines { area.corridor(l, DETAIL_HALF_METERS, detail.coerceIn(1, PaintedArea.DETAILS.count - 1)) }
+        return area.snapshot()
+    }
+    static func legTiles(_ d: TeAraroa, _ legs: [Leg], _ detail: Int) -> Int { PaintedArea.tilesOf(legCells(d, legs, detail)).count }
+    /// [legs] (in order) split into consecutive parts that each fit one download.
+    static func legParts(_ d: TeAraroa, _ legs: [Leg], _ detail: Int, _ limit: Int) -> [[Leg]] {
+        if legs.isEmpty { return [] }
+        if legTiles(d, legs, detail) <= limit { return [legs] }
+        var out: [[Leg]] = [], group: [Leg] = []
+        for l in legs {
+            let trial = group + [l]
+            if !group.isEmpty && legTiles(d, trial, detail) > limit { out.append(group); group = [l] } else { group = trial }
+        }
+        if !group.isEmpty { out.append(group) }
+        return out
+    }
 }
 
 /// The offline region frame's page shapes (RegionFrame.kt's companion).

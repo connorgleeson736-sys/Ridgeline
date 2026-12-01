@@ -77,6 +77,8 @@ final class TrackSheet: NSObject {
     /// Starts a region download (OfflineUi.startCorridor); false if one is running.
     var onOfflineDownload: (String, [Int: Int], MapSettings.Base, @escaping ((String) -> Data?) -> Void, [[Coordinate]], @escaping (String) -> Void, @escaping () -> Void) throws -> Bool = { _, _, _, _, _, _, _ in false }
     var taDownloading = false
+    /// Opens the Te Araroa offline bar (OfflineUi.openTeAraroa), on the leg holding the section [slug] if given.
+    var onOpenTaOffline: (String?) -> Void = { _ in }
     let fine = NativeUi.text("", 11.5, color: NativeUi.muted)
     let prefs = UserDefaults(suiteName: "te-araroa") ?? .standard
     /// The walker's direction: northbound (Bluff to Cape Reinga) or southbound.

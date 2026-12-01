@@ -89,7 +89,16 @@ final class MapViewController: UIViewController {
         // Offline maps: the paint and region bar, saved regions in the drawer, Te Araroa.
         let offline = OfflineUi(root, mapHost, terrain); offlineUi = offline
         offline.routes = planner?.controller
-        offline.teAraroaDownload = { [weak self] in self?.trackSheet.downloadTeAraroa() ?? false }
+        offline.teAraroaData = { [weak self] in self?.trackSheet.teAraroa }
+        offline.onHighlight = { [weak self] line in if let p = self?.planner { p.highlightTrack(line, nil) } else { self?.highlightTrack(line, nil) } }
+        offline.teAraroaParts = { [weak self] parts, base, done in self?.trackSheet.downloadTaParts(parts, base, done) ?? false }
+        offline.onUnfinished = { [weak self] count in self?.planner?.setUnfinished(count) }
+        // ← on the Te Araroa page returns to the section (or the trail's page) it was opened from.
+        trackSheet.onOpenTaOffline = { [weak self, weak offline] slug in
+            guard let self = self else { return }
+            self.trackSheet.hide(); self.layersUi.dismiss()
+            offline?.openTeAraroa(slug) { [weak self] in if let s = slug { self?.trackSheet.showTaSection(s) } else { self?.trackSheet.showTeAraroa() } }
+        }
         trackSheet.onOfflineDownload = { [weak offline] title, cells, base, extra, profiles, progress, done in
             try offline?.startCorridor(title, cells, base, extra, profiles, progress, done) ?? false
         }

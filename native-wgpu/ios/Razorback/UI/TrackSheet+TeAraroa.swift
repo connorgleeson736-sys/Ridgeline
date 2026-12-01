@@ -126,7 +126,7 @@ extension TrackSheet {
         taTop.addArrangedSubview(tabsRow); add(taTop, list, top: 6); show(taTop, true)
         showTab(tab)
         fine.text = "From Te Araroa Trust (teararoa.org.nz, CC BY 4.0); food stops from walkers' resupply guides."; show(fine, true)
-        show(offlineButton, true); offlineButton.action = { [weak self] in self?.taOffline(d, nil) }
+        show(offlineButton, true); offlineButton.action = { [weak self] in self?.onOpenTaOffline(nil) }
         middleStop(id)
     }
     /// One section (or bypass): previous and next, profile, introduction, live alerts, the
@@ -216,7 +216,7 @@ extension TrackSheet {
         link = TeAraroa.sectionPage(slug); page.setTitle("Te Araroa page", for: .normal); show(page, true); page.action = { [weak self] in self?.open(self?.link ?? "") }
         if line.count >= 2 { show(saveButton, true); saveButton.action = { [weak self] in self?.saveRoute("Te Araroa: \(s.name)", DocTracks.simplify(line, 2000)) } }
         fine.text = "From Te Araroa Trust (teararoa.org.nz, CC BY 4.0). Alerts are live."; show(fine, true)
-        show(offlineButton, true); offlineButton.action = { [weak self] in self?.taOffline(d, s) }
+        show(offlineButton, true); offlineButton.action = { [weak self] in self?.onOpenTaOffline(s.slug) }
         middleStop(id)
     }
     /// Te Araroa pages open at the middle stop: their lists and details show.
@@ -504,70 +504,37 @@ final class LinkText: UITextView, UITextViewDelegate {
 // ---- Te Araroa offline: the map along a stretch of trail and what a walker needs
 // with it (TeAraroaOffline, TileLoader.downloadRegion) ----
 extension TrackSheet {
-    private var presenter: UIViewController? {
-        var top = root.window?.rootViewController
-        while let next = top?.presentedViewController { top = next }
-        return top
-    }
-    private func pick(_ title: String, _ items: [String], _ picked: @escaping (Int) -> Void) {
-        let a = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
-        for (i, item) in items.enumerated() { a.addAction(UIAlertAction(title: item, style: .default) { _ in picked(i) }) }
-        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        if let pop = a.popoverPresentationController { pop.sourceView = offlineButton; pop.sourceRect = offlineButton.bounds }
-        presenter?.present(a, animated: true)
-    }
-    /// The Te Araroa download chooser for the whole trail (the Offline maps page).
-    func downloadTeAraroa() -> Bool { guard let d = teAraroa else { return false }; taOffline(d, nil); return true }
-    /// [from]: the section open (nil: the trail's page).
-    func taOffline(_ d: TeAraroa, _ from: TeAraroa.Section?) {
-        if taDownloading { Toast.show(root, "A Te Araroa download is already running.", long: false); return }
-        let island = from?.island ?? ""
-        let islandName = island == "SI" ? "South Island" : "North Island"
-        var scopes: [(String, () -> [TeAraroa.Section])] = []
-        let nobo = self.nobo
-        if let f = from {
-            let name = f.name.count <= 32 ? f.name : String(f.name.prefix(31)) + "…"
-            scopes.append(("This section · \(name)", { [f] }))
-            if !f.alternative { scopes.append(("This and the next 4 sections", { TeAraroaOffline.following(d, f, 5, nobo) })) }
-            scopes.append(("All of the \(islandName)", { TeAraroaOffline.island(d, island.isBlank ? "NI" : island) }))
-        } else {
-            scopes.append(("North Island", { TeAraroaOffline.island(d, "NI") }))
-            scopes.append(("South Island", { TeAraroaOffline.island(d, "SI") }))
-        }
-        scopes.append(("The whole trail", { d.mains.sortedBy { $0.from } }))
-        pick("Download Te Araroa for offline", scopes.map { $0.0 }) { [weak self] i in
-            let chosen = TeAraroaOffline.withBypasses(d, scopes[i].1())
-            let details = [("Standard · zoom 14", 1), ("Detailed · zoom 15", 2), ("Maximum · zoom 17", 3)]
-            self?.pick("Map detail along the trail", details.map { $0.0 }) { k in self?.confirmTaOffline(d, scopes[i].0, chosen, details[k].1) }
-        }
-    }
-    private func confirmTaOffline(_ d: TeAraroa, _ label: String, _ sections: [TeAraroa.Section], _ detail: Int) {
-        let loader = self.loader
-        let state = loader.settings
-        let base = state.base == .TOPO ? state.lastPhoto : state.base
-        Toast.show(root, "Working out the size…", long: false)
-        parse.async { [weak self] in
-            let cells = TeAraroaOffline.cells(d, sections, detail)
-            let tiles = PaintedArea.tilesOf(cells)
-            let estimate = tiles.count <= TileLoader.MAX_PAINTED_TILES ? loader.estimate(tiles, base, true) : nil
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                if tiles.count > TileLoader.MAX_PAINTED_TILES {
-                    let a = UIAlertController(title: "Too large", message: "\(label) at this detail is more than one download can hold. Choose a lower detail or fewer sections (for example one island at a time).", preferredStyle: .alert)
-                    a.addAction(UIAlertAction(title: "OK", style: .default)); self.presenter?.present(a, animated: true); return
+    /// One region of a Te Araroa download: its name, the sections whose huts and alerts come
+    /// with it, and its map cells (worked out off the main thread).
+    struct TaPart { let title: String; let sections: [TeAraroa.Section]; let cells: () -> [Int: Int] }
+    /// Downloads [parts] one after another (each its own saved region); stops when one is
+    /// stopped or fails. [finished]: true when all are saved, and a line to show.
+    func downloadTaParts(_ parts: [TaPart], _ base: MapSettings.Base, _ finished: @escaping (Bool, String) -> Void) -> Bool {
+        guard let d = teAraroa, !taDownloading, !parts.isEmpty else { return false }
+        func run(_ k: Int) {
+            let part = parts[k]
+            parse.async { [weak self] in
+                let cells = part.cells()
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    let started = self.startTaOffline(d, part.title, part.sections, cells, base) { [weak self] in
+                        guard let self = self else { return }
+                        let outcome = self.loader.lastDownloadOutcome
+                        if outcome != "Ready" {
+                            self.taDownloading = false
+                            let why = outcome == "cancelled" ? "stopped" : "could not finish (no connection or the map server is busy)"
+                            finished(false, "\(part.title) \(why). Offline maps lists what was saved; resume it there.")
+                        } else if k + 1 < parts.count { run(k + 1) }
+                        else { self.taDownloading = false; finished(true, parts.count == 1 ? "\(part.title) is saved for offline." : "All \(parts.count) parts are saved for offline.") }
+                    }
+                    if !started { self.taDownloading = false; finished(false, "Another map download is running. Try again when it finishes.") }
                 }
-                let mains = sections.filter { !$0.alternative }.count, bypasses = sections.count - mains
-                let size = estimate.map { String(format: "About %@ MB · %@ files.", TileLoader.grouped(jroundInt($0.mib)), TileLoader.grouped($0.files)) } ?? ""
-                let extraText = bypasses > 0 ? " and \(bypasses) bypass\(bypasses == 1 ? "" : "es")" : ""
-                let message = "\(size)\n\n\(mains) section\(mains == 1 ? "" : "s")\(extraText): the map \(Int(TeAraroaOffline.DETAIL_HALF_METERS * 2 / 1000)) km wide along the trail at \(PaintedArea.NAMES[detail].lowercased()) detail and \(Int(TeAraroaOffline.OVERVIEW_HALF_METERS * 2 / 1000)) km wide around it, NZ Topo, elevation and the elevation profiles, DOC's huts and hut pages along the way, and the Trust's current alerts (shown, with their date, when offline).\n\nTrail notes, food stops, shops and places to stay are already in the app."
-                let a = UIAlertController(title: "Te Araroa · \(label)", message: message, preferredStyle: .alert)
-                a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-                a.addAction(UIAlertAction(title: "Download", style: .default) { [weak self] _ in self?.startTaOffline(d, label, sections, cells, base) })
-                self.presenter?.present(a, animated: true)
             }
         }
+        taDownloading = true; run(0); return true
     }
-    private func startTaOffline(_ d: TeAraroa, _ label: String, _ sections: [TeAraroa.Section], _ cells: [Int: Int], _ base: MapSettings.Base) {
+    /// One region of a Te Araroa download: the map [cells] and what a walker needs along [sections].
+    private func startTaOffline(_ d: TeAraroa, _ title: String, _ sections: [TeAraroa.Section], _ cells: [Int: Int], _ base: MapSettings.Base, _ done: @escaping () -> Void) -> Bool {
         let extra: ((String) -> Data?) -> Void = { get in
             var seen = Set<String>()
             func once(_ url: String) -> Data? { seen.insert(url).inserted ? get(url) : nil }
@@ -592,13 +559,7 @@ extension TrackSheet {
         }
         let status: (String) -> Void = { [weak self] text in guard let self = self else { return }; self.offlineStatus.text = text; self.show(self.offlineStatus, true) }
         let lines = sections.map { d.line($0) }.filter { $0.count >= 2 }
-        let started = (try? onOfflineDownload("Te Araroa · \(label)", cells, base, extra, lines, { p in status("Downloading Te Araroa · \(label) · \(p)") }) { [weak self] in
-            self?.taDownloading = false
-            status("Te Araroa · \(label) is saved for offline (Offline maps lists it).")
-            if let root = self?.root { Toast.show(root, "Te Araroa · \(label) downloaded for offline.") }
-        }) ?? false
-        if !started { Toast.show(root, "Another map download is running. Try again when it finishes."); return }
-        taDownloading = true; status("Downloading Te Araroa · \(label) · preparing…")
+        return (try? onOfflineDownload(title, cells, base, extra, lines, { p in status("Downloading \(title) · \(p)") }, done)) ?? false
     }
     /// A JSON GET on the calling (background) thread, nil unless 200.
     static func blockingGet(_ url: String) -> String? {

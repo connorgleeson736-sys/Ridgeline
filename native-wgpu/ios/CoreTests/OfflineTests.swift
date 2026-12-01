@@ -133,6 +133,25 @@ final class OfflineTests: XCTestCase {
             XCTAssertTrue(tiles <= 30_000, "\(island): \(tiles) tiles")
         }
     }
+    /// TeAraroaOfflineTest.theTrailAsLegsBetweenFoodStops, ported.
+    func testTheTrailAsLegsBetweenFoodStops() {
+        let d = OfflineTests.d
+        let legs = TeAraroaOffline.legs(d)
+        XCTAssertEqual(0.0, legs.first!.start, accuracy: 0.001); XCTAssertEqual(d.total, legs.last!.end, accuracy: 0.001)
+        for i in 1..<legs.count where legs[i].island == legs[i - 1].island { XCTAssertEqual(legs[i - 1].end, legs[i].start, accuracy: 0.001) }
+        XCTAssertEqual("Wellington", legs.last { $0.island == "NI" }?.to); XCTAssertEqual("Ship Cove", legs.first { $0.island == "SI" }?.from)
+        XCTAssertEqual(legs.map { $0.island }, legs.map { $0.island }.sorted())
+        let short = legs.filter { $0.days.1 <= TeAraroaOffline.SHORT_LEG_DAYS }
+        XCTAssertTrue(short.count <= 2, "short legs: \(short.map { $0.from + " → " + $0.to })")
+        for l in legs {
+            XCTAssertTrue(TeAraroaOffline.legTiles(d, [l], 3) <= 30_000)
+            XCTAssertTrue(TeAraroaOffline.legLine(d, l).count >= 2)
+        }
+        let si = legs.filter { $0.island == "SI" }
+        let parts = TeAraroaOffline.legParts(d, si, 3, 30_000)
+        XCTAssertEqual(si.map { $0.key }, parts.flatMap { $0 }.map { $0.key })
+        for part in parts { XCTAssertTrue(TeAraroaOffline.legTiles(d, part, 3) <= 30_000) }
+    }
     func testA4PortraitAndLandscapeHaveThePaperShape() {
         let ratio = 210.0 / 297.0
         let f = PageFrame.pageFrame("A4", false, 400, 800)

@@ -404,6 +404,15 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private var drawer: UIView?
     /// Opens the offline maps bar (OfflineUi.startRegion).
     var onOffline: () -> Void = {}
+    /// Saved regions left unfinished, flagged beside "Download offline region".
+    private var unfinished = 0
+    private weak var unfinishedView: UILabel?
+    func setUnfinished(_ count: Int) { unfinished = count; showUnfinished() }
+    private func showUnfinished() {
+        guard let v = unfinishedView else { return }
+        v.isHidden = unfinished <= 0; v.text = "⚠ \(unfinished)"
+        v.accessibilityLabel = "\(unfinished) unfinished offline region\(unfinished == 1 ? "" : "s"), listed above"
+    }
     /// Fills the drawer's saved-regions section under the routes (OfflineUi).
     var savedRegions: (UIStackView, @escaping () -> Void) -> Void = { _, _ in }
     private weak var drawerList: UIStackView?
@@ -481,7 +490,13 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         savedRegions(regions) { [weak self] in self?.dismissDrawer() }
         let offlineButton = NativeUi.button("Download offline region", primary: true) { [weak self] in self?.dismissDrawer(); self?.onOffline() }
         offlineButton.titleLabel?.font = NativeUi.font(13)
-        let offlineWrap = UIView(); offlineWrap.pin(offlineButton, top: 8, leading: 0, bottom: 0, trailing: 0)
+        // Beside it, a small warning while saved regions are unfinished (they are listed above).
+        let warning = NativeUi.text("", 12, color: NativeUi.orange, bold: true); warning.textAlignment = .center
+        warning.setContentHuggingPriority(.required, for: .horizontal); warning.setContentCompressionResistancePriority(.required, for: .horizontal)
+        unfinishedView = warning; showUnfinished()
+        let offlineRow = NativeUi.row(spacing: 8); offlineRow.alignment = .fill
+        offlineRow.addArrangedSubview(offlineButton); offlineRow.addArrangedSubview(warning)
+        let offlineWrap = UIView(); offlineWrap.pin(offlineRow, top: 8, leading: 0, bottom: 0, trailing: 0)
         column.addArrangedSubview(offlineWrap)
         routesContent = [headingWrap, importButton, gap, createButton, list, regions, offlineWrap]
         loadSearch()

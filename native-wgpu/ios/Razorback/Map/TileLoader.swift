@@ -51,6 +51,8 @@ final class TileLoader {
     /// One region download at a time.
     let downloadQueue = DispatchQueue(label: "RazorbackRegionDownload", qos: .utility)
     let downloadState = DownloadState()
+    /// How the last region download ended: "Ready", "cancelled" or "failed" (set before its done runs).
+    var lastDownloadOutcome = "Ready"
     let storedIndex = StoredTileIndex()
     /// Layers > Advanced: tint the terrain by how detailed the stored imagery is.
     lazy var cacheCoverage = preferences.bool(forKey: "cacheCoverage")
