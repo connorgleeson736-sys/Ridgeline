@@ -323,7 +323,7 @@ export function attach(ctx) {
     let w = Infinity, so = Infinity, e = -Infinity, n = -Infinity;
     for (const [x, y] of points) { w = Math.min(w, x); e = Math.max(e, x); so = Math.min(so, y); n = Math.max(n, y); }
     const k = Math.cos(((so + n) / 2) * Math.PI / 180), sx = (e - w) * k || 1e-9, sy = n - so || 1e-9, scale = Math.min(80 / sx, 64 / sy);
-    g.lineWidth = 3; g.lineJoin = 'round'; g.lineCap = 'round'; g.strokeStyle = '#e87944';
+    g.lineWidth = 3; g.lineJoin = 'round'; g.lineCap = 'round'; g.strokeStyle = '#e03e2d';
     g.beginPath();
     points.forEach(([x, y], i) => { const px = 50 + ((x - (w + e) / 2) * k) * scale, py = 42 - (y - (so + n) / 2) * scale; if (i) g.lineTo(px, py); else g.moveTo(px, py); });
     g.stroke();

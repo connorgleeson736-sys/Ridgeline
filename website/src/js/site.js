@@ -32,3 +32,26 @@ for (const form of document.querySelectorAll('[data-notify]')) {
   });
 }
 
+// The app previews on phones: one at a time, with arrows and dots (site.css, max-width 600px).
+for (const carousel of document.querySelectorAll('[data-carousel]')) {
+  const track = carousel.querySelector('.trio');
+  const slides = [...track.children];
+  const dots = carousel.querySelector('.carousel-dots');
+  for (let i = 0; i < slides.length; i++) dots.append(document.createElement('span'));
+  const [prev, next] = carousel.querySelectorAll('.carousel-arrow');
+  const current = () => Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+  const show = () => {
+    const i = current();
+    [...dots.children].forEach((d, k) => d.classList.toggle('on', k === i));
+    prev.disabled = i <= 0; next.disabled = i >= slides.length - 1;
+  };
+  const go = (i) => {
+    i = Math.max(0, Math.min(slides.length - 1, i));
+    track.scrollTo({ left: slides[i].offsetLeft - slides[0].offsetLeft, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+  for (const b of [prev, next]) b.addEventListener('click', () => go(current() + Number(b.dataset.dir)));
+  track.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); go(current() + (e.key === 'ArrowRight' ? 1 : -1)); } });
+  track.addEventListener('scroll', show, { passive: true });
+  addEventListener('resize', show);
+  show();
+}

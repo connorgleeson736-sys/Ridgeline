@@ -199,7 +199,7 @@ export class Chart {
     const g = c.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const css = getComputedStyle(c), v = (n, f) => css.getPropertyValue(n).trim() || f;
-    const paper = v('--paper', '#fafaf5'), ink = v('--ink', '#233d34'), muted = v('--muted', '#657369'), line = v('--line', '#d6ddd2'), surface = v('--surface', '#fff'), chip = v('--chip', '#ecf0e8');
+    const paper = v('--paper', '#fafafa'), ink = v('--ink', '#22252a'), muted = v('--muted', '#62676f'), line = v('--line', '#d8dbe0'), surface = v('--surface', '#fff'), chip = v('--chip', '#eceef1');
     const font = (size, bold) => `${bold ? '700 ' : ''}${size}px Roboto, system-ui, sans-serif`;
     g.fillStyle = paper; g.fillRect(0, 0, b.w, b.h);
     g.fillStyle = muted; g.font = font(10); g.textAlign = 'left'; g.textBaseline = 'alphabetic';
@@ -237,7 +237,7 @@ export class Chart {
     if (pen) { fill.lineTo(lastX, b.bottom); fill.closePath(); }
     g.save(); g.beginPath(); g.rect(b.left, 0, b.right - b.left, b.bottom); g.clip();
     g.fillStyle = 'rgba(88,125,98,0.12)'; for (const [a, bb] of this.bands || []) g.fillRect(this.x(a), b.top, this.x(bb) - this.x(a), b.bottom - b.top);
-    g.fillStyle = 'rgba(232,121,68,0.133)'; g.fill(fill);
+    g.fillStyle = 'rgba(224,62,45,0.133)'; g.fill(fill);
     g.strokeStyle = END; g.lineWidth = 2; g.lineJoin = 'round'; g.stroke(path);
     g.restore();
     // The chosen section, A where the drag started and B where it is now.

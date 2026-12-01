@@ -2,10 +2,10 @@
    (NativeUi, MapControls, NativeSheet, PlannerUi, LayersUi). Sizes are the
    app's dp as CSS pixels. */
 :root {
-  --paper: rgb(250 250 245); --ink: rgb(35 61 52); --muted: rgb(101 115 105); --orange: rgb(232 121 68);
-  --line: rgb(214 221 210); --surface: #fff; --chip: rgb(236 240 232); --glass: rgb(255 255 255 / 92%);
-  --on-ink: #fff; --link: rgb(196 104 46); --hint: rgb(132 142 136); --detail: rgb(120 132 124); --grip: #8a9691;
-  --ripple: rgb(35 61 52 / 16%);
+  --paper: rgb(250 250 250); --ink: rgb(34 37 42); --muted: rgb(98 103 111); --orange: rgb(224 62 45);
+  --line: rgb(216 219 224); --surface: #fff; --chip: rgb(236 238 241); --glass: rgb(255 255 255 / 92%);
+  --on-ink: #fff; --link: rgb(194 51 31); --hint: rgb(138 143 151); --detail: rgb(123 128 136); --grip: rgb(141 145 152);
+  --ripple: rgb(34 37 42 / 16%);
   --font: Roboto, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --top: max(10px, env(safe-area-inset-top));
   --shadow-2: 0 1px 2px rgb(0 0 0 / 22%), 0 1px 3px rgb(0 0 0 / 12%);
@@ -15,15 +15,15 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: rgb(27 31 29); --ink: rgb(226 233 228); --muted: rgb(152 165 157); --line: rgb(64 73 68); --surface: rgb(41 47 44);
-    --chip: rgb(48 56 52); --glass: rgb(30 35 33 / 92%); --on-ink: rgb(22 26 24); --link: rgb(238 146 98); --hint: rgb(128 140 133);
-    --detail: rgb(150 162 155); --ripple: rgb(255 255 255 / 20%); color-scheme: dark;
+    --paper: rgb(24 25 28); --ink: rgb(230 232 235); --muted: rgb(154 160 168); --line: rgb(60 64 71); --surface: rgb(36 38 42);
+    --chip: rgb(44 47 52); --glass: rgb(28 29 32 / 92%); --on-ink: rgb(22 23 26); --link: rgb(240 103 90); --hint: rgb(128 134 142);
+    --detail: rgb(150 156 164); --grip: rgb(110 115 123); --ripple: rgb(255 255 255 / 20%); color-scheme: dark;
   }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
-body { font-family: var(--font); color: var(--ink); background: #1b2420; font-size: 13px; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
+body { font-family: var(--font); color: var(--ink); background: #18191c; font-size: 13px; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
 #map { position: fixed; inset: 0; }
 svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 svg .fill { fill: currentColor; stroke: none; }
@@ -32,7 +32,7 @@ a { color: var(--link); }
 :focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .ic { display: inline-flex; }
-.map-status { position: fixed; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; color: #e2e9e4; font-size: 15px; z-index: 1; pointer-events: none; }
+.map-status { position: fixed; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; color: #e6e8eb; font-size: 15px; z-index: 1; pointer-events: none; }
 
 /* Loading: a thin bar while tiles arrive. */
 .progress { position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 30; pointer-events: none; overflow: hidden; opacity: 0; transition: opacity .3s; }

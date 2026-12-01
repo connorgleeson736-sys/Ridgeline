@@ -1,26 +1,26 @@
 /* Razorback Maps: the website's pages. The map's own styles are in map.css. */
 :root {
-  --forest: #233d34;
-  --forest-2: #2f5244;
-  --moss: #5b8a5a;
-  --tussock: #f6db94;
-  --orange: #e87944;
-  --orange-ink: #c4682e;
-  --paper: #fafaf5;
+  --forest: #22252a;
+  --forest-2: #3a3e45;
+  --moss: #e03e2d;
+  --tussock: #f0675a;
+  --orange: #e03e2d;
+  --orange-ink: #c2331f;
+  --paper: #fafafa;
   --surface: #ffffff;
-  --ink: #233d34;
-  --muted: #65736a;
-  --line: #d6ddd2;
-  --chip: #ecf0e8;
-  --shadow: 0 1px 2px rgb(20 35 30 / 6%), 0 8px 28px rgb(20 35 30 / 10%);
+  --ink: #22252a;
+  --muted: #62676f;
+  --line: #d8dbe0;
+  --chip: #eceef1;
+  --shadow: 0 1px 2px rgb(20 22 26 / 6%), 0 8px 28px rgb(20 22 26 / 10%);
   --radius: 14px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #1b1f1d; --surface: #242a27; --ink: #e2e9e4; --muted: #98a59d; --line: #3a4440;
-    --chip: #303834; --orange-ink: #ee9262; --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 28px rgb(0 0 0 / 35%);
+    --paper: #18191c; --surface: #24262a; --ink: #e6e8eb; --muted: #9aa0a8; --line: #3c4047;
+    --chip: #2c2f34; --orange-ink: #f0675a; --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 28px rgb(0 0 0 / 35%);
     color-scheme: dark;
   }
 }
@@ -45,7 +45,7 @@ p { margin: 0 0 1em; }
 .header-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 64px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font-size: 1.15rem; letter-spacing: -0.01em; }
 .brand b { font-weight: 800; }
-.brand img { border-radius: 9px; box-shadow: 0 1px 3px rgb(20 35 30 / 18%); }
+.brand img { border-radius: 9px; box-shadow: 0 1px 3px rgb(20 22 26 / 18%); }
 .nav { display: flex; align-items: center; gap: 22px; }
 .nav a { color: var(--ink); text-decoration: none; font-weight: 550; font-size: 0.95rem; }
 .nav a:not(.button):hover { color: var(--orange-ink); }
@@ -53,17 +53,17 @@ p { margin: 0 0 1em; }
 
 /* Buttons */
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 22px; border-radius: 999px; background: var(--orange); color: #fff !important; font-weight: 700; text-decoration: none; border: 0; cursor: pointer; font-size: 1rem; box-shadow: 0 6px 18px rgb(232 121 68 / 30%); transition: transform .15s ease, box-shadow .15s ease; }
-.button:hover { transform: translateY(-1px); box-shadow: 0 10px 24px rgb(232 121 68 / 36%); }
+.button:hover { transform: translateY(-1px); box-shadow: 0 10px 24px rgb(224 62 45 / 36%); }
 .button.small { min-height: 38px; padding: 0 16px; font-size: 0.9rem; box-shadow: none; }
 .button.ghost { background: transparent; color: var(--ink) !important; border: 1.5px solid var(--line); box-shadow: none; }
 .button.light { background: rgb(255 255 255 / 14%); border: 1.5px solid rgb(255 255 255 / 45%); box-shadow: none; }
 .button[aria-disabled="true"] { opacity: .6; pointer-events: none; }
 
 /* Hero */
-.hero { position: relative; isolation: isolate; color: #fff; min-height: min(86vh, 760px); display: grid; align-items: end; overflow: hidden; background: #16261f; }
+.hero { position: relative; isolation: isolate; color: #fff; min-height: min(86vh, 760px); display: grid; align-items: end; overflow: hidden; background: #16171a; }
 .hero picture, .hero > img { position: absolute; inset: 0; z-index: -2; }
 .hero picture img, .hero > img { width: 100%; height: 100%; object-fit: cover; }
-.hero::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgb(10 20 16 / 10%) 0%, rgb(10 20 16 / 35%) 40%, rgb(10 20 16 / 82%) 100%), linear-gradient(90deg, rgb(10 20 16 / 45%) 0%, rgb(10 20 16 / 0%) 65%); }
+.hero::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgb(12 13 16 / 10%) 0%, rgb(12 13 16 / 35%) 40%, rgb(12 13 16 / 82%) 100%), linear-gradient(90deg, rgb(12 13 16 / 45%) 0%, rgb(12 13 16 / 0%) 65%); }
 .hero .wrap { padding: 96px 0 64px; }
 .hero h1 { max-width: 13ch; text-shadow: 0 2px 24px rgb(0 0 0 / 35%); }
 .hero p.lead { font-size: clamp(1.1rem, 2vw, 1.3rem); max-width: 40ch; color: rgb(255 255 255 / 92%); }
@@ -102,7 +102,7 @@ section.alt .card { background: var(--paper); box-shadow: none; }
 @media (prefers-color-scheme: dark) { .steps .card::before { background: var(--tussock); color: var(--forest); } }
 
 /* App band */
-.app-band { background: linear-gradient(135deg, var(--forest) 0%, #1a2e27 100%); color: #fff; border-radius: 24px; padding: 56px; display: grid; grid-template-columns: 1.3fr 1fr; gap: 40px; align-items: center; }
+.app-band { background: linear-gradient(135deg, var(--forest) 0%, #141518 100%); color: #fff; border-radius: 24px; padding: 56px; display: grid; grid-template-columns: 1.3fr 1fr; gap: 40px; align-items: center; }
 .app-band p { color: rgb(255 255 255 / 82%); }
 .app-band .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
 .pro { background: rgb(255 255 255 / 7%); border: 1px solid rgb(255 255 255 / 16%); border-radius: 16px; padding: 24px; }
@@ -140,7 +140,7 @@ details p { margin: 12px 0 0; color: var(--muted); }
 /* App page (about): three phone pictures, and the "Get notified" form. */
 .trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; align-items: start; }
 .trio figure { margin: 0; }
-.trio .phone img { display: block; width: 100%; height: auto; aspect-ratio: 430 / 932; object-fit: cover; border-radius: 28px; border: 6px solid #16261f; box-shadow: 0 18px 48px rgb(10 20 16 / 22%); background: #16261f; }
+.trio .phone img { display: block; width: 100%; height: auto; aspect-ratio: 430 / 932; object-fit: cover; border-radius: 28px; border: 6px solid #16171a; box-shadow: 0 18px 48px rgb(12 13 16 / 22%); background: #16171a; }
 .trio figcaption { padding: 18px 6px 0; }
 .trio h2 { font-size: 1.2rem; margin: 0 0 6px; }
 .trio p { margin: 0; color: var(--muted); }
@@ -166,7 +166,21 @@ details p { margin: 12px 0 0; color: var(--muted); }
 /* Four phones: four across, two on tablets, one on phones. */
 .trio.four { grid-template-columns: repeat(4, 1fr); gap: 24px; }
 @media (max-width: 1100px) { .trio.four { grid-template-columns: repeat(2, 1fr); max-width: 720px; margin: 0 auto; gap: 40px 32px; } }
-@media (max-width: 600px) { .trio.four { grid-template-columns: 1fr; max-width: 360px; gap: 48px; } }
+.carousel-controls { display: none; }
+/* Phones: the previews one at a time, swiped or stepped with the arrows. */
+@media (max-width: 600px) {
+  .trio.four { display: flex; gap: 0; max-width: none; margin: 0; padding: 0 0 4px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .trio.four::-webkit-scrollbar { display: none; }
+  .trio.four > figure { flex: 0 0 100%; scroll-snap-align: center; display: flex; flex-direction: column; align-items: center; }
+  .trio.four .phone picture { width: min(100%, 300px); }
+  .trio.four figcaption { max-width: 320px; text-align: center; }
+  .carousel-controls { display: flex; align-items: center; justify-content: center; gap: 18px; margin-top: 18px; }
+  .carousel-arrow { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 26px; line-height: 1; padding: 0 0 3px; cursor: pointer; box-shadow: var(--shadow); }
+  .carousel-arrow:disabled { opacity: .35; cursor: default; }
+  .carousel-dots { display: flex; gap: 8px; }
+  .carousel-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--line); transition: background .2s, transform .2s; }
+  .carousel-dots span.on { background: var(--orange); transform: scale(1.25); }
+}
 
 /* Walk, hut and Te Araroa pages (lib/seo-pages.mjs) */
 .place-page h1 { margin-bottom: 12px; }
