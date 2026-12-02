@@ -65,7 +65,7 @@ internal object PrintMap {
     data class Piece(val chunk:Chunk,val file:java.io.File,val lossless:Boolean=false)
     /** Draws [plan]'s map a piece at a time into JPEG files in [dir]; null if cancelled
      * or nothing could be drawn. [progress] counts tiles. */
-    fun renderPieces(plan:Plan,fetch:(Int,Int,Int)->ByteArray?,route:List<Coordinate>,routeWidthPx:Float,dir:java.io.File,lossless:Boolean=false,progress:(Int,Int)->Boolean):List<Piece>?{
+    fun renderPieces(plan:Plan,fetch:(Int,Int,Int)->ByteArray?,route:List<Coordinate>,routeWidthPx:Float,dir:java.io.File,lossless:Boolean=false,quality:Int=PHOTO_QUALITY,progress:(Int,Int)->Boolean):List<Piece>?{
         val chunks=chunks(plan);val total=chunks.sumOf{it.tiles.size};var done=0
         dir.mkdirs()
         val pool=Executors.newFixedThreadPool(6)
@@ -77,7 +77,7 @@ internal object PrintMap {
                     done+=chunk.tiles.size
                     val file=java.io.File(dir,if(lossless)"piece-$i.rgb" else "piece-$i.jpg")
                     if(lossless)writeLossless(bitmap,file)
-                    else java.io.FileOutputStream(file).use{if(!bitmap.compress(Bitmap.CompressFormat.JPEG,PHOTO_QUALITY,it))return null}
+                    else java.io.FileOutputStream(file).use{if(!bitmap.compress(Bitmap.CompressFormat.JPEG,quality,it))return null}
                     Piece(chunk,file,lossless)
                 }finally{bitmap.recycle()}
             }

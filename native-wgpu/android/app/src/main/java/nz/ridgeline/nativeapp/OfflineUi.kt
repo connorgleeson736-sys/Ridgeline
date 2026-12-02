@@ -986,6 +986,11 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         detailRow=detailValue.parent as View
         includeRow=switch("Labels, tracks & huts",regionOverlays,"Names, tracks and huts over the aerial"){c->regionOverlays=c;prefs.edit().putBoolean("regionOverlays",c).apply();refreshTopoInfo()}
         switch("Magnetic grid on PDF",prefs.getBoolean("magneticGrid",false)){c->prefs.edit().putBoolean("magneticGrid",c).apply()}
+        // PDF quality: High keeps every line exact (NZ Topo lossless, no resizing) in a larger file.
+        val qualityNames=listOf("Standard · smaller file","High · sharpest, larger file")
+        lateinit var qualityValue:TextView
+        qualityValue=setting("PDF quality"){pick("PDF quality",qualityNames,if(prefs.getBoolean("pdfHigh",true))1 else 0){i->prefs.edit().putBoolean("pdfHigh",i==1).apply();qualityValue.text=if(i==1)"High" else "Standard"}}
+        qualityValue.text=if(prefs.getBoolean("pdfHigh",true))"High" else "Standard"
         val name=EditText(activity).apply{setSingleLine();hint="Region name";setText(regionName);textSize=14.5f;background=null;setPadding(0,0,0,0);setTextColor(NativeUi.ink);setHintTextColor(NativeUi.hint)
             filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
         divider();list.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(44)
@@ -1094,9 +1099,12 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         val (pw,_)=PdfLayout.pageSize(paper,wide)
         // Tiles for the north-up box around the (possibly turned) frame, at print resolution.
         val boxWidth=(bounds.east-bounds.west)/360
-        // At the tiles' own size (never resized), with room for a large frame before detail drops.
-        val plan=PrintMap.plan(bounds,boxWidth/width*pw,loader.printMaxZoom(base),dpi=PrintMap.PDF_DPI,maxTiles=2500,maxPixels=100_000_000,native=true)
-        val lossless=base==MapSettings.Base.TOPO
+        // High quality: at the tiles' own size (never resized), with room for a large frame before
+        // detail drops, NZ Topo lossless. Standard: 400 dpi JPEG, a smaller file.
+        val high=prefs.getBoolean("pdfHigh",true)
+        val plan=if(high)PrintMap.plan(bounds,boxWidth/width*pw,loader.printMaxZoom(base),dpi=PrintMap.PDF_DPI,maxTiles=2500,maxPixels=100_000_000,native=true)
+            else PrintMap.plan(bounds,boxWidth/width*pw,loader.printMaxZoom(base),dpi=PrintMap.PDF_DPI,maxTiles=1600,maxPixels=64_000_000)
+        val lossless=high&&base==MapSettings.Base.TOPO
         val declination=if(prefs.getBoolean("magneticGrid",false))magnetic?.declination(latitude,cx*360-180,MagneticModel.year(System.currentTimeMillis())) else null
         val route=routes?.state?.points.orEmpty()
         val cancelled=java.util.concurrent.atomic.AtomicBoolean()
@@ -1104,7 +1112,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         val dialog=AlertDialog.Builder(activity).setTitle("Export PDF").setView(status).setNegativeButton("Cancel"){_,_->cancelled.set(true)}.create().apply{setCancelable(false);show()}
         Thread{
             val dir=pdfPieces.also{it.deleteRecursively()}
-            val pieces=runCatching{PrintMap.renderPieces(plan,{z,x,y->if(cancelled.get())null else loader.printTile(base,z,x,y,lossless)},route,(plan.width/(boxWidth/width*pw)*2.2).toFloat(),dir,lossless){i,n->
+            val pieces=runCatching{PrintMap.renderPieces(plan,{z,x,y->if(cancelled.get())null else loader.printTile(base,z,x,y,lossless)},route,(plan.width/(boxWidth/width*pw)*2.2).toFloat(),dir,lossless,if(high)PrintMap.PHOTO_QUALITY else 90){i,n->
                 if(i%4==0)activity.runOnUiThread{status.text=String.format(java.util.Locale.ROOT,"Preparing the map · %d%%",i*100/max(1,n))}
                 !cancelled.get()}}.getOrNull()
             activity.runOnUiThread{

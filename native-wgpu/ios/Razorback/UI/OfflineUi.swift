@@ -1248,6 +1248,8 @@ final class OfflineUi: NSObject {
     private let zoomNames = ["Overview", "Standard", "Detailed", "Very detailed", "Maximum"]
     private let regionBases: [MapSettings.Base] = [.LINZ, .SATELLITE, .TOPO]
     private var zoomChoice = 2, regionOverlays = true
+    /// PDF quality High (the default): NZ Topo lossless at its tiles' own size; Standard: smaller JPEG files.
+    private var pdfHigh: Bool { prefs.object(forKey: "pdfHigh") as? Bool ?? true }
     /// The maps a region download saves (in the order aerial, satellite, Topo); the map's own layer at first.
     private func regionMaps() -> [MapSettings.Base] {
         let saved = (prefs.string(forKey: "regionMaps") ?? "").components(separatedBy: ",").compactMap { MapSettings.Base(rawValue: $0) }
@@ -1357,6 +1359,14 @@ final class OfflineUi: NSObject {
         }
         includeRow = switchRow("Labels, tracks & huts", regionOverlays, note: "Names, tracks and huts over the aerial") { [weak self] c in self?.regionOverlays = c; self?.prefs.set(c, forKey: "regionOverlays"); self?.refreshTopoInfo() }
         _ = switchRow("Magnetic grid on PDF", prefs.bool(forKey: "magneticGrid")) { [weak self] c in self?.prefs.set(c, forKey: "magneticGrid") }
+        // PDF quality: High keeps every line exact (NZ Topo lossless, no resizing) in a larger file.
+        let qualityValue = value(); qualityValue.text = pdfHigh ? "High" : "Standard"
+        _ = row("PDF quality", qualityValue) { [weak self] in
+            guard let self = self else { return }
+            pick("PDF quality", ["Standard · smaller file", "High · sharpest, larger file"], self.pdfHigh ? 1 : 0) { [weak self] i in
+                self?.prefs.set(i == 1, forKey: "pdfHigh"); qualityValue.text = i == 1 ? "High" : "Standard"
+            }
+        }
         let name = field("Region name", regionName)
         name.subviews.filter { $0.backgroundColor == NativeUi.line }.forEach { $0.isHidden = true }
         name.textAlignment = .right
@@ -1485,8 +1495,8 @@ final class OfflineUi: NSObject {
         let (pw, _) = PrintPlan.pageSize(paper, wide)
         // Tiles for the north-up box around the (possibly turned) frame, at print resolution.
         let boxWidth = (bounds.east - bounds.west) / 360
-        let plan = try PrintPlan.plan(bounds, boxWidth / width * Double(pw), loader.printMaxZoom(base), dpi: PrintPlan.PDF_DPI, maxTiles: 2500, maxPixels: 100_000_000, native: true)
-        let lossless = base == .TOPO
+        let plan = try PrintPlan.plan(bounds, boxWidth / width * Double(pw), loader.printMaxZoom(base), dpi: PrintPlan.PDF_DPI, maxTiles: pdfHigh ? 2500 : 1600, maxPixels: pdfHigh ? 100_000_000 : 64_000_000, native: pdfHigh)
+        let lossless = pdfHigh && base == .TOPO, quality: CGFloat = pdfHigh ? 0.95 : 0.9
         let declination = prefs.bool(forKey: "magneticGrid") ? magnetic?.declination(latitude, cx * 360 - 180, MagneticModel.year(Int64(Date().timeIntervalSince1970 * 1000))) : nil
         let route = routes?.state.points ?? []
         let cancelled = Cancelled()
@@ -1499,7 +1509,7 @@ final class OfflineUi: NSObject {
             let piecesDir = folder.appendingPathComponent("pieces", isDirectory: true)
             try? FileManager.default.removeItem(at: folder)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let pieces = PrintRender.renderPieces(plan, { z, x, y in cancelled.value ? nil : loader.printTile(base, z, x, y, lossless: lossless) }, route, CGFloat(Double(plan.width) / (boxWidth / width * Double(pw)) * 2.2), piecesDir, lossless: lossless) { i, n in
+            let pieces = PrintRender.renderPieces(plan, { z, x, y in cancelled.value ? nil : loader.printTile(base, z, x, y, lossless: lossless) }, route, CGFloat(Double(plan.width) / (boxWidth / width * Double(pw)) * 2.2), piecesDir, lossless: lossless, quality: quality) { i, n in
                 if i % 4 == 0 { DispatchQueue.main.async { status.message = String(format: "Preparing the map · %d%%", i * 100 / max(1, n)) } }
                 return !cancelled.value
             }
@@ -1672,7 +1682,7 @@ enum PrintRender {
     struct Piece { let chunk: PrintPlan.Chunk; let file: URL; var lossless = false }
     /// Draws [plan]'s map a piece at a time into JPEG files in [dir]; nil if cancelled or a
     /// piece could not be stored. [progress] counts tiles.
-    static func renderPieces(_ plan: PrintPlan.Plan, _ fetch: @escaping (Int, Int, Int) -> Data?, _ route: [Coordinate], _ routeWidthPx: CGFloat, _ dir: URL, lossless: Bool = false, _ progress: (Int, Int) -> Bool) -> [Piece]? {
+    static func renderPieces(_ plan: PrintPlan.Plan, _ fetch: @escaping (Int, Int, Int) -> Data?, _ route: [Coordinate], _ routeWidthPx: CGFloat, _ dir: URL, lossless: Bool = false, quality: CGFloat = 0.95, _ progress: (Int, Int) -> Bool) -> [Piece]? {
         let chunks = PrintPlan.chunks(plan), total = chunks.reduce(0) { $0 + $1.tiles.count }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var done = 0, out: [Piece] = []
@@ -1680,7 +1690,7 @@ enum PrintRender {
             let ok: Bool = autoreleasepool {
                 // NZ Topo lossless (PNG: its lines and small print stay exact); photos as JPEG.
                 guard let image = draw(plan, chunk, fetch, route, routeWidthPx, workers: 6, { progress(done + $0, total) }),
-                      let bytes = lossless ? image.pngData() : image.jpegData(compressionQuality: 0.95) else { return false }
+                      let bytes = lossless ? image.pngData() : image.jpegData(compressionQuality: quality) else { return false }
                 let file = dir.appendingPathComponent("piece-\(i)." + (lossless ? "png" : "jpg"))
                 guard (try? bytes.write(to: file)) != nil else { return false }
                 out.append(Piece(chunk: chunk, file: file, lossless: lossless)); return true
