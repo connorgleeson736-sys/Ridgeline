@@ -245,6 +245,9 @@ class MainActivity:Activity(){
         planner.onMapCover={cover->for(view in listOf(scale,info,attribution))view.translationY=-cover.toFloat();terrain.cover(cover)}
         // Framing a track or route uses the map above the sheet's stop.
         trackSheet.onInset={terrain.bottomInset=it}
+        // Offline bars move the map and its controls as the route and track bars do.
+        offlineUi.onCover={cover->planner.onMapCover(cover)}
+        offlineUi.onInset={terrain.bottomInset=it}
         planner.onMapInset={terrain.bottomInset=it}
         // Android redraws (and recomposites) the controls layer whenever a view
         // changes. While moving, the scale bar updates at most 4 times a second,

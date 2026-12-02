@@ -102,6 +102,9 @@ final class MapViewController: UIViewController {
         }
         // One bottom bar at a time: a track, a route or an offline page opening closes the others.
         offline.onOpened = { [weak self] in self?.trackSheet.hide(); self?.planner?.closeRoute() }
+        // Offline bars move the map and its controls as the route and track bars do.
+        offline.onCover = { [weak self] cover in self?.mapCover(cover) }
+        offline.onInset = { [weak self] inset in guard let terrain = self?.terrain else { return }; terrain.bottomInset = Int(Double(inset) * terrain.pixelScaleValue) }
         trackSheet.onShown = { [weak self, weak offline] in _ = offline?.back(); self?.planner?.closeRoute() }
         planner?.onRouteSheet = { [weak self, weak offline] in self?.trackSheet.hide(); _ = offline?.back() }
         trackSheet.onOfflineDownload = { [weak offline] title, cells, base, extra, profiles, progress, done in

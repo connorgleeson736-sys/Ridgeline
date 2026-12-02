@@ -8,7 +8,11 @@ import CryptoKit
 final class OfflineStore {
     /// [overlays]: NZ Topo and mapped overlays were included. [cells]: painted cells
     /// (PaintedArea.encode); nil for a rectangular region.
-    struct Metadata { let bounds: GeoBounds; let zoom: Int; let basemap: String; var overlays = true; var cells: String? = nil }
+    struct Metadata { let bounds: GeoBounds; let zoom: Int; let basemap: String; var overlays = true; var cells: String? = nil
+        /// More imagery saved with it (base names: the region holds several maps).
+        var also: [String] = []
+        /// NZ Topo saved with an aerial or satellite map (nil: as [overlays], older regions).
+        var topo: Bool? = nil }
     struct Region { let id: String; let name: String; let status: String; let bytes: Int64; let resources: Int; let metadata: Metadata? }
     private var db: OpaquePointer?
     private let lock = NSLock()
@@ -60,6 +64,8 @@ final class OfflineStore {
     private func encode(_ m: Metadata) -> String {
         var o: [String: Any] = ["west": m.bounds.west, "south": m.bounds.south, "east": m.bounds.east, "north": m.bounds.north, "zoom": m.zoom, "basemap": m.basemap, "overlays": m.overlays]
         if let c = m.cells { o["cells"] = c }
+        if !m.also.isEmpty { o["also"] = m.also }
+        if let t = m.topo { o["topo"] = t }
         return (try? JSONSerialization.data(withJSONObject: o)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
     private func decode(_ text: String?) -> Metadata? {
@@ -70,7 +76,8 @@ final class OfflineStore {
         let b = GeoBounds(w, s, e, n)
         guard b.inNewZealand else { return nil }
         let cells = (o["cells"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        return Metadata(bounds: b, zoom: z.coerceIn(8, 19), basemap: o["basemap"] as? String ?? "LINZ", overlays: (o["overlays"] as? NSNumber)?.boolValue ?? true, cells: cells)
+        return Metadata(bounds: b, zoom: z.coerceIn(8, 19), basemap: o["basemap"] as? String ?? "LINZ", overlays: (o["overlays"] as? NSNumber)?.boolValue ?? true, cells: cells,
+                        also: o["also"] as? [String] ?? [], topo: (o["topo"] as? NSNumber)?.boolValue)
     }
     private func hasResources() -> Bool {
         if resourceState >= 0 { return resourceState == 1 }

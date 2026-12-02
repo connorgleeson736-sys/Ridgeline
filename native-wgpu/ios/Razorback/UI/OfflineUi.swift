@@ -79,6 +79,42 @@ final class OfflineUi: NSObject {
         if let pop = a.popoverPresentationController { pop.sourceView = root; pop.sourceRect = CGRect(x: root.bounds.midX, y: root.bounds.midY, width: 1, height: 1); pop.permittedArrowDirections = [] }
         presenter?.present(a, animated: true)
     }
+    /// A checklist over the map (several choices): [done] with what is ticked when Done is pressed.
+    private func checklist(_ title: String, _ items: [String], _ notes: [String], _ ticked: [Bool], _ done: @escaping ([Bool]) -> Void) {
+        var on = ticked
+        let shade = TapRow {}; shade.backgroundColor = UIColor(white: 0, alpha: 0.38)
+        root.pin(shade, top: 0, leading: 0, bottom: 0, trailing: 0)
+        let card = UIView(); card.backgroundColor = NativeUi.paper; card.layer.cornerRadius = 16; card.elevate(12)
+        let column = NativeUi.column()
+        let heading = NativeUi.text(title, 13, color: NativeUi.muted, bold: true); heading.textAlignment = .center
+        let headWrap = UIView(); headWrap.pin(heading, top: 14, leading: 16, bottom: 8, trailing: 16); column.addArrangedSubview(headWrap)
+        var boxes: [UILabel] = []
+        func style(_ i: Int) {
+            let b = boxes[i]; b.text = on[i] ? "✓" : ""; b.backgroundColor = on[i] ? NativeUi.orange : .clear
+            b.layer.borderColor = (on[i] ? NativeUi.orange : NativeUi.line).cgColor
+        }
+        for (i, item) in items.enumerated() {
+            let rule = UIView(); rule.backgroundColor = NativeUi.line; rule.heightAnchor.constraint(equalToConstant: 1).isActive = true; column.addArrangedSubview(rule)
+            let box = UILabel(); box.font = NativeUi.font(14, bold: true); box.textColor = .white; box.textAlignment = .center
+            box.layer.cornerRadius = 6; box.layer.borderWidth = 2; box.clipsToBounds = true
+            box.widthAnchor.constraint(equalToConstant: 22).isActive = true; box.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            boxes.append(box)
+            let words = NativeUi.column(spacing: 1)
+            words.addArrangedSubview(NativeUi.text(item, 15.5)); words.addArrangedSubview(NativeUi.text(notes[i], 12, color: NativeUi.detail))
+            let stack = NativeUi.row(spacing: 14); stack.isUserInteractionEnabled = false
+            stack.addArrangedSubview(box); stack.addArrangedSubview(words)
+            let row = TapRow { on[i].toggle(); style(i) }
+            row.pin(stack, top: 11, leading: 18, bottom: 11, trailing: 16)
+            row.isAccessibilityElement = true; row.accessibilityLabel = item; row.accessibilityTraits = .button
+            column.addArrangedSubview(row); style(i)
+        }
+        let close: () -> Void = { [weak shade] in shade?.removeFromSuperview() }
+        let doneButton = smallButton("Done", primary: true, height: 46) { close(); done(on) }
+        doneButton.titleLabel?.font = NativeUi.font(14, bold: true)
+        let doneWrap = UIView(); doneWrap.pin(doneButton, top: 10, leading: 14, bottom: 12, trailing: 14); column.addArrangedSubview(doneWrap)
+        card.pin(column, top: 0, leading: 0, bottom: 0, trailing: 0)
+        shade.pin(card, leading: 10, bottom: 10, trailing: 10, guide: shade.safeAreaLayoutGuide)
+    }
     private func km(_ v: Double) -> String { String(format: v < 10 ? "%.1f" : "%.0f", v) }
     /// Width and height of [b] in kilometres (at its middle latitude).
     private func extentKm(_ b: GeoBounds) -> (Double, Double) {
@@ -97,10 +133,14 @@ final class OfflineUi: NSObject {
     func back() -> Bool { if bar == nil { return false }; closeBar(); return true }
     /// An offline bar opening (other bottom bars close).
     var onOpened: () -> Void = {}
+    /// Height of the map the offline bar covers (points): the map and its controls keep above it.
+    var onCover: (CGFloat) -> Void = { _ in }
+    var onInset: (CGFloat) -> Void = { _ in }
     var isOpen: Bool { bar != nil }
     private func closeBar(endEdit: Bool = true) {
         if endEdit { endEditing() }
         stopPainting(); removeFrame(); hintView?.removeFromSuperview(); hintView = nil
+        if bar != nil { onCover(0); onInset(0) }
         bar?.removeFromSuperview(); bar = nil; progressLabel = nil; progressRow = nil; progressBar = nil; progressTitle = nil
         tick?.invalidate(); tick = nil
         restoreStyle(); loader.coverageOverride = false
@@ -122,7 +162,7 @@ final class OfflineUi: NSObject {
         // The download bar, shared by both tabs.
         content.addArrangedSubview(progressSection()); showProgress()
         if editing != nil { topoTab = false }
-        let tabs: UIView? = editing != nil ? nil : segmented(["Paint", "Topo map", "Te Araroa"], { [weak self] in self?.topoTab == true ? 1 : 0 }) { [weak self] i in
+        let tabs: UIView? = editing != nil ? nil : segmented(["Paint", "Region", "Te Araroa"], { [weak self] in self?.topoTab == true ? 1 : 0 }) { [weak self] i in
             guard let self = self else { return }
             switch i {
             case 0: if self.topoTab { self.select(false) }
@@ -266,7 +306,7 @@ final class OfflineUi: NSObject {
             detailCards.append(c); cards.addArrangedSubview(c)
         }
         styleDetails()
-        let cardsWrap = UIView(); cardsWrap.pin(cards, top: 2, leading: 0, bottom: 0, trailing: 0); content.addArrangedSubview(cardsWrap)
+        content.addArrangedSubview(label("Detail")); content.addArrangedSubview(cards)
         content.addArrangedSubview(label("Legs between food stops", [
             ("Select all", { [weak self] in guard let self = self else { return }; for l in inScope() where !self.taChosen.contains(l.key) { self.taChosen.append(l.key) }; fillList(); refreshEstimate(); showOnMap(inScope(), true) }),
             ("Clear", { [weak self] in self?.taChosen.removeAll(); fillList(); refreshEstimate(); showOnMap([], false) })]))
@@ -274,7 +314,7 @@ final class OfflineUi: NSObject {
         content.addArrangedSubview(rule)
         let listScroll = UIScrollView(); listScroll.pin(list, top: 0, leading: 0, bottom: 0, trailing: 0)
         list.widthAnchor.constraint(equalTo: listScroll.widthAnchor).isActive = true
-        listScroll.heightAnchor.constraint(equalToConstant: 230).isActive = true
+        let listHeight = listScroll.heightAnchor.constraint(equalToConstant: 230); listHeight.isActive = true
         content.addArrangedSubview(listScroll)
         download.action = { [weak self] in
             guard let self = self else { return }
@@ -307,7 +347,11 @@ final class OfflineUi: NSObject {
         let heading: UILabel? = back == nil ? NativeUi.text("Te Araroa offline") : nil
         var backAction: (() -> Void)?
         if let b = back { backAction = { [weak self] in self?.closeBar(); b() } }
-        let panel = bottomPanel(heading, "Close Te Araroa offline", 0.62, { [weak self] in self?.closeBar() }, content, back: backAction, backLabel: backLabel, under: scope)
+        let panel = bottomPanel(heading, "Close Te Araroa offline", 0.62, { [weak self] in self?.closeBar() }, content, back: backAction, backLabel: backLabel, under: scope,
+                                tallFraction: OfflineUi.TALL_FRACTION) { [weak self] on in
+            let screen = self?.root.safeAreaLayoutGuide.layoutFrame.height ?? 700
+            listHeight.constant = 230 + (on ? (OfflineUi.TALL_FRACTION - 0.62) * screen : 0)
+        }
         panelRef = panel
         bar = panel; taBarOpen = true
         loader.coverageOverride = true
@@ -317,7 +361,8 @@ final class OfflineUi: NSObject {
     /// Bottom bar in the route bar's style: paper, rounded top, a 28 pt grip row holding
     /// [heading] and ✕ (as the route and track bars), scrolling content up to [maxFraction]
     /// of the screen. Drags on the top of the bar tuck it down to its grip row and back.
-    private func bottomPanel(_ heading: UILabel?, _ closeLabel: String, _ maxFraction: CGFloat, _ close: @escaping () -> Void, _ content: UIStackView, back: (() -> Void)? = nil, backLabel: String = "Back", under: UIView? = nil) -> UIView {
+    private func bottomPanel(_ heading: UILabel?, _ closeLabel: String, _ maxFraction: CGFloat, _ close: @escaping () -> Void, _ content: UIStackView, back: (() -> Void)? = nil, backLabel: String = "Back", under: UIView? = nil,
+                             tallFraction: CGFloat? = nil, onTall: @escaping (Bool) -> Void = { _ in }) -> UIView {
         onOpened()
         let panel = UIView(); panel.backgroundColor = NativeUi.paper
         panel.layer.cornerRadius = 20; panel.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]; panel.elevate(12)
@@ -354,9 +399,16 @@ final class OfflineUi: NSObject {
         } else { scroll.topAnchor.constraint(equalTo: grip.bottomAnchor, constant: 2).isActive = true }
         scroll.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -10).isActive = true
         root.pin(panel, leading: 0, bottom: 0, trailing: 0)
-        scroll.heightAnchor.constraint(lessThanOrEqualTo: root.safeAreaLayoutGuide.heightAnchor, multiplier: maxFraction).isActive = true
+        let normal = scroll.heightAnchor.constraint(lessThanOrEqualTo: root.safeAreaLayoutGuide.heightAnchor, multiplier: maxFraction); normal.isActive = true
+        let tall = tallFraction.map { scroll.heightAnchor.constraint(lessThanOrEqualTo: root.safeAreaLayoutGuide.heightAnchor, multiplier: $0) }
         // Drags: on the grip row anywhere, and vertical drags in the bar's top [DRAG_ZONE] pt.
         let drag = PanelDrag(panel, grip: grip); panelDrag = drag
+        // The map keeps to the space above the bar, as with the route and track bars.
+        drag.onMove = { [weak self, weak panel] in
+            guard let self = self, let p = panel, self.bar === p else { return }
+            let shown = max(0, p.frame.height - p.transform.ty); self.onCover(shown); self.onInset(shown)
+        }
+        if let t = tall { drag.setTall = { [weak self] on in normal.isActive = !on; t.isActive = on; onTall(on); self?.root.layoutIfNeeded() } }
         let pan = UIPanGestureRecognizer(target: drag, action: #selector(PanelDrag.pan(_:))); pan.delegate = drag
         panel.addGestureRecognizer(pan)
         grip.addGestureRecognizer(UITapGestureRecognizer(target: drag, action: #selector(PanelDrag.tap)))
@@ -367,12 +419,24 @@ final class OfflineUi: NSObject {
     }
     static let GRIP: CGFloat = 28
     static let DRAG_ZONE: CGFloat = 114
+    /// The Te Araroa page's tall stop: its content up to this much of the screen.
+    static let TALL_FRACTION: CGFloat = 0.86
     private var panelDrag: PanelDrag?
     /// Moves an offline bar between open and tucked (only its grip row showing).
     private final class PanelDrag: NSObject, UIGestureRecognizerDelegate {
         weak var panel: UIView?; weak var grip: UIView?
         private var start: CGFloat = 0
-        init(_ panel: UIView, grip: UIView) { self.panel = panel; self.grip = grip }
+        /// Its height on screen changed (the map moves with it).
+        var onMove: () -> Void = {}
+        /// The third, tall stop (nil: only open and tucked).
+        var setTall: ((Bool) -> Void)?
+        private var tall = false
+        private var watch: NSKeyValueObservation?
+        init(_ panel: UIView, grip: UIView) {
+            self.panel = panel; self.grip = grip; super.init()
+            watch = panel.observe(\.bounds, options: [.new]) { [weak self] _, _ in self?.onMove() }
+        }
+        private func tallStop(_ on: Bool) { guard tall != on, let set = setTall else { return }; tall = on; set(on) }
         private var tucked: CGFloat { guard let p = panel, let g = grip else { return 0 }; return max(0, p.bounds.height - g.frame.maxY - p.safeAreaInsets.bottom - 4) }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let pan = g as? UIPanGestureRecognizer, let p = panel else { return false }
@@ -381,16 +445,25 @@ final class OfflineUi: NSObject {
             return at.y < OfflineUi.DRAG_ZONE && abs(v.y) > abs(v.x) * 1.2
         }
         private func settle(_ y: CGFloat) {
-            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) { self.panel?.transform = CGAffineTransform(translationX: 0, y: y) }
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: { self.panel?.transform = CGAffineTransform(translationX: 0, y: y) }) { _ in self.onMove() }
+            onMove()
         }
-        @objc func tap() { guard let p = panel else { return }; settle(p.transform.ty > 1 ? 0 : tucked) }
+        @objc func tap() {
+            guard let p = panel else { return }
+            // Tucked ⇄ open; from the tall stop, back to open.
+            if tall { tallStop(false); settle(0); return }
+            settle(p.transform.ty > 1 ? 0 : tucked)
+        }
         @objc func pan(_ g: UIPanGestureRecognizer) {
             guard let p = panel else { return }
             switch g.state {
             case .began: p.layer.removeAllAnimations(); start = p.transform.ty
-            case .changed: p.transform = CGAffineTransform(translationX: 0, y: min(max(0, start + g.translation(in: p.superview).y), tucked))
+            case .changed: p.transform = CGAffineTransform(translationX: 0, y: min(max(0, start + g.translation(in: p.superview).y), tucked)); onMove()
             case .ended, .cancelled, .failed:
-                let v = g.velocity(in: p.superview).y, y = p.transform.ty
+                let v = g.velocity(in: p.superview).y, y = p.transform.ty, dy = g.translation(in: p.superview).y
+                // Pulled up from open: the tall stop; pulled down from it: open.
+                if setTall != nil && !tall && start < 1 && (dy < -30 || v < -300) { tallStop(true); settle(0); return }
+                if tall && (dy > 30 || v > 300) { tallStop(false); settle(0); return }
                 settle(v > 300 ? tucked : v < -300 ? 0 : (y > tucked / 2 ? tucked : 0))
             default: break
             }
@@ -489,13 +562,12 @@ final class OfflineUi: NSObject {
         let dot = UIView(); dot.backgroundColor = OfflineUi.color(PaintedArea.COLORS[d]); dot.layer.cornerRadius = 8
         dot.widthAnchor.constraint(equalToConstant: 16).isActive = true; dot.heightAnchor.constraint(equalToConstant: 16).isActive = true
         let name = NativeUi.text(PaintedArea.NAMES[d], 11.5); name.textAlignment = .center; name.numberOfLines = 1; name.adjustsFontSizeToFitWidth = true; name.minimumScaleFactor = 0.75; name.tag = OfflineUi.CARD_NAME
-        let zoom = NativeUi.text("zoom \(PaintedArea.DETAILS[d])", 10, color: NativeUi.detail); zoom.textAlignment = .center
         let stack = NativeUi.column(spacing: 3); stack.alignment = .center; stack.isUserInteractionEnabled = false
-        stack.addArrangedSubview(dot); stack.addArrangedSubview(name); stack.addArrangedSubview(zoom)
-        c.pin(stack, top: 7, leading: 2, bottom: 6, trailing: 2)
+        stack.addArrangedSubview(dot); stack.addArrangedSubview(name)
+        c.pin(stack, top: 9, leading: 2, bottom: 8, trailing: 2)
         c.layer.cornerRadius = 11; c.backgroundColor = NativeUi.surface
         c.isAccessibilityElement = true; c.accessibilityTraits = .button
-        c.accessibilityLabel = "\(PaintedArea.NAMES[d]) detail, zoom \(PaintedArea.DETAILS[d])"
+        c.accessibilityLabel = "\(PaintedArea.NAMES[d]) detail"
         return c
     }
     private func styleCard(_ card: UIView, _ on: Bool) {
@@ -830,7 +902,8 @@ final class OfflineUi: NSObject {
         downloading = true; downloadTitle = region.name; progressText = "Resuming…"; showProgress()
         // The region's own choices, not the panel's current ones.
         do {
-            try loader.downloadRegion(region.name, meta.bounds, meta.zoom, base: base, includeTopo: meta.overlays, resume: region.id, painted: cells,
+            try loader.downloadRegion(region.name, meta.bounds, meta.zoom, base: base, includeTopo: meta.topo ?? meta.overlays, resume: region.id, painted: cells,
+                                      also: meta.also.compactMap { MapSettings.Base(rawValue: $0) }, labels: meta.topo != nil ? meta.overlays : nil,
                                       progress: { [weak self] p in self?.progressText = p; self?.showProgress() }) { [weak self] in self?.downloadDone() }
         } catch { downloading = false; showProgress(); toast("\(error)"); return }
         refreshRegions()
@@ -884,7 +957,7 @@ final class OfflineUi: NSObject {
             }
         }
         for v in swatches { cards.addArrangedSubview(v) }
-        controls.addArrangedSubview(cards)
+        controls.addArrangedSubview(label("Detail")); controls.addArrangedSubview(cards)
         // Tools: Undo, the eraser (on or off), Clear, and painting along a route.
         let undo = smallButton("↶ Undo", height: 40) { [weak self] in if self?.area.undo() == true { self?.areaChanged(true) } }
         undoButton = undo
@@ -1074,7 +1147,7 @@ final class OfflineUi: NSObject {
         heading.addArrangedSubview(NativeUi.text(erasing ? "Erase along a route" : "Paint along a route", 16, bold: true))
         heading.addArrangedSubview(UIView())
         pane.addArrangedSubview(heading)
-        pane.addArrangedSubview(label(erasing ? "Eraser" : "Brush: \(PaintedArea.NAMES[brush]) · zoom \(PaintedArea.DETAILS[brush])"))
+        pane.addArrangedSubview(label(erasing ? "Eraser" : "Brush: \(PaintedArea.NAMES[brush])"))
         let list = NativeUi.column()
         func km(_ m: Double) -> String { m >= 10_000 ? String(format: "%.0f km", m / 1000) : String(format: "%.1f km", m / 1000) }
         func row(_ name: String, _ detail: String, _ choose: @escaping () -> Void) -> (([Coordinate]) -> Void) {
@@ -1172,9 +1245,15 @@ final class OfflineUi: NSObject {
     private var landscape = false
     private var refreshTopoInfo: () -> Void = {}
     private let zooms = [13, 14, 15, 16, 17]
-    private let zoomNames = ["Zoom 13 · overview", "Zoom 14 · standard", "Zoom 15 · detailed", "Zoom 16 · very detailed", "Zoom 17 · maximum"]
+    private let zoomNames = ["Overview", "Standard", "Detailed", "Very detailed", "Maximum"]
     private let regionBases: [MapSettings.Base] = [.LINZ, .SATELLITE, .TOPO]
-    private var zoomChoice = 2, baseChoice = 0, regionOverlays = true
+    private var zoomChoice = 2, regionOverlays = true
+    /// The maps a region download saves (in the order aerial, satellite, Topo); the map's own layer at first.
+    private func regionMaps() -> [MapSettings.Base] {
+        let saved = (prefs.string(forKey: "regionMaps") ?? "").components(separatedBy: ",").compactMap { MapSettings.Base(rawValue: $0) }
+        let maps = regionBases.filter { saved.contains($0) }
+        return maps.isEmpty ? [loader.settings.base] : maps
+    }
     private static let CUSTOM = "Custom"
     /// Half the width of a corridor painted along a route.
     static let ROUTE_HALF_WIDTH = 500.0
@@ -1209,19 +1288,26 @@ final class OfflineUi: NSObject {
             return r
         }
         func value() -> UILabel { let v = NativeUi.text("", 14, color: NativeUi.muted); v.textAlignment = .right; v.numberOfLines = 1; v.lineBreakMode = .byTruncatingTail; return v }
-        func switchRow(_ title: String, _ on: Bool, _ changed: @escaping (Bool) -> Void) -> UIView {
+        func switchRow(_ title: String, _ on: Bool, note: String? = nil, _ changed: @escaping (Bool) -> Void) -> UIView {
             let sw = UISwitch(); sw.isOn = on; sw.onTintColor = NativeUi.orange
             sw.addAction(UIAction { _ in changed(sw.isOn) }, for: .valueChanged)
             let spacer = UIView(); spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
             let wrap = NativeUi.row(spacing: 0); wrap.addArrangedSubview(spacer); wrap.addArrangedSubview(sw)
-            return row(title, wrap, tap: nil)
+            let r = row(title, wrap, tap: nil)
+            if let n = note, let titleLabel = (r.subviews.first as? UIStackView)?.arrangedSubviews.first as? UILabel {
+                let t = NSMutableAttributedString(string: title, attributes: [.font: NativeUi.font(14.5), .foregroundColor: NativeUi.ink])
+                t.append(NSAttributedString(string: "\n" + n, attributes: [.font: NativeUi.font(11.5), .foregroundColor: NativeUi.detail]))
+                titleLabel.attributedText = t; titleLabel.numberOfLines = 2
+                titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal); titleLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+            }
+            return r
         }
         func pick(_ title: String, _ items: [String], _ selected: Int, _ chosen: @escaping (Int) -> Void) {
             choose(title, items.enumerated().map { $0.offset == selected ? "✓  " + $0.element : $0.element }, chosen)
         }
         let baseNames = ["LINZ aerial", "Satellite", "NZ Topo"]
-        // The region's map content is the map's layer: choosing one shows it.
-        baseChoice = max(0, regionBases.firstIndex(of: loader.settings.base) ?? 0)
+        let baseNotes = ["Photos of the ground, sharpest in most places", "Esri imagery, where LINZ has gaps", "The Topo50 map at full detail"]
+        // Maps: any of them, saved together in one region. The map shows one of those ticked.
         let mapValue = value(), pageValue = value(), detailValue = value()
         var detailRow: UIView!, includeRow: UIView!
         let pageText: () -> String = { [weak self] in
@@ -1235,20 +1321,22 @@ final class OfflineUi: NSObject {
         }
         let topoOnly: () -> Void = { [weak self] in
             guard let self = self else { return }
-            let topo = self.regionBases[self.baseChoice] == .TOPO
-            mapValue.text = baseNames[self.baseChoice]
+            let maps = self.regionMaps(), topo = maps.allSatisfy { $0 == .TOPO }
+            mapValue.text = maps.compactMap { m in self.regionBases.firstIndex(of: m).map { baseNames[$0] } }.joined(separator: ", ")
             detailValue.text = topo ? "Full detail (NZ Topo)" : self.zoomNames[self.zoomChoice]
             detailRow.isUserInteractionEnabled = !topo
             includeRow.isHidden = topo
             if let i = list.arrangedSubviews.firstIndex(of: includeRow), i > 0 { list.arrangedSubviews[i - 1].isHidden = topo }
         }
-        _ = row("Map", mapValue) { [weak self] in
+        _ = row("Maps", mapValue) { [weak self] in
             guard let self = self else { return }
-            pick("Map", baseNames, self.baseChoice) { [weak self] i in
+            let now = self.regionMaps()
+            self.checklist("Maps to download · choose one or more", baseNames, baseNotes, self.regionBases.map { now.contains($0) }) { [weak self] ticked in
                 guard let self = self else { return }
-                self.baseChoice = i; self.prefs.set(i, forKey: "regionBase")
-                let chosen = self.regionBases[i]
-                if self.loader.settings.base != chosen { self.loader.mapSettings.change { var s = $0; s.base = chosen; return s } }
+                let chosen = self.regionBases.enumerated().filter { ticked[$0.offset] }.map { $0.element }
+                if chosen.isEmpty { return }
+                self.prefs.set(chosen.map { $0.rawValue }.joined(separator: ","), forKey: "regionMaps")
+                if !chosen.contains(self.loader.settings.base) { self.loader.mapSettings.change { var s = $0; s.base = chosen[0]; return s } }
                 topoOnly(); self.refreshTopoInfo()
             }
         }
@@ -1264,10 +1352,10 @@ final class OfflineUi: NSObject {
             }
         }
         detailRow = row("Detail", detailValue) { [weak self] in
-            guard let self = self, self.regionBases[self.baseChoice] != .TOPO else { return }
+            guard let self = self, !self.regionMaps().allSatisfy({ $0 == .TOPO }) else { return }
             pick("Detail", self.zoomNames, self.zoomChoice) { [weak self] i in self?.zoomChoice = i; self?.prefs.set(i, forKey: "regionZoom"); topoOnly(); self?.refreshTopoInfo() }
         }
-        includeRow = switchRow("NZ Topo & overlays", regionOverlays) { [weak self] c in self?.regionOverlays = c; self?.prefs.set(c, forKey: "regionOverlays"); self?.refreshTopoInfo() }
+        includeRow = switchRow("Labels, tracks & huts", regionOverlays, note: "Names, tracks and huts over the aerial") { [weak self] c in self?.regionOverlays = c; self?.prefs.set(c, forKey: "regionOverlays"); self?.refreshTopoInfo() }
         _ = switchRow("Magnetic grid on PDF", prefs.bool(forKey: "magneticGrid")) { [weak self] c in self?.prefs.set(c, forKey: "magneticGrid") }
         let name = field("Region name", regionName)
         name.subviews.filter { $0.backgroundColor == NativeUi.line }.forEach { $0.isHidden = true }
@@ -1301,7 +1389,7 @@ final class OfflineUi: NSObject {
             guard let b = frameBounds() else { throw TileLoader.DownloadError(description: "Move the frame over New Zealand.") }
             return b
         }
-        let zoom: () -> Int = { [weak self] in guard let self = self else { return 15 }; return self.regionBases[self.baseChoice] == .TOPO ? TOPO_MAX_ZOOM : self.zooms[self.zoomChoice] }
+        let zoom: () -> Int = { [weak self] in guard let self = self else { return 15 }; return self.regionMaps().allSatisfy { $0 == .TOPO } ? TOPO_MAX_ZOOM : self.zooms[self.zoomChoice] }
         var lastBounds: GeoBounds?
         refreshTopoInfo = { [weak self] in
             guard let self = self else { return }
@@ -1310,18 +1398,20 @@ final class OfflineUi: NSObject {
                 let b = try bounds(); let (w, h) = self.extentKm(b)
                 if !coordsEdited && b != lastBounds { showCoords(b) }
                 lastBounds = b
-                let e = try self.loader.regionEstimate(b, zoom(), self.regionBases[self.baseChoice], self.regionOverlays)
-                self.twoLines(line, String(format: "About %.0f MB", e.mib), "\(self.km(w)) × \(self.km(h)) km · \(TileLoader.grouped(e.files)) files")
+                let maps = self.regionMaps()
+                let e = try self.loader.regionEstimate(b, zoom(), maps, self.regionOverlays)
+                let count = maps.count > 1 ? " · \(maps.count) maps" : ""
+                self.twoLines(line, String(format: "About %.0f MB", e.mib), "\(self.km(w)) × \(self.km(h)) km\(count) · \(TileLoader.grouped(e.files)) files")
             } catch { line.textColor = NativeUi.orange; line.text = "\(error)" }
         }
         overlay.onChange = { [weak self] in self?.refreshTopoInfo() }
-        let pdf = smallButton("PDF", height: 46) { [weak self] in
+        let pdf = smallButton("Export PDF", height: 46) { [weak self] in
             guard let self = self else { return }
             self.regionName = name.text ?? ""
             do { try self.savePdf(try bounds(), self.regionName.isBlank ? "Razorback map" : self.regionName) } catch { self.toast("\(error)") }
         }
-        pdf.accessibilityLabel = "Save as PDF"; pdf.titleLabel?.font = NativeUi.font(14)
-        pdf.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        pdf.accessibilityLabel = "Export PDF"; pdf.titleLabel?.font = NativeUi.font(13)
+        pdf.widthAnchor.constraint(equalToConstant: 98).isActive = true
         let download = smallButton("Download", primary: true, height: 46) { [weak self] in
             guard let self = self else { return }
             self.root.endEditing(true)
@@ -1332,12 +1422,18 @@ final class OfflineUi: NSObject {
                 let f = DateFormatter(); f.dateFormat = "d MMM HH:mm"
                 let title = self.regionName.isBlank ? "Region " + f.string(from: Date()) : self.regionName
                 self.downloading = true; self.downloadTitle = title; self.progressText = "Preparing…"; self.showProgress()
-                try self.loader.downloadRegion(title, b, zoom(), base: self.regionBases[self.baseChoice], includeTopo: self.regionOverlays,
-                                               progress: { [weak self] p in self?.progressText = p; self?.showProgress() }) { [weak self] in self?.downloadDone() }
+                let maps = self.regionMaps(), imagery = maps.filter { $0 != .TOPO }
+                let progress: (String) -> Void = { [weak self] p in self?.progressText = p; self?.showProgress() }
+                if imagery.isEmpty {
+                    try self.loader.downloadRegion(title, b, zoom(), base: .TOPO, includeTopo: false, progress: progress) { [weak self] in self?.downloadDone() }
+                } else {
+                    try self.loader.downloadRegion(title, b, zoom(), base: imagery[0], includeTopo: maps.contains(.TOPO), also: Array(imagery.dropFirst()), labels: self.regionOverlays,
+                                                   progress: progress) { [weak self] in self?.downloadDone() }
+                }
             } catch { self.downloading = false; self.showProgress(); line.textColor = NativeUi.orange; line.text = "\(error)" }
         }
         download.titleLabel?.font = NativeUi.font(14, bold: true)
-        download.widthAnchor.constraint(equalToConstant: 116).isActive = true
+        download.widthAnchor.constraint(equalToConstant: 104).isActive = true
         // Footer: the size on the left, PDF and Download on the right.
         let footer = NativeUi.row(spacing: 8)
         footer.addArrangedSubview(line); footer.addArrangedSubview(pdf); footer.addArrangedSubview(download)

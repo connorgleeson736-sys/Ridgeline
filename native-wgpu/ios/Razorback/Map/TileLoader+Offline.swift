@@ -51,6 +51,18 @@ extension TileLoader {
     func regionEstimate(_ b: GeoBounds, _ maxZoom: Int, _ base: MapSettings.Base, _ includeTopo: Bool) throws -> RegionEstimate {
         estimate(try regionTiles(b, base == .TOPO ? min(maxZoom, TOPO_MAX_ZOOM) : maxZoom), base, includeTopo)
     }
+    /// A region of several maps: [bases] (imagery and/or NZ Topo); [labels]: names, tracks and huts over the imagery.
+    func regionEstimate(_ b: GeoBounds, _ maxZoom: Int, _ bases: [MapSettings.Base], _ labels: Bool) throws -> RegionEstimate {
+        let imagery = bases.filter { $0 != .TOPO }
+        if imagery.isEmpty { return try regionEstimate(b, maxZoom, .TOPO, false) }
+        let tiles = try regionTiles(b, maxZoom)
+        let vectors = labels ? tiles.filter { $0.z >= 7 && $0.z <= 15 }.count : 0
+        let topo = bases.contains(.TOPO) ? tiles.filter { $0.z <= TOPO_MAX_ZOOM }.count : 0
+        let dem = Set(tiles.map { t -> TileId in let dz = min(t.z, 18); return TileId(dz, t.x >> (t.z - dz), t.y >> (t.z - dz)) }).count * 3 / 2
+        let kb = imagery.reduce(0.0) { $0 + ($1 == .SATELLITE ? 28 : 34) }
+        return RegionEstimate(images: tiles.count * imagery.count, files: tiles.count * imagery.count + vectors + topo + dem,
+                              mib: (Double(tiles.count) * kb + Double(vectors) * 18 + Double(topo) * 22 + Double(dem) * 40) / 1024)
+    }
     /// The estimate for an explicit tile list (a painted area).
     func estimate(_ tiles: [TileId], _ base: MapSettings.Base, _ includeTopo: Bool) -> RegionEstimate {
         let overlays = base != .TOPO && includeTopo
@@ -81,6 +93,7 @@ extension TileLoader {
     func downloadRegion(_ name: String, _ bounds: GeoBounds, _ maxZoom: Int, base: MapSettings.Base, includeTopo: Bool = true, resume: String? = nil,
                         painted: [Int: Int]? = nil, extra: (((String) -> Data?) -> Void)? = nil, profiles: [[Coordinate]] = [],
                         replaces: String? = nil,
+                        also: [MapSettings.Base] = [], labels: Bool? = nil,
                         progress: @escaping (String) -> Void, done: @escaping () -> Void) throws {
         var display = settings; display.base = base
         let detail = base == .TOPO ? min(maxZoom, TOPO_MAX_ZOOM) : maxZoom
@@ -90,7 +103,9 @@ extension TileLoader {
             if tiles.count > TileLoader.MAX_PAINTED_TILES { throw DownloadError(description: "Too large: paint a smaller area or lower the detail.") }
         } else { tiles = try regionTiles(bounds, detail) }
         let encoded = painted.map { PaintedArea.encode($0) }
-        let overlays = base != .TOPO && includeTopo
+        let overlays = base != .TOPO && (labels ?? includeTopo)
+        let topoRaster = base != .TOPO && includeTopo
+        let alsoBases = also.filter { $0 != base && $0 != .TOPO }
         let shown = display, scale = density
         func topoUrl(_ id: TileId) -> String { linz(TopoLayers.layer(id.z, shown.topoSwitch, scale), id, "webp").absoluteString }
         let downloadImagery = NativeImagery(assets, fetch: { [unowned self] url in
@@ -98,11 +113,20 @@ extension TileLoader {
             guard (200...299).contains(status) else { throw HttpError(status: status) }
             return data
         }, linz: { [unowned self] z, x, y in self.linz("aerial", TileId(z, x, y), "webp").absoluteString }, settings: { shown }, overviewBase: overviewBase, density: density)
+        let extras = alsoBases.map { b -> NativeImagery in
+            var more = display; more.base = b; let s = more
+            return NativeImagery(assets, fetch: { [unowned self] url in
+                let (data, status) = try self.fetch(URL(string: url)!)
+                guard (200...299).contains(status) else { throw HttpError(status: status) }
+                return data
+            }, linz: { [unowned self] z, x, y in self.linz("aerial", TileId(z, x, y), "webp").absoluteString }, settings: { s }, overviewBase: overviewBase, density: density)
+        }
         let state = downloadState
         state.start()
         downloadQueue.async { [weak self] in
             guard let self = self else { return }
-            let region = resume.map { self.offline.reopen($0) } ?? self.offline.begin(name, OfflineStore.Metadata(bounds: bounds, zoom: detail, basemap: base.rawValue, overlays: overlays, cells: encoded))
+            let region = resume.map { self.offline.reopen($0) } ?? self.offline.begin(name, OfflineStore.Metadata(bounds: bounds, zoom: detail, basemap: base.rawValue, overlays: labels != nil ? overlays : includeTopo, cells: encoded,
+                                                                                                                                   also: alsoBases.map { $0.rawValue }, topo: labels != nil ? topoRaster : nil))
             let batch = RegionBatch(region, self.offline)
             Thread.current.threadDictionary[TileLoader.REGION] = batch
             var demDone = Set<TileId>()
@@ -163,8 +187,9 @@ extension TileLoader {
                     }
                     do {
                         _ = try downloadImagery.loadRgba(id.z, id.x, id.y)
+                        for more in extras { _ = try more.loadRgba(id.z, id.x, id.y) }
                         if overlays && id.z >= 7 && id.z <= 15 { do { _ = try get(self.vectorUrl(id.z, id.x, id.y)) } catch let e as HttpError where e.status == 404 {} }
-                        if overlays && id.z <= TOPO_MAX_ZOOM { do { _ = try get(topoUrl(id)) } catch let e as HttpError where e.status == 404 {} }
+                        if topoRaster && id.z <= TOPO_MAX_ZOOM { do { _ = try get(topoUrl(id)) } catch let e as HttpError where e.status == 404 {} }
                         let dz = min(id.z, 18), f = 1 << (id.z - dz), n = 1 << dz
                         if base != .TOPO { for dy in -1...1 { for dx in -1...1 {
                             try dem(TileId(dz, ((id.x / f + dx) % n + n) % n, (id.y / f + dy).coerceIn(0, n - 1)))

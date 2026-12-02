@@ -860,6 +860,17 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     data class RegionEstimate(val images:Int,val files:Int,val mib:Double)
     internal fun regionEstimate(bounds:Bounds,maxZoom:Int,base:MapSettings.Base,includeTopo:Boolean):RegionEstimate=
         estimateIds(regionTiles(bounds,if(base==MapSettings.Base.TOPO)minOf(maxZoom,TOPO_MAX_ZOOM)else maxZoom),base,includeTopo)
+    /** A region of several maps: [bases] (imagery and/or NZ Topo), [labels]: names, tracks and huts over the imagery. */
+    internal fun regionEstimate(bounds:Bounds,maxZoom:Int,bases:List<MapSettings.Base>,labels:Boolean):RegionEstimate{
+        val imagery=bases.filter{it!=MapSettings.Base.TOPO};val topo=MapSettings.Base.TOPO in bases
+        if(imagery.isEmpty())return regionEstimate(bounds,maxZoom,MapSettings.Base.TOPO,false)
+        val tiles=regionTiles(bounds,maxZoom)
+        val vectors=if(labels)tiles.count{it.z in 7..15}else 0
+        val topoTiles=if(topo)tiles.count{it.z<=TOPO_MAX_ZOOM}else 0
+        val dem=tiles.map{val dz=min(it.z,18);Id(dz,it.x shr(it.z-dz),it.y shr(it.z-dz))}.toSet().size*3/2
+        val kb=imagery.sumOf{if(it==MapSettings.Base.SATELLITE)28.0 else 34.0}
+        return RegionEstimate(tiles.size*imagery.size,tiles.size*imagery.size+vectors+topoTiles+dem,(tiles.size*kb+vectors*18.0+topoTiles*22.0+dem*40.0)/1024)
+    }
     /** Estimate for an explicit tile list (a painted area). */
     internal fun estimateTiles(tiles:List<GpuUploadQueue.Id>,base:MapSettings.Base,includeTopo:Boolean)=estimateIds(tiles.map{Id(it.z,it.x,it.y)},base,includeTopo)
     private fun estimateIds(tiles:List<Id>,base:MapSettings.Base,includeTopo:Boolean):RegionEstimate{
@@ -889,17 +900,24 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                                 /** A saved region this download replaces once it is complete (an edited
                                  * region): files both use are kept; the old one's other files go with it. */
                                 replaces:String?=null,
+                                /** More imagery to save in the same region (a region of several maps). */
+                                also:List<MapSettings.Base> = emptyList(),
+                                /** Names, tracks and huts (vector overlays) on their own; null: with NZ Topo, as [includeTopo]. */
+                                labels:Boolean?=null,
                                 progress:(String)->Unit,done:()->Unit){
         val display=mapSettings.state.copy(base=base);val detail=if(display.base==MapSettings.Base.TOPO)minOf(maxZoom,TOPO_MAX_ZOOM)else maxZoom
         // A painted area downloads exactly its painted cells, each to its own detail.
         val tiles=if(painted!=null)PaintedArea.tilesOf(painted).map{Id(it.z,it.x,it.y)}.also{require(it.size<=MAX_PAINTED_TILES){"Too large: paint a smaller area or lower the detail."}}else regionTiles(bounds,detail)
         val encoded=painted?.let{PaintedArea.encode(it)};downloadCancel.set(false)
-        val overlays=display.base!=MapSettings.Base.TOPO&&includeTopo
+        val overlays=display.base!=MapSettings.Base.TOPO&&(labels?:includeTopo)
+        val topoRaster=display.base!=MapSettings.Base.TOPO&&includeTopo
+        val extras=also.filter{it!=display.base&&it!=MapSettings.Base.TOPO}.map{b->val shown=display.copy(base=b)
+            NativeImagery(context,::fetch,{z,x,y->linz("aerial",Id(z,x,y),"webp")},overviews,::checkPreparation,::localImage,{shown},{file,offset->OverviewStream.tileUrl(overviewBase,file,offset)},::hostedFile,{file,offset->OverviewStream.correctedUrl(overviewBase,file,offset)})}
         // NZ Topo as drawn now: Topo250 or Topo50 by the chosen switch (TopoLayers).
         fun topoUrl(id:Id)=linz(TopoLayers.layer(id.z,display.topoSwitch,context.resources.displayMetrics.density.toDouble()),id,"webp")
         val downloadImagery=NativeImagery(context,::fetch,{z,x,y->linz("aerial",Id(z,x,y),"webp")},overviews,::checkPreparation,::localImage,{display},{file,offset->OverviewStream.tileUrl(overviewBase,file,offset)},::hostedFile,{file,offset->OverviewStream.correctedUrl(overviewBase,file,offset)})
         downloadJobs.execute{
-            val region=resume?.let{offline.reopen(it)}?:offline.begin(name,OfflineStore.Metadata(bounds,detail,display.base.name,overlays,encoded));regionContext.set(region);regionBatch.set(ArrayList());val demDone=HashSet<Id>()
+            val region=resume?.let{offline.reopen(it)}?:offline.begin(name,OfflineStore.Metadata(bounds,detail,display.base.name,if(labels!=null)overlays else includeTopo,encoded,also.filter{it!=display.base&&it!=MapSettings.Base.TOPO}.map{it.name},if(labels!=null)topoRaster else null));regionContext.set(region);regionBatch.set(ArrayList());val demDone=HashSet<Id>()
             // Pacing: network starts in the last minute (all of the app's requests).
             val starts=java.util.ArrayDeque<Pair<Long,Long>>()
             fun pace(){
@@ -916,7 +934,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
             fun inputs(id:Id):List<ResourceKey>{
                 val urls=ArrayList(downloadImagery.inputs(id.z,id.x,id.y))
                 if(overlays&&id.z in 7..15)urls+=vectorUrl(id.z,id.x,id.y)
-                if(overlays&&id.z<=TOPO_MAX_ZOOM)urls+=topoUrl(id)
+                if(topoRaster&&id.z<=TOPO_MAX_ZOOM)urls+=topoUrl(id)
                 val dz=min(id.z,18);val f=1 shl(id.z-dz);val n=1 shl dz
                 if(display.base!=MapSettings.Base.TOPO)for(dy in -1..1)for(dx in -1..1){val dem=Id(dz,Math.floorMod(id.x/f+dx,n),(id.y/f+dy).coerceIn(0,n-1));if(dem !in demDone)urls+=linz("elevation",dem,"png")}
                 return urls.distinct().map{ResourceKey(it,false)}
@@ -940,8 +958,9 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                     try{
                     regionSources.set(prefetch.advance(index,tiles.subList(index,minOf(index+2,tiles.size)).map(::inputs)))
                     downloadImagery.load(id.z,id.x,id.y)
+                    for(more in extras)more.load(id.z,id.x,id.y)
                     if(overlays&&id.z in 7..15)try{fetch(vectorUrl(id.z,id.x,id.y))}catch(e:TileHttpException){if(e.code!=404)throw e}
-                    if(overlays&&id.z<=TOPO_MAX_ZOOM)try{fetch(topoUrl(id))}catch(e:TileHttpException){if(e.code!=404)throw e}
+                    if(topoRaster&&id.z<=TOPO_MAX_ZOOM)try{fetch(topoUrl(id))}catch(e:TileHttpException){if(e.code!=404)throw e}
                     val dz=min(id.z,18);val f=1 shl(id.z-dz);val n=1 shl dz
                     if(display.base!=MapSettings.Base.TOPO)for(dy in -1..1)for(dx in -1..1)dem(Id(dz,Math.floorMod(id.x/f+dx,n),(id.y/f+dy).coerceIn(0,n-1)))
                     val shown=index
