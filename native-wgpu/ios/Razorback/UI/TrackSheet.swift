@@ -77,6 +77,8 @@ final class TrackSheet: NSObject {
     /// Starts a region download (OfflineUi.startCorridor); false if one is running.
     var onOfflineDownload: (String, [Int: Int], MapSettings.Base, @escaping ((String) -> Data?) -> Void, [[Coordinate]], @escaping (String) -> Void, @escaping () -> Void) throws -> Bool = { _, _, _, _, _, _, _ in false }
     var taDownloading = false
+    /// Runs when the sheet slides up from closed (other bottom bars close).
+    var onShown: () -> Void = {}
     /// Opens the Te Araroa offline bar (OfflineUi.openTeAraroa), on the leg holding the section [slug] if given.
     var onOpenTaOffline: (String?) -> Void = { _ in }
     let fine = NativeUi.text("", 11.5, color: NativeUi.muted)
@@ -267,8 +269,9 @@ final class TrackSheet: NSObject {
     var keepStop = false
     /// Clears the sheet for a new track or hut and slides it up.
     @discardableResult func begin(_ title: String, _ hut: Bool) -> Int {
-        request += 1; let id = request
+        request += 1; let id = request; let wasVisible = visible
         if !(keepStop && visible) { level = 0 }
+        defer { if !wasVisible { onShown() } }
         keepStop = false
         visible = true; link = ""; sectionOf = false; parts = []; partRow.arrangedSubviews.forEach { $0.removeFromSuperview() }; show(partScroll, false)
         choice = nil; show(optionScroll, false); pageWords = ""; nearHuts = []; pageLegs = []
@@ -294,7 +297,7 @@ final class TrackSheet: NSObject {
 
     /// A tapped track by its map name; [walkOf]: the walk the map gives this track.
     func show(_ trackName: String, _ at: Coordinate, _ walkOf: String? = nil) {
-        remember({ [weak self] in self?.show(trackName, at, walkOf) }, false)
+        remember({ [weak self] in self?.show(trackName, at, walkOf) }, false, label: shortName(trackName))
         let id = begin(trackName, false); fitNext = false
         var walk: DocTracks.Walk?, track: DocTracks.Track?, walkDone = false, trackDone = false, lineStarted = false
         var mapped: [Coordinate]?, nameDone = false, placeStarted = false
@@ -391,6 +394,8 @@ final class TrackSheet: NSObject {
     func remember(_ again: @escaping () -> Void, _ hut: Bool, label: String = "", ta: Bool = false, push: Bool = false) {
         if restoring { restoring = false }
         else if (push || currentTa) && visible, let c = current { stack.append((currentLabel.isBlank ? "Back" : currentLabel, c)); returnTo = nil }
+        // Another track or walk from the one open: Back returns to it.
+        else if !hut && !ta && visible && label != currentLabel, let c = current { stack.append((currentLabel.isBlank ? "Back" : currentLabel, c)); returnTo = nil }
         else {
             stack.removeAll()
             if hut { if visible && !currentIsHut, let c = current { returnTo = c } else if !visible { returnTo = nil } } else { returnTo = nil }
@@ -418,7 +423,7 @@ final class TrackSheet: NSObject {
 
     /// A DOC walk: its details and line, followed on the map's tracks. [mapName]: the map's name for the tapped track.
     func showWalk(_ guid: String, _ label: String, _ at: Coordinate, fit: Bool = false, mapName: String? = nil) {
-        remember({ [weak self] in self?.showWalk(guid, label, at, fit: false, mapName: mapName) }, false)
+        remember({ [weak self] in self?.showWalk(guid, label, at, fit: false, mapName: mapName) }, false, label: shortName(label))
         let info = walkInfo(guid)
         let id = begin(info.map { $0.name.isBlank ? label : $0.name } ?? label, false); fitNext = fit
         if let i = info { setSubtitle([i.difficulty, i.time].filter { !$0.isBlank }.joined(separator: " · ")) }

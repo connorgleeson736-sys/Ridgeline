@@ -173,7 +173,9 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
                 restoreId = old; DispatchQueue.main.async { [weak self] in self?.controller.open(old) }
             }
         }
-        sheet.show(state.drawing || !state.points.isEmpty || state.id != nil)
+        let routeOpen = state.drawing || !state.points.isEmpty || state.id != nil
+        if routeOpen && !routeSheetOpen { onRouteSheet() }
+        routeSheetOpen = routeOpen; sheet.show(routeOpen)
         terrain.routeEditing = state.drawing; onDrawing(state.drawing)
         if title.text != state.name && !title.isFirstResponder { title.text = state.name }
         edit.setTitle(state.drawing ? "Done" : "Edit", for: .normal); edit.isEnabled = state.loaded && !state.busy
@@ -736,6 +738,14 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     }
     /// A route made elsewhere (a Te Araroa section): imported as a new route.
     func importLine(_ name: String, _ points: [Coordinate]) { controller.importRoute(GpxCodec.Imported(name: name, points: points)) }
+    /// The route bar opening (other bottom bars close).
+    var onRouteSheet: () -> Void = {}
+    private var routeSheetOpen = false
+    /// Closes the route bar (the route stays saved; the routes drawer opens it again).
+    func closeRoute() {
+        if controller.state.drawing { controller.drawing(false) }
+        if controller.state.id != nil || !controller.state.points.isEmpty { controller.unload() }
+    }
     func back() -> Bool {
         if dismissDrawer() { return true }
         if controller.state.drawing { controller.drawing(false); return true }

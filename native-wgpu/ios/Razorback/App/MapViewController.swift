@@ -97,8 +97,13 @@ final class MapViewController: UIViewController {
         trackSheet.onOpenTaOffline = { [weak self, weak offline] slug in
             guard let self = self else { return }
             self.trackSheet.hide(); self.layersUi.dismiss()
-            offline?.openTeAraroa(slug) { [weak self] in if let s = slug { self?.trackSheet.showTaSection(s) } else { self?.trackSheet.showTeAraroa() } }
+            let name = slug.flatMap { self.trackSheet.teAraroa?.bySlug[$0]?.name }.map { $0.count <= 24 ? $0 : "Back" } ?? "Te Araroa"
+            offline?.openTeAraroa(slug, backLabel: name) { [weak self] in if let s = slug { self?.trackSheet.showTaSection(s) } else { self?.trackSheet.showTeAraroa() } }
         }
+        // One bottom bar at a time: a track, a route or an offline page opening closes the others.
+        offline.onOpened = { [weak self] in self?.trackSheet.hide(); self?.planner?.closeRoute() }
+        trackSheet.onShown = { [weak self, weak offline] in _ = offline?.back(); self?.planner?.closeRoute() }
+        planner?.onRouteSheet = { [weak self, weak offline] in self?.trackSheet.hide(); _ = offline?.back() }
         trackSheet.onOfflineDownload = { [weak offline] title, cells, base, extra, profiles, progress, done in
             try offline?.startCorridor(title, cells, base, extra, profiles, progress, done) ?? false
         }

@@ -101,6 +101,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** Back closes the offline bar. */
     fun back():Boolean{if(bar==null)return false;closeBar();return true}
+    /** An offline bar opening (other bottom bars close). */
+    var onOpened:()->Unit={}
     private var tick:Runnable?=null
     private fun closeBar(endEdit:Boolean=true){
         if(endEdit)endEditing()
@@ -131,7 +133,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private val taWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
     /** Opens the Te Araroa page; with [sectionSlug], on the leg holding that section. [back]:
      * the page it was opened from (its ← returns there). */
-    fun openTeAraroa(sectionSlug:String?,back:(()->Unit)?=null){
+    fun openTeAraroa(sectionSlug:String?,backLabel:String="Back",back:(()->Unit)?=null){
         val d=teAraroaData()?:run{Toast.makeText(activity,"Te Araroa is still loading. Try again in a moment.",Toast.LENGTH_SHORT).show();return}
         closeBar()
         if(!loader.mapSettings.state.teAraroa)loader.mapSettings.change{it.copy(teAraroa=true)}
@@ -223,8 +225,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             addView(estimate,LinearLayout.LayoutParams(0,-2,1f));addView(download,LinearLayout.LayoutParams(dp(124),dp(46)).apply{marginStart=dp(10)})},
             LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         content.addView(progressSection())
-        val heading=NativeUi.text(activity,"Te Araroa offline",17f).apply{setTypeface(null,android.graphics.Typeface.BOLD)}
-        val panel=bottomPanel(heading,"Close Te Araroa offline",.62f,{closeBar()},content,back=back?.let{b->{closeBar();b()}},under=scope)
+        val heading=if(back==null)NativeUi.text(activity,"Te Araroa offline",13.5f) else null
+        val panel=bottomPanel(heading,"Close Te Araroa offline",.62f,{closeBar()},content,back=back?.let{b->{closeBar();b()}},backLabel=backLabel,under=scope)
         panelRef[0]=panel
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;taBarOpen=true
         loader.coverageOverride=true
@@ -248,8 +250,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         }
         val e=editing
         val tabs=if(e!=null)null else segmented(listOf("Paint","Topo map","Te Araroa"),{if(topoTab)1 else 0}){i->
-            when(i){0->if(topoTab)select(false);1->if(!topoTab)select(true);else->root.post{openTeAraroa(null){startRegion()}}}}
-        val heading=NativeUi.text(activity,if(e!=null)"Editing ${e.name}" else "Offline maps",17f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+            when(i){0->if(topoTab)select(false);1->if(!topoTab)select(true);else->root.post{openTeAraroa(null,"Offline maps"){startRegion()}}}}
+        val heading=if(e!=null)NativeUi.text(activity,"Editing ${e.name}",13.5f) else null
         if(e!=null)topoTab=false
         val panel=bottomPanel(heading,"Close offline maps",.5f,{closeBar()},content,under=tabs)
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel
@@ -464,12 +466,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private val hidePaintHint=Runnable{paintHintView?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction{paintHintView?.let{root.removeView(it)};paintHintView=null}?.start()}
     private fun paintHint(){
         root.removeCallbacks(hidePaintHint);paintHintView?.let{root.removeView(it)}
-        val view=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(9),dp(16),dp(9));elevation=dp(6).toFloat()
+        val view=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(9),dp(16),dp(9));elevation=dp(6).toFloat()
             background=NativeUi.background(activity,NativeUi.ink,16)
-            addView(TextView(activity).apply{text="☝";textSize=17f;setTextColor(NativeUi.onInk)},LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(9)})
-            addView(NativeUi.column(activity).apply{
-                addView(TextView(activity).apply{text="Hold, then drag to paint";textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.onInk)})
-                addView(TextView(activity).apply{text="Two fingers move the map";textSize=12f;setTextColor(NativeUi.onInk);alpha=.85f})})
+            addView(TextView(activity).apply{text="Hold, then drag to paint";textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.onInk)})
             isClickable=true;setOnClickListener{hidePaintHint.run()}}
         root.addView(view,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{topMargin=dp(62)})
         paintHintView=view;view.alpha=0f;view.animate().alpha(1f).setDuration(200).start()
@@ -541,7 +540,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
      * the grip row, or anywhere in the top [DRAG_ZONE_DP] of the sheet, moves it down out
      * of the way and back up (a tap on the grip row toggles); then an optional row (tabs)
      * and the scrolling [content]. */
-    private fun bottomPanel(heading:View,closeLabel:String,maxFraction:Float,close:()->Unit,content:LinearLayout,back:(()->Unit)?=null,under:View?=null):LinearLayout{
+    private fun bottomPanel(heading:View?,closeLabel:String,maxFraction:Float,close:()->Unit,content:LinearLayout,back:(()->Unit)?=null,backLabel:String="Back",under:View?=null):LinearLayout{
+        onOpened()
         val grip=FrameLayout(activity).apply{contentDescription="Move the panel";isClickable=true}
         var startY=0f;var startT=0f;var moved=false
         lateinit var panelRef:LinearLayout
@@ -575,29 +575,28 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                 return true
             }
         }.apply{
-            orientation=LinearLayout.VERTICAL;setPadding(dp(16),0,dp(10),dp(12));isClickable=true;elevation=dp(12).toFloat()
+            orientation=LinearLayout.VERTICAL;setPadding(0,0,0,dp(12));isClickable=true;elevation=dp(12).toFloat()
             background=android.graphics.drawable.GradientDrawable().apply{setColor(NativeUi.paper);val r=dp(20).toFloat();cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)}
         }
         panelRef=panel
-        // The grip row: handle in the middle, ← and the heading at the start, × at the end.
-        grip.addView(View(activity).apply{background=NativeUi.background(activity,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply{topMargin=dp(6)})
-        val start=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
-        if(back!=null)start.addView(TextView(activity).apply{text="←";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);contentDescription="Back"
-            background=NativeUi.pressable(activity,null);isClickable=true;setOnClickListener{back()}},LinearLayout.LayoutParams(dp(34),dp(GRIP_DP)))
-        (heading as? TextView)?.apply{textSize=15.5f;setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
-        start.addView(heading,LinearLayout.LayoutParams(-2,-2).apply{marginStart=if(back!=null)dp(2)else 0})
-        grip.addView(start,FrameLayout.LayoutParams(-2,dp(GRIP_DP),Gravity.START or Gravity.CENTER_VERTICAL).apply{topMargin=dp(4);marginEnd=dp(52)})
-        grip.addView(TextView(activity).apply{text="×";textSize=20f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);contentDescription=closeLabel;background=NativeUi.pressable(activity,null);isClickable=true;setOnClickListener{close()}},
-            FrameLayout.LayoutParams(dp(46),dp(GRIP_DP),Gravity.END or Gravity.CENTER_VERTICAL).apply{topMargin=dp(4)})
-        panel.addView(grip,LinearLayout.LayoutParams(-1,dp(GRIP_DP+8)))
+        // The grip row exactly as the track bar's: the notch in the middle, × at the end, and
+        // at the start "‹ page" back (orange) or the page's name.
+        grip.addView(View(activity).apply{background=NativeUi.background(activity,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER))
+        grip.addView(NativeUi.button(activity,"×"){close()}.apply{contentDescription=closeLabel;background=null;textSize=19f;setPadding(0,0,0,0)},FrameLayout.LayoutParams(dp(46),dp(GRIP_DP),Gravity.END))
+        if(back!=null)grip.addView(TextView(activity).apply{text="‹ $backLabel";textSize=13.5f;setTextColor(NativeUi.orange);setTypeface(null,android.graphics.Typeface.BOLD);gravity=Gravity.CENTER_VERTICAL
+            setPadding(dp(14),0,dp(10),0);isClickable=true;background=NativeUi.pressable(activity,null);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;maxWidth=dp(170);contentDescription="Back to $backLabel";setOnClickListener{back()}},
+            FrameLayout.LayoutParams(-2,dp(GRIP_DP),Gravity.START))
+        else if(heading!=null){(heading as? TextView)?.apply{textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.ink);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;maxWidth=dp(150);gravity=Gravity.CENTER_VERTICAL}
+            grip.addView(heading,FrameLayout.LayoutParams(-2,dp(GRIP_DP),Gravity.START).apply{marginStart=dp(16)})}
+        panel.addView(grip,LinearLayout.LayoutParams(-1,dp(GRIP_DP)))
         grip.setOnTouchListener{_,e->when(e.actionMasked){
             android.view.MotionEvent.ACTION_DOWN->{begin(e.rawY);true}
             android.view.MotionEvent.ACTION_MOVE->{drag(e.rawY);true}
             android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->{finish(false);true}
             else->true}}
-        if(under!=null)panel.addView(under,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6);marginEnd=dp(6)})
+        if(under!=null)panel.addView(under,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6);marginStart=dp(16);marginEnd=dp(16)})
         val limit={((root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)*maxFraction}
-        panel.addView(object:ScrollView(activity){override fun onMeasure(w:Int,h:Int){super.onMeasure(w,MeasureSpec.makeMeasureSpec(limit().toInt(),MeasureSpec.AT_MOST))}}.apply{addView(content)},LinearLayout.LayoutParams(-1,-2).apply{marginEnd=dp(6)})
+        panel.addView(object:ScrollView(activity){override fun onMeasure(w:Int,h:Int){super.onMeasure(w,MeasureSpec.makeMeasureSpec(limit().toInt(),MeasureSpec.AT_MOST))}}.apply{addView(content)},LinearLayout.LayoutParams(-1,-2).apply{marginStart=dp(16);marginEnd=dp(16)})
         return panel
     }
     /** A small heading above a group (BRUSH DETAIL), with optional links on the right. */

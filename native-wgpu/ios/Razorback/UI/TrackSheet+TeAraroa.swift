@@ -8,7 +8,7 @@ extension TrackSheet {
     private func km(_ v: Double) -> String { TeAraroa.km(v) }
     private func kmIn(_ d: TeAraroa, _ v: Double) -> Double { d.kmIn(v, nobo) }
     private func kmRange(_ d: TeAraroa, _ a: Double, _ b: Double) -> String { let x = kmIn(d, a), y = kmIn(d, b); return "km \(km(min(x, y)))–\(km(max(x, y)))" }
-    private func shortName(_ n: String) -> String { n.count <= 24 ? n : "Back" }
+    func shortName(_ n: String) -> String { n.count <= 24 ? n : "Back" }
     private static func lookup(_ table: [(String, String)], _ key: String) -> String? { table.first { $0.0 == key }?.1 }
     /// Frames the map round a point (about [half] degrees each way), unless going back.
     private func fitPoint(_ p: Coordinate, _ half: Double) {

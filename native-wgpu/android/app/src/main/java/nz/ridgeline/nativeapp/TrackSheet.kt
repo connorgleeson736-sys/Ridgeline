@@ -277,7 +277,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     /** The next page keeps the sheet where it is (Te Araroa's previous and next). */
     private var keepStop=false
     private fun begin(title:String,hut:Boolean):Long{
-        val id=++request
+        val id=++request;val wasVisible=visible
         if(!(keepStop&&visible))level=0;keepStop=false
         visible=true;link="";sectionOf=false;parts.clear();partRow.removeAllViews();partScroll.visibility=View.GONE;choice=null;optionScroll.visibility=View.GONE;pageWords="";nearHuts=emptyList();recordHuts=null;pageLegs=emptyList();partText.removeAllViews();partText.visibility=View.GONE;walkRef=null
         name.text=title;subtitle.text="";subtitle.visibility=View.GONE;wholeSubtitle="";closedBadge.visibility=View.GONE;subtitle.maxLines=2
@@ -291,12 +291,13 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         taLink.removeAllViews();taLink.visibility=View.GONE;saveButton.visibility=View.GONE;offlineButton.visibility=View.GONE;offlineStatus.visibility=if(taDownloading)View.VISIBLE else View.GONE;fine.visibility=View.GONE;statsRow.visibility=View.VISIBLE;chart.markers=emptyList()
         onLine(null,null);onPoint(null);onRange(emptyList());loader.cancelTrackProfile();chart.showAll();lineNow=emptyList()
         if(panel.visibility!=View.VISIBLE){panel.visibility=View.VISIBLE;panel.translationY=full().toFloat()}
+        if(!wasVisible)onShown()
         panel.post{if(id==request)place(true)}
         return id
     }
     /** [walkOf]: the walk the map gives this track (a section of a large walk). */
     fun show(trackName:String,at:Coordinate,walkOf:String?=null){
-        remember({show(trackName,at,walkOf)},false)
+        remember({show(trackName,at,walkOf)},false,shortName(trackName))
         val id=begin(trackName,false);fitNext=false
         var walk:DocTracks.Walk?=null;var track:DocTracks.Track?=null;var walkDone=false;var trackDone=false;var lineStarted=false
         var mapped:List<Coordinate>?=null;var nameDone=false;var placeStarted=false
@@ -400,6 +401,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private fun remember(again:()->Unit,hut:Boolean,label:String="",ta:Boolean=false,push:Boolean=false){
         if(restoring)restoring=false
         else if((push||currentTa)&&visible&&current!=null){stack.add((currentLabel.ifBlank{"Back"}) to current!!);returnTo=null}
+        // Another track or walk from the one open: Back returns to it.
+        else if(!hut&&!ta&&visible&&current!=null&&label!=currentLabel){stack.add((currentLabel.ifBlank{"Back"}) to current!!);returnTo=null}
         else{stack.clear()
             if(hut){if(visible&&!currentIsHut&&current!=null)returnTo=current else if(!visible)returnTo=null}
             else returnTo=null}
@@ -413,6 +416,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         val again=returnTo
         if(again!=null&&visible){returnTo=null;restoring=true;keepView=true;again()}else hide()
     }
+    /** Runs when the sheet slides up from closed (other bottom bars close). */
+    var onShown:()->Unit={}
     fun hide(){
         returnTo=null;stack.clear();backButton.visibility=View.GONE;currentTa=false;taBack=false
         if(!visible)return
@@ -427,7 +432,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
      * details and line, followed on the map's tracks. */
     /** [mapName]: the map's name for the tapped track (it can differ from DOC's: "Mt Iron Track"). */
     fun showWalk(guid:String,label:String,at:Coordinate,fit:Boolean=false,mapName:String?=null){
-        remember({showWalk(guid,label,at,false,mapName)},false)
+        remember({showWalk(guid,label,at,false,mapName)},false,shortName(label))
         val info=walkInfo(guid)
         val id=begin(info?.name?.takeIf{it.isNotBlank()}?:label,false);fitNext=fit
         if(info!=null)setSubtitle(listOf(info.difficulty,info.time).filter{it.isNotBlank()}.joinToString(" · "))

@@ -93,6 +93,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun showUnfinished(){unfinishedView?.apply{visibility=if(unfinished>0)View.VISIBLE else View.GONE;text="⚠ $unfinished";contentDescription="$unfinished unfinished offline region${if(unfinished==1)"" else "s"}, listed above"}}
     var onProfilePoint:(Coordinate?)->Unit={}
     var onDrawing:(Boolean)->Unit={}
+    /** The route bar opening (other bottom bars close). */
+    var onRouteSheet:()->Unit={}
+    private var routeSheetOpen=false
     /** Bottom map controls move above the route sheet's overlapping edge. */
     var onMapCover:(Int)->Unit={}
     /** Height of the map the route sheet covers at its stop, for framing. */
@@ -223,7 +226,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         controller.observe{state,change->
             if(combiningPending&&change==RouteController.Change.OPENED){combineSelection.clear();combiningPending=false}else if(state.error!=null&&!state.busy)combiningPending=false
             if(!restoring&&state.loaded){restoring=true;val old=preferences.getString("active",null);if(old!=null&&state.records.any{it.id==old}){restoreId=old;main.post{controller.open(old)}}}
-            sheet.show(state.drawing||state.points.isNotEmpty()||state.id!=null)
+            val routeOpen=state.drawing||state.points.isNotEmpty()||state.id!=null
+            if(routeOpen&&!routeSheetOpen)onRouteSheet()
+            routeSheetOpen=routeOpen;sheet.show(routeOpen)
             terrain.routeEditing=state.drawing;onDrawing(state.drawing)
             if(title.text.toString()!=state.name&&!title.hasFocus()){changingTitle=true;title.setText(state.name);changingTitle=false}
             show(edit,if(state.drawing)"Done"else"Edit");edit.isEnabled=state.loaded&&!state.busy
@@ -533,6 +538,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             }else if(snapshot!=null){activity.contentResolver.openOutputStream(uri,"wt")?.use{it.write(GpxCodec.encode(snapshot.first,snapshot.second))}?:error("GPX could not be saved");main.post{toast("GPX saved")}}
         }catch(e:Exception){main.post{if(!closed)toast(e.message?:"File operation failed")}}}
     }
+    /** Closes the route bar (the route stays saved; the routes drawer opens it again). */
+    fun closeRoute(){if(controller.state.drawing)controller.drawing(false);if(controller.state.id!=null||controller.state.points.isNotEmpty())controller.unload()}
     fun back():Boolean{if(dismissDrawer())return true;if(controller.state.drawing){controller.drawing(false);return true};if(controller.state.id!=null||controller.state.points.isNotEmpty()){controller.unload();return true};return false}
     fun pause(){controller.cancelDrag();controller.flush();loader.cancelProfile();profileDirty=true}
     fun resume(){if(profileDirty)controller.drawing(controller.state.drawing)}

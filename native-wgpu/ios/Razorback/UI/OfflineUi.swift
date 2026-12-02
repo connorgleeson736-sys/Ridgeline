@@ -95,6 +95,8 @@ final class OfflineUi: NSObject {
     private var topoPane: UIStackView?
     /// Closes the offline bar (Android's back).
     func back() -> Bool { if bar == nil { return false }; closeBar(); return true }
+    /// An offline bar opening (other bottom bars close).
+    var onOpened: () -> Void = {}
     var isOpen: Bool { bar != nil }
     private func closeBar(endEdit: Bool = true) {
         if endEdit { endEditing() }
@@ -125,10 +127,10 @@ final class OfflineUi: NSObject {
             switch i {
             case 0: if self.topoTab { self.select(false) }
             case 1: if !self.topoTab { self.select(true) }
-            default: DispatchQueue.main.async { [weak self] in self?.openTeAraroa(nil) { [weak self] in self?.startRegion() } }
+            default: DispatchQueue.main.async { [weak self] in self?.openTeAraroa(nil, backLabel: "Offline maps") { [weak self] in self?.startRegion() } }
             }
         }
-        let title = NativeUi.text(editing.map { "Editing \($0.name)" } ?? "Offline maps", 15.5, bold: true)
+        let title = editing.map { NativeUi.text("Editing \($0.name)") }
         let panel = bottomPanel(title, "Close offline maps", 0.5, { [weak self] in self?.closeBar() }, content, under: tabs)
         bar = panel
         loader.coverageOverride = true
@@ -162,7 +164,7 @@ final class OfflineUi: NSObject {
     private var taBase: MapSettings.Base { let s = loader.settings; return s.base == .TOPO ? s.lastPhoto : s.base }
     /// Opens the Te Araroa page; with [sectionSlug], on the leg holding that section. [back]:
     /// the page it was opened from (its ← returns there).
-    func openTeAraroa(_ sectionSlug: String?, back: (() -> Void)? = nil) {
+    func openTeAraroa(_ sectionSlug: String?, backLabel: String = "Back", back: (() -> Void)? = nil) {
         guard let d = teAraroaData() else { toast("Te Araroa is still loading. Try again in a moment.", long: false); return }
         closeBar()
         if !loader.settings.teAraroa { loader.mapSettings.change { var s = $0; s.teAraroa = true; return s } }
@@ -302,10 +304,10 @@ final class OfflineUi: NSObject {
         footer.addArrangedSubview(estimate); footer.addArrangedSubview(download)
         let footerWrap = UIView(); footerWrap.pin(footer, top: 10, leading: 0, bottom: 0, trailing: 0); content.addArrangedSubview(footerWrap)
         content.addArrangedSubview(progressSection())
-        let heading = NativeUi.text("Te Araroa offline", 15.5, bold: true)
+        let heading: UILabel? = back == nil ? NativeUi.text("Te Araroa offline") : nil
         var backAction: (() -> Void)?
         if let b = back { backAction = { [weak self] in self?.closeBar(); b() } }
-        let panel = bottomPanel(heading, "Close Te Araroa offline", 0.62, { [weak self] in self?.closeBar() }, content, back: backAction, under: scope)
+        let panel = bottomPanel(heading, "Close Te Araroa offline", 0.62, { [weak self] in self?.closeBar() }, content, back: backAction, backLabel: backLabel, under: scope)
         panelRef = panel
         bar = panel; taBarOpen = true
         loader.coverageOverride = true
@@ -315,34 +317,39 @@ final class OfflineUi: NSObject {
     /// Bottom bar in the route bar's style: paper, rounded top, a 28 pt grip row holding
     /// [heading] and ✕ (as the route and track bars), scrolling content up to [maxFraction]
     /// of the screen. Drags on the top of the bar tuck it down to its grip row and back.
-    private func bottomPanel(_ heading: UIView, _ closeLabel: String, _ maxFraction: CGFloat, _ close: @escaping () -> Void, _ content: UIStackView, back: (() -> Void)? = nil, under: UIView? = nil) -> UIView {
+    private func bottomPanel(_ heading: UILabel?, _ closeLabel: String, _ maxFraction: CGFloat, _ close: @escaping () -> Void, _ content: UIStackView, back: (() -> Void)? = nil, backLabel: String = "Back", under: UIView? = nil) -> UIView {
+        onOpened()
         let panel = UIView(); panel.backgroundColor = NativeUi.paper
         panel.layer.cornerRadius = 20; panel.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]; panel.elevate(12)
         panel.tag = OfflineUi.BAR
+        // The grip row exactly as the track bar's: the notch in the middle, × at the end, and at
+        // the start "‹ page" back (orange) or the page's name.
         let grip = UIView()
         let bar = UIView(); bar.backgroundColor = NativeUi.grip; bar.layer.cornerRadius = 2
-        grip.pin(bar, top: 6, width: 32, height: 4, centerX: true)
-        let x = ActionButton(type: .system); x.setTitle("✕", for: .normal); x.titleLabel?.font = NativeUi.font(17); x.setTitleColor(NativeUi.muted, for: .normal)
+        grip.pin(bar, width: 32, height: 4, centerX: true); bar.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
+        let x = ActionButton(type: .system); x.setTitle("×", for: .normal); x.titleLabel?.font = NativeUi.font(22); x.setTitleColor(NativeUi.ink, for: .normal)
         x.accessibilityLabel = closeLabel; x.action = close
         grip.pin(x, top: 0, bottom: 0, trailing: 0, width: 46)
-        var headingLeading: CGFloat = 16
         if let b = back {
-            let arrow = ActionButton(type: .system); arrow.setTitle("←", for: .normal); arrow.titleLabel?.font = NativeUi.font(19); arrow.setTitleColor(NativeUi.ink, for: .normal)
-            arrow.accessibilityLabel = "Back"; arrow.action = b
-            grip.pin(arrow, top: 4, leading: 6, bottom: 0, width: 34); headingLeading = 42
+            let backButton = ActionButton(type: .system); backButton.setTitle("‹ " + backLabel, for: .normal)
+            backButton.titleLabel?.font = NativeUi.font(13.5, bold: true); backButton.setTitleColor(NativeUi.orange, for: .normal)
+            backButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 10); backButton.titleLabel?.lineBreakMode = .byTruncatingTail
+            backButton.accessibilityLabel = "Back to \(backLabel)"; backButton.action = b
+            grip.pin(backButton, top: 0, leading: 0, bottom: 0); backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 170).isActive = true
+        } else if let l = heading {
+            l.font = NativeUi.font(13.5, bold: true); l.textColor = NativeUi.ink; l.numberOfLines = 1; l.lineBreakMode = .byTruncatingTail
+            grip.pin(l, leading: 16); l.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
+            l.widthAnchor.constraint(lessThanOrEqualToConstant: 150).isActive = true
         }
-        if let l = heading as? UILabel { l.font = NativeUi.font(15.5, bold: true); l.numberOfLines = 1; l.lineBreakMode = .byTruncatingTail }
-        grip.pin(heading, leading: headingLeading); heading.centerYAnchor.constraint(equalTo: grip.centerYAnchor, constant: 3).isActive = true
-        heading.trailingAnchor.constraint(lessThanOrEqualTo: x.leadingAnchor, constant: -4).isActive = true
-        panel.pin(grip, top: 0, leading: 0, trailing: 0, height: OfflineUi.GRIP + 8)
+        panel.pin(grip, top: 0, leading: 0, trailing: 0, height: OfflineUi.GRIP)
         let scroll = UIScrollView(); scroll.showsVerticalScrollIndicator = true; scroll.keyboardDismissMode = .interactive
         scroll.pin(content, top: 0, leading: 0, bottom: 0, trailing: 0)
         content.widthAnchor.constraint(equalTo: scroll.widthAnchor).isActive = true
         let fit = scroll.heightAnchor.constraint(equalTo: content.heightAnchor); fit.priority = .defaultHigh; fit.isActive = true
-        panel.pin(scroll, leading: 16, trailing: 12)
+        panel.pin(scroll, leading: 16, trailing: 16)
         if let u = under {
             panel.pin(u, leading: 16); u.topAnchor.constraint(equalTo: grip.bottomAnchor, constant: 2).isActive = true
-            u.trailingAnchor.constraint(lessThanOrEqualTo: panel.trailingAnchor, constant: -12).isActive = true
+            u.trailingAnchor.constraint(lessThanOrEqualTo: panel.trailingAnchor, constant: -16).isActive = true
             scroll.topAnchor.constraint(equalTo: u.bottomAnchor, constant: 8).isActive = true
         } else { scroll.topAnchor.constraint(equalTo: grip.bottomAnchor, constant: 2).isActive = true }
         scroll.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -10).isActive = true
@@ -583,14 +590,9 @@ final class OfflineUi: NSObject {
         paintHintHide?.cancel(); paintHintView?.removeFromSuperview()
         let view = TapRow { [weak self] in self?.paintHintHide?.perform() }
         view.backgroundColor = NativeUi.ink; view.layer.cornerRadius = 16; view.elevate(6)
-        let hand = NativeUi.text("☝", 17, color: NativeUi.onInk)
-        let words = NativeUi.column(spacing: 1)
-        words.addArrangedSubview(NativeUi.text("Hold, then drag to paint", 13.5, color: NativeUi.onInk, bold: true))
-        let sub = NativeUi.text("Two fingers move the map", 12, color: NativeUi.onInk); sub.alpha = 0.85; words.addArrangedSubview(sub)
-        let row = NativeUi.row(spacing: 9); row.isUserInteractionEnabled = false
-        row.addArrangedSubview(hand); row.addArrangedSubview(words)
-        view.pin(row, top: 9, leading: 14, bottom: 9, trailing: 16)
-        view.isAccessibilityElement = true; view.accessibilityLabel = "Hold, then drag to paint. Two fingers move the map."
+        let words = NativeUi.text("Hold, then drag to paint", 13.5, color: NativeUi.onInk, bold: true); words.isUserInteractionEnabled = false
+        view.pin(words, top: 9, leading: 16, bottom: 9, trailing: 16)
+        view.isAccessibilityElement = true; view.accessibilityLabel = "Hold, then drag to paint."
         mapHost.pin(view, top: 62, centerX: true)
         paintHintView = view; view.alpha = 0
         UIView.animate(withDuration: 0.2) { view.alpha = 1 }

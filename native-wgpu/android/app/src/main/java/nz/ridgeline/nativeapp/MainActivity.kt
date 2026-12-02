@@ -125,7 +125,12 @@ class MainActivity:Activity(){
         offlineUi.onUnfinished={planner.setUnfinished(it)}
         // ← on the Te Araroa page returns to the section (or the trail's page) it was opened from.
         trackSheet.onOpenTaOffline={slug->trackSheet.hide();layersUi.dismiss()
-            offlineUi.openTeAraroa(slug){if(slug!=null)trackSheet.showTaSection(slug)else trackSheet.showTeAraroa()}}
+            val name=slug?.let{trackSheet.teAraroa?.bySlug?.get(it)?.name}?.let{if(it.length<=24)it else "Back"}?:"Te Araroa"
+            offlineUi.openTeAraroa(slug,name){if(slug!=null)trackSheet.showTaSection(slug)else trackSheet.showTeAraroa()}}
+        // One bottom bar at a time: a track, a route or an offline page opening closes the others.
+        offlineUi.onOpened={trackSheet.hide();planner.closeRoute()}
+        trackSheet.onShown={offlineUi.back();planner.closeRoute()}
+        planner.onRouteSheet={trackSheet.hide();offlineUi.back()}
         loader.powerSaving=terrain.powerSaving
         trackSheet.onLine={line,part->planner.highlightTrack(line,part)}
         trackSheet.onClosed={planner.relayout()}
