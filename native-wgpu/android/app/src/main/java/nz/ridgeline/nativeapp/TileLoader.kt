@@ -685,7 +685,9 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     internal fun printMaxZoom(base:MapSettings.Base)=when(base){MapSettings.Base.TOPO->TOPO_MAX_ZOOM;MapSettings.Base.SATELLITE->18;else->19}
     /** One map tile's bytes for a printed map (memory, disk, saved regions or
      * network), or null if unavailable. Blocking: call off the UI thread. */
-    internal fun printTile(base:MapSettings.Base,z:Int,x:Int,y:Int):ByteArray?=runCatching{
+    internal fun printTile(base:MapSettings.Base,z:Int,x:Int,y:Int,lossless:Boolean=false):ByteArray?=runCatching{
+        // A PDF's NZ Topo: LINZ's lossless PNG when it can be had (else the map's own WebP, as saved offline).
+        if(lossless&&base==MapSettings.Base.TOPO)runCatching{return@runCatching fetch(linz("topo-raster",Id(z,x,y),"png"))}
         fetch(when(base){
             MapSettings.Base.TOPO->linz("topo-raster",Id(z,x,y),"webp")
             MapSettings.Base.SATELLITE->"https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"

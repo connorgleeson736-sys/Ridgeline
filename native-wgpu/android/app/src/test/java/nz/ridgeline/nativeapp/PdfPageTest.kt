@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PdfPageTest {
+    @Test fun losslessImagesAreDeflatedRowsWithThePngUpPredictor(){
+        // Two RGB rows of two pixels, each row led by filter byte 2 ("Up"), deflated.
+        val raw=byteArrayOf(2,10,20,30,40,50,60,2,1,1,1,1,1,1)
+        val packed=java.io.ByteArrayOutputStream().also{b->java.util.zip.DeflaterOutputStream(b).use{it.write(raw)}}.toByteArray()
+        val page=PdfPage(100,100);page.image(PdfPage.Image(2,2,lossless=true){packed},0.0,0.0,100.0,100.0)
+        val text=String(java.io.ByteArrayOutputStream().also{page.writeTo(it)}.toByteArray(),Charsets.ISO_8859_1)
+        assertTrue(text.contains("/Filter /FlateDecode /DecodeParms << /Predictor 12 /Colors 3 /BitsPerComponent 8 /Columns 2 >>"))
+        assertFalse(text.contains("/DCTDecode"))
+        assertTrue(text.contains("/Length ${packed.size} "))
+    }
     @Test fun writesAValidSinglePageWithJpegImagesAsTheyAre(){
         val jpeg=byteArrayOf(0xff.toByte(),0xd8.toByte(),1,2,3,0xff.toByte(),0xd9.toByte())
         val page=PdfPage(595,842)

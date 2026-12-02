@@ -39,7 +39,7 @@ internal object PdfLayout {
         page.save()
         page.translate(wd/2,hd/2);page.rotate(-frame.bearing);page.translate((plan.x0-frame.cx)*s,(plan.y0-frame.cy)*s)
         page.scale((plan.x1-plan.x0)/plan.width*s,(plan.y1-plan.y0)/plan.height*s)
-        for(p in pieces){val c=p.chunk;page.image(PdfPage.Image(c.width,c.height){p.file.readBytes()},c.left.toDouble(),c.top.toDouble(),c.width.toDouble(),c.height.toDouble())}
+        for(p in pieces){val c=p.chunk;page.image(PdfPage.Image(c.width,c.height,p.lossless){p.file.readBytes()},c.left.toDouble(),c.top.toDouble(),c.width.toDouble(),c.height.toDouble())}
         page.restore()
         val metersPerPt=frame.widthMeters/(frame.width*s)
         val km=scaleKm(frame.widthMeters/1000/4)

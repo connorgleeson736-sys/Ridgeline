@@ -229,7 +229,9 @@ extension TileLoader {
     func printMaxZoom(_ base: MapSettings.Base) -> Int { base == .TOPO ? TOPO_MAX_ZOOM : base == .SATELLITE ? 18 : 19 }
     /// One map tile's bytes for a printed map (saved regions, the HTTP cache or the
     /// network), or nil. Blocking: call off the main thread.
-    func printTile(_ base: MapSettings.Base, _ z: Int, _ x: Int, _ y: Int) -> Data? {
+    func printTile(_ base: MapSettings.Base, _ z: Int, _ x: Int, _ y: Int, lossless: Bool = false) -> Data? {
+        // A PDF's NZ Topo: LINZ's lossless PNG when it can be had (else the map's own WebP, as saved offline).
+        if lossless && base == .TOPO, let (data, status) = try? fetch(linz("topo-raster", TileId(z, x, y), "png")), (200...299).contains(status) { return data }
         let url: URL
         switch base {
         case .TOPO: url = linz("topo-raster", TileId(z, x, y), "webp")

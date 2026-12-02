@@ -14,7 +14,8 @@ internal object PrintMap {
     /** Pixels for a map [mapWidthPt] points wide at [dpi], and the tile zoom
      * whose 256 px tiles reach that resolution (at most [maxZoom] and
      * [maxTiles] tiles). Never finer than the tiles themselves. */
-    fun plan(b:TileLoader.Bounds,mapWidthPt:Double,maxZoom:Int,dpi:Double=DPI,maxTiles:Int=480,maxPixels:Long=12_000_000):Plan{
+    /** [native]: the map at its tiles' own size (no resizing, so lines stay crisp: [dpi] or more). */
+    fun plan(b:TileLoader.Bounds,mapWidthPt:Double,maxZoom:Int,dpi:Double=DPI,maxTiles:Int=480,maxPixels:Long=12_000_000,native:Boolean=false):Plan{
         val x0=(b.west+180)/360;val x1=(b.east+180)/360;val y0=CameraMath.mercatorY(b.north);val y1=CameraMath.mercatorY(b.south)
         require(x1>x0&&y1>y0){"Choose an area on the map."}
         val aspect=(y1-y0)/(x1-x0)
@@ -22,15 +23,17 @@ internal object PrintMap {
         fun count(z:Int):Long{val n=1 shl z;return (floor(x1*n).toLong()-floor(x0*n).toLong()+1)*(floor(y1*n).toLong()-floor(y0*n).toLong()+1)}
         var z=ceil(log2(wanted/((x1-x0)*256))).toInt().coerceIn(0,maxZoom)
         while(z>0&&count(z)>maxTiles)z--
-        var width=min(wanted,(x1-x0)*256*(1 shl z))
+        var width=if(native)(x1-x0)*256*(1 shl z) else min(wanted,(x1-x0)*256*(1 shl z))
         if(width*width*aspect>maxPixels)width=sqrt(maxPixels/aspect)
         val w=max(1,width.roundToInt());val h=max(1,(width*aspect).roundToInt())
         val n=1 shl z
         val tiles=buildList{for(y in floor(y0*n).toInt()..floor(y1*n).toInt().coerceAtMost(n-1))for(x in floor(x0*n).toInt()..floor(x1*n).toInt().coerceAtMost(n-1))add(GpuUploadQueue.Id(z,x,y))}
         return Plan(z,w,h,tiles,x0,y0,x1,y1)
     }
-    /** Saved PDFs: 400 dpi, so the map stays sharp when zoomed in on (never finer than the tiles). */
+    /** Saved PDFs: at least 400 dpi, so the map stays sharp when zoomed in on (never finer than the tiles). */
     const val PDF_DPI=400.0
+    /** JPEG quality of aerial and satellite PDF maps (NZ Topo is lossless). */
+    const val PHOTO_QUALITY=95
     /** Tiles per side of one rendered piece of a PDF map (about 2048 px). */
     const val CHUNK_TILES=8
     /** Pixels each piece reaches over its right and bottom neighbours, so no seam shows between them. */
@@ -59,10 +62,10 @@ internal object PrintMap {
         return out
     }
     /** One stored piece of a PDF map: [chunk]'s pixels as a JPEG file. */
-    data class Piece(val chunk:Chunk,val file:java.io.File)
+    data class Piece(val chunk:Chunk,val file:java.io.File,val lossless:Boolean=false)
     /** Draws [plan]'s map a piece at a time into JPEG files in [dir]; null if cancelled
      * or nothing could be drawn. [progress] counts tiles. */
-    fun renderPieces(plan:Plan,fetch:(Int,Int,Int)->ByteArray?,route:List<Coordinate>,routeWidthPx:Float,dir:java.io.File,progress:(Int,Int)->Boolean):List<Piece>?{
+    fun renderPieces(plan:Plan,fetch:(Int,Int,Int)->ByteArray?,route:List<Coordinate>,routeWidthPx:Float,dir:java.io.File,lossless:Boolean=false,progress:(Int,Int)->Boolean):List<Piece>?{
         val chunks=chunks(plan);val total=chunks.sumOf{it.tiles.size};var done=0
         dir.mkdirs()
         val pool=Executors.newFixedThreadPool(6)
@@ -72,12 +75,26 @@ internal object PrintMap {
                 try{
                     if(!draw(Canvas(bitmap),plan,chunk,fetch,route,routeWidthPx,pool){progress(done+it,total)})return null
                     done+=chunk.tiles.size
-                    val file=java.io.File(dir,"piece-$i.jpg")
-                    java.io.FileOutputStream(file).use{if(!bitmap.compress(Bitmap.CompressFormat.JPEG,90,it))return null}
-                    Piece(chunk,file)
+                    val file=java.io.File(dir,if(lossless)"piece-$i.rgb" else "piece-$i.jpg")
+                    if(lossless)writeLossless(bitmap,file)
+                    else java.io.FileOutputStream(file).use{if(!bitmap.compress(Bitmap.CompressFormat.JPEG,PHOTO_QUALITY,it))return null}
+                    Piece(chunk,file,lossless)
                 }finally{bitmap.recycle()}
             }
         }finally{pool.shutdownNow()}
+    }
+    /** [bitmap] as a PDF's lossless image data: RGB rows, each led by PNG's "Up" filter
+     * (the row's difference from the one above), deflated. */
+    private fun writeLossless(bitmap:Bitmap,file:java.io.File){
+        val w=bitmap.width;val row=IntArray(w);var above=ByteArray(w*3);val line=ByteArray(w*3);val out=ByteArray(1+w*3)
+        java.util.zip.DeflaterOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(file),1 shl 16),java.util.zip.Deflater(6)).use{z->
+            for(y in 0 until bitmap.height){
+                bitmap.getPixels(row,0,w,0,y,w,1)
+                for(x in 0 until w){val c=row[x];line[x*3]=(c shr 16).toByte();line[x*3+1]=(c shr 8).toByte();line[x*3+2]=c.toByte()}
+                out[0]=2;for(i in line.indices)out[i+1]=(line[i]-above[i]).toByte()
+                z.write(out);above=line.copyOf()
+            }
+        }
     }
     /** Draws [plan]'s tiles (fetched four at a time) and [route]; null if
      * cancelled. A missing tile falls back to its parent. */
@@ -110,8 +127,9 @@ internal object PrintMap {
             if(!progress(i)){jobs.forEach{it.cancel(true)};return false}
             val (bitmap,src)=runCatching{jobs[i].get()}.getOrDefault(null to null)
             if(bitmap!=null){
-                // Half a pixel of overlap hides seams between neighbours.
-                val dst=RectF(px(t.x/n)-.5f,py(t.y/n)-.5f,px((t.x+1)/n)+.5f,py((t.y+1)/n)+.5f)
+                // Whole-pixel edges shared with the neighbours: no seams, and at the tiles' own
+                // size each is copied exactly, not resampled.
+                val dst=RectF(Math.round(px(t.x/n)).toFloat(),Math.round(py(t.y/n)).toFloat(),Math.round(px((t.x+1)/n)).toFloat(),Math.round(py((t.y+1)/n)).toFloat())
                 canvas.drawBitmap(bitmap,src,dst,paint);bitmap.recycle()
             }
         }

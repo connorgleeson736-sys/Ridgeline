@@ -9,14 +9,15 @@ enum PrintPlan {
     /// Pixels for a map [mapWidthPt] points wide at [dpi], and the tile zoom whose 256 px
     /// tiles reach that resolution (at most [maxZoom] and [maxTiles] tiles). Never finer
     /// than the tiles themselves.
-    static func plan(_ b: GeoBounds, _ mapWidthPt: Double, _ maxZoom: Int, dpi: Double = DPI, maxTiles: Int = 480, maxPixels: Int = 12_000_000) throws -> Plan {
+    /// [native]: the map at its tiles' own size (no resizing, so lines stay crisp: [dpi] or more).
+    static func plan(_ b: GeoBounds, _ mapWidthPt: Double, _ maxZoom: Int, dpi: Double = DPI, maxTiles: Int = 480, maxPixels: Int = 12_000_000, native: Bool = false) throws -> Plan {
         let x0 = (b.west + 180) / 360, x1 = (b.east + 180) / 360, y0 = CameraMath.mercatorY(b.north), y1 = CameraMath.mercatorY(b.south)
         guard x1 > x0 && y1 > y0 else { throw Failure(description: "Choose an area on the map.") }
         let aspect = (y1 - y0) / (x1 - x0), wanted = mapWidthPt / 72 * dpi
         func count(_ z: Int) -> Int { let n = Double(1 << z); return (Int(floor(x1 * n)) - Int(floor(x0 * n)) + 1) * (Int(floor(y1 * n)) - Int(floor(y0 * n)) + 1) }
         var z = Int(ceil(log2(wanted / ((x1 - x0) * 256)))).coerceIn(0, maxZoom)
         while z > 0 && count(z) > maxTiles { z -= 1 }
-        var width = min(wanted, (x1 - x0) * 256 * Double(1 << z))
+        var width = native ? (x1 - x0) * 256 * Double(1 << z) : min(wanted, (x1 - x0) * 256 * Double(1 << z))
         if width * width * aspect > Double(maxPixels) { width = (Double(maxPixels) / aspect).squareRoot() }
         let w = max(1, jroundInt(width)), h = max(1, jroundInt(width * aspect))
         let n = 1 << z

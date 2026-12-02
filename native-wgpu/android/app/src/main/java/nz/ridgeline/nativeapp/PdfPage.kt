@@ -8,8 +8,10 @@ import kotlin.math.*
  * losslessly, which made a 400 dpi map hundreds of megabytes; JPEG keeps it to
  * a few. Coordinates are points from the top left, y down (as a Canvas). */
 internal class PdfPage(val width:Int,val height:Int){
-    /** A JPEG image: its size in pixels and its file bytes, read when written. */
-    class Image(val pixelWidth:Int,val pixelHeight:Int,val bytes:()->ByteArray)
+    /** An image: its size in pixels and its file bytes, read when written. A JPEG file, or
+     * when [lossless] RGB rows each led by PNG's "Up" filter byte, deflated (zlib): NZ Topo's
+     * lines and small print stay exact. */
+    class Image(val pixelWidth:Int,val pixelHeight:Int,val lossless:Boolean=false,val bytes:()->ByteArray)
     private val content=StringBuilder()
     private val images=ArrayList<Image>()
     private val states=LinkedHashMap<String,String>()
@@ -82,7 +84,7 @@ internal class PdfPage(val width:Int,val height:Int){
         for((i,image)in images.withIndex()){
             val bytes=image.bytes()
             offsets+=offset
-            str("${first+i} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${image.pixelWidth} /Height ${image.pixelHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Interpolate true /Length ${bytes.size} >>\nstream\n")
+            str("${first+i} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${image.pixelWidth} /Height ${image.pixelHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 ${if(image.lossless)"/Filter /FlateDecode /DecodeParms << /Predictor 12 /Colors 3 /BitsPerComponent 8 /Columns ${image.pixelWidth} >>" else "/Filter /DCTDecode"} /Interpolate true /Length ${bytes.size} >>\nstream\n")
             raw(bytes);str("\nendstream\nendobj\n")
         }
         val xref=offset

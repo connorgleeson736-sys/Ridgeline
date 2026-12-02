@@ -1094,15 +1094,17 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         val (pw,_)=PdfLayout.pageSize(paper,wide)
         // Tiles for the north-up box around the (possibly turned) frame, at print resolution.
         val boxWidth=(bounds.east-bounds.west)/360
-        val plan=PrintMap.plan(bounds,boxWidth/width*pw,loader.printMaxZoom(base),dpi=PrintMap.PDF_DPI,maxTiles=1600,maxPixels=64_000_000)
+        // At the tiles' own size (never resized), with room for a large frame before detail drops.
+        val plan=PrintMap.plan(bounds,boxWidth/width*pw,loader.printMaxZoom(base),dpi=PrintMap.PDF_DPI,maxTiles=2500,maxPixels=100_000_000,native=true)
+        val lossless=base==MapSettings.Base.TOPO
         val declination=if(prefs.getBoolean("magneticGrid",false))magnetic?.declination(latitude,cx*360-180,MagneticModel.year(System.currentTimeMillis())) else null
         val route=routes?.state?.points.orEmpty()
         val cancelled=java.util.concurrent.atomic.AtomicBoolean()
         val status=TextView(activity).apply{setPadding(dp(20),dp(14),dp(20),dp(6));text="Preparing the map…"}
-        val dialog=AlertDialog.Builder(activity).setTitle("Save as PDF").setView(status).setNegativeButton("Cancel"){_,_->cancelled.set(true)}.create().apply{setCancelable(false);show()}
+        val dialog=AlertDialog.Builder(activity).setTitle("Export PDF").setView(status).setNegativeButton("Cancel"){_,_->cancelled.set(true)}.create().apply{setCancelable(false);show()}
         Thread{
             val dir=pdfPieces.also{it.deleteRecursively()}
-            val pieces=runCatching{PrintMap.renderPieces(plan,{z,x,y->if(cancelled.get())null else loader.printTile(base,z,x,y)},route,(plan.width/(boxWidth/width*pw)*2.2).toFloat(),dir){i,n->
+            val pieces=runCatching{PrintMap.renderPieces(plan,{z,x,y->if(cancelled.get())null else loader.printTile(base,z,x,y,lossless)},route,(plan.width/(boxWidth/width*pw)*2.2).toFloat(),dir,lossless){i,n->
                 if(i%4==0)activity.runOnUiThread{status.text=String.format(java.util.Locale.ROOT,"Preparing the map · %d%%",i*100/max(1,n))}
                 !cancelled.get()}}.getOrNull()
             activity.runOnUiThread{

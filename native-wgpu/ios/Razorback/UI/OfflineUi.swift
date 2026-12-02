@@ -1485,11 +1485,12 @@ final class OfflineUi: NSObject {
         let (pw, _) = PrintPlan.pageSize(paper, wide)
         // Tiles for the north-up box around the (possibly turned) frame, at print resolution.
         let boxWidth = (bounds.east - bounds.west) / 360
-        let plan = try PrintPlan.plan(bounds, boxWidth / width * Double(pw), loader.printMaxZoom(base), dpi: PrintPlan.PDF_DPI, maxTiles: 1600, maxPixels: 64_000_000)
+        let plan = try PrintPlan.plan(bounds, boxWidth / width * Double(pw), loader.printMaxZoom(base), dpi: PrintPlan.PDF_DPI, maxTiles: 2500, maxPixels: 100_000_000, native: true)
+        let lossless = base == .TOPO
         let declination = prefs.bool(forKey: "magneticGrid") ? magnetic?.declination(latitude, cx * 360 - 180, MagneticModel.year(Int64(Date().timeIntervalSince1970 * 1000))) : nil
         let route = routes?.state.points ?? []
         let cancelled = Cancelled()
-        let status = UIAlertController(title: "Save as PDF", message: "Preparing the map…", preferredStyle: .alert)
+        let status = UIAlertController(title: "Export PDF", message: "Preparing the map…", preferredStyle: .alert)
         status.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in cancelled.set() })
         presenter?.present(status, animated: true)
         let frameInfo = PrintPlan.Frame(cx: cx, cy: cy, width: width, height: height, bearing: bearing, widthMeters: widthMeters)
@@ -1498,7 +1499,7 @@ final class OfflineUi: NSObject {
             let piecesDir = folder.appendingPathComponent("pieces", isDirectory: true)
             try? FileManager.default.removeItem(at: folder)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let pieces = PrintRender.renderPieces(plan, { z, x, y in cancelled.value ? nil : loader.printTile(base, z, x, y) }, route, CGFloat(Double(plan.width) / (boxWidth / width * Double(pw)) * 2.2), piecesDir) { i, n in
+            let pieces = PrintRender.renderPieces(plan, { z, x, y in cancelled.value ? nil : loader.printTile(base, z, x, y, lossless: lossless) }, route, CGFloat(Double(plan.width) / (boxWidth / width * Double(pw)) * 2.2), piecesDir, lossless: lossless) { i, n in
                 if i % 4 == 0 { DispatchQueue.main.async { status.message = String(format: "Preparing the map · %d%%", i * 100 / max(1, n)) } }
                 return !cancelled.value
             }
@@ -1668,20 +1669,21 @@ enum PrintRender {
         return draw(plan, whole, fetch, route, routeWidthPx, workers: 4) { progress($0, plan.tiles.count) }?.cgImage
     }
     /// One stored piece of a PDF map: [chunk]'s pixels as a JPEG file.
-    struct Piece { let chunk: PrintPlan.Chunk; let file: URL }
+    struct Piece { let chunk: PrintPlan.Chunk; let file: URL; var lossless = false }
     /// Draws [plan]'s map a piece at a time into JPEG files in [dir]; nil if cancelled or a
     /// piece could not be stored. [progress] counts tiles.
-    static func renderPieces(_ plan: PrintPlan.Plan, _ fetch: @escaping (Int, Int, Int) -> Data?, _ route: [Coordinate], _ routeWidthPx: CGFloat, _ dir: URL, _ progress: (Int, Int) -> Bool) -> [Piece]? {
+    static func renderPieces(_ plan: PrintPlan.Plan, _ fetch: @escaping (Int, Int, Int) -> Data?, _ route: [Coordinate], _ routeWidthPx: CGFloat, _ dir: URL, lossless: Bool = false, _ progress: (Int, Int) -> Bool) -> [Piece]? {
         let chunks = PrintPlan.chunks(plan), total = chunks.reduce(0) { $0 + $1.tiles.count }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var done = 0, out: [Piece] = []
         for (i, chunk) in chunks.enumerated() {
             let ok: Bool = autoreleasepool {
+                // NZ Topo lossless (PNG: its lines and small print stay exact); photos as JPEG.
                 guard let image = draw(plan, chunk, fetch, route, routeWidthPx, workers: 6, { progress(done + $0, total) }),
-                      let jpeg = image.jpegData(compressionQuality: 0.9) else { return false }
-                let file = dir.appendingPathComponent("piece-\(i).jpg")
-                guard (try? jpeg.write(to: file)) != nil else { return false }
-                out.append(Piece(chunk: chunk, file: file)); return true
+                      let bytes = lossless ? image.pngData() : image.jpegData(compressionQuality: 0.95) else { return false }
+                let file = dir.appendingPathComponent("piece-\(i)." + (lossless ? "png" : "jpg"))
+                guard (try? bytes.write(to: file)) != nil else { return false }
+                out.append(Piece(chunk: chunk, file: file, lossless: lossless)); return true
             }
             if !ok { return nil }
             done += chunk.tiles.count
@@ -1725,9 +1727,10 @@ enum PrintRender {
                 lock.lock(); let r = results[i]; results[i] = nil; lock.unlock()
                 guard let (tileImage, src) = r, var source = tileImage else { continue }
                 if let s = src, let cropped = source.cropping(to: s) { source = cropped }
-                // Half a pixel of overlap hides seams between neighbours.
-                let dst = CGRect(x: px(Double(t.x) / n) - 0.5, y: py(Double(t.y) / n) - 0.5,
-                                 width: px(Double(t.x + 1) / n) - px(Double(t.x) / n) + 1, height: py(Double(t.y + 1) / n) - py(Double(t.y) / n) + 1)
+                // Whole-pixel edges shared with the neighbours: no seams, and at the tiles' own size
+                // each is copied exactly, not resampled.
+                let left = px(Double(t.x) / n).rounded(), top = py(Double(t.y) / n).rounded()
+                let dst = CGRect(x: left, y: top, width: px(Double(t.x + 1) / n).rounded() - left, height: py(Double(t.y + 1) / n).rounded() - top)
                 UIImage(cgImage: source).draw(in: dst)
             }
             if route.count >= 2 {
@@ -1770,9 +1773,10 @@ enum PrintRender {
             c.scaleBy(x: CGFloat((plan.x1 - plan.x0) / Double(plan.width) * s), y: CGFloat((plan.y1 - plan.y0) / Double(plan.height) * s))
             c.interpolationQuality = .high
             for piece in pieces {
-                // An image read from its JPEG file is written into the PDF as that JPEG.
+                // An image read from its JPEG file is written into the PDF as that JPEG; a PNG losslessly.
                 guard let provider = CGDataProvider(url: piece.file as CFURL),
-                      let image = CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { continue }
+                      let image = piece.lossless ? CGImage(pngDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+                                                 : CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { continue }
                 let k = piece.chunk
                 UIImage(cgImage: image).draw(in: CGRect(x: k.left, y: k.top, width: k.width, height: k.height))
             }

@@ -486,7 +486,9 @@ final class TerrainView: UIView {
         else { link.preferredFrameRateRange = .default }
     }
     private func applyRenderScale() {
-        let scale: Float = powerSaving ? 0.6 : (motionResolution && gestures.active ? 0.75 : 1)
+        // Lower resolution while moving saves GPU work in 3D only: a flat map is cheap to draw and
+        // its fine print (NZ Topo above all) would blur, so it stays at full resolution.
+        let scale: Float = powerSaving ? 0.6 : (motionResolution && gestures.active && loader.settings.threeD ? 0.75 : 1)
         let prepare: Float = powerSaving ? 0.6 : (motionResolution ? 0.75 : 1)
         if scale != appliedScale || prepare != appliedPrepare { rl_render_scale(handle, scale, prepare); appliedScale = scale; appliedPrepare = prepare }
     }

@@ -164,7 +164,9 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     internal fun mapLayers(batch:NativeLayerBatch){layerBatch=batch;prepareMapLines();requestFrame()}
     internal fun placeMapLabels(atlas:NativeLabelAtlas,buffer:ByteBuffer){if(labelPlacement?.let{it.first===atlas&&it.second==buffer}==true)return;labelPlacement=atlas to buffer;requestFrame()}
 
-    internal fun configure(value:MapSettings.State,resetGeometry:Boolean=false){val previous=stylePacket;val bytes=ByteBuffer.allocateDirect(24).order(ByteOrder.LITTLE_ENDIAN).apply{putInt(value.base.ordinal);putInt(if(value.natural)1 else 0);putInt(if(value.hillshade)1 else 0);putFloat(value.relief);putInt(if(value.sky ushr 24==0)(if(NativeUi.dark)NIGHT_SKY else CLEAR_SKY)else value.sky);putInt(if(value.threeD)1 else 0);rewind()};stylePacket=StylePacket(bytes,resetGeometry||(previous?.resetGeometry==true&&previous!==appliedStyle),!value.needsElevation());requestFrame()}
+    /** The map is in 3D (lower resolution while moving applies only then). */
+    @Volatile private var threeDNow=true
+    internal fun configure(value:MapSettings.State,resetGeometry:Boolean=false){threeDNow=value.threeD;val previous=stylePacket;val bytes=ByteBuffer.allocateDirect(24).order(ByteOrder.LITTLE_ENDIAN).apply{putInt(value.base.ordinal);putInt(if(value.natural)1 else 0);putInt(if(value.hillshade)1 else 0);putFloat(value.relief);putInt(if(value.sky ushr 24==0)(if(NativeUi.dark)NIGHT_SKY else CLEAR_SKY)else value.sky);putInt(if(value.threeD)1 else 0);rewind()};stylePacket=StylePacket(bytes,resetGeometry||(previous?.resetGeometry==true&&previous!==appliedStyle),!value.needsElevation());requestFrame()}
     internal fun clearGeometry(){uploads.clearGeometry();gpu.post{if(handle!=0L){NativeBridge.clearGeometry(handle);refreshResidency()};safetyPose=null;post{onData()};requestFrame()}}
     internal fun clearImages(){uploads.clearImages();gpu.post{if(handle!=0L){NativeBridge.clearImages(handle);refreshResidency()};post{onData()};requestFrame()}}
     @Volatile private var demandPacket:ByteBuffer?=null
@@ -489,7 +491,9 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         }}
         val renderStarted=System.nanoTime()
         // Power saving: fewer pixels always, fewer still while moving.
-        val scale=if(powerSaving)(if(gestureActive)POWER_MOTION_SCALE else POWER_SCALE) else if(motionResolution&&gestureActive)MOTION_SCALE else 1f
+        // Lower resolution while moving saves GPU work in 3D only: a flat map is cheap to draw and
+        // its fine print (NZ Topo above all) would blur, so it stays at full resolution.
+        val scale=if(powerSaving)(if(gestureActive)POWER_MOTION_SCALE else POWER_SCALE) else if(motionResolution&&gestureActive&&threeDNow)MOTION_SCALE else 1f
         val prepare=if(powerSaving)POWER_MOTION_SCALE else if(motionResolution)MOTION_SCALE else 1f
         if(scale!=appliedScale||prepare!=appliedPrepare){NativeBridge.renderScale(handle,scale,prepare);appliedScale=scale;appliedPrepare=prepare}
         coveragePacket?.let{c->if(c!==appliedCoverage){val b=c.second;if(NativeBridge.coverage(handle,c.first,b?.get(0)?:0.0,b?.get(1)?:0.0,b?.get(2)?:0.0,b?.get(3)?:0.0))appliedCoverage=c}}
