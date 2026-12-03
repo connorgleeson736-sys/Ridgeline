@@ -6,6 +6,8 @@ import Foundation
 extension TileLoader {
     /// Image tiles in one painted download (about 1 GB of aerial imagery).
     static let MAX_PAINTED_TILES = 30_000
+    /// DOC walks saved with one download (their details, lines, pages and alerts).
+    static let MAX_REGION_WALKS = 200
     /// Image tiles in one region.
     static let MAX_REGION_TILES = 30_000
     /// Network requests a minute while a region downloads: under LINZ's standard-key
@@ -159,6 +161,25 @@ extension TileLoader {
                         do { return try get(url) } catch { if state.cancelled { stop = error }; return nil }
                     }
                     if let s = stop { throw s }
+                }
+                // DOC's walks in the area: their lines, the walk list, and each walk's details,
+                // line, page and alerts, so a tapped track opens with its profile offline.
+                say("DOC tracks")
+                func keep(_ url: String) throws -> Data? { do { return try get(url) } catch { if state.cancelled { throw error }; return nil } }
+                let infos = try keep(DocWalks.listUrl()).map { DocWalks.parseList(String(decoding: $0, as: UTF8.self)) } ?? [:]
+                var guids: [String] = [], seenGuid = Set<String>()
+                for (x, y) in DocWalks.dataTiles(bounds.west, bounds.south, bounds.east, bounds.north, painted) {
+                    try active()
+                    if let body = try keep(DocWalks.linesUrl(DocWalks.DATA_ZOOM, x, y)) {
+                        for w in DocTracks.parseWalkLines(String(decoding: body, as: UTF8.self)) where seenGuid.insert(w.guid).inserted { guids.append(w.guid) }
+                    }
+                }
+                for g in guids.prefix(TileLoader.MAX_REGION_WALKS) {
+                    try active()
+                    _ = try keep(DocTracks.walkByGuidUrl(g)); _ = try keep(DocTracks.lineUrl(g))
+                    let page = infos[g].map { $0.page }.flatMap { $0.hasPrefix("https://") ? $0 : nil } ?? "https://www.doc.govt.nz/link/\(g.replacingOccurrences(of: "-", with: "")).aspx"
+                    _ = try keep(page)
+                    _ = try keep("https://www.doc.govt.nz/api/alerts/guid/\(g.lowercased())")
                 }
                 for line in profiles { for fine in [false, true] {
                     for t in RouteProfile.plan(line, fine, nil).tiles {

@@ -289,6 +289,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         const val HEAP_HIGH=.8
         /** Image tiles in one painted download (about 1 GB of aerial imagery). */
         const val MAX_PAINTED_TILES=30_000
+        /** DOC walks saved with one download (their details, lines, pages and alerts). */
+        const val MAX_REGION_WALKS=200
         /** Image tiles in one region (was 2,000). */
         const val MAX_REGION_TILES=30_000
         /** Network requests a minute while a region downloads: under LINZ's
@@ -950,6 +952,20 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 // The walker's extras first (small): usable offline even if the map stops part way.
                 if(extra!=null){view.post{if(!dead)progress("huts, pages and alerts")}
                     extra{url->checkActive();try{fetch(url)}catch(e:Exception){if(e is IllegalStateException&&downloadCancel.get())throw e;null}}}
+                // DOC's walks in the area: their lines, the walk list, and each walk's details,
+                // line, page and alerts, so a tapped track opens with its profile offline.
+                run{
+                    view.post{if(!dead)progress("DOC tracks")}
+                    fun keep(url:String)=try{fetch(url)}catch(e:Exception){if(e is IllegalStateException&&downloadCancel.get())throw e;null}
+                    val infos=keep(DocWalks.listUrl())?.let{runCatching{DocWalks.parseList(String(it,Charsets.UTF_8))}.getOrNull()}.orEmpty()
+                    val guids=LinkedHashSet<String>()
+                    for((x,y) in DocWalks.dataTiles(bounds.west,bounds.south,bounds.east,bounds.north,painted)){checkActive()
+                        keep(DocWalks.linesUrl(DocWalks.DATA_ZOOM,x,y))?.let{runCatching{DocTracks.parseWalkLines(String(it,Charsets.UTF_8))}.getOrNull()}?.forEach{guids+=it.guid}}
+                    for(g in guids.take(MAX_REGION_WALKS)){checkActive()
+                        keep(DocTracks.walkByGuidUrl(g));keep(DocTracks.lineUrl(g))
+                        keep(infos[g]?.page?.takeIf{it.startsWith("https://")}?:"https://www.doc.govt.nz/link/${g.replace("-","")}.aspx")
+                        keep("https://www.doc.govt.nz/api/alerts/guid/${g.lowercase()}")}
+                }
                 for(line in profiles)for(fine in listOf(false,true)){
                     val plan=RouteProfile.plan(line,fine,null)
                     for(t in plan.tiles){if(fine&&t.z>detail)continue;checkActive();runCatching{fetch(linz("elevation",Id(t.z,t.x,t.y),"png"))}}

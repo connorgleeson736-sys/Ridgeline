@@ -134,8 +134,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private var nobo=prefs.getBoolean("nobo",false)
     private var taNotes:Map<String,TeAraroa.Notes>?=null
     /** Back (top left): to the page this one was opened from. */
-    private val backButton=TextView(activity).apply{textSize=13.5f;setTextColor(NativeUi.orange);setTypeface(null,Typeface.BOLD);gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),0,dp(10),0)
-        isClickable=true;background=NativeUi.pressable(activity,null);visibility=View.GONE;maxLines=1;ellipsize=TextUtils.TruncateAt.END;maxWidth=dp(230)}
+    private val backButton=NativeUi.backLabel(activity,""){}.apply{visibility=View.GONE;maxWidth=dp(230)}
     /** Beside the title: Te Araroa's direction switch. */
     private val aside=FrameLayout(activity)
     private lateinit var statsRow:LinearLayout
@@ -407,7 +406,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
             if(hut){if(visible&&!currentIsHut&&current!=null)returnTo=current else if(!visible)returnTo=null}
             else returnTo=null}
         current=again;currentIsHut=hut;currentLabel=label;currentTa=ta;taBack=false
-        backButton.text="‹ ${stack.lastOrNull()?.first.orEmpty()}";backButton.visibility=if(stack.isEmpty())View.GONE else View.VISIBLE
+        backButton.text=stack.lastOrNull()?.first.orEmpty();backButton.contentDescription="Back to ${backButton.text}";backButton.visibility=if(stack.isEmpty())View.GONE else View.VISIBLE
     }
     /** Back to the page this one was opened from, the map left where it is. */
     private fun goBack(){val (_,again)=stack.removeLastOrNull()?:return;restoring=true;keepView=true;again()}
@@ -957,13 +956,13 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
                         if(s.region!=region){region=s.region;list.addView(label(region,13f,NativeUi.muted,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14);bottomMargin=dp(2)})}
                         list.addView(row(s.name,number="${s.n}"){showTaSection(s.slug,push=true,fromList=true)},LinearLayout.LayoutParams(-1,-2))
                         list.addView(divider(),LinearLayout.LayoutParams(-1,dp(1)))}}
-                1->{list.addView(label("Carries between places to buy food, ${if(nobo)"northbound" else "southbound"}. Days are rough.",13f,NativeUi.muted),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(6)})
+                1->{
                     for(c in d.carries(nobo)){
                         val to=d.stops.indexOf(c.to)
                         val detail=listOf("${km(c.km)} km",TeAraroa.daysText(c.days),c.hitch.takeIf{it.isNotEmpty()}?.joinToString(", "){it.name}?.let{"hitch: $it"}.orEmpty()).filter{it.isNotEmpty()}.joinToString(" · ")
                         list.addView(row("${c.from.name}  →  ${c.to.name}",detail,colour=MapLayers.foodColour(c.to.kind),edge=if(c.to.kind=="box")MapLayers.TA_LINE else NativeUi.line){showTaStop(to,push=true)}.apply{if(c.km>=100)setBackgroundColor(Color.argb(28,239,59,93))},LinearLayout.LayoutParams(-1,-2))
                         list.addView(divider(),LinearLayout.LayoutParams(-1,dp(1)))}}
-                else->{list.addView(label("Ways around parts of the trail: for rivers in flood, by road, or by water. Dashed red on the map.",13f,NativeUi.muted),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(6)})
+                else->{
                     for(o in d.walking(d.options.sortedBy{it.from},nobo)){
                         list.addView(row(o.name,TeAraroa.optionKind(o).first,number="↳"){showTaSection(o.slug,push=true,fromList=true)},LinearLayout.LayoutParams(-1,-2))
                         list.addView(divider(),LinearLayout.LayoutParams(-1,dp(1)))}}
@@ -982,7 +981,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         val d=teAraroa?:return;val s=d.bySlug[slug]?:return
         remember({showTaSection(slug,false,fromList)},false,shortName(s.name),true,push)
         // "‹ Te Araroa" takes precedence over any earlier page.
-        stack.clear();returnTo=null;taBack=true;backButton.text="‹ Te Araroa";backButton.visibility=View.VISIBLE
+        stack.clear();returnTo=null;taBack=true;backButton.text="Te Araroa";backButton.contentDescription="Back to Te Araroa";backButton.visibility=View.VISIBLE
         val id=begin(s.name,false);fitNext=false
         fun sub()=if(s.alternative)"${TeAraroa.optionKind(s).first} · leaves the trail at km ${km(kmIn(d,if(nobo)s.to else s.from))}, rejoins at km ${km(kmIn(d,if(nobo)s.from else s.to))}"
             else "Section ${s.n} · ${kmRange(d,s.from,s.to)}"
@@ -993,14 +992,15 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         if(prev!=null||next!=null){
             val steps=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL}
             for((t,back) in listOf(prev to true,next to false)){
-                val cell=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(7),dp(8),dp(7))}
+                val cell=FrameLayout(activity).apply{minimumHeight=dp(40)}
                 if(t!=null){
                     cell.background=NativeUi.pressable(activity,GradientDrawable().apply{setColor(Color.TRANSPARENT);cornerRadius=dpf(10f);setStroke(dp(1),NativeUi.line)});cell.isClickable=true
                     cell.contentDescription="${if(back)"Previous" else "Next"} section: ${t.name}"
                     cell.setOnClickListener{restoring=true;keepStop=true;showTaSection(t.slug,false,fromList)}
-                    val name=label(t.name,13f,NativeUi.ink,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END;gravity=Gravity.CENTER;if(back)setPadding(0,0,dp(10),0)else setPadding(dp(10),0,0,0)}
-                    val arrow=label(if(back)"‹" else "›",18f,NativeUi.ink)
-                    if(back){cell.addView(arrow);cell.addView(name,LinearLayout.LayoutParams(0,-2,1f))}else{cell.addView(name,LinearLayout.LayoutParams(0,-2,1f));cell.addView(arrow)}
+                    // The name centred in the button, the arrow centred at its edge.
+                    val name=label(t.name,13f,NativeUi.ink,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END;gravity=Gravity.CENTER}
+                    cell.addView(name,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER).apply{leftMargin=dp(24);rightMargin=dp(24);topMargin=dp(9);bottomMargin=dp(9)})
+                    cell.addView(View(activity).apply{background=Chevron(activity,NativeUi.ink,back,12f)},FrameLayout.LayoutParams(dp(14),dp(18),(if(back)Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL).apply{leftMargin=dp(8);rightMargin=dp(8)})
                 }
                 steps.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply{if(back)marginEnd=dp(4)else marginStart=dp(4)})
             }

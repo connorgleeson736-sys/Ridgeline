@@ -112,8 +112,7 @@ final class TrackSheet: NSObject {
         let close = ActionButton(type: .system); close.setTitle("×", for: .normal); close.titleLabel?.font = NativeUi.font(22); close.setTitleColor(NativeUi.ink, for: .normal)
         close.accessibilityLabel = "Close track summary"; close.action = { [weak self] in self?.closeOrReturn() }
         grip.pin(close, top: 0, bottom: 0, trailing: 0, width: 46)
-        backButton.titleLabel?.font = NativeUi.font(13.5, bold: true); backButton.setTitleColor(NativeUi.orange, for: .normal)
-        backButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 10); backButton.isHidden = true
+        NativeUi.back(backButton, ""); backButton.isHidden = true
         backButton.titleLabel?.lineBreakMode = .byTruncatingTail
         grip.pin(backButton, top: 0, leading: 0, bottom: 0); backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 230).isActive = true
         backButton.action = { [weak self] in
@@ -401,7 +400,7 @@ final class TrackSheet: NSObject {
             if hut { if visible && !currentIsHut, let c = current { returnTo = c } else if !visible { returnTo = nil } } else { returnTo = nil }
         }
         current = again; currentIsHut = hut; currentLabel = label; currentTa = ta; taBack = false
-        backButton.setTitle("‹ " + (stack.last?.0 ?? ""), for: .normal); backButton.isHidden = stack.isEmpty
+        NativeUi.back(backButton, stack.last?.0 ?? ""); backButton.isHidden = stack.isEmpty
     }
     private func goBack() { guard let (_, again) = stack.popLast() else { return }; restoring = true; keepView = true; again() }
     /// The X (and back at the lowest stop): to the track a hut was opened from, else closed.

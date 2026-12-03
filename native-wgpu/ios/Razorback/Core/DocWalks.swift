@@ -53,6 +53,19 @@ enum DocWalks {
         return out
     }
     /// Walk lines crossing a data tile, generalised to about 10 m, in WGS84.
+    /// The [DATA_ZOOM] tiles under a download: its painted cells' tiles, else its box's.
+    static func dataTiles(_ west: Double, _ south: Double, _ east: Double, _ north: Double, _ cells: [Int: Int]?) -> [(Int, Int)] {
+        if let c = cells {
+            let shift = PaintedArea.CELL_ZOOM - DATA_ZOOM
+            var seen = Set<Int>(), out: [(Int, Int)] = []
+            for k in c.keys { let x = (k & 0xffff) >> shift, y = (k >> 16) >> shift; if seen.insert(y << 16 | x).inserted { out.append((x, y)) } }
+            return out
+        }
+        let n = 1 << DATA_ZOOM
+        let x0 = Int(floor((west + 180) / 360 * Double(n))).coerceIn(0, n - 1), x1 = Int(floor((east + 180) / 360 * Double(n))).coerceIn(0, n - 1)
+        let y0 = Int(floor(CameraMath.mercatorY(north) * Double(n))).coerceIn(0, n - 1), y1 = Int(floor(CameraMath.mercatorY(south) * Double(n))).coerceIn(0, n - 1)
+        return (y0...y1).flatMap { y in (x0...x1).map { x in (x, y) } }
+    }
     static func linesUrl(_ z: Int, _ x: Int, _ y: Int) -> String { DocTracks.linesNearUrl(tileBox(z, x, y)) }
     /// A tile's [west, south, east, north] in degrees.
     static func tileBox(_ z: Int, _ x: Int, _ y: Int) -> [Double] {

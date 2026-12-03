@@ -53,4 +53,47 @@ internal object NativeUi {
     fun column(context:Context)=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL}
     fun space(parent:LinearLayout,height:Int=10){parent.addView(View(parent.context),LinearLayout.LayoutParams(1,dp(parent.context,height)))}
     fun divider(parent:LinearLayout){parent.addView(View(parent.context).apply{setBackgroundColor(line)},LinearLayout.LayoutParams(-1,dp(parent.context,1)).apply{topMargin=dp(parent.context,10);bottomMargin=dp(parent.context,10)})}
+    /** Back ("‹ page", orange): a drawn chevron beside the page's name, centred on the row. */
+    fun backLabel(context:Context,text:String,onClick:()->Unit)=android.widget.TextView(context).apply{
+        this.text=text;textSize=14f;setTextColor(orange);setTypeface(null,android.graphics.Typeface.BOLD);gravity=android.view.Gravity.CENTER_VERTICAL
+        maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;includeFontPadding=false
+        setCompoundDrawablesRelativeWithIntrinsicBounds(Chevron(context,orange,true),null,null,null);compoundDrawablePadding=dp(context,6)
+        setPadding(dp(context,14),0,dp(context,10),0);isClickable=true;background=pressable(context,null);contentDescription="Back to $text";setOnClickListener{onClick()}}
+}
+
+/** A thin drawn chevron (back, previous or next), centred in its bounds: crisper and better
+ * placed than a "‹" character, which sits high and small. */
+internal class Chevron(context:Context,private val colour:Int,private val left:Boolean,sizeDp:Float=13f):android.graphics.drawable.Drawable(){
+    private val density=context.resources.displayMetrics.density
+    private val h=(sizeDp*density).toInt();private val w=(sizeDp*.62f*density).toInt()
+    private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{style=android.graphics.Paint.Style.STROKE;strokeWidth=2.2f*density
+        strokeCap=android.graphics.Paint.Cap.ROUND;strokeJoin=android.graphics.Paint.Join.ROUND;color=colour}
+    override fun draw(canvas:android.graphics.Canvas){
+        val b=bounds;val cx=b.exactCenterX();val cy=b.exactCenterY();val hw=w*.38f;val hh=h*.42f
+        val path=android.graphics.Path()
+        if(left){path.moveTo(cx+hw,cy-hh);path.lineTo(cx-hw,cy);path.lineTo(cx+hw,cy+hh)}else{path.moveTo(cx-hw,cy-hh);path.lineTo(cx+hw,cy);path.lineTo(cx-hw,cy+hh)}
+        canvas.drawPath(path,paint)
+    }
+    override fun getIntrinsicWidth()=w
+    override fun getIntrinsicHeight()=h
+    override fun setAlpha(alpha:Int){paint.alpha=alpha}
+    override fun setColorFilter(filter:android.graphics.ColorFilter?){paint.colorFilter=filter}
+    @Deprecated("Deprecated in Java") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
+}
+
+/** A small ⓘ: a ring with an italic i, sized to sit in a line of text. */
+internal class InfoDot(context:Context,private val colour:Int,sizeDp:Float=15f):android.graphics.drawable.Drawable(){
+    private val density=context.resources.displayMetrics.density;private val size=(sizeDp*density).toInt()
+    private val ring=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{style=android.graphics.Paint.Style.STROKE;strokeWidth=1.4f*density;color=colour}
+    private val letter=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=colour;textAlign=android.graphics.Paint.Align.CENTER;textSize=size*.62f
+        typeface=android.graphics.Typeface.create(android.graphics.Typeface.SERIF,android.graphics.Typeface.BOLD_ITALIC)}
+    override fun draw(canvas:android.graphics.Canvas){
+        val b=bounds;val r=b.width()/2f-ring.strokeWidth;canvas.drawCircle(b.exactCenterX(),b.exactCenterY(),r,ring)
+        canvas.drawText("i",b.exactCenterX(),b.exactCenterY()-(letter.descent()+letter.ascent())/2,letter)
+    }
+    override fun getIntrinsicWidth()=size
+    override fun getIntrinsicHeight()=size
+    override fun setAlpha(alpha:Int){ring.alpha=alpha;letter.alpha=alpha}
+    override fun setColorFilter(filter:android.graphics.ColorFilter?){ring.colorFilter=filter;letter.colorFilter=filter}
+    @Deprecated("Deprecated in Java") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
 }

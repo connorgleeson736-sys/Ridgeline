@@ -100,7 +100,6 @@ extension TrackSheet {
                     list.addArrangedSubview(rule())
                 }
             case 1:
-                add(list, label("Carries between places to buy food, \(nobo ? "northbound" : "southbound"). Days are rough.", 13, NativeUi.muted), top: 8)
                 for c in d.carries(nobo) {
                     let to = d.stops.firstIndex { $0 === c.to } ?? -1
                     let hitch = c.hitch.isEmpty ? "" : "hitch: " + c.hitch.map { $0.name }.joined(separator: ", ")
@@ -110,7 +109,6 @@ extension TrackSheet {
                     list.addArrangedSubview(r); list.addArrangedSubview(rule())
                 }
             default:
-                add(list, label("Ways around parts of the trail: for rivers in flood, by road, or by water. Dashed red on the map.", 13, NativeUi.muted), top: 8)
                 for o in d.walking(d.options.sortedBy { $0.from }, nobo) {
                     list.addArrangedSubview(row(o.name, TeAraroa.optionKind(o).0, number: "↳") { [weak self] in self?.showTaSection(o.slug, push: true, fromList: true) })
                     list.addArrangedSubview(rule())
@@ -135,7 +133,7 @@ extension TrackSheet {
         guard let d = teAraroa, let s = d.bySlug[slug] else { return }
         remember({ [weak self] in self?.showTaSection(slug, push: false, fromList: fromList) }, false, label: shortName(s.name), ta: true, push: push)
         // "‹ Te Araroa" takes precedence over any earlier page.
-        stack.removeAll(); returnTo = nil; taBack = true; backButton.setTitle("‹ Te Araroa", for: .normal); backButton.isHidden = false
+        stack.removeAll(); returnTo = nil; taBack = true; NativeUi.back(backButton, "Te Araroa"); backButton.isHidden = false
         let id = begin(s.name, false)
         let sub = s.alternative ? "\(TeAraroa.optionKind(s).0) · leaves the trail at km \(km(kmIn(d, nobo ? s.to : s.from))), rejoins at km \(km(kmIn(d, nobo ? s.from : s.to)))"
             : "Section \(s.n) · \(kmRange(d, s.from, s.to))"
@@ -150,12 +148,12 @@ extension TrackSheet {
                 let cell = TapRow { [weak self] in self?.restoring = true; self?.keepStop = true; self?.showTaSection(t.slug, push: false, fromList: fromList) }
                 cell.layer.cornerRadius = 10; cell.layer.borderWidth = 1; cell.layer.borderColor = NativeUi.line.cgColor
                 cell.accessibilityLabel = "\(back ? "Previous" : "Next") section: \(t.name)"; cell.isAccessibilityElement = true
-                let line = NativeUi.row(spacing: 10)
+                // The name centred in the button, the arrow centred at its edge.
                 let nameLabel = label(t.name, 13, bold: true); nameLabel.numberOfLines = 1; nameLabel.lineBreakMode = .byTruncatingTail; nameLabel.textAlignment = .center
-                let arrow = label(back ? "‹" : "›", 18)
-                if back { line.addArrangedSubview(arrow); line.addArrangedSubview(nameLabel) } else { line.addArrangedSubview(nameLabel); line.addArrangedSubview(arrow) }
-                nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal); nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-                cell.pin(line, top: 7, leading: 8, bottom: 7, trailing: 8)
+                cell.pin(nameLabel, top: 9, leading: 24, bottom: 9, trailing: 24)
+                let arrow = UIImageView(image: NativeUi.chevron(back, 12)); arrow.tintColor = NativeUi.ink; arrow.contentMode = .center
+                if back { cell.pin(arrow, leading: 8, width: 14) } else { cell.pin(arrow, trailing: 8, width: 14) }
+                arrow.centerYAnchor.constraint(equalTo: cell.centerYAnchor).isActive = true
                 steps.addArrangedSubview(cell)
             }
             taTop.addArrangedSubview(steps)

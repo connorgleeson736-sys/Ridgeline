@@ -148,6 +148,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val scopes=listOf("ALL","NI","SI")
         val list=NativeUi.column(activity)
         val estimate=NativeUi.text(activity,"",12.5f).apply{maxLines=3}
+        estimate.setOnClickListener{infoCard(estimate,"Saved with these legs",listOf("${photoName(taBase())} photos (your photo map)","NZ Topo50, the whole band along the trail",
+            "DOC tracks you can tap, with their profiles","Labels, huts and hut pages","Elevation for 3D and profiles","The Trust’s current alerts"),
+            "Te Araroa’s sections, food stops and your own routes are always in the app.")}
         val download=NativeUi.button(activity,"Download",true){}.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD)}
         fun inScope()=legs.filter{taScope=="ALL"||it.island==taScope}
         fun chosen()=legs.filter{it.key in taChosen}
@@ -557,7 +560,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val grip=FrameLayout(activity).apply{contentDescription="Move the panel";isClickable=true}
         var startY=0f;var startT=0f;var moved=false
         lateinit var panelRef:LinearLayout
-        fun tucked()=(panelRef.height-grip.bottom-dp(4)).coerceAtLeast(0).toFloat()
+        // No lower stop: the bar sits open (and on Te Araroa can go tall); a drag down springs back.
+        fun tucked()=0f
         fun begin(rawY:Float){startY=rawY;startT=panelRef.translationY;moved=false;panelRef.animate().cancel()}
         // The map keeps to the space above the bar, as with the route and track bars.
         fun report(){if(bar===panelRef){val shown=(panelRef.height-panelRef.translationY).toInt().coerceAtLeast(0);onCover(shown);onInset(shown)}}
@@ -566,8 +570,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         fun finish(fromBody:Boolean,rawY:Float){
             val end=tucked();val t=panelRef.translationY;val dy=rawY-startY
             val target=when{
-                // A tap on the grip row: tucked ⇄ open (from the tall stop, back to open).
-                !moved&&!fromBody->{if(tall){setTall(false);0f}else if(t>end/2)0f else end}
+                // A tap on the grip row: open ⇄ tall (where there is a tall stop).
+                !moved&&!fromBody->{if(tallFraction!=null)setTall(!tall);0f}
                 // Pulled up from open: the tall stop.
                 tallFraction!=null&&!tall&&startT<1f&&dy< -dp(30)->{setTall(true);0f}
                 // Pulled down from the tall stop: open.
@@ -605,9 +609,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // at the start "‹ page" back (orange) or the page's name.
         grip.addView(View(activity).apply{background=NativeUi.background(activity,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER))
         grip.addView(NativeUi.button(activity,"×"){close()}.apply{contentDescription=closeLabel;background=null;textSize=19f;setPadding(0,0,0,0)},FrameLayout.LayoutParams(dp(46),dp(GRIP_DP),Gravity.END))
-        if(back!=null)grip.addView(TextView(activity).apply{text="‹ $backLabel";textSize=13.5f;setTextColor(NativeUi.orange);setTypeface(null,android.graphics.Typeface.BOLD);gravity=Gravity.CENTER_VERTICAL
-            setPadding(dp(14),0,dp(10),0);isClickable=true;background=NativeUi.pressable(activity,null);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;maxWidth=dp(170);contentDescription="Back to $backLabel";setOnClickListener{back()}},
-            FrameLayout.LayoutParams(-2,dp(GRIP_DP),Gravity.START))
+        if(back!=null)grip.addView(NativeUi.backLabel(activity,backLabel){back()}.apply{maxWidth=dp(170)},FrameLayout.LayoutParams(-2,dp(GRIP_DP),Gravity.START))
         else if(heading!=null){(heading as? TextView)?.apply{textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.ink);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;maxWidth=dp(150);gravity=Gravity.CENTER_VERTICAL}
             grip.addView(heading,FrameLayout.LayoutParams(-2,dp(GRIP_DP),Gravity.START).apply{marginStart=dp(16)})}
         panel.addView(grip,LinearLayout.LayoutParams(-1,dp(GRIP_DP)))
@@ -653,9 +655,32 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val text=android.text.SpannableStringBuilder(head)
         text.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD),0,head.length,0)
         text.setSpan(android.text.style.RelativeSizeSpan(1.18f),0,head.length,0)
+        withDot(text)
         if(sub.isNotEmpty())text.append("\n").append(sub)
         view.text=text
     }
+    /** A small ⓘ after [text]'s first line: its line opens what the download saves. */
+    private fun withDot(text:android.text.SpannableStringBuilder):android.text.SpannableStringBuilder{
+        val d=InfoDot(activity,NativeUi.muted).apply{setBounds(0,0,intrinsicWidth,intrinsicHeight)}
+        val at=text.length;text.append("  \u200b")
+        text.setSpan(android.text.style.ImageSpan(d,android.text.style.DynamicDrawableSpan.ALIGN_BASELINE),at+1,at+2,0)
+        return text
+    }
+    /** What a download saves, in a small dark card above [anchor]; a tap anywhere closes it. */
+    private fun infoCard(anchor:View,title:String,items:List<String>,note:String?=null){
+        val card=NativeUi.column(activity).apply{setPadding(dp(15),dp(13),dp(15),dp(12));background=NativeUi.background(activity,NativeUi.ink,14);elevation=dp(10).toFloat()
+            addView(TextView(activity).apply{text=title;textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.onInk)},LinearLayout.LayoutParams(-2,-2).apply{bottomMargin=dp(6)})
+            for(item in items)addView(LinearLayout(activity).apply{gravity=Gravity.TOP
+                addView(View(activity).apply{background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(NativeUi.orange)}},LinearLayout.LayoutParams(dp(7),dp(7)).apply{topMargin=dp(6);marginEnd=dp(9)})
+                addView(TextView(activity).apply{text=item;textSize=13f;setTextColor(NativeUi.onInk)})},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
+            if(note!=null)addView(TextView(activity).apply{text=note;textSize=11.5f;setTextColor(NativeUi.onInk);alpha=.7f},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})}
+        val popup=android.widget.PopupWindow(card,root.width-dp(24),-2,true).apply{isOutsideTouchable=true;elevation=dp(10).toFloat();setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))}
+        card.setOnClickListener{popup.dismiss()}
+        card.measure(View.MeasureSpec.makeMeasureSpec(root.width-dp(24),View.MeasureSpec.EXACTLY),View.MeasureSpec.UNSPECIFIED)
+        val at=IntArray(2);anchor.getLocationInWindow(at)
+        popup.showAtLocation(root,Gravity.TOP or Gravity.START,dp(12),(at[1]-card.measuredHeight-dp(8)).coerceAtLeast(dp(8)))
+    }
+    private fun photoName(base:MapSettings.Base)=if(base==MapSettings.Base.SATELLITE)"Satellite" else "LINZ aerial"
     /** The detail colours of [cells] shaded on the map, as the Paint tab shades a painting. */
     private fun tintCells(cells:Map<Int,Int>?,done:()->Boolean={true}){
         if(cells.isNullOrEmpty()){terrain.coverage(null,null);return}
@@ -694,23 +719,28 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val controls=NativeUi.column(activity);paintControls=controls
         val routesTab=NativeUi.column(activity).apply{visibility=View.GONE};routesPane=routesTab
         // The brush: a card per detail colour, under a small DETAIL heading.
-        controls.addView(label("Detail"))
+        controls.addView(label("Brush detail"))
         val cards=LinearLayout(activity).apply{isBaselineAligned=false}
         swatches=PaintedArea.NAMES.indices.map{i->detailCard(i).also{v->v.setOnClickListener{brush=i;erasing=false;prefs.edit().putInt("brush",i).apply();showBrush()}}}
         for((i,v)in swatches.withIndex())cards.addView(v,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(6)})
         controls.addView(cards)
         // Tools: Undo, the eraser (on or off), and painting along a route.
-        val undo=NativeUi.button(activity,"↶ Undo"){if(area.undo())areaChanged(true)};undoButton=undo
+        val undo=NativeUi.button(activity,"Undo"){if(area.undo())areaChanged(true)};undoButton=undo
+        undo.text=android.text.SpannableString("↶ Undo").apply{setSpan(android.text.style.RelativeSizeSpan(1.45f),0,1,0)}
         val erase=NativeUi.button(activity,"Erase"){erasing=!erasing;showBrush()}.apply{contentDescription="Eraser"};eraseChip=erase
         val clear=NativeUi.button(activity,"Clear"){if(!area.isEmpty())AlertDialog.Builder(activity).setMessage("Clear the painted area?").setPositiveButton("Clear"){_,_->area.clear();areaChanged(true)}.setNegativeButton("Cancel",null).show()}
-        val route=NativeUi.button(activity,"Along route…"){paintRoute()}
+        val route=NativeUi.button(activity,"Route…"){paintRoute()}.apply{contentDescription="Paint along a route"}
+        // Four columns, as the detail cards above.
         controls.addView(LinearLayout(activity).apply{
-            for((i,v)in listOf(undo,erase,clear,route).withIndex())addView(v.apply{minimumHeight=0;minHeight=0;textSize=13f},LinearLayout.LayoutParams(0,dp(40),if(i==3)1.35f else 1f).apply{if(i>0)marginStart=dp(6)})},
+            for((i,v)in listOf(undo,erase,clear,route).withIndex())addView(v.apply{minimumHeight=0;minHeight=0;textSize=13f;setPadding(0,0,0,0)},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})},
             LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
         val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
         controls.addView(name,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
         // The size and Download, at the bottom.
         val line=NativeUi.text(activity,"",12.5f).apply{maxLines=3};info=line
+        line.setOnClickListener{val base=editing?.base?:paintBase
+            infoCard(line,"Saved with the painted area",if(base==MapSettings.Base.TOPO)listOf("NZ Topo50 at each colour’s detail","DOC tracks you can tap, with their profiles")
+                else listOf("${photoName(base)} photos at each colour’s detail","NZ Topo50","DOC tracks you can tap, with their profiles","Labels and huts","Elevation for 3D and profiles"))}
         val download=NativeUi.button(activity,if(editing!=null)"Save changes" else "Download",true){downloadPainted(name.text.toString())}.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD)};paintDownload=download
         controls.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
             addView(line,LinearLayout.LayoutParams(0,-2,1f));addView(download,LinearLayout.LayoutParams(dp(124),dp(46)).apply{marginStart=dp(10)})},
@@ -796,7 +826,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         val line=info?:return
         line.setTextColor(NativeUi.ink)
         when{
-            area.isEmpty()->{line.setTextColor(NativeUi.muted);line.text="Paint the area you want with one finger; two move the map."}
+            area.isEmpty()->{line.setTextColor(NativeUi.muted);line.text=withDot(android.text.SpannableStringBuilder("Hold, then drag to paint"))}
             estimateRevision!=area.revision&&estimate==null->line.text="Working out the size…"
             estimateTiles>TileLoader.MAX_PAINTED_TILES->{line.setTextColor(NativeUi.orange);line.text="Too large: paint a smaller area or a lower detail"}
             else->estimate?.let{twoLines(line,String.format(java.util.Locale.ROOT,"About %.0f MB",it.mib),String.format(java.util.Locale.ROOT,"%,d files",it.files))}?:run{line.text=""}
@@ -1009,6 +1039,9 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         pane.addView(list,LinearLayout.LayoutParams(-1,-2))
         topoOnly()
         val line=NativeUi.text(activity,"",12.5f);topoInfo=line
+        line.setOnClickListener{val maps=regionMaps();val imagery=maps.any{it!=MapSettings.Base.TOPO}
+            infoCard(line,"Saved with this region",listOfNotNull("The maps ticked: "+maps.joinToString(", "){listOf("LINZ aerial","Satellite","NZ Topo")[regionBases.indexOf(it)]},
+                "DOC tracks you can tap, with their profiles",if(imagery&&regionOverlays)"Labels, tracks and huts" else null,if(imagery)"Elevation for 3D and profiles" else null))}
         fun bounds():TileLoader.Bounds{
             if(coordsEdited){
                 val v=coords.map{it.text.toString().toDoubleOrNull()?:error("Enter valid coordinates.")}

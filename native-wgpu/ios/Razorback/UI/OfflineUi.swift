@@ -217,6 +217,12 @@ final class OfflineUi: NSObject {
         let scopes = ["ALL", "NI", "SI"]
         let list = NativeUi.column()
         let estimate = NativeUi.text("", 12.5); estimate.numberOfLines = 3
+        onTap(estimate) { [weak self, weak estimate] in
+            guard let self = self, let e = estimate else { return }
+            self.infoCard(e, "Saved with these legs", ["\(self.photoName(self.taBase)) photos (your photo map)", "NZ Topo50, the whole band along the trail",
+                "DOC tracks you can tap, with their profiles", "Labels, huts and hut pages", "Elevation for 3D and profiles", "The Trust’s current alerts"],
+                note: "Te Araroa’s sections, food stops and your own routes are always in the app.")
+        }
         let download = smallButton("Download", primary: true, height: 46) {}
         download.titleLabel?.font = NativeUi.font(14, bold: true)
         download.widthAnchor.constraint(equalToConstant: 124).isActive = true
@@ -376,10 +382,7 @@ final class OfflineUi: NSObject {
         x.accessibilityLabel = closeLabel; x.action = close
         grip.pin(x, top: 0, bottom: 0, trailing: 0, width: 46)
         if let b = back {
-            let backButton = ActionButton(type: .system); backButton.setTitle("‹ " + backLabel, for: .normal)
-            backButton.titleLabel?.font = NativeUi.font(13.5, bold: true); backButton.setTitleColor(NativeUi.orange, for: .normal)
-            backButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 10); backButton.titleLabel?.lineBreakMode = .byTruncatingTail
-            backButton.accessibilityLabel = "Back to \(backLabel)"; backButton.action = b
+            let backButton = ActionButton(type: .custom); NativeUi.back(backButton, backLabel); backButton.action = b
             grip.pin(backButton, top: 0, leading: 0, bottom: 0); backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 170).isActive = true
         } else if let l = heading {
             l.font = NativeUi.font(13.5, bold: true); l.textColor = NativeUi.ink; l.numberOfLines = 1; l.lineBreakMode = .byTruncatingTail
@@ -437,7 +440,8 @@ final class OfflineUi: NSObject {
             watch = panel.observe(\.bounds, options: [.new]) { [weak self] _, _ in self?.onMove() }
         }
         private func tallStop(_ on: Bool) { guard tall != on, let set = setTall else { return }; tall = on; set(on) }
-        private var tucked: CGFloat { guard let p = panel, let g = grip else { return 0 }; return max(0, p.bounds.height - g.frame.maxY - p.safeAreaInsets.bottom - 4) }
+        /// No lower stop: the bar sits open (and on Te Araroa can go tall); a drag down springs back.
+        private var tucked: CGFloat { 0 }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let pan = g as? UIPanGestureRecognizer, let p = panel else { return false }
             let at = pan.location(in: p), v = pan.velocity(in: p)
@@ -450,9 +454,8 @@ final class OfflineUi: NSObject {
         }
         @objc func tap() {
             guard let p = panel else { return }
-            // Tucked ⇄ open; from the tall stop, back to open.
-            if tall { tallStop(false); settle(0); return }
-            settle(p.transform.ty > 1 ? 0 : tucked)
+            // Open ⇄ tall (where there is a tall stop).
+            _ = p; if setTall != nil { tallStop(!tall) }; settle(0)
         }
         @objc func pan(_ g: UIPanGestureRecognizer) {
             guard let p = panel else { return }
@@ -606,9 +609,49 @@ final class OfflineUi: NSObject {
     private func twoLines(_ view: UILabel, _ head: String, _ sub: String) {
         let size = view.font.pointSize
         let text = NSMutableAttributedString(string: head, attributes: [.font: NativeUi.font(size * 1.18, bold: true), .foregroundColor: view.textColor ?? NativeUi.ink])
+        withDot(text, size)
         if !sub.isEmpty { text.append(NSAttributedString(string: "\n" + sub, attributes: [.font: NativeUi.font(size), .foregroundColor: view.textColor ?? NativeUi.ink])) }
         view.attributedText = text
     }
+    /// A small ⓘ after [text]: its label opens what the download saves.
+    @discardableResult private func withDot(_ text: NSMutableAttributedString, _ size: CGFloat) -> NSMutableAttributedString {
+        let dot = NSTextAttachment()
+        dot.image = UIImage(systemName: "info.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: size + 1, weight: .regular))?.withTintColor(NativeUi.muted, renderingMode: .alwaysOriginal)
+        text.append(NSAttributedString(string: "  ")); text.append(NSAttributedString(attachment: dot))
+        return text
+    }
+    /// Taps on a label (its ⓘ): a closure held for the label's life.
+    private final class Tapper: NSObject { let run: () -> Void; init(_ run: @escaping () -> Void) { self.run = run }; @objc func fire() { run() } }
+    private var tappers: [Tapper] = []
+    private func onTap(_ label: UILabel, _ run: @escaping () -> Void) {
+        let t = Tapper(run); tappers.append(t)
+        label.isUserInteractionEnabled = true; label.addGestureRecognizer(UITapGestureRecognizer(target: t, action: #selector(Tapper.fire)))
+        label.accessibilityHint = "Shows what the download saves"
+    }
+    /// What a download saves, in a small dark card above [anchor]; a tap anywhere closes it.
+    private func infoCard(_ anchor: UIView, _ title: String, _ items: [String], note: String? = nil) {
+        let shade = TapRow {}
+        root.pin(shade, top: 0, leading: 0, bottom: 0, trailing: 0)
+        shade.addAction(UIAction { [weak shade] _ in shade?.removeFromSuperview() }, for: .touchUpInside)
+        let card = UIView(); card.backgroundColor = NativeUi.ink; card.layer.cornerRadius = 14; card.elevate(10); card.isUserInteractionEnabled = false
+        let column = NativeUi.column(spacing: 3)
+        column.addArrangedSubview(NativeUi.text(title, 13.5, color: NativeUi.onInk, bold: true)); column.setCustomSpacing(6, after: column.arrangedSubviews[0])
+        for item in items {
+            let dot = UIView(); dot.backgroundColor = NativeUi.orange; dot.layer.cornerRadius = 3.5
+            dot.widthAnchor.constraint(equalToConstant: 7).isActive = true; dot.heightAnchor.constraint(equalToConstant: 7).isActive = true
+            let row = NativeUi.row(spacing: 9); row.alignment = .center
+            row.addArrangedSubview(dot); row.addArrangedSubview(NativeUi.text(item, 13, color: NativeUi.onInk))
+            column.addArrangedSubview(row)
+        }
+        if let n = note { let l = NativeUi.text(n, 11.5, color: NativeUi.onInk); l.alpha = 0.7; column.setCustomSpacing(7, after: column.arrangedSubviews.last!); column.addArrangedSubview(l) }
+        card.pin(column, top: 13, leading: 15, bottom: 12, trailing: 15)
+        shade.pin(card, leading: 12, trailing: 12)
+        let top = anchor.convert(anchor.bounds, to: root).minY
+        card.bottomAnchor.constraint(equalTo: root.topAnchor, constant: max(80, top - 8)).isActive = true
+        card.isAccessibilityElement = true; card.accessibilityLabel = ([title] + items + [note].compactMap { $0 }).joined(separator: ". ")
+        UIAccessibility.post(notification: .layoutChanged, argument: card)
+    }
+    private func photoName(_ base: MapSettings.Base) -> String { base == .SATELLITE ? "Satellite" : "LINZ aerial" }
     /// The detail colours of [cells] shaded on the map, as the Paint tab shades a painting.
     private func tintCells(_ cells: [Int: Int]?, _ current: @escaping () -> Bool = { true }) {
         guard let cells = cells, !cells.isEmpty else { terrain.coverage(nil, nil); return }
@@ -957,9 +1000,9 @@ final class OfflineUi: NSObject {
             }
         }
         for v in swatches { cards.addArrangedSubview(v) }
-        controls.addArrangedSubview(label("Detail")); controls.addArrangedSubview(cards)
+        controls.addArrangedSubview(label("Brush detail")); controls.addArrangedSubview(cards)
         // Tools: Undo, the eraser (on or off), Clear, and painting along a route.
-        let undo = smallButton("↶ Undo", height: 40) { [weak self] in if self?.area.undo() == true { self?.areaChanged(true) } }
+        let undo = smallButton("Undo", height: 40) { [weak self] in if self?.area.undo() == true { self?.areaChanged(true) } }
         undoButton = undo
         let erase = smallButton("Erase", height: 40) { [weak self] in guard let self = self else { return }; self.erasing.toggle(); self.showBrush() }
         erase.accessibilityLabel = "Eraser"; eraseChip = erase
@@ -967,17 +1010,28 @@ final class OfflineUi: NSObject {
             guard let self = self, !self.area.isEmpty() else { return }
             self.confirm("Clear the painted area?", "Clear") { self.area.clear(); self.areaChanged(true) }
         }
-        let route = smallButton("Along route…", height: 40) { [weak self] in self?.paintRoute() }
-        for b in [undo, erase, clear, route] { b.titleLabel?.font = NativeUi.font(13) }
+        let route = smallButton("Route…", height: 40) { [weak self] in self?.paintRoute() }
+        route.accessibilityLabel = "Paint along a route"
+        for b in [undo, erase, clear, route] { b.titleLabel?.font = NativeUi.font(13); b.contentEdgeInsets = .zero }
+        let undoTitle = NSMutableAttributedString(string: "↶", attributes: [.font: NativeUi.font(19), .baselineOffset: -1, .foregroundColor: NativeUi.ink])
+        undoTitle.append(NSAttributedString(string: " Undo", attributes: [.font: NativeUi.font(13), .foregroundColor: NativeUi.ink]))
+        undo.setAttributedTitle(undoTitle, for: .normal); undo.accessibilityLabel = "Undo"
         let tools = NativeUi.row(spacing: 6); tools.alignment = .fill
         tools.addArrangedSubview(undo); tools.addArrangedSubview(erase); tools.addArrangedSubview(clear); tools.addArrangedSubview(route)
         erase.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true; clear.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true
-        route.widthAnchor.constraint(equalTo: undo.widthAnchor, multiplier: 1.35).isActive = true
+        // Four columns, as the detail cards above.
+        route.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true
         let toolsWrap = UIView(); toolsWrap.pin(tools, top: 6, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(toolsWrap)
         let name = field("Name (optional)", editing?.name ?? regionName); nameField = name
         let nameWrap = UIView(); nameWrap.pin(name, top: 2, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(nameWrap)
         // The size and Download, at the bottom.
         let line = NativeUi.text("", 12.5); line.numberOfLines = 3; info = line
+        onTap(line) { [weak self, weak line] in
+            guard let self = self, let l = line else { return }
+            let base = self.editing?.base ?? self.loader.settings.base
+            self.infoCard(l, "Saved with the painted area", base == .TOPO ? ["NZ Topo50 at each colour’s detail", "DOC tracks you can tap, with their profiles"]
+                : ["\(self.photoName(base)) photos at each colour’s detail", "NZ Topo50", "DOC tracks you can tap, with their profiles", "Labels and huts", "Elevation for 3D and profiles"])
+        }
         line.setContentHuggingPriority(.defaultLow, for: .horizontal); line.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let download = smallButton(editing != nil ? "Save changes" : "Download", primary: true, height: 46) { [weak self] in self?.downloadPainted(name.text ?? "") }
         download.titleLabel?.font = NativeUi.font(14, bold: true); paintDownload = download
@@ -1086,7 +1140,7 @@ final class OfflineUi: NSObject {
     private func updatePaintInfo() {
         guard let line = info else { return }
         line.textColor = NativeUi.ink
-        if area.isEmpty() { line.textColor = NativeUi.muted; line.text = "Paint the area you want with one finger; two move the map." }
+        if area.isEmpty() { line.textColor = NativeUi.muted; line.attributedText = withDot(NSMutableAttributedString(string: "Hold, then drag to paint", attributes: [.font: NativeUi.font(12.5), .foregroundColor: NativeUi.muted]), 12.5) }
         else if estimateRevision != area.revision && estimate == nil { line.text = "Working out the size…" }
         else if estimateTiles > TileLoader.MAX_PAINTED_TILES { line.textColor = NativeUi.orange; line.text = "Too large: paint a smaller area or a lower detail" }
         else if let e = estimate { twoLines(line, String(format: "About %.0f MB", e.mib), "\(TileLoader.grouped(e.files)) files") }
@@ -1387,6 +1441,13 @@ final class OfflineUi: NSObject {
         pane.addArrangedSubview(list)
         topoOnly()
         let line = NativeUi.text("", 12.5); line.numberOfLines = 3
+        onTap(line) { [weak self, weak line] in
+            guard let self = self, let l = line else { return }
+            let maps = self.regionMaps(), imagery = maps.contains { $0 != .TOPO }
+            let names = maps.compactMap { m in self.regionBases.firstIndex(of: m).map { ["LINZ aerial", "Satellite", "NZ Topo"][$0] } }.joined(separator: ", ")
+            self.infoCard(l, "Saved with this region", ["The maps ticked: " + names, "DOC tracks you can tap, with their profiles"]
+                + (imagery && self.regionOverlays ? ["Labels, tracks and huts"] : []) + (imagery ? ["Elevation for 3D and profiles"] : []))
+        }
         line.setContentHuggingPriority(.defaultLow, for: .horizontal); line.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         func bounds() throws -> GeoBounds {
             if coordsEdited {

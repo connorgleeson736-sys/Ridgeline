@@ -52,6 +52,14 @@ internal object DocWalks {
     /** Walk lines crossing a data tile, generalised to about 10 m, in WGS84. */
     fun linesUrl(z:Int,x:Int,y:Int)=DocTracks.linesNearUrl(tileBox(z,x,y))
     /** A tile's [west, south, east, north] in degrees. */
+    /** The [DATA_ZOOM] tiles under a download: its painted cells' tiles, else its box's (west, south, east, north). */
+    fun dataTiles(west:Double,south:Double,east:Double,north:Double,cells:Map<Int,Int>?):List<Pair<Int,Int>>{
+        if(cells!=null){val shift=PaintedArea.CELL_ZOOM-DATA_ZOOM;return cells.keys.map{((it and 0xffff) shr shift) to ((it ushr 16) shr shift)}.distinct()}
+        val n=1 shl DATA_ZOOM
+        val x0=kotlin.math.floor((west+180)/360*n).toInt().coerceIn(0,n-1);val x1=kotlin.math.floor((east+180)/360*n).toInt().coerceIn(0,n-1)
+        val y0=kotlin.math.floor(CameraMath.mercatorY(north)*n).toInt().coerceIn(0,n-1);val y1=kotlin.math.floor(CameraMath.mercatorY(south)*n).toInt().coerceIn(0,n-1)
+        return (y0..y1).flatMap{y->(x0..x1).map{x->x to y}}
+    }
     fun tileBox(z:Int,x:Int,y:Int):DoubleArray{
         val n=(1 shl z).toDouble()
         fun lon(v:Double)=v/n*360-180
