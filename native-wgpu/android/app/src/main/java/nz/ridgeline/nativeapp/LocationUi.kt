@@ -16,26 +16,26 @@ class LocationUi(private val activity:Activity,root:FrameLayout,private val terr
     private val main=Handler(Looper.getMainLooper());private var waiting=false;private var firstFix=true
     private val icon=MapControls.LocateIcon(activity)
     val button=MapControls.iconButton(activity,icon,"Show GPS location"){if(waiting)stop()else locate()}
-    private val timeout=Runnable{stop();Toast.makeText(activity,"No location fix yet. Check location services and try again.",Toast.LENGTH_LONG).show()}
+    private val timeout=Runnable{stop();Popups.toast(activity,"No location fix yet. Check location services and try again.",true)}
     init{if(attachLauncher){val scale=activity.resources.displayMetrics.density;root.addView(button,FrameLayout.LayoutParams((44*scale).toInt(),(44*scale).toInt(),Gravity.TOP or Gravity.END).apply{marginEnd=(10*scale).toInt();topMargin=(230*scale).toInt()})}}
     private fun locate(){
         if(activity.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)!=PackageManager.PERMISSION_GRANTED){activity.requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),4201);return}
         try{
             val fine=activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
             val providers=manager.getProviders(true).filter{it==LocationManager.NETWORK_PROVIDER||(fine&&it==LocationManager.GPS_PROVIDER)}
-            if(providers.isEmpty()){Toast.makeText(activity,if(fine)"Enable location services to locate yourself."else"Allow precise location or enable network location.",Toast.LENGTH_LONG).show();return}
+            if(providers.isEmpty()){Popups.toast(activity,if(fine)"Enable location services to locate yourself."else"Allow precise location or enable network location.",true);return}
             waiting=true;firstFix=true;icon.color=0xff277ad4.toInt();button.isSelected=true
             val recent=providers.mapNotNull{manager.getLastKnownLocation(it)}.filter{System.currentTimeMillis()-it.time<60000&&it.accuracy<100}.minByOrNull{it.accuracy}
             if(recent!=null)onLocationChanged(recent)
             for(provider in providers)manager.requestLocationUpdates(provider,1000,2f,this,Looper.getMainLooper())
             if(firstFix)main.postDelayed(timeout,30000)
-        }catch(_:SecurityException){stop();Toast.makeText(activity,"Location permission is needed.",Toast.LENGTH_LONG).show()}
+        }catch(_:SecurityException){stop();Popups.toast(activity,"Location permission is needed.",true)}
     }
     fun permission(request:Int){if(request==4201)locate()}
     override fun onLocationChanged(location:Location){
         if(!waiting)return;main.removeCallbacks(timeout);val p=runCatching{Coordinate(location.longitude,location.latitude)}.getOrNull()?:return
         if(p.inNewZealand()){terrain.locationPoint(p);if(firstFix){firstFix=false;terrain.goTo(p,13.0)};button.contentDescription="Stop GPS location · accuracy about ${location.accuracy.toInt()} m"}
-        else {stop();Toast.makeText(activity,"Your location is outside the New Zealand map area.",Toast.LENGTH_LONG).show()}
+        else {stop();Popups.toast(activity,"Your location is outside the New Zealand map area.",true)}
     }
     override fun onProviderDisabled(provider:String){}
     override fun onProviderEnabled(provider:String){}

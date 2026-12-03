@@ -3,7 +3,6 @@ package nz.ridgeline.nativeapp
 import kotlin.math.roundToInt
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.graphics.Color
 import android.view.Gravity
 import android.view.View
@@ -121,12 +120,8 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
             bases.addView(card,LinearLayout.LayoutParams(0,-2,1f).apply{if(mode!=MapSettings.Base.TOPO)marginEnd=dp(6)})
         }
         parent.addView(bases)
-        if(state.base==MapSettings.Base.TOPO)topoSwitch(parent,state)
-        legend(parent,"Map detail")
-        slider(parent,"Imagery detail",DetailPolicy.MAX,loader.imageryDetail,{String.format(java.util.Locale.ROOT,"%.1f×",DetailPolicy.multiplier(it))}){loader.detail(false,it)}
-        slider(parent,"Terrain detail",DetailPolicy.MAX,loader.terrainDetail,{String.format(java.util.Locale.ROOT,"%.1f×",DetailPolicy.multiplier(it))}){loader.detail(true,it)}
-        legend(parent,"Topographic overlays")
-        if(state.base==MapSettings.Base.TOPO)parent.addView(NativeUi.text(activity,"NZ Topo includes printed labels. Overlay choices resume on aerial imagery.",13f).apply{setTextColor(NativeUi.muted)})
+        // The map and its overlays only; detail, relief and the Topo50 zoom are under Advanced.
+        legend(parent,"Overlays")
         check(parent,"Roads & road names",state.roads){v->settings.change{it.copy(roads=v)}}
         check(parent,"Place, peak & water names",state.names){v->settings.change{it.copy(names=v,peaks=v)}}
         check(parent,"Mapped walking tracks",state.tracks,trackKey()){v->settings.change{it.copy(tracks=v)}}
@@ -193,7 +188,11 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
                 if(display.getInt("theme",0)!=i){display.edit().putInt("theme",i).commit();dismiss();(activity as? MainActivity)?.restartForTheme()?:activity.recreate()}
             }.apply{minimumHeight=0;minHeight=0;maxLines=1;contentDescription="Theme: $label"},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})
         })
-        legend(parent,"Terrain relief");slider(parent,"Terrain relief",10,((state.relief-1)*10).toInt(),{String.format(java.util.Locale.ROOT,"%.1f×",1+it/10f)}){v->settings.change{it.copy(relief=1+v/10f)}}
+        legend(parent,"Map detail")
+        slider(parent,"Imagery detail",DetailPolicy.MAX,loader.imageryDetail,{String.format(java.util.Locale.ROOT,"%.1f×",DetailPolicy.multiplier(it))}){loader.detail(false,it)}
+        slider(parent,"Terrain detail",DetailPolicy.MAX,loader.terrainDetail,{String.format(java.util.Locale.ROOT,"%.1f×",DetailPolicy.multiplier(it))}){loader.detail(true,it)}
+        slider(parent,"Terrain relief",10,((state.relief-1)*10).toInt(),{String.format(java.util.Locale.ROOT,"%.1f×",1+it/10f)}){v->settings.change{it.copy(relief=1+v/10f)}}
+        topoSwitch(parent,state)
         NativeUi.divider(parent)
         check(parent,"Imagery source borders",state.borders){v->settings.change{it.copy(borders=v)}}
         check(parent,"Show stored map detail",loader.cacheCoverage){loader.cacheCoverage(it);coverageKey(it)}
@@ -203,7 +202,7 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         NativeUi.divider(parent)
         parent.addView(NativeUi.button(activity,"About & licences"){
             val text=NativeUi.text(activity,"Razorback Maps\n3D topo maps and route planner for New Zealand · razorbackmaps.co.nz\n\nLINZ imagery, elevation and topographic data · CC BY 4.0. Esri World Imagery and contributors. Hunting permit areas, track summaries and huts: Department of Conservation · CC BY 4.0, shown live from DOC; a guide only.\n\nMapLibre adaptation notice:\n"+activity.assets.open("licenses/maplibre-gl-js.txt").bufferedReader().use{it.readText()},12f).apply{setPadding(dp(16),dp(12),dp(16),dp(12));setTextIsSelectable(true)}
-            AlertDialog.Builder(activity).setTitle("About Razorback Maps").setView(ScrollView(activity).apply{addView(text)}).setPositiveButton("Close",null).show()
+            Popups.dialog(activity,"About Razorback Maps",view=text,scroll=true)
         })
         parent.addView(NativeUi.text(activity,"LINZ topographic data · CC BY 4.0. Mapped tracks and huts are not a condition or availability report.",11f))
     }

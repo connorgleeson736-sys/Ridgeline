@@ -1,7 +1,6 @@
 package nz.ridgeline.nativeapp
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.os.Handler
@@ -90,7 +89,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Saved regions left unfinished, flagged beside "Download offline region". */
     private var unfinished=0;private var unfinishedView:TextView?=null
     fun setUnfinished(count:Int){unfinished=count;showUnfinished()}
-    private fun showUnfinished(){unfinishedView?.apply{visibility=if(unfinished>0)View.VISIBLE else View.GONE;text="⚠ $unfinished";contentDescription="$unfinished unfinished offline region${if(unfinished==1)"" else "s"}, listed above"}}
+    private fun showUnfinished(){unfinishedView?.apply{
+        text=if(unfinished>0)android.text.SpannableString("Offline maps  ⚠").apply{setSpan(android.text.style.ForegroundColorSpan(if(isSelected)NativeUi.onInk else NativeUi.orange),length-1,length,0)} else "Offline maps"
+        contentDescription=if(unfinished>0)"Offline maps, $unfinished unfinished" else "Offline maps"}}
     var onProfilePoint:(Coordinate?)->Unit={}
     var onDrawing:(Boolean)->Unit={}
     /** The route bar opening (other bottom bars close). */
@@ -107,11 +108,13 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private var searchQuery=""
     private var searchResults:LinearLayout?=null
     private var routesContent:List<View> = emptyList()
+    /** Shows the sidebar's chosen tab (Routes or Offline maps). */
+    private var applyTab:()->Unit={}
     private val searchRun=Runnable{runSearch()}
     private fun loadSearch(){if(placeSearch==null)files.execute{if(placeSearch==null)placeSearch=PlaceSearch.get(activity.assets);main.post{if(searchQuery.isNotBlank())runSearch()}}}
     private fun runSearch(){
         val query=searchQuery;val list=searchResults?:return
-        if(query.isBlank()){list.removeAllViews();list.visibility=View.GONE;for(v in routesContent)v.visibility=View.VISIBLE;return}
+        if(query.isBlank()){list.removeAllViews();list.visibility=View.GONE;for(v in routesContent)v.visibility=View.VISIBLE;applyTab();return}
         list.visibility=View.VISIBLE;for(v in routesContent)v.visibility=View.GONE
         val engine=placeSearch
         if(engine==null){list.removeAllViews();list.addView(NativeUi.text(activity,"Loading place names…",13f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(10),0,dp(10))});loadSearch();return}
@@ -149,7 +152,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Set text only when it changes: each set re-lays-out the sheet, and drags
      * update route state on every move. */
     private fun show(view:TextView,value:String){if(view.text.toString()!=value)view.text=value}
-    private fun toast(message:String){Toast.makeText(activity,message,Toast.LENGTH_LONG).show()}
+    private fun toast(message:String){Popups.toast(activity,message,true)}
     init {
         // Capacitor route sheet: name field, stats, a chart that fills the
         // expanded sheet, then Edit / Undo / Export GPX / Delete point.
@@ -442,26 +445,39 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         val fieldBox=FrameLayout(activity).apply{addView(field,FrameLayout.LayoutParams(-1,-1));addView(clear,FrameLayout.LayoutParams(dp(32),dp(32),Gravity.END or Gravity.CENTER_VERTICAL).apply{marginEnd=dp(4)})}
         top.addView(fieldBox,LinearLayout.LayoutParams(0,dp(40),1f))
         top.addView(TextView(activity).apply{text="✕";textSize=18f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);contentDescription="Close saved routes";background=NativeUi.pressable(activity,null);isClickable=true;setOnClickListener{hideKeyboard();dismissDrawer()}},LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginStart=dp(4)});sidebar.addView(top)
-        val heading=NativeUi.text(activity,"Saved routes",17f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setPadding(0,dp(10),0,dp(6))};sidebar.addView(heading)
-        // Import GPX and Create new, side by side.
+        // Two tabs: Routes and Offline maps (⚠ on it while a download is unfinished); each starts
+        // with its own Create new. The sidebar opens on the tab used last.
+        val tabs=LinearLayout(activity).apply{background=NativeUi.background(activity,NativeUi.chip,11);setPadding(dp(3),dp(3),dp(3),dp(3))}
+        val routesTabView=TextView(activity).apply{text="Routes"};val offlineTabView=TextView(activity)
+        for(v in listOf(routesTabView,offlineTabView)){v.textSize=13f;v.gravity=Gravity.CENTER;v.isClickable=true;tabs.addView(v,LinearLayout.LayoutParams(0,dp(34),1f))}
+        sidebar.addView(tabs,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(6)})
+        unfinishedView=offlineTabView
+        // Routes: Import GPX and Create new, side by side.
         val importButton=button("Import GPX"){dismissDrawer();importGpx()}.apply{textSize=13f}
         val createButton=button("＋  Create new"){newRoute()}.apply{textSize=13f}
         val buttons=LinearLayout(activity).apply{addView(importButton,LinearLayout.LayoutParams(0,dp(38),1f));addView(createButton,LinearLayout.LayoutParams(0,dp(38),1f).apply{marginStart=dp(6)})}
         sidebar.addView(buttons,LinearLayout.LayoutParams(-1,-2))
+        // Offline maps: Create new opens the offline page (Paint, Region, Te Araroa).
+        val offlineButtons=button("＋  Create new"){dismissDrawer();onOffline()}.apply{textSize=13f;contentDescription="Create a new offline download"}
+        sidebar.addView(offlineButtons,LinearLayout.LayoutParams(-1,dp(38)))
         drawerList=NativeUi.column(activity)
         val results=NativeUi.column(activity).apply{visibility=View.GONE};searchResults=results
-        // Saved offline regions, under the saved routes.
         val regions=NativeUi.column(activity)
         sidebar.addView(ScrollView(activity).apply{addView(NativeUi.column(activity).apply{addView(results);addView(drawerList);addView(regions)})},LinearLayout.LayoutParams(-1,0,1f))
         savedRegions(regions){dismissDrawer()}
-        val offlineButton=NativeUi.button(activity,"Download offline region",true){dismissDrawer();onOffline()}.apply{textSize=13f}
-        // Beside it, a small warning while saved regions are unfinished (they are listed above).
-        val warning=TextView(activity).apply{textSize=12f;setTextColor(NativeUi.orange);setTypeface(null,android.graphics.Typeface.BOLD);gravity=Gravity.CENTER;setPadding(dp(8),0,dp(4),0);visibility=View.GONE}
-        unfinishedView=warning;showUnfinished()
-        val offlineRow=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
-            addView(offlineButton,LinearLayout.LayoutParams(0,dp(40),1f));addView(warning,LinearLayout.LayoutParams(-2,dp(40)))}
-        sidebar.addView(offlineRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
-        routesContent=listOf(heading,buttons,drawerList!!,regions,offlineRow)
+        val list=drawerList!!
+        applyTab={
+            val offline=preferences.getBoolean("offlineTab",false)
+            for((v,on)in listOf(routesTabView to !offline,offlineTabView to offline)){v.isSelected=on;v.setTextColor(if(on)NativeUi.onInk else NativeUi.ink);v.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                v.background=if(on)NativeUi.background(activity,NativeUi.ink,8) else NativeUi.pressable(activity,null)}
+            buttons.visibility=if(offline)View.GONE else View.VISIBLE;list.visibility=buttons.visibility
+            offlineButtons.visibility=if(offline)View.VISIBLE else View.GONE;regions.visibility=offlineButtons.visibility
+            showUnfinished()
+        }
+        routesTabView.setOnClickListener{preferences.edit().putBoolean("offlineTab",false).apply();applyTab()}
+        offlineTabView.setOnClickListener{preferences.edit().putBoolean("offlineTab",true).apply();applyTab()}
+        applyTab()
+        routesContent=listOf(tabs,buttons,offlineButtons,list,regions)
         loadSearch()
         overlay.addView(sidebar,FrameLayout.LayoutParams(minOf(dp(300),activity.resources.displayMetrics.widthPixels-dp(64)),-1,Gravity.START).apply{setMargins(dp(10),dp(10),0,dp(10))})
         // Above any bottom bar (they are raised 12 dp), as the layers panel: the menu
@@ -511,25 +527,18 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     /** A route's ⋯: Close (when open), Rename, Combine with…, Export GPX and Delete. */
     private fun routeMenu(anchor:View,id:String){
         val row=controller.state.records.firstOrNull{it.id==id}?:return
-        val menu=android.widget.PopupMenu(activity,anchor)
         val open=id in controller.state.opened||controller.state.id==id
-        if(open)menu.menu.add(0,1,0,"Close")
-        menu.menu.add(0,2,1,"Rename");menu.menu.add(0,3,2,"Combine with…");menu.menu.add(0,4,3,"Export GPX");menu.menu.add(0,5,4,"Delete")
-        menu.setOnMenuItemClickListener{item->when(item.itemId){
-            1->controller.closeOther(id)
-            2->renameRoute(row)
-            3->combineWith(row)
-            4->exportRoute(id)
-            5->deleteRoute(row)}
-            true}
-        menu.show()
+        Popups.menu(anchor,listOfNotNull(
+            if(open)Popups.Item("Close"){controller.closeOther(id)} else null,
+            Popups.Item("Rename"){renameRoute(row)},Popups.Item("Combine with…"){combineWith(row)},Popups.Item("Export GPX"){exportRoute(id)},
+            Popups.Item("Delete",danger=true){deleteRoute(row)}))
     }
     /** Combine with…: the other routes; the chosen one joins this one's end. */
     private fun combineWith(row:RouteSummary){
         val others=controller.state.records.filter{it.id!=row.id}
         if(others.isEmpty()){toast("No other routes to combine with.");return}
-        AlertDialog.Builder(activity).setTitle("Combine ${row.name} with…").setItems(others.map{it.name}.toTypedArray()){_,i->
-            dismissDrawer();combiningPending=true;controller.combine(listOf(row.id to false,others[i].id to false))}.setNegativeButton("Cancel",null).show()
+        Popups.choose(activity,"Combine ${row.name} with…",others.map{it.name}){i->
+            dismissDrawer();combiningPending=true;controller.combine(listOf(row.id to false,others[i].id to false))}
     }
     /** Export GPX for any saved route (the open one as it stands). */
     private fun exportRoute(id:String){
@@ -540,8 +549,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/gpx+xml";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,GpxCodec.exportName(route.summary.name))},4102)
         }
     }
-    private fun renameRoute(route:RouteSummary){val input=EditText(activity).apply{setSingleLine();setText(route.name);filters=arrayOf(android.text.InputFilter.LengthFilter(80))};AlertDialog.Builder(activity).setTitle("Rename route").setView(input).setPositiveButton("Save name"){_,_->try{controller.rename(route.id,input.text.toString())}catch(e:Exception){toast(e.message?:"Invalid name")}}.setNegativeButton("Cancel",null).show()}
-    private fun deleteRoute(route:RouteSummary){AlertDialog.Builder(activity).setMessage("Delete ${route.name}?").setPositiveButton("Delete"){_,_->controller.delete(route.id)}.setNegativeButton("Cancel",null).show()}
+    private fun renameRoute(route:RouteSummary)=Popups.input(activity,"Rename route",route.name,80){name->try{controller.rename(route.id,name)}catch(e:Exception){toast(e.message?:"Invalid name")}}
+    private fun deleteRoute(route:RouteSummary)=Popups.confirm(activity,"Delete ${route.name}?","Delete",danger=true){controller.delete(route.id)}
     private fun importGpx(){activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/gpx+xml","application/xml","text/xml","application/octet-stream"))},4101)}
     private fun shareGpx(){
         val state=controller.state;if(state.points.size<2){toast("Add at least two waypoints first.");return}

@@ -1,6 +1,5 @@
 package nz.ridgeline.nativeapp
 import android.app.Activity
-import android.app.AlertDialog
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -11,14 +10,14 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private var attaching=false
     private val attachRequest=4301
     private fun addImagery(){
-        if(attaching){Toast.makeText(activity,"Imagery attachment is still being checked.",Toast.LENGTH_SHORT).show();return}
+        if(attaching){Popups.toast(activity,"Imagery attachment is still being checked.",false);return}
         val intent=android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{
             addCategory(android.content.Intent.CATEGORY_OPENABLE);type="*/*"
             putExtra(android.content.Intent.EXTRA_MIME_TYPES,arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))
             putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE,true)
             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
-        runCatching{activity.startActivityForResult(intent,attachRequest)}.onFailure{Toast.makeText(activity,"No file picker is available.",Toast.LENGTH_LONG).show()}
+        runCatching{activity.startActivityForResult(intent,attachRequest)}.onFailure{Popups.toast(activity,"No file picker is available.",true)}
     }
     fun result(request:Int,result:Int,data:android.content.Intent?){
         pdfResult(request,result,data)
@@ -26,11 +25,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val uris=if(data.clipData!=null)(0 until data.clipData!!.itemCount).map{data.clipData!!.getItemAt(it).uri}else listOfNotNull(data.data)
         val selected=uris.distinct().take(loader.overviews.total);if(selected.isEmpty())return
         attaching=true
-        val progress=TextView(activity).apply{setPadding(dp(16),dp(12),dp(16),dp(12))}
-        val dialog=AlertDialog.Builder(activity).setTitle("Add imagery").setView(progress).create().apply{setCancelable(false);show()}
+        val dialog=Popups.dialog(activity,"Add imagery","",buttons=emptyList(),cancelable=false);val progress=dialog.message;progress.visibility=View.VISIBLE
         var complete=0;val errors=ArrayList<String>()
         fun next(){
-            if(complete==selected.size){attaching=false;dialog.dismiss();Toast.makeText(activity,if(errors.isEmpty())"Imagery attached · ${loader.overviews.list().size}/${loader.overviews.total} packs"else errors.distinct().joinToString("\n"),Toast.LENGTH_LONG).show();startRegion();return}
+            if(complete==selected.size){attaching=false;dialog.dismiss();Popups.toast(activity,if(errors.isEmpty())"Imagery attached · ${loader.overviews.list().size}/${loader.overviews.total} packs"else errors.distinct().joinToString("\n"),true);startRegion();return}
             progress.text="Checking ZIP ${complete+1}/${selected.size}…\nOriginal files stay at their selected location."
             val uri=selected[complete]
             try{activity.contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:SecurityException){errors.add("Choose ZIPs stored in Files or Downloads so Ridgeline can retain access.");complete++;next();return}
@@ -46,16 +44,14 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Live loading diagnostics (copyable). */
     fun diagnostics(){
         val snapshot=TextView(activity).apply{setPadding(dp(16),dp(12),dp(16),dp(12));setTextIsSelectable(true)}
-        val loading=AlertDialog.Builder(activity).setTitle("Loading diagnostics").setView(ScrollView(activity).apply{addView(snapshot)}).setNegativeButton("Close",null).setNeutralButton("Copy"){_,_->
-            activity.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Razorback Maps loading",snapshot.text))
-        }.create()
-        fun refresh(){if(loading.isShowing){snapshot.text=loader.loadingDiagnostics();snapshot.postDelayed({refresh()},1000)}}
-        loading.show();refresh()
+        val loading=Popups.dialog(activity,"Loading diagnostics",view=snapshot,scroll=true,buttons=listOf(Popups.Button("Copy"){
+            activity.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Razorback Maps loading",snapshot.text))},Popups.Button("Close")))
+        fun refresh(){if(loading.dialog.isShowing){snapshot.text=loader.loadingDiagnostics();snapshot.postDelayed({refresh()},1000)}}
+        refresh()
     }
     /** GPU texture mode picker; [changed] runs after a choice. */
     fun gpuTextures(changed:()->Unit){
-        val choices=arrayOf("Automatic","Compatibility","Texture arrays")
-        AlertDialog.Builder(activity).setTitle("GPU textures").setSingleChoiceItems(choices,loader.textureBackend.coerceIn(0,2)){picker,mode->loader.textureBackend(mode);picker.dismiss();changed()}.setNegativeButton("Cancel",null).show()
+        Popups.choose(activity,"GPU textures",listOf("Automatic","Compatibility","Texture arrays"),loader.textureBackend.coerceIn(0,2)){mode->loader.textureBackend(mode);changed()}
     }
 
     // ---- Offline: one bottom bar with two tabs. "Paint": paint the detail
@@ -81,10 +77,6 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private var topoTab=false
     /** Map style before the Topo tab switched to NZ Topo in 2D; restored after. */
     private var styleBefore:MapSettings.State?=null
-    private fun spinner(items:List<String>,selected:Int,changed:(Int)->Unit)=Spinner(activity).apply{
-        adapter=ArrayAdapter(activity,android.R.layout.simple_spinner_dropdown_item,items);setSelection(selected)
-        onItemSelectedListener=object:AdapterView.OnItemSelectedListener{override fun onItemSelected(p:AdapterView<*>?,v:View?,i:Int,id:Long){changed(i)};override fun onNothingSelected(p:AdapterView<*>?){}}
-    }
     private fun row(vararg views:View)=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;views.forEachIndexed{i,v->addView(v,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(8)})}}
     private fun toggle(label:String,body:View):TextView{
         val header=TextView(activity).apply{text="$label ▸";textSize=13f;setTextColor(NativeUi.ink);setPadding(0,dp(8),0,dp(6));isClickable=true;background=NativeUi.pressable(activity,null)}
@@ -138,7 +130,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Opens the Te Araroa page; with [sectionSlug], on the leg holding that section. [back]:
      * the page it was opened from (its ← returns there). */
     fun openTeAraroa(sectionSlug:String?,backLabel:String="Back",back:(()->Unit)?=null){
-        val d=teAraroaData()?:run{Toast.makeText(activity,"Te Araroa is still loading. Try again in a moment.",Toast.LENGTH_SHORT).show();return}
+        val d=teAraroaData()?:run{Popups.toast(activity,"Te Araroa is still loading. Try again in a moment.",false);return}
         closeBar()
         if(!loader.mapSettings.state.teAraroa)loader.mapSettings.change{it.copy(teAraroa=true)}
         val legs=TeAraroaOffline.legs(d)
@@ -225,8 +217,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                     val title="Te Araroa · "+(if(parts.size==1)name else "${part.first().from} → ${part.last().to} · part ${k+1} of ${parts.size}")
                     TrackSheet.TaPart(title,TeAraroaOffline.withBypasses(d,part.flatMap{it.sections}.distinctBy{it.slug})){TeAraroaOffline.legCells(d,part,detail)}}
                 root.post{
-                    if(!teAraroaParts(tasks,taBase()){_,message->Toast.makeText(activity,message,Toast.LENGTH_LONG).show();refreshRegions();if(open())refreshEstimate()})
-                        {Toast.makeText(activity,"Another map download is running. Try again when it finishes.",Toast.LENGTH_LONG).show();refreshEstimate()}
+                    if(!teAraroaParts(tasks,taBase()){_,message->Popups.toast(activity,message,true);refreshRegions();if(open())refreshEstimate()})
+                        {Popups.toast(activity,"Another map download is running. Try again when it finishes.",true);refreshEstimate()}
                 }
             }}
         }
@@ -317,9 +309,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
      * paint more, erase or change detail; Save changes replaces it. A rectangular region
      * opens as its painted cells. */
     private fun editRegion(region:OfflineStore.Region,meta:OfflineStore.Metadata){
-        if(downloading){Toast.makeText(activity,"Wait for the current download to finish.",Toast.LENGTH_SHORT).show();return}
+        if(downloading){Popups.toast(activity,"Wait for the current download to finish.",false);return}
         val cells=meta.cells?.let{PaintedArea.decode(it)}?:rectangleCells(meta)
-        if(cells.isEmpty()){Toast.makeText(activity,"This region cannot be edited.",Toast.LENGTH_SHORT).show();return}
+        if(cells.isEmpty()){Popups.toast(activity,"This region cannot be edited.",false);return}
         closeBar()
         val base=runCatching{MapSettings.Base.valueOf(meta.basemap)}.getOrDefault(MapSettings.Base.LINZ)
         editing=Editing(region.id,region.name,base,meta.overlays,area.snapshot())
@@ -395,16 +387,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** A saved region's ⋯: Resume (when unfinished), Rename and Delete. */
     private fun regionMenu(anchor:View,region:OfflineStore.Region,close:()->Unit){
         val meta=region.metadata
-        val menu=android.widget.PopupMenu(activity,anchor)
-        if(meta!=null&&!downloading&&unfinished(region))menu.menu.add(0,1,0,"Resume")
-        menu.menu.add(0,2,1,"Rename");menu.menu.add(0,3,2,"Delete")
-        menu.setOnMenuItemClickListener{item->when(item.itemId){
-            1->if(meta!=null)resume(region,meta)
-            2->{val input=EditText(activity).apply{setSingleLine();setText(region.name);filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
-                AlertDialog.Builder(activity).setTitle("Rename region").setView(input).setPositiveButton("Save"){_,_->val name=input.text.toString().trim();if(name.isNotEmpty())loader.renameRegion(region.id,name){refreshRegions()}}.setNegativeButton("Cancel",null).show()}
-            3->AlertDialog.Builder(activity).setMessage("Delete ${region.name} from this device?").setPositiveButton("Delete"){_,_->loader.removeRegion(region.id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}}.setNegativeButton("Cancel",null).show()}
-            true}
-        menu.show()
+        Popups.menu(anchor,listOfNotNull(
+            if(meta!=null&&!downloading&&unfinished(region))Popups.Item("Resume"){resume(region,meta)} else null,
+            Popups.Item("Rename"){Popups.input(activity,"Rename region",region.name,60){name->loader.renameRegion(region.id,name){refreshRegions()}}},
+            Popups.Item("Delete",danger=true){Popups.confirm(activity,"Delete ${region.name} from this device?","Delete",danger=true){
+                loader.removeRegion(region.id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}}}))
     }
     /** A small overview: the region's imagery (from its own saved tiles) with
      * the painted cells or the region's outline on top. */
@@ -438,14 +425,14 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun resume(region:OfflineStore.Region,meta:OfflineStore.Metadata){
         val base=runCatching{MapSettings.Base.valueOf(meta.basemap)}.getOrDefault(MapSettings.Base.LINZ)
         val cells=meta.cells?.let{PaintedArea.decode(it)}
-        if(meta.cells!=null&&cells==null){Toast.makeText(activity,"This region can't be resumed.",Toast.LENGTH_LONG).show();return}
+        if(meta.cells!=null&&cells==null){Popups.toast(activity,"This region can't be resumed.",true);return}
         downloading=true;downloadTitle=region.name;progressText="Resuming…";showProgress()
         // The region's own choices, not the panel's current ones.
         val also=meta.also.mapNotNull{runCatching{MapSettings.Base.valueOf(it)}.getOrNull()}
         runCatching{loader.downloadRegion(region.name,meta.bounds,meta.zoom,base,meta.topo?:meta.overlays,resume=region.id,painted=cells,also=also,labels=if(meta.topo!=null)meta.overlays else null,progress={progressText=it;showProgress()}){downloadDone()}}
-            .onFailure{downloading=false;showProgress();Toast.makeText(activity,it.message?:"Could not resume.",Toast.LENGTH_LONG).show()}
+            .onFailure{downloading=false;showProgress();Popups.toast(activity,it.message?:"Could not resume.",true)}
         refreshRegions()
-        Toast.makeText(activity,"Resuming ${region.name}",Toast.LENGTH_SHORT).show()
+        Popups.toast(activity,"Resuming ${region.name}",false)
     }
     /** A download started elsewhere (a Te Araroa section's): painted [cells] with
      * [extra] walker data and [profiles]. False when one is already running. */
@@ -463,17 +450,18 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Overview imagery ZIPs: attached packs (detach) and Add (Layers > Advanced). */
     fun imageryPacks(){
         val packs=loader.overviews.list()
-        val names=packs.map{"Detach ${it.name}"}.toTypedArray()
-        AlertDialog.Builder(activity).setTitle("Overview imagery · ${packs.size}/${loader.overviews.total} packs")
-            .setItems(names){_,i->loader.detachOverview(packs[i].payload){Toast.makeText(activity,"Detached ${packs[i].name}",Toast.LENGTH_SHORT).show()}}
-            .setPositiveButton("Add ZIPs"){_,_->closeBar();addImagery()}.setNegativeButton("Close",null)
-            .apply{if(loader.overviewsOnline&&packs.size<loader.overviews.total)setNeutralButton("Download all"){_,_->downloadImagery()}}.show()
+        val list=NativeUi.column(activity);lateinit var h:Popups.Handle
+        for(pack in packs)list.addView(TextView(activity).apply{text="Detach ${pack.name}";textSize=15f;setTextColor(NativeUi.ink);gravity=Gravity.CENTER_VERTICAL;minHeight=dp(44);isClickable=true;background=NativeUi.pressable(activity,null)
+            setOnClickListener{h.dismiss();loader.detachOverview(pack.payload){Popups.toast(activity,"Detached ${pack.name}",false)}}})
+        h=Popups.dialog(activity,"Overview imagery · ${packs.size}/${loader.overviews.total} packs",view=list,buttons=listOfNotNull(
+            if(loader.overviewsOnline&&packs.size<loader.overviews.total)Popups.Button("Download all"){downloadImagery()} else null,
+            Popups.Button("Close"),Popups.Button("Add ZIPs",Popups.Kind.PRIMARY){closeBar();addImagery()}))
     }
     /** All six overview ZIPs from where the imagery is served, kept for offline use. */
     private fun downloadImagery(){
         hint("Downloading overview imagery…")
         loader.downloadOverviews({got,total->hint("Overview imagery ${got*100/maxOf(1L,total)}% · ${got/1_000_000}/${total/1_000_000} MB")}){error->
-            Toast.makeText(activity,error?:"Overview imagery saved for offline use · ${loader.overviews.list().size}/${loader.overviews.total} packs",Toast.LENGTH_LONG).show()}
+            Popups.toast(activity,error?:"Overview imagery saved for offline use · ${loader.overviews.list().size}/${loader.overviews.total} packs",true)}
     }
     /** A short note at the top of the map, styled like the map status ("Terrain load failed…"). */
     private var hintView:TextView?=null
@@ -744,7 +732,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // A drawn undo arrow at icon size, centred on the word without changing its line.
         undo.text=android.text.SpannableString("\u200b  Undo").apply{setSpan(CentredIconSpan(LineIcon(activity,NativeUi.ink,LineIcon.UNDO,18f)),0,1,0)}
         val erase=NativeUi.button(activity,"Erase"){erasing=!erasing;showBrush()}.apply{contentDescription="Eraser"};eraseChip=erase
-        val clear=NativeUi.button(activity,"Clear"){if(!area.isEmpty())AlertDialog.Builder(activity).setMessage("Clear the painted area?").setPositiveButton("Clear"){_,_->area.clear();areaChanged(true)}.setNegativeButton("Cancel",null).show()}
+        val clear=NativeUi.button(activity,"Clear"){if(!area.isEmpty())Popups.confirm(activity,"Clear the painted area?","Clear",danger=true){area.clear();areaChanged(true)}}
         val route=NativeUi.button(activity,"Route…"){paintRoute()}.apply{contentDescription="Paint along a route"}
         // Four columns, as the detail cards above.
         controls.addView(LinearLayout(activity).apply{
@@ -852,9 +840,9 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         paintDownload?.let{val ok=!area.isEmpty()&&estimateTiles<=TileLoader.MAX_PAINTED_TILES;it.isEnabled=ok;it.alpha=if(ok)1f else .45f}
     }
     private fun downloadPainted(name:String){
-        if(downloading){Toast.makeText(activity,"A region is already downloading.",Toast.LENGTH_SHORT).show();return}
+        if(downloading){Popups.toast(activity,"A region is already downloading.",false);return}
         val cells=area.snapshot();val bounds=PaintedArea.boundsOf(cells)
-        if(bounds==null){Toast.makeText(activity,"Paint the area you want first.",Toast.LENGTH_SHORT).show();return}
+        if(bounds==null){Popups.toast(activity,"Paint the area you want first.",false);return}
         val edit=editing
         if(edit==null)regionName=name
         val title=name.ifBlank{edit?.name?:("Painted area "+java.text.SimpleDateFormat("d MMM",java.util.Locale.getDefault()).format(java.util.Date()))}
@@ -864,7 +852,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
             if(edit!=null){
                 // The edit is saving: back to the painting the user had before it.
                 endEditing();tabsAfterEdit()
-                Toast.makeText(activity,"Saving changes to ${edit.name}",Toast.LENGTH_SHORT).show()
+                Popups.toast(activity,"Saving changes to ${edit.name}",false)
             }else{
                 // The painting is now a saved region: clear it (Undo brings it back).
                 area.clear();areaChanged(true)
@@ -879,10 +867,10 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         val controller=routes;val pane=routesPane?:return
         val open=controller?.state?.takeIf{it.points.size>=2}
         val records=controller?.state?.records.orEmpty()
-        if(open==null&&records.isEmpty()){Toast.makeText(activity,"No routes yet. Draw or import a route first.",Toast.LENGTH_LONG).show();return}
+        if(open==null&&records.isEmpty()){Popups.toast(activity,"No routes yet. Draw or import a route first.",true);return}
         fun back(){pane.visibility=View.GONE;pane.removeAllViews();paintControls?.visibility=View.VISIBLE}
         fun along(points:List<Coordinate>,label:String){back();area.corridor(points,ROUTE_HALF_WIDTH,if(erasing)-1 else brush);areaChanged(true)
-            Toast.makeText(activity,(if(erasing)"Erased along " else "Painted along ")+label,Toast.LENGTH_SHORT).show()
+            Popups.toast(activity,(if(erasing)"Erased along " else "Painted along ")+label,false)
             if(points.isNotEmpty())terrain.focus(points,15.0)}
         pane.removeAllViews()
         val heading=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
@@ -910,7 +898,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
             var loaded:List<Coordinate>?=null
             row(r.name,"${km(r.lengthMeters)} · ${r.pointCount} waypoints",null){
                 val pts=loaded
-                if(pts!=null)along(pts,r.name)else controller!!.loadOther(r.id){route->if(route!=null)along(route.points,route.summary.name)else Toast.makeText(activity,"Could not open that route.",Toast.LENGTH_SHORT).show()}}
+                if(pts!=null)along(pts,r.name)else controller!!.loadOther(r.id){route->if(route!=null)along(route.points,route.summary.name)else Popups.toast(activity,"Could not open that route.",false)}}
             val thumb=list.getChildAt(list.childCount-1).tag as RouteThumbnailView
             controller!!.loadOther(r.id){route->if(route!=null){loaded=route.points;thumb.data(route.points)}}
         }
@@ -996,7 +984,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
             if(list.childCount>0)divider();list.addView(row,LinearLayout.LayoutParams(-1,-2));return row
         }
         fun pick(title:String,items:List<String>,selected:Int,chosen:(Int)->Unit){
-            AlertDialog.Builder(activity).setTitle(title).setSingleChoiceItems(items.toTypedArray(),selected){d,i->d.dismiss();chosen(i)}.setNegativeButton("Cancel",null).show()
+            Popups.choose(activity,title,items,selected,chosen=chosen)
         }
         val baseNames=listOf("LINZ aerial","Satellite","NZ Topo")
         val baseNotes=listOf("Photos of the ground, sharpest in most places","Esri imagery, where LINZ has gaps","The Topo50 map at full detail")
@@ -1016,12 +1004,8 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
             if(now !in maps)loader.mapSettings.change{s->s.copy(base=maps.first())}}
         mapValue=setting("Maps"){
             val ticked=BooleanArray(regionBases.size){regionBases[it] in regionMaps()}
-            val items=baseNames.indices.map{i->android.text.SpannableString(baseNames[i]+"\n"+baseNotes[i]).apply{
-                setSpan(android.text.style.RelativeSizeSpan(.8f),baseNames[i].length+1,length,0);setSpan(android.text.style.ForegroundColorSpan(NativeUi.detail),baseNames[i].length+1,length,0)}}.toTypedArray<CharSequence>()
-            AlertDialog.Builder(activity).setTitle("Maps to download · choose one or more").setMultiChoiceItems(items,ticked){_,i,c->ticked[i]=c}
-                .setPositiveButton("Done"){_,_->val chosen=regionBases.filterIndexed{i,_->ticked[i]}
-                    if(chosen.isNotEmpty()){prefs.edit().putString("regionMaps",chosen.joinToString(","){it.name}).apply();showOnMap();topoOnly();refreshTopoInfo()}}
-                .setNegativeButton("Cancel",null).show()}
+            Popups.tick(activity,"Maps to download",baseNames,baseNotes,ticked){on->val chosen=regionBases.filterIndexed{i,_->on[i]}
+                if(chosen.isNotEmpty()){prefs.edit().putString("regionMaps",chosen.joinToString(","){it.name}).apply();showOnMap();topoOnly();refreshTopoInfo()}}}
         val pageItems=pageNames.flatMap{n->if(n==CUSTOM)listOf(n) else listOf("$n portrait","$n landscape")}
         pageValue=setting("Page"){
             val now=if(pageSize==CUSTOM)CUSTOM else "$pageSize ${if(landscape)"landscape" else "portrait"}"
@@ -1080,10 +1064,10 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         overlay.onChange={refreshTopoInfo()}
         val pdf=NativeUi.button(activity,"Export PDF"){
             regionName=name.text.toString()
-            try{savePdf(bounds(),regionName.ifBlank{"Razorback map"})}catch(e:Exception){Toast.makeText(activity,e.message?:"Could not save the PDF.",Toast.LENGTH_LONG).show()}
+            try{savePdf(bounds(),regionName.ifBlank{"Razorback map"})}catch(e:Exception){Popups.toast(activity,e.message?:"Could not save the PDF.",true)}
         }
         val download=NativeUi.button(activity,"Download",true){
-            if(downloading){Toast.makeText(activity,"A region is already downloading.",Toast.LENGTH_SHORT).show();return@button}
+            if(downloading){Popups.toast(activity,"A region is already downloading.",false);return@button}
             try{
                 val b=bounds();val maps=regionMaps();loader.regionEstimate(b,zoom(),maps,regionOverlays)
                 val imagery=maps.filter{it!=MapSettings.Base.TOPO}
@@ -1157,8 +1141,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         val declination=if(prefs.getBoolean("magneticGrid",false))magnetic?.declination(latitude,cx*360-180,MagneticModel.year(System.currentTimeMillis())) else null
         val route=routes?.state?.points.orEmpty()
         val cancelled=java.util.concurrent.atomic.AtomicBoolean()
-        val status=TextView(activity).apply{setPadding(dp(20),dp(14),dp(20),dp(6));text="Preparing the map…"}
-        val dialog=AlertDialog.Builder(activity).setTitle("Export PDF").setView(status).setNegativeButton("Cancel"){_,_->cancelled.set(true)}.create().apply{setCancelable(false);show()}
+        val dialog=Popups.dialog(activity,"Export PDF","Preparing the map…",buttons=listOf(Popups.Button("Cancel"){cancelled.set(true)}),cancelable=false);val status=dialog.message
         Thread{
             val dir=pdfPieces.also{it.deleteRecursively()}
             val pieces=runCatching{PrintMap.renderPieces(plan,{z,x,y->if(cancelled.get())null else loader.printTile(base,z,x,y,lossless)},route,(plan.width/(boxWidth/width*pw)*2.2).toFloat(),dir,lossless,if(high)PrintMap.PHOTO_QUALITY else 90){i,n->
@@ -1166,10 +1149,10 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
                 !cancelled.get()}}.getOrNull()
             activity.runOnUiThread{
                 dialog.dismiss()
-                if(pieces==null){dir.deleteRecursively();if(!cancelled.get())Toast.makeText(activity,"Could not prepare the map.",Toast.LENGTH_LONG).show();return@runOnUiThread}
+                if(pieces==null){dir.deleteRecursively();if(!cancelled.get())Popups.toast(activity,"Could not prepare the map.",true);return@runOnUiThread}
                 pendingPdf=PendingPdf(pieces,plan,PdfLayout.Frame(cx,cy,width,height,bearing,widthMeters),title,paper,wide,base,declination)
                 val intent=android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(android.content.Intent.CATEGORY_OPENABLE);type="application/pdf";putExtra(android.content.Intent.EXTRA_TITLE,title.replace(Regex("[\\\\/:*?\"<>|]"),"_")+".pdf")}
-                runCatching{activity.startActivityForResult(intent,pdfRequest)}.onFailure{Toast.makeText(activity,"No file picker is available.",Toast.LENGTH_LONG).show()}
+                runCatching{activity.startActivityForResult(intent,pdfRequest)}.onFailure{Popups.toast(activity,"No file picker is available.",true)}
             }
         }.apply{name="RidgelinePdf"}.start()
     }
@@ -1182,7 +1165,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
                 activity.contentResolver.openOutputStream(uri)!!.buffered().use{PdfLayout.write(it,job.pieces,job.plan,job.frame,job.paper,job.landscape,PdfLayout.attribution(job.base),job.declination)}
             }.isSuccess
             pdfPieces.deleteRecursively()
-            activity.runOnUiThread{Toast.makeText(activity,if(ok)"PDF saved" else "Could not save the PDF.",Toast.LENGTH_SHORT).show()}
+            activity.runOnUiThread{Popups.toast(activity,if(ok)"PDF saved" else "Could not save the PDF.",false)}
         }.start()
     }
     fun pdfResult(request:Int,result:Int,data:android.content.Intent?){

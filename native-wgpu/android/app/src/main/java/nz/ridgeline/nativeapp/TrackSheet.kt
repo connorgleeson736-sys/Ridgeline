@@ -1,7 +1,6 @@
 package nz.ridgeline.nativeapp
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
@@ -606,11 +605,9 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         val c=choice?:return
         val items=if(start)c.starts.indices.filter{s->c.options.any{it.start==s}}.map{it to c.starts[it]}
             else c.ends.indices.filter{e->c.option(choiceStart,e)!=null}.map{it to c.ends[it]}
-        val menu=android.widget.PopupMenu(activity,anchor);for((i,t) in items)menu.menu.add(0,i,0,(if(start)"From " else "To ")+t)
-        menu.setOnMenuItemClickListener{item->
-            if(start){choiceStart=item.itemId;if(c.option(choiceStart,choiceEnd)==null)choiceEnd=c.options.first{it.start==choiceStart}.end}else choiceEnd=item.itemId
-            showOption(request);true}
-        menu.show()
+        Popups.menu(anchor,items.map{(i,t)->Popups.Item((if(start)"From " else "To ")+t){
+            if(start){choiceStart=i;if(c.option(choiceStart,choiceEnd)==null)choiceEnd=c.options.first{it.start==choiceStart}.end}else choiceEnd=i
+            showOption(request)}})
     }
     /** A hut or bivouac: DOC's category, bunks, bookings, walk from the road
      * end, facilities, photo, page text, and its elevation. */

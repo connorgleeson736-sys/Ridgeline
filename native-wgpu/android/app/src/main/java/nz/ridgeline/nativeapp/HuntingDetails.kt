@@ -1,7 +1,6 @@
 package nz.ridgeline.nativeapp
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.widget.LinearLayout
@@ -25,6 +24,6 @@ internal object HuntingDetails {
             },LinearLayout.LayoutParams(-2,-2))
         }
         content.addView(NativeUi.text(activity,"Department of Conservation data (CC BY 4.0), shown live from DOC. A guide only, not legal boundaries. You need a DOC hunting permit.",11f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(10),0,0)})
-        AlertDialog.Builder(activity).setView(android.widget.ScrollView(activity).apply{addView(content)}).setPositiveButton("Close",null).show()
+        Popups.dialog(activity,null,view=content,scroll=true)
     }
 }
