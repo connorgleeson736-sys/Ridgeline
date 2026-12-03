@@ -360,36 +360,51 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             // Unfinished (stopped, interrupted or failed part way): flagged in the sidebar.
             onUnfinished(rows.count{unfinished(it)})
             if(rows.isEmpty())return@regions
-            list.addView(NativeUi.text(activity,"Saved regions",17f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setPadding(0,dp(14),0,dp(2))})
+            list.addView(NativeUi.text(activity,"Saved regions",17f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setPadding(0,dp(16),0,dp(2))})
             for(region in rows)list.addView(regionCard(region,close))
         }
     }
     /** Stopped, interrupted or failed part way (not the one downloading now). */
     private fun unfinished(region:OfflineStore.Region)=region.status.startsWith("Partial")||region.status=="Downloading"&&!downloading
     private fun link(text:String,action:()->Unit)=TextView(activity).apply{this.text=text;textSize=13f;setTextColor(NativeUi.link);gravity=Gravity.CENTER_VERTICAL;setPadding(0,0,dp(14),0);isClickable=true;isFocusable=true;background=NativeUi.pressable(activity,null);setOnClickListener{action()}}
+    /** A saved region: its overview, name and size; tap to see it on the map, ⋯ for the rest.
+     * Downloading: a ring filling as it goes; unfinished: ⚠. */
     private fun regionCard(region:OfflineStore.Region,close:()->Unit):View{
-        val view=NativeUi.column(activity).apply{setPadding(0,dp(10),0,dp(2))}
-        val heading=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
-        val image=ImageView(activity).apply{scaleType=ImageView.ScaleType.CENTER_CROP;clipToOutline=true;contentDescription="Overview of ${region.name}";background=NativeUi.background(activity,NativeUi.chip,8,true)}
-        heading.addView(image,LinearLayout.LayoutParams(dp(50),dp(42)))
-        val details=NativeUi.column(activity)
-        details.addView(NativeUi.text(activity,region.name,13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2})
         val meta=region.metadata
-        val kind=when{meta==null->"";meta.cells!=null->"Painted";else->when(meta.basemap){"TOPO"->"NZ Topo";"SATELLITE"->"Satellite";else->"Aerial"}+" · z${meta.zoom}"}
-        details.addView(NativeUi.text(activity,listOf(kind,region.status.substringBefore(" ·"),String.format(java.util.Locale.ROOT,"%.1f MB",region.bytes/1048576.0)).filter{it.isNotBlank()}.joinToString(" · "),11.5f).apply{setTextColor(NativeUi.detail)})
-        if(unfinished(region))details.addView(NativeUi.text(activity,"⚠ Unfinished: only part of it is saved. Resume to finish it.",11.5f).apply{setTextColor(NativeUi.orange);setTypeface(null,android.graphics.Typeface.BOLD)})
-        heading.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(8)});view.addView(heading)
-        val actions=LinearLayout(activity).apply{setPadding(0,dp(4),0,0)}
-        if(meta!=null)actions.addView(link("View"){close();viewRegion(region,meta)})
-        if(meta!=null&&!downloading&&region.status.startsWith("Partial"))actions.addView(link("Resume"){resume(region,meta)})
-        actions.addView(link("Rename"){
-            val input=EditText(activity).apply{setSingleLine();setText(region.name);filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
-            AlertDialog.Builder(activity).setTitle("Rename region").setView(input).setPositiveButton("Save"){_,_->val name=input.text.toString().trim();if(name.isNotEmpty())loader.renameRegion(region.id,name){refreshRegions()}}.setNegativeButton("Cancel",null).show()
-        })
-        actions.addView(link("Delete"){AlertDialog.Builder(activity).setMessage("Delete ${region.name} from this device?").setPositiveButton("Delete"){_,_->loader.removeRegion(region.id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}}.setNegativeButton("Cancel",null).show()})
-        view.addView(actions);NativeUi.divider(view)
+        val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(9),0,dp(9));isClickable=true;background=NativeUi.pressable(activity,null)
+            if(meta!=null)setOnClickListener{close();viewRegion(region,meta)}
+            contentDescription="${region.name}, ${String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0)}${if(unfinished(region))", unfinished" else ""}"}
+        val image=ImageView(activity).apply{scaleType=ImageView.ScaleType.CENTER_CROP;clipToOutline=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO;background=NativeUi.background(activity,NativeUi.chip,8,true)}
+        row.addView(image,LinearLayout.LayoutParams(dp(50),dp(42)))
+        val details=NativeUi.column(activity)
+        details.addView(NativeUi.text(activity,region.name,13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+        details.addView(NativeUi.text(activity,String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0),11.5f).apply{setTextColor(NativeUi.detail)})
+        row.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(10)})
+        val active=downloading&&region.status=="Downloading"
+        when{
+            active->row.addView(ProgressBar(activity).apply{isIndeterminate=true;indeterminateTintList=android.content.res.ColorStateList.valueOf(NativeUi.orange);contentDescription="Downloading"},LinearLayout.LayoutParams(dp(22),dp(22)).apply{marginEnd=dp(7)})
+            unfinished(region)->row.addView(TextView(activity).apply{text="⚠";textSize=15f;gravity=Gravity.CENTER;setTextColor(NativeUi.orange);isClickable=true;contentDescription="Unfinished. More for ${region.name}"
+                setOnClickListener{regionMenu(this,region,close)}},LinearLayout.LayoutParams(dp(36),dp(36)))
+            else->row.addView(TextView(activity).apply{text="⋯";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="More for ${region.name}"
+                setOnClickListener{regionMenu(this,region,close)}},LinearLayout.LayoutParams(dp(36),dp(36)))
+        }
+        val view=NativeUi.column(activity);view.addView(row);view.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
         if(meta!=null)thumbnail(region.id,meta){image.setImageBitmap(it)}
         return view
+    }
+    /** A saved region's ⋯: Resume (when unfinished), Rename and Delete. */
+    private fun regionMenu(anchor:View,region:OfflineStore.Region,close:()->Unit){
+        val meta=region.metadata
+        val menu=android.widget.PopupMenu(activity,anchor)
+        if(meta!=null&&!downloading&&unfinished(region))menu.menu.add(0,1,0,"Resume")
+        menu.menu.add(0,2,1,"Rename");menu.menu.add(0,3,2,"Delete")
+        menu.setOnMenuItemClickListener{item->when(item.itemId){
+            1->if(meta!=null)resume(region,meta)
+            2->{val input=EditText(activity).apply{setSingleLine();setText(region.name);filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
+                AlertDialog.Builder(activity).setTitle("Rename region").setView(input).setPositiveButton("Save"){_,_->val name=input.text.toString().trim();if(name.isNotEmpty())loader.renameRegion(region.id,name){refreshRegions()}}.setNegativeButton("Cancel",null).show()}
+            3->AlertDialog.Builder(activity).setMessage("Delete ${region.name} from this device?").setPositiveButton("Delete"){_,_->loader.removeRegion(region.id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}}.setNegativeButton("Cancel",null).show()}
+            true}
+        menu.show()
     }
     /** A small overview: the region's imagery (from its own saved tiles) with
      * the painted cells or the region's outline on top. */

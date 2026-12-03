@@ -72,7 +72,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private var drawer:View?=null
     private var drawerList:LinearLayout?=null
     private var drawerStamp:Any?=null
-    private data class Card(val view:LinearLayout,val check:CheckBox,val thumb:RouteThumbnailView,val summary:TextView,val open:TextView,val close:TextView,val order:TextView)
+    private data class Card(val view:LinearLayout,val name:TextView,val thumb:RouteThumbnailView,val summary:TextView,val pill:TextView)
     private val drawerCards=linkedMapOf<String,Card>()
     private var updatingCards=false
     private var combineButton:TextView?=null
@@ -443,9 +443,11 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         top.addView(fieldBox,LinearLayout.LayoutParams(0,dp(40),1f))
         top.addView(TextView(activity).apply{text="✕";textSize=18f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);contentDescription="Close saved routes";background=NativeUi.pressable(activity,null);isClickable=true;setOnClickListener{hideKeyboard();dismissDrawer()}},LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginStart=dp(4)});sidebar.addView(top)
         val heading=NativeUi.text(activity,"Saved routes",17f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setPadding(0,dp(10),0,dp(6))};sidebar.addView(heading)
-        val importButton=button("Import GPX"){dismissDrawer();importGpx()}.apply{textSize=13f};sidebar.addView(importButton,LinearLayout.LayoutParams(-1,dp(38)))
-        val gap=View(activity);sidebar.addView(gap,LinearLayout.LayoutParams(-1,dp(6)))
-        val createButton=button("＋  Create new"){newRoute()}.apply{textSize=13f};sidebar.addView(createButton,LinearLayout.LayoutParams(-1,dp(38)))
+        // Import GPX and Create new, side by side.
+        val importButton=button("Import GPX"){dismissDrawer();importGpx()}.apply{textSize=13f}
+        val createButton=button("＋  Create new"){newRoute()}.apply{textSize=13f}
+        val buttons=LinearLayout(activity).apply{addView(importButton,LinearLayout.LayoutParams(0,dp(38),1f));addView(createButton,LinearLayout.LayoutParams(0,dp(38),1f).apply{marginStart=dp(6)})}
+        sidebar.addView(buttons,LinearLayout.LayoutParams(-1,-2))
         drawerList=NativeUi.column(activity)
         val results=NativeUi.column(activity).apply{visibility=View.GONE};searchResults=results
         // Saved offline regions, under the saved routes.
@@ -459,7 +461,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         val offlineRow=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
             addView(offlineButton,LinearLayout.LayoutParams(0,dp(40),1f));addView(warning,LinearLayout.LayoutParams(-2,dp(40)))}
         sidebar.addView(offlineRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
-        routesContent=listOf(heading,importButton,gap,createButton,drawerList!!,regions,offlineRow)
+        routesContent=listOf(heading,buttons,drawerList!!,regions,offlineRow)
         loadSearch()
         overlay.addView(sidebar,FrameLayout.LayoutParams(minOf(dp(300),activity.resources.displayMetrics.widthPixels-dp(64)),-1,Gravity.START).apply{setMargins(dp(10),dp(10),0,dp(10))})
         // Above any bottom bar (they are raised 12 dp), as the layers panel: the menu
@@ -469,44 +471,74 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     private fun renderDrawer(){
         val list=drawerList?:return;val state=controller.state
-        combineSelection.keys.retainAll(state.records.map{it.id}.toSet())
-        val stamp=listOf(state.records,state.id,state.opened,combineSelection.toMap())
+        val stamp=listOf(state.records,state.id,state.opened)
         if(stamp==drawerStamp)return;drawerStamp=stamp
-        if(list.childCount==0){NativeUi.space(list,8);combineButton=link("Combine selected"){if(combineSelection.size>=2){val order=combineSelection.map{it.key to it.value};dismissDrawer();combiningPending=true;controller.combine(order)}};list.addView(combineButton);closeAllButton=link("Close all routes"){controller.closeAll()};list.addView(closeAllButton)}
+        if(list.childCount==0)NativeUi.space(list,4)
         val ids=state.records.map{it.id}.toSet()
         for(id in drawerCards.keys.toList())if(id !in ids){list.removeView(drawerCards.remove(id)!!.view)}
         updatingCards=true
         for((index,row)in state.records.withIndex()){
             val card=drawerCards.getOrPut(row.id){
-                val view=NativeUi.column(activity).apply{setPadding(0,dp(10),0,dp(2))};val heading=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
-                val thumb=RouteThumbnailView(activity).apply{contentDescription="Route preview for ${row.name}";background=NativeUi.background(activity,NativeUi.chip,8,true)};heading.addView(thumb,LinearLayout.LayoutParams(dp(50),dp(42)))
+                // A route: its preview, name and length; tap to open it, ⋯ for the rest.
+                val view=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(9),0,dp(9));isClickable=true;background=NativeUi.pressable(activity,null)
+                    setOnClickListener{fitOpenedPending=true;controller.open(row.id);dismissDrawer()}}
+                val thumb=RouteThumbnailView(activity).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO;background=NativeUi.background(activity,NativeUi.chip,8,true)}
+                view.addView(thumb,LinearLayout.LayoutParams(dp(50),dp(42)))
                 val details=NativeUi.column(activity)
-                val check=CheckBox(activity).apply{textSize=13.5f;setPadding(dp(4),0,0,0);setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.ink);buttonTintList=android.content.res.ColorStateList.valueOf(NativeUi.ink);setOnCheckedChangeListener{_,checked->if(!updatingCards){if(checked)combineSelection[row.id]=false else combineSelection.remove(row.id);renderDrawer()}}};details.addView(check)
-                val summary=NativeUi.text(activity,"",11.5f).apply{setTextColor(NativeUi.detail);setPadding(dp(2),0,0,0)};details.addView(summary)
-                heading.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(8)});view.addView(heading)
-                val actions=LinearLayout(activity).apply{setPadding(0,dp(2),0,0)}
-                // Opening a route closes the sidebar so the route is visible (Capacitor).
-                val open=link("Open"){fitOpenedPending=true;controller.open(row.id);dismissDrawer()}
-                val close=link("Close"){controller.closeOther(row.id)}
-                // Capacitor order: Open/Editing, Close, Rename, Delete.
-                for(action in listOf(open,close,link("Rename"){controller.state.records.firstOrNull{it.id==row.id}?.let(::renameRoute)},link("Delete"){controller.state.records.firstOrNull{it.id==row.id}?.let(::deleteRoute)})){action.textSize=13f;action.setPadding(0,0,dp(14),0);actions.addView(action,LinearLayout.LayoutParams(-2,dp(36)))}
-                view.addView(actions);val order=link(""){combineSelection[row.id]=combineSelection[row.id]!=true;renderDrawer()};view.addView(order);NativeUi.divider(view)
-                Card(view,check,thumb,summary,open,close,order)
+                val name=NativeUi.text(activity,"",13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END};details.addView(name)
+                val summary=NativeUi.text(activity,"",11.5f).apply{setTextColor(NativeUi.detail)};details.addView(summary)
+                view.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(10)})
+                val pill=TextView(activity).apply{text="Open";textSize=11f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.orange);setPadding(dp(8),dp(2),dp(8),dp(2))
+                    background=NativeUi.background(activity,(NativeUi.orange and 0x00ffffff) or (0x1a shl 24),9)}
+                view.addView(pill,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(6)})
+                val more=TextView(activity).apply{text="⋯";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="More for ${row.name}"}
+                more.setOnClickListener{routeMenu(more,row.id)}
+                view.addView(more,LinearLayout.LayoutParams(dp(36),dp(36)))
+                val wrap=NativeUi.column(activity);wrap.addView(view);wrap.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
+                Card(wrap,name,thumb,summary,pill)
             }
             if(list.getChildAt(index+1)!==card.view){(card.view.parent as? LinearLayout)?.removeView(card.view);list.addView(card.view,index+1)}
-            if(card.check.text.toString()!=row.name)card.check.text=row.name;card.check.contentDescription="Select ${row.name} for combining";card.check.isChecked=row.id in combineSelection
-            val summaryText="${formatDistance(row.lengthMeters)} · ${row.pointCount} waypoints";if(card.summary.text.toString()!=summaryText)card.summary.text=summaryText
-            val openText=if(state.id==row.id)"Editing"else"Open";if(card.open.text.toString()!=openText)card.open.text=openText;card.close.visibility=if(row.id in state.opened)View.VISIBLE else View.GONE
-            card.order.visibility=if(row.id in combineSelection)View.VISIBLE else View.GONE
-            val orderText="Join ${combineSelection.keys.indexOf(row.id)+1} · Direction: "+if(combineSelection[row.id]==true)"reversed"else"original";if(card.order.text.toString()!=orderText)card.order.text=orderText
+            if(card.name.text.toString()!=row.name)card.name.text=row.name
+            val summaryText=formatDistance(row.lengthMeters);if(card.summary.text.toString()!=summaryText)card.summary.text=summaryText
+            card.pill.visibility=if(row.id in state.opened||state.id==row.id)View.VISIBLE else View.GONE
+            card.view.getChildAt(0).contentDescription="${row.name}, $summaryText. Opens the route."
             passive[row.id]?.let{card.thumb.data(it)}?:run{if(loading.add(row.id))controller.loadOther(row.id){route->
                 loading.remove(row.id);if(!closed&&route!=null){val points=if(controller.state.id==row.id)controller.state.points else route.points;passive[row.id]=points;drawerCards[row.id]?.thumb?.data(points);syncRoutes();if(fitOpenedPending)fitOpened()}
             }}
         }
         updatingCards=false
-        // Like Capacitor, list tools appear only when they apply.
-        combineButton?.apply{val label="Combine selected (${combineSelection.size})";if(text.toString()!=label)text=label;isEnabled=combineSelection.size>=2;alpha=if(isEnabled)1f else .45f;visibility=if(combineSelection.isEmpty())View.GONE else View.VISIBLE}
-        closeAllButton?.visibility=if(state.opened.size>1)View.VISIBLE else View.GONE
+    }
+    /** A route's ⋯: Close (when open), Rename, Combine with…, Export GPX and Delete. */
+    private fun routeMenu(anchor:View,id:String){
+        val row=controller.state.records.firstOrNull{it.id==id}?:return
+        val menu=android.widget.PopupMenu(activity,anchor)
+        val open=id in controller.state.opened||controller.state.id==id
+        if(open)menu.menu.add(0,1,0,"Close")
+        menu.menu.add(0,2,1,"Rename");menu.menu.add(0,3,2,"Combine with…");menu.menu.add(0,4,3,"Export GPX");menu.menu.add(0,5,4,"Delete")
+        menu.setOnMenuItemClickListener{item->when(item.itemId){
+            1->controller.closeOther(id)
+            2->renameRoute(row)
+            3->combineWith(row)
+            4->exportRoute(id)
+            5->deleteRoute(row)}
+            true}
+        menu.show()
+    }
+    /** Combine with…: the other routes; the chosen one joins this one's end. */
+    private fun combineWith(row:RouteSummary){
+        val others=controller.state.records.filter{it.id!=row.id}
+        if(others.isEmpty()){toast("No other routes to combine with.");return}
+        AlertDialog.Builder(activity).setTitle("Combine ${row.name} with…").setItems(others.map{it.name}.toTypedArray()){_,i->
+            dismissDrawer();combiningPending=true;controller.combine(listOf(row.id to false,others[i].id to false))}.setNegativeButton("Cancel",null).show()
+    }
+    /** Export GPX for any saved route (the open one as it stands). */
+    private fun exportRoute(id:String){
+        if(controller.state.id==id){exportGpx();return}
+        controller.loadOther(id){route->
+            if(route==null||route.points.size<2){toast("This route could not be exported.");return@loadOther}
+            export=route.summary.name to route.points.toList()
+            activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/gpx+xml";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,GpxCodec.exportName(route.summary.name))},4102)
+        }
     }
     private fun renameRoute(route:RouteSummary){val input=EditText(activity).apply{setSingleLine();setText(route.name);filters=arrayOf(android.text.InputFilter.LengthFilter(80))};AlertDialog.Builder(activity).setTitle("Rename route").setView(input).setPositiveButton("Save name"){_,_->try{controller.rename(route.id,input.text.toString())}catch(e:Exception){toast(e.message?:"Invalid name")}}.setNegativeButton("Cancel",null).show()}
     private fun deleteRoute(route:RouteSummary){AlertDialog.Builder(activity).setMessage("Delete ${route.name}?").setPositiveButton("Delete"){_,_->controller.delete(route.id)}.setNegativeButton("Cancel",null).show()}
