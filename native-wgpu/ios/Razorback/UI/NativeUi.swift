@@ -57,12 +57,13 @@ enum NativeUi {
     static func chevron(_ left: Bool, _ size: CGFloat = 13) -> UIImage? {
         UIImage(systemName: left ? "chevron.left" : "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .semibold))
     }
-    /// Back ("‹ page", orange): a chevron beside the page's name, centred on the row.
-    static func back(_ b: UIButton, _ title: String) {
-        b.setTitle(title, for: .normal); b.titleLabel?.font = font(14, bold: true); b.setTitleColor(orange, for: .normal)
-        b.setImage(chevron(true, 13), for: .normal); b.tintColor = orange
-        b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 16); b.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: -6)
-        b.titleLabel?.lineBreakMode = .byTruncatingTail; b.accessibilityLabel = "Back to \(title)"
+    /// Back: a dark arrow, with a page's name only where one is given (Te Araroa's sections).
+    static func back(_ b: UIButton, _ title: String, to page: String = "") {
+        b.setTitle(title, for: .normal); b.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium); b.setTitleColor(ink, for: .normal)
+        b.setImage(UIImage(systemName: "arrow.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)), for: .normal); b.tintColor = ink
+        b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: title.isEmpty ? 10 : 16)
+        b.titleEdgeInsets = UIEdgeInsets(top: 0, left: title.isEmpty ? 0 : 6, bottom: 0, right: title.isEmpty ? 0 : -6)
+        b.titleLabel?.lineBreakMode = .byTruncatingTail; b.accessibilityLabel = "Back" + ((page.isEmpty ? title : page).isEmpty ? "" : " to \(page.isEmpty ? title : page)")
     }
     static func column(spacing: CGFloat = 0) -> UIStackView {
         let s = UIStackView(); s.axis = .vertical; s.spacing = spacing; s.alignment = .fill

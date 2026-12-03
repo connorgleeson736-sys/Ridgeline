@@ -624,7 +624,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // at the start "‹ page" back (orange) or the page's name.
         grip.addView(View(activity).apply{background=NativeUi.background(activity,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER))
         grip.addView(NativeUi.button(activity,"×"){close()}.apply{contentDescription=closeLabel;background=null;textSize=19f;setPadding(0,0,0,0)},FrameLayout.LayoutParams(dp(46),dp(GRIP_DP),Gravity.END))
-        if(back!=null)grip.addView(NativeUi.backLabel(activity,backLabel){back()}.apply{maxWidth=dp(170)},FrameLayout.LayoutParams(-2,dp(GRIP_DP),Gravity.START))
+        if(back!=null)grip.addView(NativeUi.backLabel(activity,""){back()}.apply{contentDescription="Back to $backLabel"},FrameLayout.LayoutParams(-2,dp(GRIP_DP),Gravity.START))
         else if(heading!=null){(heading as? TextView)?.apply{textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.ink);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;maxWidth=dp(150);gravity=Gravity.CENTER_VERTICAL}
             grip.addView(heading,FrameLayout.LayoutParams(-2,dp(GRIP_DP),Gravity.START).apply{marginStart=dp(16)})}
         panel.addView(grip,LinearLayout.LayoutParams(-1,dp(GRIP_DP)))
@@ -741,7 +741,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         controls.addView(cards)
         // Tools: Undo, the eraser (on or off), and painting along a route.
         val undo=NativeUi.button(activity,"Undo"){if(area.undo())areaChanged(true)};undoButton=undo
-        undo.text=android.text.SpannableString("↶ Undo").apply{setSpan(android.text.style.RelativeSizeSpan(1.45f),0,1,0)}
+        // A drawn undo arrow at icon size, centred on the word without changing its line.
+        undo.text=android.text.SpannableString("\u200b  Undo").apply{setSpan(CentredIconSpan(LineIcon(activity,NativeUi.ink,LineIcon.UNDO,18f)),0,1,0)}
         val erase=NativeUi.button(activity,"Erase"){erasing=!erasing;showBrush()}.apply{contentDescription="Eraser"};eraseChip=erase
         val clear=NativeUi.button(activity,"Clear"){if(!area.isEmpty())AlertDialog.Builder(activity).setMessage("Clear the painted area?").setPositiveButton("Clear"){_,_->area.clear();areaChanged(true)}.setNegativeButton("Cancel",null).show()}
         val route=NativeUi.button(activity,"Route…"){paintRoute()}.apply{contentDescription="Paint along a route"}

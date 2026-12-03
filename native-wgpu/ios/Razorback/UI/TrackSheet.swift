@@ -400,7 +400,7 @@ final class TrackSheet: NSObject {
             if hut { if visible && !currentIsHut, let c = current { returnTo = c } else if !visible { returnTo = nil } } else { returnTo = nil }
         }
         current = again; currentIsHut = hut; currentLabel = label; currentTa = ta; taBack = false
-        NativeUi.back(backButton, stack.last?.0 ?? ""); backButton.isHidden = stack.isEmpty
+        NativeUi.back(backButton, "", to: stack.last?.0 ?? ""); backButton.isHidden = stack.isEmpty
     }
     private func goBack() { guard let (_, again) = stack.popLast() else { return }; restoring = true; keepView = true; again() }
     /// The X (and back at the lowest stop): to the track a hut was opened from, else closed.

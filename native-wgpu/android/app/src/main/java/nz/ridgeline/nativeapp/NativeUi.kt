@@ -53,12 +53,12 @@ internal object NativeUi {
     fun column(context:Context)=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL}
     fun space(parent:LinearLayout,height:Int=10){parent.addView(View(parent.context),LinearLayout.LayoutParams(1,dp(parent.context,height)))}
     fun divider(parent:LinearLayout){parent.addView(View(parent.context).apply{setBackgroundColor(line)},LinearLayout.LayoutParams(-1,dp(parent.context,1)).apply{topMargin=dp(parent.context,10);bottomMargin=dp(parent.context,10)})}
-    /** Back ("‹ page", orange): a drawn chevron beside the page's name, centred on the row. */
+    /** Back: a dark arrow (with a page's name only where it is given, as Te Araroa's sections). */
     fun backLabel(context:Context,text:String,onClick:()->Unit)=android.widget.TextView(context).apply{
-        this.text=text;textSize=14f;setTextColor(orange);setTypeface(null,android.graphics.Typeface.BOLD);gravity=android.view.Gravity.CENTER_VERTICAL
+        this.text=text;textSize=14f;setTextColor(ink);setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));gravity=android.view.Gravity.CENTER_VERTICAL
         maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;includeFontPadding=false
-        setCompoundDrawablesRelativeWithIntrinsicBounds(Chevron(context,orange,true),null,null,null);compoundDrawablePadding=dp(context,6)
-        setPadding(dp(context,14),0,dp(context,10),0);isClickable=true;background=pressable(context,null);contentDescription="Back to $text";setOnClickListener{onClick()}}
+        setCompoundDrawablesRelativeWithIntrinsicBounds(LineIcon(context,ink,LineIcon.BACK),null,null,null);compoundDrawablePadding=dp(context,6)
+        setPadding(dp(context,12),0,dp(context,10),0);isClickable=true;background=pressable(context,null);contentDescription="Back";setOnClickListener{onClick()}}
 }
 
 /** A thin drawn chevron (back, previous or next), centred in its bounds: crisper and better
@@ -96,4 +96,36 @@ internal class InfoDot(context:Context,private val colour:Int,sizeDp:Float=15f):
     override fun setAlpha(alpha:Int){ring.alpha=alpha;letter.alpha=alpha}
     override fun setColorFilter(filter:android.graphics.ColorFilter?){ring.colorFilter=filter;letter.colorFilter=filter}
     @Deprecated("Deprecated in Java") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
+}
+
+/** A small line icon drawn in [colour]: the back arrow (←) or undo (↶), on a 20-unit grid. */
+internal class LineIcon(context:Context,private val colour:Int,private val kind:Int,sizeDp:Float=19f):android.graphics.drawable.Drawable(){
+    companion object{const val BACK=0;const val UNDO=1}
+    private val density=context.resources.displayMetrics.density;private val size=(sizeDp*density).toInt()
+    private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{style=android.graphics.Paint.Style.STROKE;strokeWidth=2.1f*density
+        strokeCap=android.graphics.Paint.Cap.ROUND;strokeJoin=android.graphics.Paint.Join.ROUND;color=colour}
+    override fun draw(canvas:android.graphics.Canvas){
+        val b=bounds;val k=b.width()/20f;canvas.save();canvas.translate(b.left.toFloat(),b.top+(b.height()-b.width())/2f);canvas.scale(k,k)
+        paint.strokeWidth=2.1f*density/k
+        val p=android.graphics.Path()
+        if(kind==BACK){p.moveTo(16f,10f);p.lineTo(4f,10f);p.moveTo(9f,4.5f);p.lineTo(3.5f,10f);p.lineTo(9f,15.5f)}
+        else{p.moveTo(7.5f,3.5f);p.lineTo(3.5f,7.5f);p.lineTo(7.5f,11.5f);p.moveTo(3.8f,7.5f);p.lineTo(12f,7.5f)
+            p.arcTo(android.graphics.RectF(7.5f,7.5f,16.5f,16.5f),-90f,180f);p.lineTo(8.5f,16.5f)}
+        canvas.drawPath(p,paint);canvas.restore()
+    }
+    override fun getIntrinsicWidth()=size
+    override fun getIntrinsicHeight()=size
+    override fun setAlpha(alpha:Int){paint.alpha=alpha}
+    override fun setColorFilter(filter:android.graphics.ColorFilter?){paint.colorFilter=filter}
+    @Deprecated("Deprecated in Java") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
+}
+
+/** An icon in a line of text, centred on the text and leaving its line height as it is
+ * (a larger character there pushed the words down and cut them off). */
+internal class CentredIconSpan(private val icon:android.graphics.drawable.Drawable):android.text.style.ReplacementSpan(){
+    override fun getSize(paint:android.graphics.Paint,text:CharSequence?,start:Int,end:Int,fm:android.graphics.Paint.FontMetricsInt?)=icon.intrinsicWidth
+    override fun draw(canvas:android.graphics.Canvas,text:CharSequence?,start:Int,end:Int,x:Float,top:Int,y:Int,bottom:Int,paint:android.graphics.Paint){
+        val fm=paint.fontMetricsInt;val centre=y+(fm.ascent+fm.descent)/2f;val h=icon.intrinsicHeight
+        icon.setBounds(x.toInt(),(centre-h/2f).toInt(),x.toInt()+icon.intrinsicWidth,(centre+h/2f).toInt());icon.draw(canvas)
+    }
 }

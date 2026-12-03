@@ -406,7 +406,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
             if(hut){if(visible&&!currentIsHut&&current!=null)returnTo=current else if(!visible)returnTo=null}
             else returnTo=null}
         current=again;currentIsHut=hut;currentLabel=label;currentTa=ta;taBack=false
-        backButton.text=stack.lastOrNull()?.first.orEmpty();backButton.contentDescription="Back to ${backButton.text}";backButton.visibility=if(stack.isEmpty())View.GONE else View.VISIBLE
+        backButton.text="";backButton.contentDescription="Back to ${stack.lastOrNull()?.first.orEmpty()}";backButton.visibility=if(stack.isEmpty())View.GONE else View.VISIBLE
     }
     /** Back to the page this one was opened from, the map left where it is. */
     private fun goBack(){val (_,again)=stack.removeLastOrNull()?:return;restoring=true;keepView=true;again()}

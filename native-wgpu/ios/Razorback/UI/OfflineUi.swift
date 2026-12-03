@@ -382,7 +382,7 @@ final class OfflineUi: NSObject {
         x.accessibilityLabel = closeLabel; x.action = close
         grip.pin(x, top: 0, bottom: 0, trailing: 0, width: 46)
         if let b = back {
-            let backButton = ActionButton(type: .custom); NativeUi.back(backButton, backLabel); backButton.action = b
+            let backButton = ActionButton(type: .custom); NativeUi.back(backButton, "", to: backLabel); backButton.action = b
             grip.pin(backButton, top: 0, leading: 0, bottom: 0); backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 170).isActive = true
         } else if let l = heading {
             l.font = NativeUi.font(13.5, bold: true); l.textColor = NativeUi.ink; l.numberOfLines = 1; l.lineBreakMode = .byTruncatingTail
@@ -1013,9 +1013,9 @@ final class OfflineUi: NSObject {
         let route = smallButton("Route…", height: 40) { [weak self] in self?.paintRoute() }
         route.accessibilityLabel = "Paint along a route"
         for b in [undo, erase, clear, route] { b.titleLabel?.font = NativeUi.font(13); b.contentEdgeInsets = .zero }
-        let undoTitle = NSMutableAttributedString(string: "↶", attributes: [.font: NativeUi.font(19), .baselineOffset: -1, .foregroundColor: NativeUi.ink])
-        undoTitle.append(NSAttributedString(string: " Undo", attributes: [.font: NativeUi.font(13), .foregroundColor: NativeUi.ink]))
-        undo.setAttributedTitle(undoTitle, for: .normal); undo.accessibilityLabel = "Undo"
+        // A drawn undo arrow at icon size beside the word, both centred.
+        undo.setImage(UIImage(systemName: "arrow.uturn.backward", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)), for: .normal)
+        undo.tintColor = NativeUi.ink; undo.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: -5); undo.accessibilityLabel = "Undo"
         let tools = NativeUi.row(spacing: 6); tools.alignment = .fill
         tools.addArrangedSubview(undo); tools.addArrangedSubview(erase); tools.addArrangedSubview(clear); tools.addArrangedSubview(route)
         erase.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true; clear.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true
