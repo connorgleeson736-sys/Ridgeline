@@ -695,7 +695,9 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         if(!currentTa&&!currentIsHut)partOfTeAraroa(id,line)
         lineNow=line;onLine(line,null)
         // A track or walk: Download for offline opens the offline page painted along it.
-        if(!currentTa&&!currentIsHut){offlineButton.visibility=View.VISIBLE;val title=name.text.toString();offlineButton.setOnClickListener{onOpenTrackOffline(lineNow,title)}}
+        if(!currentTa&&!currentIsHut){val title=name.text.toString()
+            saveButton.visibility=View.VISIBLE;saveButton.setOnClickListener{saveRoute(title,DocTracks.simplify(lineNow,2000))}
+            offlineButton.visibility=View.VISIBLE;offlineButton.setOnClickListener{onOpenTrackOffline(lineNow,title)}}
         if(keepView){keepView=false;fitNext=false}else if(fitNext){fitNext=false;onFit(line)}else onFit(line)
         stats[0].value(distance(DocTracks.length(line)));wholeStats[0]=distance(DocTracks.length(line))
         showParts(found)

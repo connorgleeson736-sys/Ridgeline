@@ -2,6 +2,7 @@ package nz.ridgeline.nativeapp
 import android.app.Activity
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.*
 import kotlin.math.*
 
@@ -99,7 +100,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private var tick:Runnable?=null
     private fun closeBar(endEdit:Boolean=true){
         if(endEdit)endEditing()
-        stopPainting();removeFrame();root.removeCallbacks(hideHint);hintView?.let{root.removeView(it)};hintView=null
+        // A closed page forgets its name: the next download starts without one.
+        if(endEdit){regionName="";paintName=null}
+        stopPainting();removeFrame();root.removeCallbacks(hideHint);hintView?.let{detach(it)};hintView=null
         if(bar!=null){onCover(0);onInset(0)}
         bar?.let{root.removeView(it)};bar=null;footers.clear()
         tick?.let{root.removeCallbacks(it)};tick=null
@@ -479,27 +482,28 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** A short note at the top of the map, styled like the map status ("Terrain load failed…"). */
     private var hintView:TextView?=null
-    private val hideHint=Runnable{hintView?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction{hintView?.let{root.removeView(it)};hintView=null}?.start()}
+    private val hideHint=Runnable{hintView?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction{hintView?.let{detach(it)};hintView=null}?.start()}
     private fun hint(text:String){
         root.removeCallbacks(hideHint)
         val view=hintView?:TextView(activity).apply{
             textSize=12f;setPadding(dp(10),dp(6),dp(10),dp(6));setTextColor(NativeUi.ink);elevation=dp(4).toFloat()
             background=NativeUi.background(activity,NativeUi.glass,14)
-            root.addView(this,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{topMargin=dp(62)})
+            Popups.add(activity,this)
         }.also{hintView=it}
         view.text=text;view.animate().cancel();view.alpha=0f;view.animate().alpha(1f).setDuration(200).start()
         root.postDelayed(hideHint,4000)
     }
+    private fun detach(v:View){(v.parent as? ViewGroup)?.removeView(v)}
     /** "Hold, then drag to paint": shown over the map when the Paint tab opens. */
     private var paintHintView:View?=null
-    private val hidePaintHint=Runnable{paintHintView?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction{paintHintView?.let{root.removeView(it)};paintHintView=null}?.start()}
+    private val hidePaintHint=Runnable{paintHintView?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction{paintHintView?.let{detach(it)};paintHintView=null}?.start()}
     private fun paintHint(){
-        root.removeCallbacks(hidePaintHint);paintHintView?.let{root.removeView(it)}
+        root.removeCallbacks(hidePaintHint);paintHintView?.let{detach(it)}
         val view=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(9),dp(16),dp(9));elevation=dp(6).toFloat()
             background=NativeUi.background(activity,NativeUi.ink,16)
             addView(TextView(activity).apply{text="Hold, then drag to paint";textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.onInk)})
             isClickable=true;setOnClickListener{hidePaintHint.run()}}
-        root.addView(view,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{topMargin=dp(62)})
+        Popups.add(activity,view)
         paintHintView=view;view.alpha=0f;view.animate().alpha(1f).setDuration(200).start()
         root.postDelayed(hidePaintHint,5000)
     }
@@ -559,14 +563,14 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
      * shows its own progress row) is closed; tap it to open the panel. */
     private var statusChip:LinearLayout?=null;private var statusText:TextView?=null;private var statusBar:ProgressBar?=null
     private fun showStatusChip(){
-        if(!downloading||bar!=null){statusChip?.let{root.removeView(it)};statusChip=null;statusText=null;statusBar=null;return}
+        if(!downloading||bar!=null){statusChip?.let{detach(it)};statusChip=null;statusText=null;statusBar=null;return}
         val chip=statusChip?:LinearLayout(activity).apply{
             orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(7),dp(12),dp(8));elevation=dp(4).toFloat()
             background=NativeUi.background(activity,NativeUi.glass,14);isClickable=true;setOnClickListener{startRegion()}
             contentDescription="Download status. Opens Offline maps."
             val t=TextView(activity).apply{textSize=12f;setTextColor(NativeUi.ink);maxLines=2};statusText=t;addView(t)
             val b=downloadBar(dp(4));statusBar=b;addView(b,LinearLayout.LayoutParams(-1,dp(4)).apply{topMargin=dp(5)})
-            root.addView(this,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{topMargin=dp(100);leftMargin=dp(16);rightMargin=dp(16)})
+            Popups.add(activity,this,first=true)
         }.also{statusChip=it}
         val name=downloadTitle.ifBlank{"map"}
         statusText?.text="Downloading $name · ${withPercent(progressText)}"
@@ -803,14 +807,15 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         cursor?.color=if(erasing)android.graphics.Color.WHITE else PaintedArea.COLORS[brush]
     }
     private fun startPainting(){
+        // "Hold, then drag to paint" only for a fresh painting, never over a download.
         if(cursor==null){val c=BrushCursor(activity);cursor=c;addOverMap(c);showBrush()}
-        paintHint()
+        if(area.isEmpty()&&!downloading)paintHint()
         paintTabOn=true;terrain.paintTouch={phase,x,y->paintTouch(phase,x,y)}
         refreshOverlay(true)
     }
     private fun stopPainting(){
         paintTabOn=false;terrain.paintTouch=null;finishStroke(false)
-        root.removeCallbacks(hidePaintHint);paintHintView?.let{root.removeView(it)};paintHintView=null
+        root.removeCallbacks(hidePaintHint);paintHintView?.let{detach(it)};paintHintView=null
         cursor?.let{root.removeView(it)};cursor=null
         terrain.coverage(null,null);overlayArea=null
     }
@@ -878,7 +883,6 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
             estimateTiles>TileLoader.MAX_PAINTED_TILES->{line.setTextColor(NativeUi.orange);line.text="Too large: paint a smaller area or a lower detail"}
             else->estimate?.let{twoLines(line,String.format(java.util.Locale.ROOT,"About %.0f MB",it.mib),String.format(java.util.Locale.ROOT,"%,d files",it.files))}?:run{line.text=""}
         }
-        line.visibility=View.VISIBLE
         undoButton?.isEnabled=area.canUndo()
         // While a download runs the button is Stop, always usable.
         paintDownload?.let{val ok=downloading||!area.isEmpty()&&estimateTiles<=TileLoader.MAX_PAINTED_TILES;it.isEnabled=ok;it.alpha=if(ok)1f else .45f}
@@ -949,7 +953,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         if(open!=null)row("Open route · ${open.name}","",open.points){along(open.points,open.name)}
         for(r in records)if(r.id!=open?.id){
             var loaded:List<Coordinate>?=null
-            row(r.name,"${km(r.lengthMeters)} · ${r.pointCount} waypoints",null){
+            row(r.name,"${km(r.lengthMeters)} · edited ${NativeUi.ago(r.updatedMillis)}",null){
                 val pts=loaded
                 if(pts!=null)along(pts,r.name)else controller!!.loadOther(r.id){route->if(route!=null)along(route.points,route.summary.name)else Popups.toast(activity,"Could not open that route.",false)}}
             val thumb=list.getChildAt(list.childCount-1).tag as RouteThumbnailView

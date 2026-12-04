@@ -131,15 +131,32 @@ internal object Popups {
 
     /** A short message: a small dark pill near the foot of the screen, gone after a moment. */
     fun toast(a:Activity,text:CharSequence,long:Boolean=false){
-        val host=a.window?.decorView as? FrameLayout?:return
         val pill=TextView(a).apply{this.text=text;textSize=13.5f;setTextColor(NativeUi.onInk);gravity=Gravity.CENTER;maxLines=4
             setPadding(dp(a,16),dp(a,10),dp(a,16),dp(a,10));background=NativeUi.background(a,NativeUi.ink,18);elevation=dp(a,10).toFloat();alpha=0f
-            accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
-        host.findViewWithTag<View>(TOAST)?.let{host.removeView(it)}
-        pill.tag=TOAST
-        host.addView(pill,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply{bottomMargin=dp(a,96);leftMargin=dp(a,24);rightMargin=dp(a,24)})
+            accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE;tag=TOAST}
+        val stack=stack(a)?:return
+        // At most three messages at once: the oldest goes.
+        val shown=(0 until stack.childCount).map{stack.getChildAt(it)}.filter{it.tag==TOAST}
+        if(shown.size>=3)stack.removeView(shown.first())
+        add(a,pill)
         pill.animate().alpha(1f).setDuration(180).start()
-        pill.postDelayed({pill.animate().alpha(0f).setDuration(250).withEndAction{host.removeView(pill)}.start()},if(long)3500L else 2000L)
+        pill.postDelayed({pill.animate().alpha(0f).setDuration(250).withEndAction{(pill.parent as? ViewGroup)?.removeView(pill)}.start()},if(long)3500L else 2000L)
     }
     private const val TOAST="razorback-toast"
+    private const val STACK="razorback-stack"
+    /** The column at the top of the map that messages, hints and the download chip share: each
+     * new one goes under the last, so several stack instead of covering each other. */
+    fun stack(a:Activity):LinearLayout?{
+        val host=a.findViewById<FrameLayout>(android.R.id.content)?:return null
+        host.findViewWithTag<LinearLayout>(STACK)?.let{host.bringChildToFront(it);return it}
+        val column=LinearLayout(a).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL;tag=STACK;elevation=dp(a,40).toFloat();clipChildren=false;clipToPadding=false}
+        host.addView(column,FrameLayout.LayoutParams(-1,-2,Gravity.TOP).apply{topMargin=dp(a,62);leftMargin=dp(a,24);rightMargin=dp(a,24)})
+        return column
+    }
+    /** Adds [view] to the top column; [first]: above what is there (the download chip). */
+    fun add(a:Activity,view:View,first:Boolean=false){
+        val stack=stack(a)?:return
+        (view.parent as? ViewGroup)?.removeView(view)
+        stack.addView(view,if(first)0 else -1,LinearLayout.LayoutParams(-2,-2).apply{bottomMargin=dp(a,8)})
+    }
 }
