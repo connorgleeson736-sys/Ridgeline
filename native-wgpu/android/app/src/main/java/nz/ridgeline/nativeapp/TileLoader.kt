@@ -690,6 +690,9 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     internal fun printTile(base:MapSettings.Base,z:Int,x:Int,y:Int,lossless:Boolean=false):ByteArray?=runCatching{
         // A PDF's NZ Topo: LINZ's lossless PNG when it can be had (else the map's own WebP, as saved offline).
         if(lossless&&base==MapSettings.Base.TOPO)runCatching{return@runCatching fetch(linz("topo-raster",Id(z,x,y),"png"))}
+        // NZ Topo as a download saves it (Topo250 or Topo50 by the map's switch), so saved regions'
+        // previews and PDFs work offline; else LINZ's combined map.
+        if(base==MapSettings.Base.TOPO)runCatching{return@runCatching fetch(linz(TopoLayers.layer(z,mapSettings.state.topoSwitch,context.resources.displayMetrics.density.toDouble()),Id(z,x,y),"webp"))}
         fetch(when(base){
             MapSettings.Base.TOPO->linz("topo-raster",Id(z,x,y),"webp")
             MapSettings.Base.SATELLITE->"https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"

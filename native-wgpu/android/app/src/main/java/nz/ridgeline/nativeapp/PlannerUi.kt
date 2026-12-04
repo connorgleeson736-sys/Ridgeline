@@ -71,7 +71,11 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private var drawer:View?=null
     private var drawerList:LinearLayout?=null
     private var drawerStamp:Any?=null
-    private data class Card(val view:LinearLayout,val name:TextView,val thumb:RouteThumbnailView,val summary:TextView,val pill:TextView)
+    private data class Card(val view:LinearLayout,val name:TextView,val thumb:RouteThumbnailView,val summary:TextView,val pill:TextView,val more:View)
+    /** Combine with…: the route chosen first; the sidebar's list picks the one to join it. */
+    private var combineFrom:String?=null
+    private var combineBanner:TextView?=null
+    private var routesButtons:View?=null
     private val drawerCards=linkedMapOf<String,Card>()
     private var updatingCards=false
     private var combineButton:TextView?=null
@@ -289,7 +293,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         if(stamp!=profileFocus)requestProfile(state.points,true,false)
     }
     fun newRoute(){dismissDrawer();controller.newRoute()}
-    fun dismissDrawer():Boolean{val view=drawer?:return false;root.removeView(view);drawer=null;drawerList=null;searchResults=null;routesContent=emptyList();main.removeCallbacks(searchRun);drawerStamp=null;drawerCards.clear();combineButton=null;closeAllButton=null;return true}
+    fun dismissDrawer():Boolean{val view=drawer?:return false;combineFrom=null;combineBanner=null;routesButtons=null;root.removeView(view);drawer=null;drawerList=null;searchResults=null;routesContent=emptyList();main.removeCallbacks(searchRun);drawerStamp=null;drawerCards.clear();combineButton=null;closeAllButton=null;return true}
     private fun fitOpened(){
         val state=controller.state;val all=ArrayList<Coordinate>();all.addAll(state.points)
         for(id in state.opened)if(id!=state.id)passive[id]?.let(all::addAll)
@@ -456,7 +460,14 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         val importButton=button("Import GPX"){dismissDrawer();importGpx()}.apply{textSize=13f}
         val createButton=button("＋  Create new"){newRoute()}.apply{textSize=13f}
         val buttons=LinearLayout(activity).apply{addView(importButton,LinearLayout.LayoutParams(0,dp(38),1f));addView(createButton,LinearLayout.LayoutParams(0,dp(38),1f).apply{marginStart=dp(6)})}
-        sidebar.addView(buttons,LinearLayout.LayoutParams(-1,-2))
+        sidebar.addView(buttons,LinearLayout.LayoutParams(-1,-2));routesButtons=buttons
+        // Combine with…: a dark strip naming the first route, and Cancel; tap a route below to join it.
+        val banner=TextView(activity).apply{textSize=13.5f;setTextColor(NativeUi.onInk);setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2}
+        val bannerRow=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(6),dp(4),dp(6));background=NativeUi.background(activity,NativeUi.ink,10);visibility=View.GONE
+            addView(banner,LinearLayout.LayoutParams(0,-2,1f))
+            addView(TextView(activity).apply{text="Cancel";textSize=13.5f;setTextColor(NativeUi.onInk);alpha=.8f;gravity=Gravity.CENTER;setPadding(dp(10),0,dp(10),0);isClickable=true;background=NativeUi.pressable(activity,null)
+                setOnClickListener{combineFrom=null;drawerStamp=null;renderDrawer()}},LinearLayout.LayoutParams(-2,dp(36)))}
+        sidebar.addView(bannerRow,LinearLayout.LayoutParams(-1,-2));combineBanner=banner
         // Offline maps: Create new opens the offline page (Paint, Region, Te Araroa).
         val offlineButtons=button("＋  Create new"){dismissDrawer();onOffline()}.apply{textSize=13f;contentDescription="Create a new offline download"}
         sidebar.addView(offlineButtons,LinearLayout.LayoutParams(-1,dp(38)))
@@ -487,7 +498,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     private fun renderDrawer(){
         val list=drawerList?:return;val state=controller.state
-        val stamp=listOf(state.records,state.id,state.opened)
+        val from=combineFrom?.takeIf{f->state.records.any{it.id==f}};if(from==null)combineFrom=null
+        val stamp=listOf(state.records,state.id,state.opened,from)
         if(stamp==drawerStamp)return;drawerStamp=stamp
         if(list.childCount==0)NativeUi.space(list,4)
         val ids=state.records.map{it.id}.toSet()
@@ -497,7 +509,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             val card=drawerCards.getOrPut(row.id){
                 // A route: its preview, name and length; tap to open it, ⋯ for the rest.
                 val view=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(9),0,dp(9));isClickable=true;background=NativeUi.pressable(activity,null)
-                    setOnClickListener{fitOpenedPending=true;controller.open(row.id);dismissDrawer()}}
+                    setOnClickListener{val first=combineFrom
+                        if(first!=null){combineFrom=null;dismissDrawer();combiningPending=true;controller.combine(listOf(first to false,row.id to false))}
+                        else{fitOpenedPending=true;controller.open(row.id);dismissDrawer()}}}
                 val thumb=RouteThumbnailView(activity).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO;background=NativeUi.background(activity,NativeUi.chip,8,true)}
                 view.addView(thumb,LinearLayout.LayoutParams(dp(50),dp(42)))
                 val details=NativeUi.column(activity)
@@ -511,18 +525,24 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
                 more.setOnClickListener{routeMenu(more,row.id)}
                 view.addView(more,LinearLayout.LayoutParams(dp(36),dp(36)))
                 val wrap=NativeUi.column(activity);wrap.addView(view);wrap.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
-                Card(wrap,name,thumb,summary,pill)
+                Card(wrap,name,thumb,summary,pill,more)
             }
             if(list.getChildAt(index+1)!==card.view){(card.view.parent as? LinearLayout)?.removeView(card.view);list.addView(card.view,index+1)}
             if(card.name.text.toString()!=row.name)card.name.text=row.name
             val summaryText=formatDistance(row.lengthMeters);if(card.summary.text.toString()!=summaryText)card.summary.text=summaryText
-            card.pill.visibility=if(row.id in state.opened||state.id==row.id)View.VISIBLE else View.GONE
+            card.pill.visibility=if(from==null&&(row.id in state.opened||state.id==row.id))View.VISIBLE else View.GONE
+            // Picking a route to combine with: the first one is left out, and no ⋯.
+            card.view.visibility=if(row.id==from)View.GONE else View.VISIBLE;card.more.visibility=if(from==null)View.VISIBLE else View.GONE
             card.view.getChildAt(0).contentDescription="${row.name}, $summaryText. Opens the route."
             passive[row.id]?.let{card.thumb.data(it)}?:run{if(loading.add(row.id))controller.loadOther(row.id){route->
                 loading.remove(row.id);if(!closed&&route!=null){val points=if(controller.state.id==row.id)controller.state.points else route.points;passive[row.id]=points;drawerCards[row.id]?.thumb?.data(points);syncRoutes();if(fitOpenedPending)fitOpened()}
             }}
         }
         updatingCards=false
+        combineBanner?.let{b->val first=state.records.firstOrNull{it.id==from}
+            (b.parent as? View)?.visibility=if(first!=null)View.VISIBLE else View.GONE
+            if(first!=null)b.text="Combine ${first.name} with…"}
+        routesButtons?.visibility=if(from!=null)View.GONE else if(preferences.getBoolean("offlineTab",false))View.GONE else View.VISIBLE
     }
     /** A route's ⋯: Close (when open), Rename, Combine with…, Export GPX and Delete. */
     private fun routeMenu(anchor:View,id:String){
@@ -537,8 +557,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun combineWith(row:RouteSummary){
         val others=controller.state.records.filter{it.id!=row.id}
         if(others.isEmpty()){toast("No other routes to combine with.");return}
-        Popups.choose(activity,"Combine ${row.name} with…",others.map{it.name}){i->
-            dismissDrawer();combiningPending=true;controller.combine(listOf(row.id to false,others[i].id to false))}
+        // The sidebar's own list picks the second route (on the Routes tab).
+        combineFrom=row.id;preferences.edit().putBoolean("offlineTab",false).apply();applyTab();drawerStamp=null;renderDrawer()
     }
     /** Export GPX for any saved route (the open one as it stands). */
     private fun exportRoute(id:String){

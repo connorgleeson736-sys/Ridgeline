@@ -225,7 +225,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         content.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
             addView(estimate,LinearLayout.LayoutParams(0,-2,1f));addView(download,LinearLayout.LayoutParams(dp(124),dp(46)).apply{marginStart=dp(10)})},
             LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
-        content.addView(progressSection())
+        // The download bar first, as on every offline page: always in view while downloading.
+        content.addView(progressSection(),0)
         val heading=if(back==null)NativeUi.text(activity,"Te Araroa offline",13.5f) else null
         val panel=bottomPanel(heading,"Close Te Araroa offline",.62f,{closeBar()},content,back=back?.let{b->{closeBar();b()}},backLabel=backLabel,under=scope,
             tallFraction=TALL_FRACTION,onTall={on->val screen=(root.height.takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)
@@ -242,9 +243,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val content=NativeUi.column(activity)
         val paintPane=paintPane()
         val topoPane=NativeUi.column(activity)
-        content.addView(paintPane);content.addView(topoPane)
-        // Progress, shared by both tabs.
-        content.addView(progressSection());showProgress()
+        // The download bar first, shared by both tabs: always in view while downloading.
+        content.addView(progressSection());content.addView(paintPane);content.addView(topoPane);showProgress()
         // Tabs under the heading: Paint, Topo map, and Te Araroa (its own page; ← comes back here).
         fun select(topo:Boolean){
             topoTab=topo
@@ -414,8 +414,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                         fill.color=(PaintedArea.COLORS[d] and 0x00ffffff) or (0x88 shl 24)
                         canvas.drawRect(px(x),py(y),max(px(x+1/n),px(x)+1f),max(py(y+1/n),py(y)+1f),fill)}
                 }else{
-                    val line=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{style=android.graphics.Paint.Style.STROKE;strokeWidth=2.5f;color=android.graphics.Color.rgb(214,88,37)}
-                    canvas.drawRect(px((b.west+180)/360),py(CameraMath.mercatorY(b.north)),px((b.east+180)/360),py(CameraMath.mercatorY(b.south)),line)
+                    // A whole region: its area shaded in the detail colour it was saved at, as painted ones are.
+                    val d=PaintedArea.detailForZoom(meta.zoom).coerceAtLeast(0)
+                    val fill=android.graphics.Paint().apply{color=(PaintedArea.COLORS[d] and 0x00ffffff) or (0x88 shl 24)}
+                    canvas.drawRect(px((b.west+180)/360),py(CameraMath.mercatorY(b.north)),px((b.east+180)/360),py(CameraMath.mercatorY(b.south)),fill)
                 }
                 out
             }.getOrNull()?:return@execute
@@ -498,7 +500,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** The download bar: what is downloading, a bar filling as files arrive, how far, and Stop. */
     private var progressBar:ProgressBar?=null;private var progressTitle:TextView?=null
     private fun progressSection():LinearLayout{
-        val section=NativeUi.column(activity).apply{setPadding(0,dp(8),0,0)}
+        val section=NativeUi.column(activity).apply{setPadding(0,dp(2),0,dp(10))}
         section.addView(label("Downloading"))
         val title=NativeUi.text(activity,"",13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2};progressTitle=title
         section.addView(title)
@@ -522,7 +524,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val done=m.groupValues[1].replace(",","").toDoubleOrNull()?:return null;val total=m.groupValues[2].replace(",","").toDoubleOrNull()?:return null
         return if(total>0)(done/total).coerceIn(0.0,1.0)else null
     }
-    private fun showFraction(bar:ProgressBar){val f=fraction(progressText);bar.isIndeterminate=f==null;if(f!=null)bar.progress=(f*1000).toInt()}
+    /** The same bar on every page: it fills as files arrive, and waits empty (not animated) while
+     * the huts, pages and DOC tracks come first. */
+    private fun showFraction(bar:ProgressBar){val f=fraction(progressText);bar.isIndeterminate=false;bar.progress=((f?:0.0)*1000).toInt()}
     /** The download's name, for the status on the map. */
     private var downloadTitle=""
     /** "1,234 / 5,678" with its percentage added. */

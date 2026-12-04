@@ -286,7 +286,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         trackTitle=title;walkTitle.visibility=View.GONE;sections.removeAllViews();sections.visibility=View.GONE
         intro.visibility=View.GONE;intro.text="";factsScroll.visibility=View.GONE;facts.removeAllViews();huts.removeAllViews();huts.visibility=View.GONE;page.visibility=View.GONE;page.text="DOC page"
         aside.removeAllViews();taTop.removeAllViews();taTop.visibility=View.GONE;taBelow.removeAllViews();taBelow.visibility=View.GONE;docAlerts.removeAllViews();docAlerts.visibility=View.GONE
-        taLink.removeAllViews();taLink.visibility=View.GONE;saveButton.visibility=View.GONE;offlineButton.visibility=View.GONE;offlineStatus.visibility=if(taDownloading)View.VISIBLE else View.GONE;fine.visibility=View.GONE;statsRow.visibility=View.VISIBLE;chart.markers=emptyList()
+        taLink.removeAllViews();taLink.visibility=View.GONE;saveButton.visibility=View.GONE;offlineButton.visibility=View.GONE;offlineStatus.visibility=View.GONE;fine.visibility=View.GONE;statsRow.visibility=View.VISIBLE;chart.markers=emptyList()
         onLine(null,null);onPoint(null);onRange(emptyList());loader.cancelTrackProfile();chart.showAll();lineNow=emptyList()
         if(panel.visibility!=View.VISIBLE){panel.visibility=View.VISIBLE;panel.translationY=full().toFloat()}
         if(!wasVisible)onShown()
@@ -1214,7 +1214,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
                 }
             }
         }
-        fun status(text:String){offlineStatus.text=text;offlineStatus.visibility=View.VISIBLE}
+        // Progress shows as every download's does: the bar on the offline page and the chip on the map.
+        fun status(@Suppress("UNUSED_PARAMETER") text:String){}
         return runCatching{onOfflineDownload(title,cells,base,extra,sections.map{d.line(it)}.filter{it.size>=2},{p->status("Downloading $title · $p")},done)}.getOrElse{false}
     }
 
