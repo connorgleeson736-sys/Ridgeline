@@ -936,7 +936,11 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
     /** The offline page's Paint tab, painted along a track at the brush's detail and named after it. */
     fun paintTrack(line:List<Coordinate>,title:String){
         if(line.size<2)return
+        // A track's download is its own: what was painted before (a draft left on the Paint
+        // tab, or a saved region being edited) is not added to it. Undo brings a draft back.
+        endEditing()
         topoTab=false;startRegion()
+        if(!area.isEmpty()){area.clear();forgetLines()}
         addLine(line,false)
         paintName?.setText(title);regionName=title
         terrain.focus(line,15.0,animate=true)
