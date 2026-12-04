@@ -54,4 +54,16 @@ class PaintedAreaTest {
         assertEquals(-1,PaintedArea.detailForZoom(12));assertEquals(0,PaintedArea.detailForZoom(13))
         assertEquals(1,PaintedArea.detailForZoom(14));assertEquals(2,PaintedArea.detailForZoom(16));assertEquals(3,PaintedArea.detailForZoom(18))
     }
+    @Test fun lineRecolourKeepsBrushedCells(){
+        val line=listOf(Coordinate(170.10,-43.73),Coordinate(170.13,-43.71))
+        val keys=PaintedArea.corridorKeys(line,1000.0)
+        val a=PaintedArea();a.corridor(line,1000.0,1)
+        assertEquals(keys,a.snapshot().keys)
+        a.begin();a.dab(mx,my,cell*1.2,3);val brushed=a.openKeys();a.end()
+        assertTrue(brushed.isNotEmpty())
+        a.recolor(keys-brushed,0)
+        val cells=a.snapshot()
+        assertTrue(brushed.all{cells[it]==3});assertTrue((keys-brushed).all{cells[it]==0})
+        assertTrue(a.undo());assertTrue((keys-brushed).all{a.detailAt(it)==1})
+    }
 }

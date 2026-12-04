@@ -73,6 +73,10 @@ internal class PaintedArea {
         }
         end()
     }
+    /** Cells the open stroke has changed so far. */
+    fun openKeys():Set<Int> = open?.keys?.toSet()?:emptySet()
+    /** Sets the painted cells among [keys] to [detail], as one stroke. */
+    fun recolor(keys:Collection<Int>,detail:Int){begin();for(k in keys)if(cells.containsKey(k))set(k,detail);end()}
     fun clear(){if(cells.isEmpty())return;begin();for(k in cells.keys.toList())set(k,-1);end()}
     fun replace(values:Map<Int,Int>){cells.clear();cells.putAll(values);strokes.clear();open=null;revision++}
 
@@ -103,6 +107,9 @@ internal class PaintedArea {
         val n=GRID.toDouble()
         return TileLoader.Bounds(x0/n*360-180,CameraMath.latitude((y1+1)/n),(x1+1)/n*360-180,CameraMath.latitude(y0/n))
     }
+        /** The cells a corridor would paint, without painting them. */
+        fun corridorKeys(points:List<Coordinate>,halfWidthMeters:Double):Set<Int> =
+            PaintedArea().apply{corridor(points,halfWidthMeters,0)}.cells.keys.toSet()
         const val CELL_ZOOM=16
         const val GRID=1 shl CELL_ZOOM
         /** Detail zooms for the four paint colours. */
