@@ -242,7 +242,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             undo.isEnabled=state.drawing&&state.canUndo&&!state.busy;delete.isEnabled=state.drawing&&state.selected>=0&&!state.busy
             val saved=state.error?:when(state.saveState){RouteController.SaveState.SAVING->"Saving…";RouteController.SaveState.SAVED->"Saved";RouteController.SaveState.ERROR->"Not saved";else->"Tap the map to add points"}
             if(change!=RouteController.Change.PREVIEW&&state.points!==summaryPoints){summaryPoints=state.points;routeLength=NativeGeo.length(state.points)}
-            show(summary,"${state.points.size} points · $saved");(if(sheet.expanded()&&state.drawing)View.VISIBLE else View.GONE).let{if(summary.visibility!=it)summary.visibility=it}
+            // When it was last edited (as in the sidebar), not the number of waypoints.
+            val edited=state.records.firstOrNull{it.id==state.id}?.updatedMillis
+            show(summary,if(state.error==null&&state.saveState==RouteController.SaveState.SAVED&&edited!=null)"Edited ${NativeUi.ago(edited)}" else if(state.points.isEmpty())"Tap the map to add points" else saved);(if(sheet.expanded()&&state.drawing)View.VISIBLE else View.GONE).let{if(summary.visibility!=it)summary.visibility=it}
             if(state.id!=lastId){lastId=state.id;preferences.edit().apply{if(state.id==null)remove("active")else putString("active",state.id)}.apply()}
             show(stats[0],"Distance\n${formatDistance(routeLength)}")
             if(state.id!=null)passive[state.id]=state.points

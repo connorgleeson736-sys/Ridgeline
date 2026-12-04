@@ -50,13 +50,16 @@ internal object NativeUi {
     fun pressable(context:Context,content:android.graphics.drawable.Drawable?)=android.graphics.drawable.RippleDrawable(
         android.content.res.ColorStateList.valueOf(if(dark)Color.argb(50,255,255,255)else Color.argb(40,35,61,52)),content,
         if(content==null)GradientDrawable().apply{setColor(Color.WHITE);cornerRadius=dp(context,8).toFloat()}else null)
-    /** When, in a few words: "today", "yesterday", "3 days ago", "2 Nov", "2 Mar 2025". */
+    /** When, in a few words, as apps commonly put it (GitHub's Primer guidance): "just now", "5 min
+     * ago", "3 h ago" (within a day), "yesterday", "3 days ago" (within a week), "2 Nov", "2 Mar 2025". */
     fun ago(millis:Long,now:Long=System.currentTimeMillis()):String{
         val zone=java.util.TimeZone.getDefault()
         fun day(t:Long)=java.util.Calendar.getInstance(zone).apply{timeInMillis=t;set(java.util.Calendar.HOUR_OF_DAY,0);set(java.util.Calendar.MINUTE,0);set(java.util.Calendar.SECOND,0);set(java.util.Calendar.MILLISECOND,0)}.timeInMillis
         val days=((day(now)-day(millis))/86_400_000L).toInt()
         val year=java.util.Calendar.getInstance(zone).apply{timeInMillis=millis}.get(java.util.Calendar.YEAR)==java.util.Calendar.getInstance(zone).apply{timeInMillis=now}.get(java.util.Calendar.YEAR)
-        return when{days<=0->"today";days==1->"yesterday";days<7->"$days days ago"
+        val minutes=((now-millis)/60_000L).toInt()
+        return when{minutes<1->"just now";minutes<60->"$minutes min ago";minutes<24*60&&days<=1->"${minutes/60} h ago"
+            days<=0->"today";days==1->"yesterday";days<7->"$days days ago"
             else->java.text.SimpleDateFormat(if(year)"d MMM" else "d MMM yyyy",java.util.Locale.getDefault()).format(java.util.Date(millis))}
     }
     fun column(context:Context)=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL}

@@ -105,6 +105,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         tick?.let{root.removeCallbacks(it)};tick=null
         restoreStyle();loader.coverageOverride=false
         if(taBarOpen){taBarOpen=false;onHighlight(null);terrain.coverage(null,null)}
+        tintSource=null;root.removeCallbacks(tintWatch)
         showStatusChip()
     }
     private fun restoreStyle(){styleBefore?.let{before->styleBefore=null;loader.mapSettings.change{it.copy(threeD=before.threeD)}}}
@@ -153,7 +154,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             val l=line(ls.ifEmpty{inScope()})
             if(l.size>=2){onHighlight(l);if(move)terrain.focus(l,13.0,animate=true)}
             val pick=chosen();val detail=taDetail
-            if(pick.isEmpty()){terrain.coverage(null,null);return}
+            if(pick.isEmpty()){tintCells(null);return}
             runCatching{taWorker.execute{val cells=TeAraroaOffline.legCells(d,pick,detail);root.post{if(open())tintCells(cells){open()}}}}
         }
         fun refreshEstimate(){
@@ -216,7 +217,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                     val title="Te Araroa · "+(if(parts.size==1)name else "${part.first().from} → ${part.last().to} · part ${k+1} of ${parts.size}")
                     TrackSheet.TaPart(title,TeAraroaOffline.withBypasses(d,part.flatMap{it.sections}.distinctBy{it.slug})){TeAraroaOffline.legCells(d,part,detail)}}
                 root.post{
-                    if(!teAraroaParts(tasks,taBase()){_,message->Popups.toast(activity,message,true);refreshRegions();if(open())refreshEstimate()})
+                    if(!teAraroaParts(tasks,taBase()){ok,message->if(!ok)Popups.toast(activity,message,true);refreshRegions();if(open())refreshEstimate()})
                         {Popups.toast(activity,"Another map download is running. Try again when it finishes.",true);refreshEstimate()}
                 }
             }}
@@ -454,7 +455,12 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         }catch(e:Exception){downloading=false;showProgress();throw e}
         return true
     }
-    private fun downloadDone(){downloading=false;progressText="";showProgress();updatePaintInfo();loader.cameraChanged();refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}
+    /** A download just finished: "Download complete" in the footer for a few seconds (and a message). */
+    private var completeUntil=0L;private var completeTitle=""
+    private fun downloadDone(){
+        if(loader.lastDownloadOutcome=="Ready"){completeTitle=downloadTitle.ifBlank{"Map"};completeUntil=android.os.SystemClock.uptimeMillis()+4000
+            Popups.toast(activity,"$completeTitle downloaded",false);root.postDelayed({showProgress()},4100)}
+        downloading=false;progressText="";showProgress();updatePaintInfo();loader.cameraChanged();refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}
     /** Overview imagery ZIPs: attached packs (detach) and Add (Layers > Advanced). */
     fun imageryPacks(){
         val packs=loader.overviews.list()
@@ -504,10 +510,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private class Footer(val info:View,val progress:View,val title:TextView,val bar:ProgressBar,val count:TextView,val button:TextView,val label:CharSequence)
     private val footers=ArrayList<Footer>()
     private fun showProgress(){
+        val complete=!downloading&&android.os.SystemClock.uptimeMillis()<completeUntil
         for(f in footers){
-            f.progress.visibility=if(downloading)View.VISIBLE else View.GONE;f.info.visibility=if(downloading)View.GONE else View.VISIBLE
-            f.title.text=downloadTitle.ifBlank{"Map"};f.count.text=if(downloading)withPercent(progressText) else ""
-            showFraction(f.bar)
+            f.progress.visibility=if(downloading||complete)View.VISIBLE else View.GONE;f.info.visibility=if(downloading||complete)View.GONE else View.VISIBLE
+            f.title.text=if(complete)completeTitle else downloadTitle.ifBlank{"Map"};f.count.text=if(downloading)withPercent(progressText) else if(complete)"✓ Download complete" else ""
+            if(complete){f.bar.isIndeterminate=false;f.bar.progress=1000}else showFraction(f.bar)
             f.button.text=if(downloading)"Stop" else f.label;f.button.contentDescription=if(downloading)"Stop the download" else null
             if(downloading){f.button.isEnabled=true;f.button.alpha=1f}
         }
@@ -702,12 +709,31 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     private fun photoName(base:MapSettings.Base)=if(base==MapSettings.Base.SATELLITE)"Satellite" else "LINZ aerial"
     /** The detail colours of [cells] shaded on the map, as the Paint tab shades a painting. */
+    /** The detail colours of [cells] shaded on the map, as the Paint tab shades a painting: drawn for
+     * the area in view (as sharp at any zoom however much is chosen), again when the map moves. */
+    private var tintSource:Map<Int,Int>?=null;private var tintDone:()->Boolean={true}
+    private var tintArea:DoubleArray?=null;private var tintBusy=false;private var tintAgain=false
+    private val tintWatch=object:Runnable{override fun run(){if(tintSource==null)return;tint(false);root.postDelayed(this,300)}}
     private fun tintCells(cells:Map<Int,Int>?,done:()->Boolean={true}){
-        if(cells.isNullOrEmpty()){terrain.coverage(null,null);return}
+        root.removeCallbacks(tintWatch)
+        if(cells.isNullOrEmpty()){tintSource=null;tintArea=null;terrain.coverage(null,null);return}
+        tintSource=cells;tintDone=done;tintArea=null;tint(true);root.postDelayed(tintWatch,300)
+    }
+    private fun tint(force:Boolean){
+        val cells=tintSource?:return
+        if(!tintDone()){tintSource=null;root.removeCallbacks(tintWatch);return}
+        val b=PaintedArea.boundsOf(cells)?:return
+        val x0=(b.west+180)/360;val x1=(b.east+180)/360;val y0=CameraMath.mercatorY(b.north);val y1=CameraMath.mercatorY(b.south)
+        val whole=max(x1-x0,y1-y0)/2*1.04
+        val pose=terrain.planningPose;val view=4.0/2.0.pow(pose.zoom)
+        // All of it when it fits the view's window; else the window around the view.
+        val (cx,cy,half)=if(whole<=view)Triple((x0+x1)/2,(y0+y1)/2,whole) else Triple((pose.longitude+180)/360,CameraMath.mercatorY(pose.latitude),view)
+        val a=tintArea
+        val moved=a==null||abs(a[0]-cx)>a[2]/4||abs(a[1]-cy)>a[2]/4||abs(ln(a[2]/half)/ln(2.0))>=.5
+        if(!force&&!moved)return
+        if(tintBusy){tintAgain=true;return}
+        tintBusy=true;val done=tintDone
         runCatching{overlayWorker.execute{
-            val b=PaintedArea.boundsOf(cells)?:return@execute
-            val x0=(b.west+180)/360;val x1=(b.east+180)/360;val y0=CameraMath.mercatorY(b.north);val y1=CameraMath.mercatorY(b.south)
-            val cx=(x0+x1)/2;val cy=(y0+y1)/2;val half=max(x1-x0,y1-y0)/2*1.04
             val n=CacheCoverage.SIZE;val out=ByteArray(n*n*4);val grid=PaintedArea.GRID.toDouble()
             for(row in 0 until n){val my=cy-half+(row+.5)/n*2*half
                 for(col in 0 until n){val mx=cx-half+(col+.5)/n*2*half
@@ -717,8 +743,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                     val color=PaintedArea.COLORS[d];val i=(row*n+col)*4
                     out[i]=(color shr 16 and 255).toByte();out[i+1]=(color shr 8 and 255).toByte();out[i+2]=(color and 255).toByte();out[i+3]=120.toByte()
                 }}
-            root.post{if(done())terrain.coverage(out,doubleArrayOf(cx-half,cy-half,cx+half,cy+half))}
-        }}
+            root.post{tintBusy=false
+                if(tintSource===cells&&done()){terrain.coverage(out,doubleArrayOf(cx-half,cy-half,cx+half,cy+half));tintArea=doubleArrayOf(cx,cy,half)}
+                if(tintAgain){tintAgain=false;tint(true)}}
+        }}.onFailure{tintBusy=false}
     }
 
     // ---- Paint tab ----
@@ -755,7 +783,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         controls.addView(LinearLayout(activity).apply{
             for((i,v)in listOf(undo,erase,clear,route).withIndex())addView(v.apply{minimumHeight=0;minHeight=0;textSize=13f;setPadding(0,0,0,0)},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})},
             LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
-        val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
+        val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))};paintName=name
         controls.addView(name,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
         // The size and Download, at the bottom.
         val line=NativeUi.text(activity,"",12.5f).apply{maxLines=3};info=line
@@ -875,6 +903,15 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
             }
         }catch(e:Exception){downloading=false;showProgress();info?.let{it.setTextColor(NativeUi.orange);it.text=e.message?:"Could not start the download."}}
     }
+    /** The offline page's Paint tab, painted along a track at the brush's detail and named after it. */
+    fun paintTrack(line:List<Coordinate>,title:String){
+        if(line.size<2)return
+        topoTab=false;startRegion()
+        area.corridor(line,ROUTE_HALF_WIDTH,brush);areaChanged(true)
+        paintName?.setText(title);regionName=title
+        terrain.focus(line,15.0,animate=true)
+    }
+    private var paintName:EditText?=null
     private var paintControls:View?=null
     private var routesPane:LinearLayout?=null
     /** Paint along a route: the paint controls give way to a tab of the routes, each with
@@ -890,8 +927,8 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
             if(points.isNotEmpty())terrain.focus(points,15.0)}
         pane.removeAllViews()
         val heading=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
-        heading.addView(TextView(activity).apply{text="←";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);contentDescription="Back to Paint"
-            background=NativeUi.pressable(activity,NativeUi.background(activity,NativeUi.chip,17));isClickable=true;setOnClickListener{back()}},LinearLayout.LayoutParams(dp(34),dp(34)).apply{marginEnd=dp(10)})
+        // The same back arrow as every bar's.
+        heading.addView(NativeUi.backLabel(activity,""){back()}.apply{contentDescription="Back to Paint";setPadding(dp(2),0,dp(6),0)},LinearLayout.LayoutParams(-2,dp(40)))
         heading.addView(NativeUi.text(activity,if(erasing)"Erase along a route" else "Paint along a route",16f).apply{setTypeface(null,android.graphics.Typeface.BOLD)},LinearLayout.LayoutParams(0,-2,1f))
         pane.addView(heading)
         pane.addView(label(if(erasing)"Eraser" else "Brush: ${PaintedArea.NAMES[brush]}"))

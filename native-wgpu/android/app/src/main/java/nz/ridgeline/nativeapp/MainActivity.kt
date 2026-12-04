@@ -127,6 +127,7 @@ class MainActivity:Activity(){
         trackSheet.onOpenTaOffline={slug->trackSheet.hide();layersUi.dismiss()
             val name=slug?.let{trackSheet.teAraroa?.bySlug?.get(it)?.name}?.let{if(it.length<=24)it else "Back"}?:"Te Araroa"
             offlineUi.openTeAraroa(slug,name){if(slug!=null)trackSheet.showTaSection(slug)else trackSheet.showTeAraroa()}}
+        trackSheet.onOpenTrackOffline={line,title->trackSheet.hide();layersUi.dismiss();offlineUi.paintTrack(line,title)}
         // One bottom bar at a time: a track, a route or an offline page opening closes the others.
         offlineUi.onOpened={trackSheet.hide();planner.closeRoute()}
         trackSheet.onShown={offlineUi.back();planner.closeRoute()}

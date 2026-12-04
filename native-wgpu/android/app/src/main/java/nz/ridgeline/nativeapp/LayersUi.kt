@@ -40,9 +40,11 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
             setOnClickListener{if(advanced!=flag){advanced=flag;render()}}
         },LinearLayout.LayoutParams(0,dp(36),1f))
         panel.addView(tabs);panel.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,dp(1)))
-        val content=NativeUi.column(activity);panel.addView(ScrollView(activity).apply{addView(content)},LinearLayout.LayoutParams(-1,0,1f))
+        // As tall as its content, scrolling only when that is taller than the screen allows.
+        val most=activity.resources.displayMetrics.heightPixels-dp(52+16+80)
+        val content=NativeUi.column(activity);panel.addView(object:ScrollView(activity){override fun onMeasure(w:Int,h:Int){super.onMeasure(w,MeasureSpec.makeMeasureSpec(most,MeasureSpec.AT_MOST))}}.apply{addView(content)},LinearLayout.LayoutParams(-1,-2))
         if(advanced)advanced(content)else basic(content)
-        cover.addView(panel,FrameLayout.LayoutParams(minOf(dp(296),activity.resources.displayMetrics.widthPixels-dp(82)),-1,Gravity.TOP or Gravity.END).apply{topMargin=dp(52);bottomMargin=dp(16);marginEnd=dp(10)})
+        cover.addView(panel,FrameLayout.LayoutParams(minOf(dp(296),activity.resources.displayMetrics.widthPixels-dp(82)),-2,Gravity.TOP or Gravity.END).apply{topMargin=dp(52);bottomMargin=dp(16);marginEnd=dp(10)})
         // The holder does not intercept touches; only the panel is clickable.
         // Above any bottom bar (they are raised 12 dp): the layers open in front of them.
         cover.elevation=dp(30).toFloat()

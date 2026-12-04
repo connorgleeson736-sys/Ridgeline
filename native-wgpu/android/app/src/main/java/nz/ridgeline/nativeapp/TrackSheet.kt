@@ -694,6 +694,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         if(line.size<2){chart.visibility=View.GONE;return}
         if(!currentTa&&!currentIsHut)partOfTeAraroa(id,line)
         lineNow=line;onLine(line,null)
+        // A track or walk: Download for offline opens the offline page painted along it.
+        if(!currentTa&&!currentIsHut){offlineButton.visibility=View.VISIBLE;val title=name.text.toString();offlineButton.setOnClickListener{onOpenTrackOffline(lineNow,title)}}
         if(keepView){keepView=false;fitNext=false}else if(fitNext){fitNext=false;onFit(line)}else onFit(line)
         stats[0].value(distance(DocTracks.length(line)));wholeStats[0]=distance(DocTracks.length(line))
         showParts(found)
@@ -1159,6 +1161,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     @Volatile private var taDownloading=false
     /** Opens the Te Araroa offline bar (OfflineUi.openTeAraroa), on the leg holding the section [slug] if given. */
     var onOpenTaOffline:(String?)->Unit={}
+    /** Opens the offline page painted along a track's line ([title] names the download). */
+    var onOpenTrackOffline:(List<Coordinate>,String)->Unit={_,_->}
     /** One region of a Te Araroa download: its name, the sections whose huts and alerts
      * come with it, and its map cells (worked out off the main thread). */
     class TaPart(val title:String,val sections:List<TeAraroa.Section>,val cells:()->Map<Int,Int>)
