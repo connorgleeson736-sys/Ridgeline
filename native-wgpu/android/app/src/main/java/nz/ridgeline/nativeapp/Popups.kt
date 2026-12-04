@@ -17,7 +17,7 @@ import android.widget.*
 internal object Popups {
     private fun dp(a:Activity,v:Int)=NativeUi.dp(a,v)
     /** One menu choice; [danger] shows it in red below a line (Delete). */
-    class Item(val label:String,val danger:Boolean=false,val action:()->Unit)
+    class Item(val label:String,val danger:Boolean=false,val note:Boolean=false,val action:()->Unit={})
 
     /** A menu beside [anchor]: a rounded card of choices; a tap outside closes it. */
     fun menu(anchor:View,items:List<Item>){
@@ -27,6 +27,9 @@ internal object Popups {
             isOutsideTouchable=true;elevation=dp(a,12).toFloat();setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))}
         var lined=false
         for(item in items){
+            // A note at the top (Download failed at 62%): small, not a choice, a line under it.
+            if(item.note){card.addView(TextView(a).apply{text=item.label;textSize=13f;setTextColor(NativeUi.orange);setTypeface(null,Typeface.BOLD);setPadding(dp(a,18),dp(a,8),dp(a,22),dp(a,8))},LinearLayout.LayoutParams(-1,-2))
+                card.addView(View(a).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1).apply{bottomMargin=dp(a,4)});continue}
             if(item.danger&&!lined&&card.childCount>0){lined=true;card.addView(View(a).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1).apply{topMargin=dp(a,4);bottomMargin=dp(a,4)})}
             card.addView(TextView(a).apply{text=item.label;textSize=15f;gravity=Gravity.CENTER_VERTICAL;minWidth=dp(a,190)
                 setTextColor(if(item.danger)NativeUi.orange else NativeUi.ink);setPadding(dp(a,18),0,dp(a,22),0)

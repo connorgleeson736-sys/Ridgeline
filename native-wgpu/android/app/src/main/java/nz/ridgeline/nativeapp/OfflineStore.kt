@@ -47,7 +47,8 @@ class OfflineStore(context:Context,name:String="offline-v1.sqlite"):SQLiteOpenHe
         val digest=MessageDigest.getInstance("SHA-256").digest(url.toByteArray());val hex="0123456789abcdef"
         return buildString(64){for(byte in digest){val n=byte.toInt() and 255;append(hex[n ushr 4]);append(hex[n and 15])}}
     }
-    override fun onOpen(db:SQLiteDatabase){super.onOpen(db);if(!db.isReadOnly)db.execSQL("UPDATE regions SET status='Partial · interrupted' WHERE status='Downloading'")}
+    // A download the app was closed during: interrupted, keeping how far it got ("Downloading · 41%").
+    override fun onOpen(db:SQLiteDatabase){super.onOpen(db);if(!db.isReadOnly)db.execSQL("UPDATE regions SET status='Partial · interrupted'||substr(status,12) WHERE status LIKE 'Downloading%'")}
 
     fun read(url:String):ByteArray?{
         if(resourceState.get()==0||!hasResources())return null
@@ -78,6 +79,23 @@ class OfflineStore(context:Context,name:String="offline-v1.sqlite"):SQLiteOpenHe
             db.setTransactionSuccessful()
         }finally{db.endTransaction()}
         resourceState.set(1)
+    }
+    /** Stored keys of [urls] (as [read] finds them). */
+    fun keysOf(urls:Collection<String>)=urls.map{key(it)}
+    /** Which of [keys] are already stored (in any region). */
+    fun existing(keys:Collection<String>):Set<String>{
+        if(keys.isEmpty()||resourceState.get()==0||!hasResources())return emptySet()
+        val out=HashSet<String>()
+        for(chunk in keys.distinct().chunked(400)){
+            readHandle.get().rawQuery("SELECT key FROM resources WHERE key IN (${chunk.joinToString(","){"?"}})",chunk.toTypedArray()).use{while(it.moveToNext())out+=it.getString(0)}}
+        return out
+    }
+    /** Stored files (by key) joining [region] without being written again. */
+    @Synchronized fun join(region:String,keys:Collection<String>){
+        if(keys.isEmpty())return
+        val db=writableDatabase;db.beginTransaction()
+        try{for(k in keys)db.insertWithOnConflict("membership",null,ContentValues().apply{put("region",region);put("key",k)},SQLiteDatabase.CONFLICT_IGNORE);db.setTransactionSuccessful()}
+        finally{db.endTransaction()}
     }
     @Synchronized fun rename(id:String,name:String){writableDatabase.update("regions",ContentValues().apply{put("name",name)},"id=?",arrayOf(id))}
     /** Continue an existing region in place (its stored files are reused). */

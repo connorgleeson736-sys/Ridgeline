@@ -129,3 +129,15 @@ internal class CentredIconSpan(private val icon:android.graphics.drawable.Drawab
         icon.setBounds(x.toInt(),(centre-h/2f).toInt(),x.toInt()+icon.intrinsicWidth,(centre+h/2f).toInt());icon.draw(canvas)
     }
 }
+
+/** A small circular progress ring: a pale track and an accent arc that fills clockwise. */
+internal class ProgressRing(context:Context):android.view.View(context){
+    var fraction=0f;set(v){val c=v.coerceIn(0f,1f);if(c!=field){field=c;invalidate()}}
+    private val density=context.resources.displayMetrics.density
+    private val track=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{style=android.graphics.Paint.Style.STROKE;strokeWidth=3f*density;color=NativeUi.line}
+    private val arc=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{style=android.graphics.Paint.Style.STROKE;strokeWidth=3f*density;strokeCap=android.graphics.Paint.Cap.ROUND;color=NativeUi.orange}
+    override fun onDraw(canvas:android.graphics.Canvas){
+        val inset=track.strokeWidth/2+density;val box=android.graphics.RectF(inset,inset,width-inset,height-inset)
+        canvas.drawOval(box,track);if(fraction>0f)canvas.drawArc(box,-90f,360f*fraction,false,arc)
+    }
+}

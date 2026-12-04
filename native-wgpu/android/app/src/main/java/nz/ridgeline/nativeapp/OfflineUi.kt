@@ -225,8 +225,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         content.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
             addView(estimate,LinearLayout.LayoutParams(0,-2,1f));addView(download,LinearLayout.LayoutParams(dp(124),dp(46)).apply{marginStart=dp(10)})},
             LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
-        // The download bar first, as on every offline page: always in view while downloading.
-        content.addView(progressSection(),0)
+        // The download bar at the foot, under Download, as on every offline page.
+        content.addView(progressSection())
         val heading=if(back==null)NativeUi.text(activity,"Te Araroa offline",13.5f) else null
         val panel=bottomPanel(heading,"Close Te Araroa offline",.62f,{closeBar()},content,back=back?.let{b->{closeBar();b()}},backLabel=backLabel,under=scope,
             tallFraction=TALL_FRACTION,onTall={on->val screen=(root.height.takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)
@@ -243,8 +243,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val content=NativeUi.column(activity)
         val paintPane=paintPane()
         val topoPane=NativeUi.column(activity)
-        // The download bar first, shared by both tabs: always in view while downloading.
-        content.addView(progressSection());content.addView(paintPane);content.addView(topoPane);showProgress()
+        // The download bar at the foot, under Download (shared by both tabs).
+        content.addView(paintPane);content.addView(topoPane);content.addView(progressSection());showProgress()
         // Tabs under the heading: Paint, Topo map, and Te Araroa (its own page; ← comes back here).
         fun select(topo:Boolean){
             topoTab=topo
@@ -357,7 +357,15 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         }
     }
     /** Stopped, interrupted or failed part way (not the one downloading now). */
-    private fun unfinished(region:OfflineStore.Region)=region.status.startsWith("Partial")||region.status=="Downloading"&&!downloading
+    private fun unfinished(region:OfflineStore.Region)=region.status.startsWith("Partial")||region.status.startsWith("Downloading")&&!downloading
+    /** Why and where an unfinished download stopped: "Download failed at 62%". */
+    private fun stoppedNote(region:OfflineStore.Region):String{
+        val percent=Regex("(\\d+)%").find(region.status)?.groupValues?.get(1)
+        val what=when{region.status.contains("cancelled")->"Download stopped";region.status.contains("interrupted")||region.status.startsWith("Downloading")->"Download interrupted";else->"Download failed"}
+        return if(percent!=null)"$what at $percent%" else "$what part way"
+    }
+    /** The sidebar row's ring for the download now running. */
+    private var sidebarRing:ProgressRing?=null
     private fun link(text:String,action:()->Unit)=TextView(activity).apply{this.text=text;textSize=13f;setTextColor(NativeUi.link);gravity=Gravity.CENTER_VERTICAL;setPadding(0,0,dp(14),0);isClickable=true;isFocusable=true;background=NativeUi.pressable(activity,null);setOnClickListener{action()}}
     /** A saved region: its overview, name and size; tap to see it on the map, ⋯ for the rest.
      * Downloading: a ring filling as it goes; unfinished: ⚠. */
@@ -372,9 +380,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         details.addView(NativeUi.text(activity,region.name,13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
         details.addView(NativeUi.text(activity,String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0),11.5f).apply{setTextColor(NativeUi.detail)})
         row.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(10)})
-        val active=downloading&&region.status=="Downloading"
+        val active=downloading&&region.status.startsWith("Downloading")
         when{
-            active->row.addView(ProgressBar(activity).apply{isIndeterminate=true;indeterminateTintList=android.content.res.ColorStateList.valueOf(NativeUi.orange);contentDescription="Downloading"},LinearLayout.LayoutParams(dp(22),dp(22)).apply{marginEnd=dp(7)})
+            active->row.addView(ProgressRing(activity).apply{fraction=(fraction(progressText)?:0.0).toFloat();contentDescription="Downloading";sidebarRing=this},LinearLayout.LayoutParams(dp(22),dp(22)).apply{marginEnd=dp(7)})
             unfinished(region)->row.addView(TextView(activity).apply{text="⚠";textSize=15f;gravity=Gravity.CENTER;setTextColor(NativeUi.orange);isClickable=true;contentDescription="Unfinished. More for ${region.name}"
                 setOnClickListener{regionMenu(this,region,close)}},LinearLayout.LayoutParams(dp(36),dp(36)))
             else->row.addView(TextView(activity).apply{text="⋯";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="More for ${region.name}"
@@ -388,6 +396,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun regionMenu(anchor:View,region:OfflineStore.Region,close:()->Unit){
         val meta=region.metadata
         Popups.menu(anchor,listOfNotNull(
+            if(unfinished(region))Popups.Item(stoppedNote(region),note=true) else null,
             if(meta!=null&&!downloading&&unfinished(region))Popups.Item("Resume"){resume(region,meta)} else null,
             Popups.Item("Rename"){Popups.input(activity,"Rename region",region.name,60){name->loader.renameRegion(region.id,name){refreshRegions()}}},
             Popups.Item("Delete",danger=true){Popups.confirm(activity,"Delete ${region.name} from this device?","Delete",danger=true){
@@ -496,11 +505,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun showProgress(){progressRow?.visibility=if(downloading)View.VISIBLE else View.GONE
         progressTitle?.text=downloadTitle.ifBlank{"Map"}
         progressView?.text=if(downloading)withPercent(progressText) else ""
-        progressBar?.let{showFraction(it)};showStatusChip()}
+        progressBar?.let{showFraction(it)};sidebarRing?.let{r->if(downloading)r.fraction=(fraction(progressText)?:0.0).toFloat()};showStatusChip()}
     /** The download bar: what is downloading, a bar filling as files arrive, how far, and Stop. */
     private var progressBar:ProgressBar?=null;private var progressTitle:TextView?=null
     private fun progressSection():LinearLayout{
-        val section=NativeUi.column(activity).apply{setPadding(0,dp(2),0,dp(10))}
+        val section=NativeUi.column(activity).apply{setPadding(0,dp(10),0,dp(2))}
         section.addView(label("Downloading"))
         val title=NativeUi.text(activity,"",13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2};progressTitle=title
         section.addView(title)

@@ -701,7 +701,21 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     }.getOrNull()
     /** Downloaded files waiting for one shared transaction (download thread only). */
     private val regionBatch=ThreadLocal<ArrayList<Pair<String,ByteArray>>?>()
-    private fun flushBatch(region:String){val batch=regionBatch.get()?:return;if(batch.isEmpty())return;offline.keepAll(region,batch);batch.clear()}
+    private fun flushBatch(region:String){
+        regionJoin.get()?.let{if(it.isNotEmpty()){offline.join(region,it);it.clear()}}
+        val batch=regionBatch.get()?:return;if(batch.isEmpty())return;offline.keepAll(region,batch);batch.clear()}
+    /** Stored files joining the region being downloaded (download thread only). */
+    private val regionJoin=ThreadLocal<ArrayList<String>?>()
+    /** [url]'s stored copy when the phone already has it (it joins the region being downloaded,
+     * nothing fetched); else null. */
+    private fun stored(url:String):ByteArray?{
+        val region=regionContext.get()?:return null
+        val key=offline.keysOf(listOf(url)).first()
+        if(key !in offline.existing(listOf(key)))return null
+        val bytes=offline.read(url)?:return null
+        regionJoin.get()?.add(key)?:offline.join(region,listOf(key))
+        return bytes
+    }
     private fun fetch(url:String):ByteArray{
         val body=fetchRecord(url);if(body.status !in 200..299)throw TileHttpException(body.status)
         regionContext.get()?.let{region->
@@ -924,7 +938,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         fun topoUrl(id:Id)=linz(TopoLayers.layer(id.z,display.topoSwitch,context.resources.displayMetrics.density.toDouble()),id,"webp")
         val downloadImagery=NativeImagery(context,::fetch,{z,x,y->linz("aerial",Id(z,x,y),"webp")},overviews,::checkPreparation,::localImage,{display},{file,offset->OverviewStream.tileUrl(overviewBase,file,offset)},::hostedFile,{file,offset->OverviewStream.correctedUrl(overviewBase,file,offset)})
         downloadJobs.execute{
-            val region=resume?.let{offline.reopen(it)}?:offline.begin(name,OfflineStore.Metadata(bounds,detail,display.base.name,if(labels!=null)overlays else includeTopo,encoded,also.filter{it!=display.base&&it!=MapSettings.Base.TOPO}.map{it.name},if(labels!=null)topoRaster else null));regionContext.set(region);regionBatch.set(ArrayList());val demDone=HashSet<Id>()
+            val region=resume?.let{offline.reopen(it)}?:offline.begin(name,OfflineStore.Metadata(bounds,detail,display.base.name,if(labels!=null)overlays else includeTopo,encoded,also.filter{it!=display.base&&it!=MapSettings.Base.TOPO}.map{it.name},if(labels!=null)topoRaster else null));regionContext.set(region);regionBatch.set(ArrayList());regionJoin.set(ArrayList());val demDone=HashSet<Id>()
             // Pacing: network starts in the last minute (all of the app's requests).
             val starts=java.util.ArrayDeque<Pair<Long,Long>>()
             fun pace(){
@@ -951,15 +965,16 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 val pixels=try{demPixels(fetch(linz("elevation",id,"png")))}catch(e:TileHttpException){if(e.code==404&&id.z>0)null else throw e}
                 if((pixels==null||pixels.any{!it.isFinite()})&&id.z>0)dem(id.parent())
             }
+            var savedPercent=-1
             try{
                 // The walker's extras first (small): usable offline even if the map stops part way.
                 if(extra!=null){view.post{if(!dead)progress("huts, pages and alerts")}
-                    extra{url->checkActive();try{fetch(url)}catch(e:Exception){if(e is IllegalStateException&&downloadCancel.get())throw e;null}}}
+                    extra{url->checkActive();stored(url)?:try{fetch(url)}catch(e:Exception){if(e is IllegalStateException&&downloadCancel.get())throw e;null}}}
                 // DOC's walks in the area: their lines, the walk list, and each walk's details,
                 // line, page and alerts, so a tapped track opens with its profile offline.
                 run{
                     view.post{if(!dead)progress("DOC tracks")}
-                    fun keep(url:String)=try{fetch(url)}catch(e:Exception){if(e is IllegalStateException&&downloadCancel.get())throw e;null}
+                    fun keep(url:String)=stored(url)?:try{fetch(url)}catch(e:Exception){if(e is IllegalStateException&&downloadCancel.get())throw e;null}
                     val infos=keep(DocWalks.listUrl())?.let{runCatching{DocWalks.parseList(String(it,Charsets.UTF_8))}.getOrNull()}.orEmpty()
                     val guids=LinkedHashSet<String>()
                     for((x,y) in DocWalks.dataTiles(bounds.west,bounds.south,bounds.east,bounds.north,painted)){checkActive()
@@ -971,11 +986,36 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 }
                 for(line in profiles)for(fine in listOf(false,true)){
                     val plan=RouteProfile.plan(line,fine,null)
-                    for(t in plan.tiles){if(fine&&t.z>detail)continue;checkActive();runCatching{fetch(linz("elevation",Id(t.z,t.x,t.y),"png"))}}
+                    for(t in plan.tiles){if(fine&&t.z>detail)continue;checkActive();val url=linz("elevation",Id(t.z,t.x,t.y),"png");if(stored(url)==null)runCatching{fetch(url)}}
                 }
                 var index=0;var waits=0
+                var aheadKeys:List<List<String>> = emptyList();var knownStored:Set<String> = emptySet()
+                // Every file a tile needs: its imagery (each map), labels, Topo and the elevation around it.
+                fun tileUrls(id:Id):List<String>{
+                    val urls=ArrayList(downloadImagery.inputs(id.z,id.x,id.y));for(more in extras)urls+=more.inputs(id.z,id.x,id.y)
+                    if(overlays&&id.z in 7..15)urls+=vectorUrl(id.z,id.x,id.y)
+                    if(topoRaster&&id.z<=TOPO_MAX_ZOOM)urls+=topoUrl(id)
+                    val dz=min(id.z,18);val f=1 shl(id.z-dz);val n=1 shl dz
+                    if(display.base!=MapSettings.Base.TOPO)for(dy in -1..1)for(dx in -1..1)urls+=linz("elevation",Id(dz,Math.floorMod(id.x/f+dx,n),(id.y/f+dy).coerceIn(0,n-1)),"png")
+                    return urls.distinct()
+                }
+                fun say(i:Int){
+                    if(i%5==0||i==tiles.lastIndex){val shown=i;view.post{if(!dead)progress(String.format(java.util.Locale.ROOT,"%,d / %,d",shown+1,tiles.size))}}
+                    // How far it got, kept with the region (a stopped or interrupted download shows it).
+                    val percent=(i+1)*100/tiles.size;if(percent>=savedPercent+2&&percent<100){savedPercent=percent;offline.status(region,"Downloading · $percent%")}
+                }
                 while(index<tiles.size){val id=tiles[index]
-                    checkActive();pace()
+                    checkActive()
+                    // Already on the phone (an edit, a resume, an area another region holds): the tile's
+                    // files join this region, nothing fetched or decoded again.
+                    // Looked up 200 tiles at a time: one query, not one per tile.
+                    if(index%200==0){val ahead=tiles.subList(index,minOf(tiles.size,index+200)).map{offline.keysOf(tileUrls(it))};aheadKeys=ahead;knownStored=offline.existing(ahead.flatten())}
+                    val keys=aheadKeys.getOrNull(index%200)?:offline.keysOf(tileUrls(id))
+                    if(keys.isNotEmpty()&&knownStored.containsAll(keys)){
+                        regionJoin.get()?.addAll(keys);if((regionJoin.get()?.size?:0)>=KEEP_BATCH*8)flushBatch(region)
+                        say(index);index++;continue
+                    }
+                    pace()
                     try{
                     regionSources.set(prefetch.advance(index,tiles.subList(index,minOf(index+2,tiles.size)).map(::inputs)))
                     downloadImagery.load(id.z,id.x,id.y)
@@ -984,8 +1024,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                     if(topoRaster&&id.z<=TOPO_MAX_ZOOM)try{fetch(topoUrl(id))}catch(e:TileHttpException){if(e.code!=404)throw e}
                     val dz=min(id.z,18);val f=1 shl(id.z-dz);val n=1 shl dz
                     if(display.base!=MapSettings.Base.TOPO)for(dy in -1..1)for(dx in -1..1)dem(Id(dz,Math.floorMod(id.x/f+dx,n),(id.y/f+dy).coerceIn(0,n-1)))
-                    val shown=index
-                    if(index%5==0||index==tiles.lastIndex)view.post{if(!dead)progress(String.format(java.util.Locale.ROOT,"%,d / %,d",shown+1,tiles.size))}
+                    say(index)
                     index++;waits=0
                     }catch(e:TileHttpException){
                         // LINZ (or Esri) says too many requests: wait and retry this tile.
@@ -1001,8 +1040,12 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 if(replaces!=null&&replaces!=region)offline.replace(replaces,region)
                 lastDownloadOutcome="Ready"
             }catch(e:Exception){runCatching{flushBatch(region)};val stopped=downloadCancel.get()||dead;lastDownloadOutcome=if(stopped)"cancelled" else "failed"
-                offline.status(region,if(stopped)"Partial · cancelled"else"Partial · source unavailable")}
-            finally{regionBatch.remove();regionSources.remove();prefetch.close();if(regionPrefetch===prefetch)regionPrefetch=null;regionContext.remove();view.post{if(!dead)done()}}
+                val at=if(savedPercent>=0)" · $savedPercent%" else ""
+                offline.status(region,(if(stopped)"Partial · cancelled" else "Partial · source unavailable")+at)
+                // An edit that did not finish: the region it was to replace stays as it was; this
+                // copy says what it is (Resume finishes it).
+                if(replaces!=null&&replaces!=region)runCatching{offline.rename(region,"$name · unsaved changes")}}
+            finally{regionBatch.remove();regionJoin.remove();regionSources.remove();prefetch.close();if(regionPrefetch===prefetch)regionPrefetch=null;regionContext.remove();view.post{if(!dead)done()}}
         }
     }
     private val profileJobs=Executors.newSingleThreadScheduledExecutor()
