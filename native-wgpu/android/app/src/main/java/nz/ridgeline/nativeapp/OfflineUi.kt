@@ -63,8 +63,6 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private var bar:View?=null
     private var pageSize="A4";private var landscape=false
     private var progressText=""
-    private var progressView:TextView?=null
-    private var progressRow:View?=null
     private val pageNames=RegionFrame.PAPER.keys.toList()+CUSTOM
     private val prefs=activity.getSharedPreferences("offline-paint",0)
     /** Painted areas download the imagery shown on the map, with NZ Topo and overlays. */
@@ -103,7 +101,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(endEdit)endEditing()
         stopPainting();removeFrame();root.removeCallbacks(hideHint);hintView?.let{root.removeView(it)};hintView=null
         if(bar!=null){onCover(0);onInset(0)}
-        bar?.let{root.removeView(it)};bar=null;progressView=null;progressRow=null;progressBar=null;progressTitle=null
+        bar?.let{root.removeView(it)};bar=null;footers.clear()
         tick?.let{root.removeCallbacks(it)};tick=null
         restoreStyle();loader.coverageOverride=false
         if(taBarOpen){taBarOpen=false;onHighlight(null);terrain.coverage(null,null)}
@@ -160,7 +158,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         }
         fun refreshEstimate(){
             val pick=chosen();val detail=taDetail;val generation=++taEstimate
-            val ok=pick.isNotEmpty()&&!downloading;download.isEnabled=ok;download.alpha=if(ok)1f else .45f
+            val ok=pick.isNotEmpty()||downloading;download.isEnabled=ok;download.alpha=if(ok)1f else .45f
             if(pick.isEmpty()){estimate.setTextColor(NativeUi.muted);estimate.text="Choose legs below.";return}
             estimate.setTextColor(NativeUi.ink)
             val km=pick.sumOf{it.length};val lo=Math.round(pick.sumOf{it.days.first});val hi=Math.round(pick.sumOf{it.days.second})
@@ -207,7 +205,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val legsScroll=ScrollView(activity).apply{addView(list)}
         content.addView(legsScroll,LinearLayout.LayoutParams(-1,dp(230)))
         download.setOnClickListener{
-            val pick=chosen();if(pick.isEmpty()||downloading)return@setOnClickListener
+            if(downloading){loader.cancelDownload();return@setOnClickListener}
+            val pick=chosen();if(pick.isEmpty())return@setOnClickListener
             val detail=taDetail
             download.isEnabled=false;twoLines(estimate,"Preparing…","")
             runCatching{taWorker.execute{
@@ -222,11 +221,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                 }
             }}
         }
-        content.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
-            addView(estimate,LinearLayout.LayoutParams(0,-2,1f));addView(download,LinearLayout.LayoutParams(dp(124),dp(46)).apply{marginStart=dp(10)})},
-            LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
+        content.addView(footer(estimate,download),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         // The download bar at the foot, under Download, as on every offline page.
-        content.addView(progressSection())
         val heading=if(back==null)NativeUi.text(activity,"Te Araroa offline",13.5f) else null
         val panel=bottomPanel(heading,"Close Te Araroa offline",.62f,{closeBar()},content,back=back?.let{b->{closeBar();b()}},backLabel=backLabel,under=scope,
             tallFraction=TALL_FRACTION,onTall={on->val screen=(root.height.takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)
@@ -244,7 +240,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val paintPane=paintPane()
         val topoPane=NativeUi.column(activity)
         // The download bar at the foot, under Download (shared by both tabs).
-        content.addView(paintPane);content.addView(topoPane);content.addView(progressSection());showProgress()
+        content.addView(paintPane);content.addView(topoPane);showProgress()
         // Tabs under the heading: Paint, Topo map, and Te Araroa (its own page; ← comes back here).
         fun select(topo:Boolean){
             topoTab=topo
@@ -457,7 +453,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         }catch(e:Exception){downloading=false;showProgress();throw e}
         return true
     }
-    private fun downloadDone(){downloading=false;progressText="";showProgress();loader.cameraChanged();refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}
+    private fun downloadDone(){downloading=false;progressText="";showProgress();updatePaintInfo();loader.cameraChanged();refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}
     /** Overview imagery ZIPs: attached packs (detach) and Add (Layers > Advanced). */
     fun imageryPacks(){
         val packs=loader.overviews.list()
@@ -502,27 +498,34 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** Adds [view] above the map but under the offline bar. */
     private fun addOverMap(view:View){root.addView(view,bar?.let{root.indexOfChild(it)}?.takeIf{it>=0}?:root.childCount,FrameLayout.LayoutParams(-1,-1))}
-    private fun showProgress(){progressRow?.visibility=if(downloading)View.VISIBLE else View.GONE
-        progressTitle?.text=downloadTitle.ifBlank{"Map"}
-        progressView?.text=if(downloading)withPercent(progressText) else ""
-        progressBar?.let{showFraction(it)};sidebarRing?.let{r->if(downloading)r.fraction=(fraction(progressText)?:0.0).toFloat()};showStatusChip()}
-    /** The download bar: what is downloading, a bar filling as files arrive, how far, and Stop. */
-    private var progressBar:ProgressBar?=null;private var progressTitle:TextView?=null
-    private fun progressSection():LinearLayout{
-        val section=NativeUi.column(activity).apply{setPadding(0,dp(10),0,dp(2))}
-        section.addView(label("Downloading"))
-        val title=NativeUi.text(activity,"",13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2};progressTitle=title
-        section.addView(title)
-        val line=downloadBar(dp(8));progressBar=line
-        section.addView(line,LinearLayout.LayoutParams(-1,dp(8)).apply{topMargin=dp(6)})
-        val count=NativeUi.text(activity,"",12f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(4),0,0)};progressView=count
-        section.addView(count)
-        val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(6),0,0)}
-        row.addView(NativeUi.text(activity,"Keep Razorback open until it finishes.",12.5f),LinearLayout.LayoutParams(0,-2,1f))
-        row.addView(NativeUi.button(activity,"Stop"){loader.cancelDownload()}.apply{textSize=13f;minimumHeight=0;minHeight=0},LinearLayout.LayoutParams(dp(84),dp(40)))
-        section.addView(row)
-        progressRow=section
-        return section
+    /** Each page's footer: its size line or, while downloading, the download bar in its place, and
+     * its Download button, which becomes Stop. */
+    private class Footer(val info:View,val progress:View,val title:TextView,val bar:ProgressBar,val count:TextView,val button:TextView,val label:CharSequence)
+    private val footers=ArrayList<Footer>()
+    private fun showProgress(){
+        for(f in footers){
+            f.progress.visibility=if(downloading)View.VISIBLE else View.GONE;f.info.visibility=if(downloading)View.GONE else View.VISIBLE
+            f.title.text=downloadTitle.ifBlank{"Map"};f.count.text=if(downloading)withPercent(progressText) else ""
+            showFraction(f.bar)
+            f.button.text=if(downloading)"Stop" else f.label;f.button.contentDescription=if(downloading)"Stop the download" else null
+            if(downloading){f.button.isEnabled=true;f.button.alpha=1f}
+        }
+        sidebarRing?.let{r->if(downloading)r.fraction=(fraction(progressText)?:0.0).toFloat()};showStatusChip()}
+    /** A footer: [info] (the size) with the download bar beside it in its place, then [extra]
+     * buttons and [download] (Stop while a download runs). */
+    private fun footer(info:View,download:TextView,vararg extra:Pair<View,Int>):LinearLayout{
+        val slot=FrameLayout(activity)
+        slot.addView(info,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER_VERTICAL))
+        val progress=NativeUi.column(activity).apply{visibility=View.GONE}
+        val title=NativeUi.text(activity,"",13f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+        val bar=downloadBar(dp(6));val count=NativeUi.text(activity,"",11.5f).apply{setTextColor(NativeUi.muted);maxLines=1}
+        progress.addView(title);progress.addView(bar,LinearLayout.LayoutParams(-1,dp(6)).apply{topMargin=dp(5);bottomMargin=dp(4)});progress.addView(count)
+        slot.addView(progress,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER_VERTICAL))
+        footers+=Footer(info,progress,title,bar,count,download,download.text)
+        return LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
+            addView(slot,LinearLayout.LayoutParams(0,-2,1f))
+            for((v,w)in extra)addView(v,LinearLayout.LayoutParams(dp(w),dp(46)).apply{marginStart=dp(8)})
+            addView(download,LinearLayout.LayoutParams(dp(if(extra.isEmpty())124 else 104),dp(46)).apply{marginStart=dp(if(extra.isEmpty())10 else 8)})}
     }
     private fun downloadBar(height:Int)=ProgressBar(activity,null,android.R.attr.progressBarStyleHorizontal).apply{
         max=1000;minimumHeight=height;progressTintList=android.content.res.ColorStateList.valueOf(NativeUi.orange)
@@ -759,9 +762,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             infoCard(line,"Saved with the painted area",if(base==MapSettings.Base.TOPO)listOf("NZ Topo50 at each colour’s detail","DOC tracks you can tap, with their profiles")
                 else listOf("${photoName(base)} photos at each colour’s detail","NZ Topo50","DOC tracks you can tap, with their profiles","Labels and huts","Elevation for 3D and profiles"))}
         val download=NativeUi.button(activity,if(editing!=null)"Save changes" else "Download",true){downloadPainted(name.text.toString())}.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD)};paintDownload=download
-        controls.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
-            addView(line,LinearLayout.LayoutParams(0,-2,1f));addView(download,LinearLayout.LayoutParams(dp(124),dp(46)).apply{marginStart=dp(10)})},
-            LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+        controls.addView(footer(line,download),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
         pane.addView(controls);pane.addView(routesTab)
         showBrush();updatePaintInfo()
         return pane
@@ -850,10 +851,11 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         }
         line.visibility=View.VISIBLE
         undoButton?.isEnabled=area.canUndo()
-        paintDownload?.let{val ok=!area.isEmpty()&&estimateTiles<=TileLoader.MAX_PAINTED_TILES;it.isEnabled=ok;it.alpha=if(ok)1f else .45f}
+        // While a download runs the button is Stop, always usable.
+        paintDownload?.let{val ok=downloading||!area.isEmpty()&&estimateTiles<=TileLoader.MAX_PAINTED_TILES;it.isEnabled=ok;it.alpha=if(ok)1f else .45f}
     }
     private fun downloadPainted(name:String){
-        if(downloading){Popups.toast(activity,"A region is already downloading.",false);return}
+        if(downloading){loader.cancelDownload();return}
         val cells=area.snapshot();val bounds=PaintedArea.boundsOf(cells)
         if(bounds==null){Popups.toast(activity,"Paint the area you want first.",false);return}
         val edit=editing
@@ -1080,7 +1082,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
             try{savePdf(bounds(),regionName.ifBlank{"Razorback map"})}catch(e:Exception){Popups.toast(activity,e.message?:"Could not save the PDF.",true)}
         }
         val download=NativeUi.button(activity,"Download",true){
-            if(downloading){Popups.toast(activity,"A region is already downloading.",false);return@button}
+            if(downloading){loader.cancelDownload();return@button}
             try{
                 val b=bounds();val maps=regionMaps();loader.regionEstimate(b,zoom(),maps,regionOverlays)
                 val imagery=maps.filter{it!=MapSettings.Base.TOPO}
@@ -1091,11 +1093,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
             }catch(e:Exception){downloading=false;showProgress();line.setTextColor(NativeUi.orange);line.text=e.message?:"Region could not be started."}
         }
         // Footer: the size on the left, PDF and Download on the right.
-        pane.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
-            addView(line,LinearLayout.LayoutParams(0,-2,1f))
-            addView(pdf.apply{textSize=13f},LinearLayout.LayoutParams(dp(98),dp(46)).apply{marginStart=dp(8)})
-            addView(download.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD)},LinearLayout.LayoutParams(dp(104),dp(46)).apply{marginStart=dp(8)})},
-            LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+        pane.addView(footer(line,download.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD)},pdf.apply{textSize=13f} to 98),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)});showProgress()
         overlay.post{bar?.height?.takeIf{it>0}?.let{overlay.bottomInset=it};if(pageSize==CUSTOM){overlay.page("A4",landscape);overlay.custom()}else overlay.page(pageSize,landscape);pageValue.text=pageText();refreshTopoInfo()}
     }
     /** The frame's four corners on the map (Mercator), clockwise from the top
