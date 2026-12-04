@@ -50,6 +50,15 @@ internal object NativeUi {
     fun pressable(context:Context,content:android.graphics.drawable.Drawable?)=android.graphics.drawable.RippleDrawable(
         android.content.res.ColorStateList.valueOf(if(dark)Color.argb(50,255,255,255)else Color.argb(40,35,61,52)),content,
         if(content==null)GradientDrawable().apply{setColor(Color.WHITE);cornerRadius=dp(context,8).toFloat()}else null)
+    /** When, in a few words: "today", "yesterday", "3 days ago", "2 Nov", "2 Mar 2025". */
+    fun ago(millis:Long,now:Long=System.currentTimeMillis()):String{
+        val zone=java.util.TimeZone.getDefault()
+        fun day(t:Long)=java.util.Calendar.getInstance(zone).apply{timeInMillis=t;set(java.util.Calendar.HOUR_OF_DAY,0);set(java.util.Calendar.MINUTE,0);set(java.util.Calendar.SECOND,0);set(java.util.Calendar.MILLISECOND,0)}.timeInMillis
+        val days=((day(now)-day(millis))/86_400_000L).toInt()
+        val year=java.util.Calendar.getInstance(zone).apply{timeInMillis=millis}.get(java.util.Calendar.YEAR)==java.util.Calendar.getInstance(zone).apply{timeInMillis=now}.get(java.util.Calendar.YEAR)
+        return when{days<=0->"today";days==1->"yesterday";days<7->"$days days ago"
+            else->java.text.SimpleDateFormat(if(year)"d MMM" else "d MMM yyyy",java.util.Locale.getDefault()).format(java.util.Date(millis))}
+    }
     fun column(context:Context)=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL}
     fun space(parent:LinearLayout,height:Int=10){parent.addView(View(parent.context),LinearLayout.LayoutParams(1,dp(parent.context,height)))}
     fun divider(parent:LinearLayout){parent.addView(View(parent.context).apply{setBackgroundColor(line)},LinearLayout.LayoutParams(-1,dp(parent.context,1)).apply{topMargin=dp(parent.context,10);bottomMargin=dp(parent.context,10)})}

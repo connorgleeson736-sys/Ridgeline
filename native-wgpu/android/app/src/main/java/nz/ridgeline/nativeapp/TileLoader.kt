@@ -291,6 +291,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         const val MAX_PAINTED_TILES=30_000
         /** DOC walks saved with one download (their details, lines, pages and alerts). */
         const val MAX_REGION_WALKS=200
+        /** A walker's extras ask for "$STEP3/12" to report their progress (nothing is fetched). */
+        const val STEP="razorback-step:"
         /** Image tiles in one region (was 2,000). */
         const val MAX_REGION_TILES=30_000
         /** Network requests a minute while a region downloads: under LINZ's
@@ -938,7 +940,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         fun topoUrl(id:Id)=linz(TopoLayers.layer(id.z,display.topoSwitch,context.resources.displayMetrics.density.toDouble()),id,"webp")
         val downloadImagery=NativeImagery(context,::fetch,{z,x,y->linz("aerial",Id(z,x,y),"webp")},overviews,::checkPreparation,::localImage,{display},{file,offset->OverviewStream.tileUrl(overviewBase,file,offset)},::hostedFile,{file,offset->OverviewStream.correctedUrl(overviewBase,file,offset)})
         downloadJobs.execute{
-            val region=resume?.let{offline.reopen(it)}?:offline.begin(name,OfflineStore.Metadata(bounds,detail,display.base.name,if(labels!=null)overlays else includeTopo,encoded,also.filter{it!=display.base&&it!=MapSettings.Base.TOPO}.map{it.name},if(labels!=null)topoRaster else null));regionContext.set(region);regionBatch.set(ArrayList());regionJoin.set(ArrayList());val demDone=HashSet<Id>()
+            val region=resume?.let{offline.reopen(it)}?:offline.begin(name,OfflineStore.Metadata(bounds,detail,display.base.name,if(labels!=null)overlays else includeTopo,encoded,also.filter{it!=display.base&&it!=MapSettings.Base.TOPO}.map{it.name},if(labels!=null)topoRaster else null,System.currentTimeMillis()));regionContext.set(region);regionBatch.set(ArrayList());regionJoin.set(ArrayList());val demDone=HashSet<Id>()
             // Pacing: network starts in the last minute (all of the app's requests).
             val starts=java.util.ArrayDeque<Pair<Long,Long>>()
             fun pace(){
@@ -968,18 +970,25 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
             var savedPercent=-1
             try{
                 // The walker's extras first (small): usable offline even if the map stops part way.
-                if(extra!=null){view.post{if(!dead)progress("huts, pages and alerts")}
-                    extra{url->checkActive();stored(url)?:try{fetch(url)}catch(e:Exception){if(e is IllegalStateException&&downloadCancel.get())throw e;null}}}
+                // Each stage counts up in the bar: "Huts and pages · 3 / 12", "DOC tracks · 40 / 140", "Map · 1,240 / 5,600".
+                fun stage(name:String,done:Int,total:Int){view.post{if(!dead)progress(String.format(java.util.Locale.ROOT,"%s · %,d / %,d",name,done,maxOf(total,1)))}}
+                if(extra!=null){stage("Huts and pages",0,1)
+                    // The walker's extras report each step by asking for STEP (no fetch): "step:3/12".
+                    extra{url->checkActive()
+                        if(url.startsWith(STEP)){val (i,n)=url.removePrefix(STEP).split("/").map{it.toIntOrNull()?:0};stage("Huts and pages",i,n);null}
+                        else stored(url)?:try{fetch(url)}catch(e:Exception){if(e is IllegalStateException&&downloadCancel.get())throw e;null}}}
                 // DOC's walks in the area: their lines, the walk list, and each walk's details,
                 // line, page and alerts, so a tapped track opens with its profile offline.
                 run{
-                    view.post{if(!dead)progress("DOC tracks")}
+                    stage("DOC tracks",0,1)
                     fun keep(url:String)=stored(url)?:try{fetch(url)}catch(e:Exception){if(e is IllegalStateException&&downloadCancel.get())throw e;null}
                     val infos=keep(DocWalks.listUrl())?.let{runCatching{DocWalks.parseList(String(it,Charsets.UTF_8))}.getOrNull()}.orEmpty()
                     val guids=LinkedHashSet<String>()
-                    for((x,y) in DocWalks.dataTiles(bounds.west,bounds.south,bounds.east,bounds.north,painted)){checkActive()
+                    val dataTiles=DocWalks.dataTiles(bounds.west,bounds.south,bounds.east,bounds.north,painted)
+                    for((i,xy) in dataTiles.withIndex()){checkActive();val (x,y)=xy;stage("Finding DOC tracks",i,dataTiles.size)
                         keep(DocWalks.linesUrl(DocWalks.DATA_ZOOM,x,y))?.let{runCatching{DocTracks.parseWalkLines(String(it,Charsets.UTF_8))}.getOrNull()}?.forEach{guids+=it.guid}}
-                    for(g in guids.take(MAX_REGION_WALKS)){checkActive()
+                    val walks=guids.take(MAX_REGION_WALKS)
+                    for((i,g) in walks.withIndex()){checkActive();stage("DOC tracks",i,walks.size)
                         keep(DocTracks.walkByGuidUrl(g));keep(DocTracks.lineUrl(g))
                         keep(infos[g]?.page?.takeIf{it.startsWith("https://")}?:"https://www.doc.govt.nz/link/${g.replace("-","")}.aspx")
                         keep("https://www.doc.govt.nz/api/alerts/guid/${g.lowercase()}")}
@@ -1000,7 +1009,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                     return urls.distinct()
                 }
                 fun say(i:Int){
-                    if(i%5==0||i==tiles.lastIndex){val shown=i;view.post{if(!dead)progress(String.format(java.util.Locale.ROOT,"%,d / %,d",shown+1,tiles.size))}}
+                    if(i%5==0||i==tiles.lastIndex)stage("Map",i+1,tiles.size)
                     // How far it got, kept with the region (a stopped or interrupted download shows it).
                     val percent=(i+1)*100/tiles.size;if(percent>=savedPercent+2&&percent<100){savedPercent=percent;offline.status(region,"Downloading · $percent%")}
                 }

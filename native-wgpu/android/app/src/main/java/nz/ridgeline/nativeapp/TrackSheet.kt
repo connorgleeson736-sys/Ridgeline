@@ -1193,7 +1193,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         val extra:((String)->ByteArray?)->Unit={get->
             val seen=HashSet<String>()
             fun once(url:String)=if(seen.add(url))get(url)else null
-            for(s in sections){
+            for((step,s) in sections.withIndex()){
+                get("${TileLoader.STEP}$step/${sections.size}")
                 // The Trust's alerts: saved for offline, reduced to the alerts (shown with
                 // their date); not kept in the region (each section's data is ~600 KB).
                 val alertsUrl=TeAraroa.trackApi(s.slug)

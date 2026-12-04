@@ -374,7 +374,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         row.addView(image,LinearLayout.LayoutParams(dp(50),dp(42)))
         val details=NativeUi.column(activity)
         details.addView(NativeUi.text(activity,region.name,13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
-        details.addView(NativeUi.text(activity,String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0),11.5f).apply{setTextColor(NativeUi.detail)})
+        val size=String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0)
+        details.addView(NativeUi.text(activity,meta?.saved?.let{"$size · saved ${NativeUi.ago(it)}"}?:size,11.5f).apply{setTextColor(NativeUi.detail)})
         row.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(10)})
         val active=downloading&&region.status.startsWith("Downloading")
         when{

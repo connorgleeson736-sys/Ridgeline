@@ -529,7 +529,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             }
             if(list.getChildAt(index+1)!==card.view){(card.view.parent as? LinearLayout)?.removeView(card.view);list.addView(card.view,index+1)}
             if(card.name.text.toString()!=row.name)card.name.text=row.name
-            val summaryText=formatDistance(row.lengthMeters);if(card.summary.text.toString()!=summaryText)card.summary.text=summaryText
+            val summaryText="${formatDistance(row.lengthMeters)} · edited ${NativeUi.ago(row.updatedMillis)}";if(card.summary.text.toString()!=summaryText)card.summary.text=summaryText
             card.pill.visibility=if(from==null&&(row.id in state.opened||state.id==row.id))View.VISIBLE else View.GONE
             // Picking a route to combine with: the first one is left out, and no ⋯.
             card.view.visibility=if(row.id==from)View.GONE else View.VISIBLE;card.more.visibility=if(from==null)View.VISIBLE else View.GONE
