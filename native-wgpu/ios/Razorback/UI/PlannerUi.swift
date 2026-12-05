@@ -24,6 +24,22 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private let sheet: NativeSheet
     private let title = UITextField()
     private let summary = NativeUi.text("", 12)
+    /// Inside the name box, on the right: "Saving…" while a change is stored, then "✓ Saved".
+    private let saveLabel = NativeUi.text("", 12)
+    private static let SAVED_GREEN = NativeUi.rgb(46, 139, 78)
+    private func showSaveLabel() {
+        let st = controller.state
+        let (text, color): (String, UIColor)
+        if st.points.isEmpty { (text, color) = ("", NativeUi.muted) }
+        else if st.error != nil || st.saveState == .error { (text, color) = ("Not saved", NativeUi.orange) }
+        else if st.saveState == .saving { (text, color) = ("Saving…", NativeUi.muted) }
+        else if st.saveState == .saved { (text, color) = ("✓ Saved", PlannerUi.SAVED_GREEN) }
+        else { (text, color) = ("", NativeUi.muted) }
+        if saveLabel.text != text { saveLabel.text = text; if !text.isEmpty { UIAccessibility.post(notification: .announcement, argument: text) } }
+        saveLabel.textColor = color; saveLabel.font = NativeUi.font(12, bold: color == PlannerUi.SAVED_GREEN)
+        let hidden = text.isEmpty || title.isFirstResponder
+        if saveLabel.isHidden != hidden { saveLabel.isHidden = hidden }
+    }
     private let chart = ElevationProfileView()
     private let tools = UIStackView()
     private var edit: UIButton!, undo: UIButton!, delete: UIButton!
@@ -77,11 +93,19 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         sheet.attach()
         // The route sheet: name, stats, a chart filling the expanded sheet, then the tools.
         title.placeholder = "Route name"; title.font = NativeUi.font(16); title.textColor = NativeUi.ink
-        title.backgroundColor = NativeUi.surface; title.layer.cornerRadius = 4; title.layer.borderWidth = 1; title.layer.borderColor = NativeUi.line.cgColor
+        // The name box, with "Saving…" / "✓ Saved" on its right (hidden while the name is typed).
+        let nameBox = UIStackView(); nameBox.axis = .horizontal; nameBox.alignment = .center; nameBox.spacing = 6
+        nameBox.backgroundColor = NativeUi.surface; nameBox.layer.cornerRadius = 4; nameBox.layer.borderWidth = 1; nameBox.layer.borderColor = NativeUi.line.cgColor
+        nameBox.isLayoutMarginsRelativeArrangement = true; nameBox.layoutMargins = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 10)
+        title.setContentHuggingPriority(.defaultLow, for: .horizontal); title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        saveLabel.numberOfLines = 1; saveLabel.isHidden = true
+        saveLabel.setContentHuggingPriority(.required, for: .horizontal); saveLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        nameBox.addArrangedSubview(title); nameBox.addArrangedSubview(saveLabel)
+        title.heightAnchor.constraint(equalTo: nameBox.heightAnchor).isActive = true
         title.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 1)); title.leftViewMode = .always; title.returnKeyType = .done
         title.delegate = self; title.accessibilityLabel = "Route name"
         title.addTarget(self, action: #selector(nameChanged), for: .editingChanged)
-        heading.pin(title, top: 0, leading: 0, bottom: 6, trailing: 0, height: 40)
+        heading.pin(nameBox, top: 0, leading: 0, bottom: 6, trailing: 0, height: 40)
         sheet.content.addArrangedSubview(heading)
         statRow.axis = .horizontal; statRow.distribution = .fillEqually; statRow.spacing = 8; statRow.alignment = .top
         for s in stats { s.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true; statRow.addArrangedSubview(s) }
@@ -114,7 +138,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         sheet.onSnap = { [weak self] expanded in
             guard let self = self else { return }
             chartWrap.isHidden = !expanded; self.spacer.isHidden = expanded; self.heading.isHidden = !expanded
-            self.summary.isHidden = !(expanded && self.controller.state.drawing)
+            self.summary.isHidden = !(expanded && self.controller.state.drawing && !(self.summary.text ?? "").isEmpty)
             if !expanded { self.chart.clearInspection() }
         }
         for b in rangeBadges { mapHost.addSubview(b) }
@@ -158,14 +182,15 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private func toast(_ message: String) { Toast.show(terrain, message) }
     @objc private func nameChanged() { controller.name(title.text ?? "") }
     func textFieldShouldReturn(_ field: UITextField) -> Bool { field.resignFirstResponder(); return true }
-    func textFieldDidEndEditing(_ field: UITextField) { if field === title { controller.flush() } }
+    func textFieldDidEndEditing(_ field: UITextField) { if field === title { controller.flush(); showSaveLabel() } }
+    func textFieldDidBeginEditing(_ field: UITextField) { if field === title { showSaveLabel() } }
     func textField(_ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
         ((field.text ?? "") as NSString).replacingCharacters(in: range, with: string).count <= 80
     }
     private static func formatDistance(_ m: Double) -> String { m >= 1000 ? String(format: "%.2f km", m / 1000) : "\(Int(m.rounded())) m" }
 
     private func changed(_ state: RouteController.State, _ change: RouteController.Change) {
-        if combiningPending && change == .opened { combineSelection.removeAll(); combineOrder.removeAll(); combiningPending = false }
+        if combiningPending && change == .opened { combiningPending = false }
         else if state.error != nil && !state.busy { combiningPending = false }
         if !restoring && state.loaded {
             restoring = true
@@ -180,12 +205,10 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         if title.text != state.name && !title.isFirstResponder { title.text = state.name }
         edit.setTitle(state.drawing ? "Done" : "Edit", for: .normal); edit.isEnabled = state.loaded && !state.busy
         undo.isEnabled = state.drawing && state.canUndo && !state.busy; delete.isEnabled = state.drawing && state.selected >= 0 && !state.busy
-        let saved: String
-        if let e = state.error { saved = e } else {
-            switch state.saveState { case .saving: saved = "Saving…"; case .saved: saved = "Saved"; case .error: saved = "Not saved"; default: saved = "Tap the map to add points" }
-        }
         if change != .preview && state.points != summaryPoints { summaryPoints = state.points; routeLength = NativeGeo.length(state.points) }
-        summary.text = "\(state.points.count) points · \(saved)"; summary.isHidden = !(sheet.expanded() && state.drawing)
+        showSaveLabel()
+        summary.text = state.error ?? (state.points.isEmpty ? "Tap the map to add points" : "")
+        summary.isHidden = !(sheet.expanded() && state.drawing && !(summary.text ?? "").isEmpty)
         if state.id != lastId { lastId = state.id; if let id = state.id { preferences.set(id, forKey: "active") } else { preferences.removeObject(forKey: "active") } }
         stats[0].value(PlannerUi.formatDistance(routeLength))
         if let id = state.id { passive[id] = state.points }
@@ -410,21 +433,28 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private var unfinished = 0
     private weak var unfinishedView: UILabel?
     func setUnfinished(_ count: Int) { unfinished = count; showUnfinished() }
+    /// The Offline maps tab's label: "Offline maps  ⚠" while a download is unfinished.
     private func showUnfinished() {
         guard let v = unfinishedView else { return }
-        v.isHidden = unfinished <= 0; v.text = "⚠ \(unfinished)"
-        v.accessibilityLabel = "\(unfinished) unfinished offline region\(unfinished == 1 ? "" : "s"), listed above"
+        let on = preferences.bool(forKey: "offlineTab")
+        let text = NSMutableAttributedString(string: "Offline maps", attributes: [.font: NativeUi.font(13, bold: on), .foregroundColor: on ? NativeUi.onInk : NativeUi.ink])
+        if unfinished > 0 { text.append(NSAttributedString(string: "  ⚠", attributes: [.font: NativeUi.font(13, bold: on), .foregroundColor: on ? NativeUi.onInk : NativeUi.orange])) }
+        v.attributedText = text
+        v.accessibilityLabel = unfinished > 0 ? "Offline maps, \(unfinished) unfinished" : "Offline maps"
     }
+    /// Shows the sidebar's chosen tab (Routes or Offline maps).
+    private var applyTab: () -> Void = {}
+    /// Combine with…: the route chosen first; the sidebar's list picks the one to join it.
+    private var combineFrom: String?
+    private weak var combineBanner: UILabel?, routesButtons: UIView?
     /// Fills the drawer's saved-regions section under the routes (OfflineUi).
     var savedRegions: (UIStackView, @escaping () -> Void) -> Void = { _, _ in }
     private weak var drawerList: UIStackView?
     private var drawerCards: [String: Card] = [:]
-    private var combineSelection: [String: Bool] = [:], combineOrder: [String] = []
     private var combiningPending = false
-    private weak var combineButton: UIButton?, closeAllButton: UIButton?
-    private final class Card { let view: UIStackView, check: CheckBox, name: UILabel, thumb: DrawnView, summary: UILabel, open: UIButton, close: UIButton, order: UIButton; var points: [Coordinate] = []
-        init(_ view: UIStackView, _ check: CheckBox, _ name: UILabel, _ thumb: DrawnView, _ summary: UILabel, _ open: UIButton, _ close: UIButton, _ order: UIButton) {
-            self.view = view; self.check = check; self.name = name; self.thumb = thumb; self.summary = summary; self.open = open; self.close = close; self.order = order
+    private final class Card { let view: UIView, row: TapRow, name: UILabel, thumb: DrawnView, summary: UILabel, pill: UILabel, more: UIButton
+        init(_ view: UIView, _ row: TapRow, _ name: UILabel, _ thumb: DrawnView, _ summary: UILabel, _ pill: UILabel, _ more: UIButton) {
+            self.view = view; self.row = row; self.name = name; self.thumb = thumb; self.summary = summary; self.pill = pill; self.more = more
         }
     }
     private func loadSearch() {
@@ -437,6 +467,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     }
     @discardableResult func dismissDrawer() -> Bool {
         guard let view = drawer else { return false }
+        combineFrom = nil
         view.removeFromSuperview(); drawer = nil; searchResults = nil; routesContent = []; searchWork?.cancel(); drawerCards.removeAll()
         return true
     }
@@ -473,34 +504,67 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         close.widthAnchor.constraint(equalToConstant: 40).isActive = true; close.heightAnchor.constraint(equalToConstant: 40).isActive = true
         top.addArrangedSubview(close)
         let topWrap = UIView(); topWrap.pin(top, top: 8, leading: 0, bottom: 2, trailing: 0); column.addArrangedSubview(topWrap)
-        let headingLabel = NativeUi.text("Saved routes", 17, bold: true)
-        let headingWrap = UIView(); headingWrap.pin(headingLabel, top: 10, leading: 0, bottom: 6, trailing: 0); column.addArrangedSubview(headingWrap)
+        // Two tabs: Routes and Offline maps (⚠ on it while a download is unfinished); each starts
+        // with its own Create new. The sidebar opens on the tab used last.
+        let tabs = UIView(); tabs.backgroundColor = NativeUi.chip; tabs.layer.cornerRadius = 11
+        let tabRow = UIStackView(); tabRow.axis = .horizontal; tabRow.distribution = .fillEqually
+        tabs.pin(tabRow, top: 3, leading: 3, bottom: 3, trailing: 3)
+        let routesTab = UILabel(), offlineTab = UILabel()
+        for (v, offline) in [(routesTab, false), (offlineTab, true)] {
+            v.textAlignment = .center; v.layer.cornerRadius = 8; v.clipsToBounds = true; v.isUserInteractionEnabled = true
+            v.isAccessibilityElement = true; v.accessibilityTraits = .button
+            v.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            v.addGestureRecognizer(UITapGestureRecognizer(target: self, action: offline ? #selector(offlineTabTapped) : #selector(routesTabTapped)))
+            tabRow.addArrangedSubview(v)
+        }
+        let tabsWrap = UIView(); tabsWrap.pin(tabs, top: 8, leading: 0, bottom: 6, trailing: 0); column.addArrangedSubview(tabsWrap)
+        unfinishedView = offlineTab
+        // Routes: Import GPX and Create new, side by side.
         let importButton = NativeUi.button("Import GPX") { [weak self] in self?.dismissDrawer(); self?.importGpx() }; importButton.titleLabel?.font = NativeUi.font(13)
-        column.addArrangedSubview(importButton)
-        let gap = NativeUi.space(6); column.addArrangedSubview(gap)
         let createButton = NativeUi.button("＋  Create new") { [weak self] in self?.newRoute() }; createButton.titleLabel?.font = NativeUi.font(13)
-        column.addArrangedSubview(createButton)
+        let buttons = NativeUi.row(spacing: 6); buttons.alignment = .fill; buttons.distribution = .fillEqually
+        buttons.addArrangedSubview(importButton); buttons.addArrangedSubview(createButton)
+        buttons.heightAnchor.constraint(equalToConstant: 38).isActive = true
+        column.addArrangedSubview(buttons); routesButtons = buttons
+        // Combine with…: a dark strip naming the first route, and Cancel; tap a route below to join it.
+        let banner = NativeUi.text("", 13.5, color: NativeUi.onInk, bold: true); banner.numberOfLines = 2
+        banner.setContentHuggingPriority(.defaultLow, for: .horizontal); banner.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let cancel = ActionButton(type: .custom); cancel.setTitle("Cancel", for: .normal); cancel.titleLabel?.font = NativeUi.font(13.5)
+        cancel.setTitleColor(NativeUi.onInk.withAlphaComponent(0.8), for: .normal); cancel.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        cancel.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        cancel.action = { [weak self] in self?.combineFrom = nil; self?.renderDrawer() }
+        let bannerRow = NativeUi.row(spacing: 4); bannerRow.addArrangedSubview(banner); bannerRow.addArrangedSubview(cancel)
+        let bannerBox = UIView(); bannerBox.backgroundColor = NativeUi.ink; bannerBox.layer.cornerRadius = 10; bannerBox.isHidden = true
+        bannerBox.pin(bannerRow, top: 6, leading: 12, bottom: 6, trailing: 4)
+        column.addArrangedSubview(bannerBox); combineBanner = banner
+        // Offline maps: Create new opens the offline page (Paint, Region, Te Araroa).
+        let offlineButton = NativeUi.button("＋  Create new") { [weak self] in self?.dismissDrawer(); self?.onOffline() }
+        offlineButton.titleLabel?.font = NativeUi.font(13); offlineButton.accessibilityLabel = "Create a new offline download"
+        offlineButton.heightAnchor.constraint(equalToConstant: 38).isActive = true
+        column.addArrangedSubview(offlineButton)
         let list = NativeUi.column(); drawerList = list
         let results = NativeUi.column(); results.isHidden = true; searchResults = results
         let scroll = UIScrollView(); let inner = NativeUi.column()
-        // Saved offline regions, under the saved routes.
         let regions = NativeUi.column()
         inner.addArrangedSubview(results); inner.addArrangedSubview(list); inner.addArrangedSubview(regions)
         scroll.pin(inner, top: 0, leading: 0, bottom: 0, trailing: 0); inner.widthAnchor.constraint(equalTo: scroll.widthAnchor).isActive = true
         scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
         column.addArrangedSubview(scroll)
         savedRegions(regions) { [weak self] in self?.dismissDrawer() }
-        let offlineButton = NativeUi.button("Download offline region", primary: true) { [weak self] in self?.dismissDrawer(); self?.onOffline() }
-        offlineButton.titleLabel?.font = NativeUi.font(13)
-        // Beside it, a small warning while saved regions are unfinished (they are listed above).
-        let warning = NativeUi.text("", 12, color: NativeUi.orange, bold: true); warning.textAlignment = .center
-        warning.setContentHuggingPriority(.required, for: .horizontal); warning.setContentCompressionResistancePriority(.required, for: .horizontal)
-        unfinishedView = warning; showUnfinished()
-        let offlineRow = NativeUi.row(spacing: 8); offlineRow.alignment = .fill
-        offlineRow.addArrangedSubview(offlineButton); offlineRow.addArrangedSubview(warning)
-        let offlineWrap = UIView(); offlineWrap.pin(offlineRow, top: 8, leading: 0, bottom: 0, trailing: 0)
-        column.addArrangedSubview(offlineWrap)
-        routesContent = [headingWrap, importButton, gap, createButton, list, regions, offlineWrap]
+        applyTab = { [weak self, weak routesTab, weak offlineTab, weak buttons, weak offlineButton, weak list, weak regions] in
+            guard let self = self else { return }
+            let offline = self.preferences.bool(forKey: "offlineTab")
+            routesTab?.text = "Routes"
+            for (v, on) in [(routesTab, !offline), (offlineTab, offline)] {
+                v?.backgroundColor = on ? NativeUi.ink : .clear; v?.textColor = on ? NativeUi.onInk : NativeUi.ink; v?.font = NativeUi.font(13, bold: on)
+                v?.accessibilityTraits = on ? [.button, .selected] : .button
+            }
+            buttons?.isHidden = offline || self.combineFrom != nil; list?.isHidden = offline
+            offlineButton?.isHidden = !offline; regions?.isHidden = !offline
+            self.showUnfinished()
+        }
+        applyTab()
+        routesContent = [tabsWrap, buttons, offlineButton, list, regions]
         loadSearch()
         let width = min(300, root.bounds.width - 64)
         overlay.pin(sidebar, top: 10, leading: 10, bottom: 10, width: width, guide: overlay.safeAreaLayoutGuide)
@@ -510,6 +574,8 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         drawer = overlay; renderDrawer(); if !searchQuery.isBlank { runSearch() }
     }
     @objc private func shadeTapped() { root.endEditing(true); dismissDrawer() }
+    @objc private func routesTabTapped() { preferences.set(false, forKey: "offlineTab"); applyTab() }
+    @objc private func offlineTabTapped() { preferences.set(true, forKey: "offlineTab"); applyTab() }
     @objc private func searchChanged(_ field: UITextField) {
         searchQuery = field.text ?? ""
         searchWork?.cancel(); let w = DispatchWorkItem { [weak self] in self?.runSearch() }
@@ -518,7 +584,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private func runSearch() {
         let query = searchQuery
         guard let list = searchResults else { return }
-        if query.isBlank { list.arrangedSubviews.forEach { $0.removeFromSuperview() }; list.isHidden = true; routesContent.forEach { $0.isHidden = false }; return }
+        if query.isBlank { list.arrangedSubviews.forEach { $0.removeFromSuperview() }; list.isHidden = true; routesContent.forEach { $0.isHidden = false }; applyTab(); return }
         list.isHidden = false; routesContent.forEach { $0.isHidden = true }
         guard let engine = placeSearch else {
             list.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -590,29 +656,23 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         guard let list = drawerList else { return }
         let state = controller.state
         let ids = Set(state.records.map { $0.id })
-        combineSelection = combineSelection.filter { ids.contains($0.key) }; combineOrder = combineOrder.filter { ids.contains($0) }
-        if list.arrangedSubviews.isEmpty {
-            list.addArrangedSubview(NativeUi.space(8))
-            let combine = link("Combine selected") { [weak self] in
-                guard let self = self, self.combineOrder.count >= 2 else { return }
-                let order = self.combineOrder.map { ($0, self.combineSelection[$0] ?? false) }
-                self.dismissDrawer(); self.combiningPending = true; self.controller.combine(order)
-            }
-            combineButton = combine; list.addArrangedSubview(combine)
-            let closeAll = link("Close all routes") { [weak self] in self?.controller.closeAll() }
-            closeAllButton = closeAll; list.addArrangedSubview(closeAll)
-        }
+        if let f = combineFrom, !ids.contains(f) { combineFrom = nil }
+        let from = combineFrom
+        if list.arrangedSubviews.isEmpty { list.addArrangedSubview(NativeUi.space(4)) }
         for (id, card) in drawerCards where !ids.contains(id) { card.view.removeFromSuperview(); drawerCards[id] = nil }
         for (index, row) in state.records.enumerated() {
             let card = drawerCards[row.id] ?? makeCard(row)
             drawerCards[row.id] = card
-            let position = index + 3
+            let position = index + 1
             if list.arrangedSubviews.getOrNull(position) !== card.view { card.view.removeFromSuperview(); list.insertArrangedSubview(card.view, at: min(position, list.arrangedSubviews.count)) }
-            card.name.text = row.name; card.check.accessibilityLabel = "Select \(row.name) for combining"; card.check.isChecked = combineSelection[row.id] != nil
-            card.summary.text = "\(PlannerUi.formatDistance(row.lengthMeters)) · \(row.pointCount) waypoints"
-            card.open.setTitle(state.id == row.id ? "Editing" : "Open", for: .normal); card.close.isHidden = !state.opened.contains(row.id)
-            card.order.isHidden = combineSelection[row.id] == nil
-            card.order.setTitle("Join \((combineOrder.firstIndex(of: row.id) ?? 0) + 1) · Direction: " + (combineSelection[row.id] == true ? "reversed" : "original"), for: .normal)
+            if card.name.text != row.name { card.name.text = row.name }
+            let summaryText = "\(PlannerUi.formatDistance(row.lengthMeters)) · edited \(NativeUi.ago(row.updatedMillis))"
+            if card.summary.text != summaryText { card.summary.text = summaryText }
+            card.pill.isHidden = !(from == nil && (state.opened.contains(row.id) || state.id == row.id))
+            // Picking a route to combine with: the first one is left out, and no ⋯.
+            card.view.isHidden = row.id == from; card.more.isHidden = from != nil
+            card.more.accessibilityLabel = "More for \(row.name)"
+            card.row.accessibilityLabel = "\(row.name), \(summaryText). " + (from != nil ? "Combines with it." : "Opens the route.")
             if let p = passive[row.id] { thumbData[ObjectIdentifier(card.thumb)]?(p) }
             else if loading.insert(row.id).inserted {
                 controller.loadOther(row.id) { [weak self] route in
@@ -627,63 +687,87 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
                 }
             }
         }
-        // As Capacitor: list tools appear only when they apply.
-        if let c = combineButton { c.setTitle("Combine selected (\(combineOrder.count))", for: .normal); c.isEnabled = combineOrder.count >= 2; c.alpha = c.isEnabled ? 1 : 0.45; c.isHidden = combineOrder.isEmpty }
-        closeAllButton?.isHidden = state.opened.count <= 1
+        let first = state.records.first { $0.id == from }
+        combineBanner?.superview?.superview?.isHidden = first == nil
+        if let f = first { combineBanner?.text = "Combine \(f.name) with…" }
+        routesButtons?.isHidden = from != nil || preferences.bool(forKey: "offlineTab")
     }
+    /// A route: its preview, name and length; tap to open it, ⋯ for the rest.
     private func makeCard(_ row: RouteSummary) -> Card {
         let id = row.id
-        let view = NativeUi.column()
-        let heading = NativeUi.row(spacing: 8)
+        let tap = TapRow { [weak self] in
+            guard let self = self else { return }
+            if let first = self.combineFrom {
+                self.combineFrom = nil; self.dismissDrawer(); self.combiningPending = true; self.controller.combine([(first, false), (id, false)])
+            } else { self.fitOpenedPending = true; self.controller.open(id); self.dismissDrawer() }
+        }
+        tap.isAccessibilityElement = true; tap.accessibilityTraits = .button
+        let line = NativeUi.row(spacing: 10)
         let thumb = thumbnail(); thumb.backgroundColor = NativeUi.chip; thumb.layer.cornerRadius = 8; thumb.layer.borderWidth = 1; thumb.layer.borderColor = NativeUi.line.cgColor; thumb.clipsToBounds = true
         thumb.widthAnchor.constraint(equalToConstant: 50).isActive = true; thumb.heightAnchor.constraint(equalToConstant: 42).isActive = true
-        thumb.accessibilityLabel = "Route preview for \(row.name)"
-        heading.addArrangedSubview(thumb)
+        thumb.isAccessibilityElement = false; thumb.isUserInteractionEnabled = false
+        line.addArrangedSubview(thumb)
         let details = NativeUi.column()
-        let checkRow = NativeUi.row(spacing: 2)
-        let check = CheckBox(); check.widthAnchor.constraint(equalToConstant: 30).isActive = true
-        let name = NativeUi.text(row.name, 13.5, bold: true); name.numberOfLines = 2
-        checkRow.addArrangedSubview(check); checkRow.addArrangedSubview(name)
-        details.addArrangedSubview(checkRow)
+        let name = NativeUi.text(row.name, 13.5, bold: true); name.numberOfLines = 1; name.lineBreakMode = .byTruncatingTail
+        details.addArrangedSubview(name)
         let summaryLabel = NativeUi.text("", 11.5, color: NativeUi.detail); details.addArrangedSubview(summaryLabel)
-        heading.addArrangedSubview(details)
-        let headWrap = UIView(); headWrap.pin(heading, top: 10, leading: 0, bottom: 0, trailing: 0); view.addArrangedSubview(headWrap)
-        check.onChange = { [weak self] checked in
+        details.setContentHuggingPriority(.defaultLow, for: .horizontal); details.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        line.addArrangedSubview(details)
+        let pill = PaddedLabel(); pill.insets = UIEdgeInsets(top: 2, left: 8, bottom: 2, right: 8)
+        pill.text = "Open"; pill.font = NativeUi.font(11, bold: true); pill.textColor = NativeUi.orange
+        pill.backgroundColor = NativeUi.orange.withAlphaComponent(0x1a / 255.0); pill.layer.cornerRadius = 9; pill.clipsToBounds = true
+        pill.setContentHuggingPriority(.required, for: .horizontal); pill.setContentCompressionResistancePriority(.required, for: .horizontal)
+        line.addArrangedSubview(pill)
+        let more = ActionButton(type: .custom); more.setTitle("⋯", for: .normal); more.titleLabel?.font = NativeUi.font(19); more.setTitleColor(NativeUi.muted, for: .normal)
+        more.widthAnchor.constraint(equalToConstant: 36).isActive = true; more.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        more.action = { [weak self, weak more] in if let m = more { self?.routeMenu(m, id) } }
+        line.addArrangedSubview(more)
+        line.setCustomSpacing(6, after: details)
+        tap.pin(line, top: 9, leading: 0, bottom: 9, trailing: 0)
+        let view = NativeUi.column(); view.addArrangedSubview(tap)
+        let rule = UIView(); rule.backgroundColor = NativeUi.line; rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        view.addArrangedSubview(rule)
+        return Card(view, tap, name, thumb, summaryLabel, pill, more)
+    }
+    /// A route's ⋯: Close (when open), Rename, Combine with…, Export GPX and Delete.
+    private func routeMenu(_ anchor: UIView, _ id: String) {
+        guard let row = controller.state.records.first(where: { $0.id == id }) else { return }
+        let open = controller.state.opened.contains(id) || controller.state.id == id
+        var items: [Popups.Item] = []
+        if open { items.append(Popups.Item("Close") { [weak self] in self?.controller.closeOther(id) }) }
+        items.append(Popups.Item("Rename") { [weak self] in self?.renameRoute(row) })
+        items.append(Popups.Item("Combine with…") { [weak self] in self?.combineWith(row) })
+        items.append(Popups.Item("Export GPX") { [weak self] in self?.exportRoute(id) })
+        items.append(Popups.Item("Delete", danger: true) { [weak self] in self?.deleteRoute(row) })
+        Popups.menu(anchor, items)
+    }
+    /// Combine with…: the sidebar's own list picks the second route (on the Routes tab); it joins this one's end.
+    private func combineWith(_ row: RouteSummary) {
+        if !controller.state.records.contains(where: { $0.id != row.id }) { toast("No other routes to combine with."); return }
+        combineFrom = row.id; preferences.set(false, forKey: "offlineTab"); applyTab(); renderDrawer()
+    }
+    /// Export GPX for any saved route (the open one as it stands).
+    private func exportRoute(_ id: String) {
+        if controller.state.id == id { exportGpx(); return }
+        controller.loadOther(id) { [weak self] route in
             guard let self = self else { return }
-            if checked { self.combineSelection[id] = false; if !self.combineOrder.contains(id) { self.combineOrder.append(id) } }
-            else { self.combineSelection[id] = nil; self.combineOrder.removeAll { $0 == id } }
-            self.renderDrawer()
+            guard let route = route, route.points.count >= 2 else { self.toast("This route could not be exported."); return }
+            guard let host = self.root.window?.rootViewController else { return }
+            do {
+                let url = try self.gpxFile(route.summary.name, route.points)
+                let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+                picker.delegate = self; self.exporting = true
+                host.present(picker, animated: true)
+            } catch { self.toast("GPX could not be prepared.") }
         }
-        let actions = NativeUi.row(spacing: 0)
-        // Opening a route closes the menu so the route is visible.
-        let open = link("Open") { [weak self] in self?.fitOpenedPending = true; self?.controller.open(id); self?.dismissDrawer() }
-        let close = link("Close") { [weak self] in self?.controller.closeOther(id) }
-        let rename = link("Rename") { [weak self] in if let r = self?.controller.state.records.first(where: { $0.id == id }) { self?.renameRoute(r) } }
-        let delete = link("Delete") { [weak self] in if let r = self?.controller.state.records.first(where: { $0.id == id }) { self?.deleteRoute(r) } }
-        for a in [open, close, rename, delete] { a.titleLabel?.font = NativeUi.font(13); a.contentEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 14); a.heightAnchor.constraint(equalToConstant: 36).isActive = true; actions.addArrangedSubview(a) }
-        actions.addArrangedSubview(UIView())
-        let actionsWrap = UIView(); actionsWrap.pin(actions, top: 2, leading: 0, bottom: 0, trailing: 0); view.addArrangedSubview(actionsWrap)
-        let order = link("") { [weak self] in guard let self = self else { return }; self.combineSelection[id] = !(self.combineSelection[id] ?? false); self.renderDrawer() }
-        view.addArrangedSubview(order)
-        view.addArrangedSubview(NativeUi.divider())
-        return Card(view, check, name, thumb, summaryLabel, open, close, order)
     }
     private func renameRoute(_ route: RouteSummary) {
-        guard let host = root.window?.rootViewController else { return }
-        let dialog = UIAlertController(title: "Rename route", message: nil, preferredStyle: .alert)
-        dialog.addTextField { $0.text = route.name; $0.delegate = self }
-        dialog.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        dialog.addAction(UIAlertAction(title: "Save name", style: .default) { [weak self, weak dialog] _ in
-            do { try self?.controller.rename(route.id, dialog?.textFields?.first?.text ?? "") } catch { self?.toast("\(error)") }
-        })
-        host.present(dialog, animated: true)
+        Popups.input("Rename route", route.name, max: 80) { [weak self] name in
+            do { try self?.controller.rename(route.id, name) } catch { self?.toast("\(error)") }
+        }
     }
     private func deleteRoute(_ route: RouteSummary) {
-        guard let host = root.window?.rootViewController else { return }
-        let dialog = UIAlertController(title: nil, message: "Delete \(route.name)?", preferredStyle: .alert)
-        dialog.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        dialog.addAction(UIAlertAction(title: "Delete", style: .destructive) { [weak self] _ in self?.controller.delete(route.id) })
-        host.present(dialog, animated: true)
+        Popups.confirm("Delete \(route.name)?", "Delete", danger: true) { [weak self] in self?.controller.delete(route.id) }
     }
 
     // ---- GPX ----

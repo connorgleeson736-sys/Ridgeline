@@ -65,6 +65,23 @@ enum NativeUi {
         b.titleEdgeInsets = UIEdgeInsets(top: 0, left: title.isEmpty ? 0 : 6, bottom: 0, right: title.isEmpty ? 0 : -6)
         b.titleLabel?.lineBreakMode = .byTruncatingTail; b.accessibilityLabel = "Back" + ((page.isEmpty ? title : page).isEmpty ? "" : " to \(page.isEmpty ? title : page)")
     }
+    /// When, in a few words: "just now", "5 min ago", "3 h ago" (within a day), "yesterday",
+    /// "3 days ago" (within a week), "2 Nov", "2 Mar 2025".
+    static func ago(_ millis: Int64, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> String {
+        let cal = Calendar.current
+        let then = Date(timeIntervalSince1970: Double(millis) / 1000), today = Date(timeIntervalSince1970: Double(now) / 1000)
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: then), to: cal.startOfDay(for: today)).day ?? 0
+        let minutes = Int((now - millis) / 60_000)
+        if minutes < 1 { return "just now" }
+        if minutes < 60 { return "\(minutes) min ago" }
+        if minutes < 24 * 60 && days <= 1 { return "\(minutes / 60) h ago" }
+        if days <= 0 { return "today" }
+        if days == 1 { return "yesterday" }
+        if days < 7 { return "\(days) days ago" }
+        let f = DateFormatter(); f.locale = .current
+        f.setLocalizedDateFormatFromTemplate(cal.component(.year, from: then) == cal.component(.year, from: today) ? "dMMM" : "dMMMyyyy")
+        return f.string(from: then)
+    }
     static func column(spacing: CGFloat = 0) -> UIStackView {
         let s = UIStackView(); s.axis = .vertical; s.spacing = spacing; s.alignment = .fill
         return s
@@ -119,6 +136,22 @@ final class CheckBox: UIControl {
             NativeUi.onInk.setStroke(); tick.stroke()
         } else { path.lineWidth = 2; path.stroke() }
     }
+}
+
+/// A small circular progress ring: a pale track and an accent arc that fills clockwise.
+final class ProgressRing: UIView {
+    var fraction: CGFloat = 0 { didSet { let c = min(1, max(0, fraction)); if c != fraction { fraction = c }; if oldValue != fraction { setNeedsDisplay() } } }
+    override init(frame: CGRect) { super.init(frame: frame); backgroundColor = .clear; isOpaque = false }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ rect: CGRect) {
+        let box = bounds.insetBy(dx: 2.5, dy: 2.5)
+        let track = UIBezierPath(ovalIn: box); track.lineWidth = 3; NativeUi.line.setStroke(); track.stroke()
+        guard fraction > 0 else { return }
+        let c = CGPoint(x: box.midX, y: box.midY), r = min(box.width, box.height) / 2
+        let arc = UIBezierPath(arcCenter: c, radius: r, startAngle: -.pi / 2, endAngle: -.pi / 2 + 2 * .pi * fraction, clockwise: true)
+        arc.lineWidth = 3; arc.lineCapStyle = .round; NativeUi.orange.setStroke(); arc.stroke()
+    }
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) { super.traitCollectionDidChange(previous); setNeedsDisplay() }
 }
 
 /// A view drawn by a closure (Android's custom Drawables).

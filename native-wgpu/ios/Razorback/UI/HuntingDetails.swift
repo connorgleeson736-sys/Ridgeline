@@ -37,24 +37,6 @@ enum Dialog {
         return f.string(from: NSNumber(value: v.rounded())) ?? String(Int(v))
     }
     static func show(_ host: UIView, _ content: UIView, close: String = "Close") {
-        guard let window = host.window else { return }
-        let dim = UIControl(); dim.backgroundColor = UIColor(white: 0, alpha: 0.32)
-        window.pin(dim, top: 0, leading: 0, bottom: 0, trailing: 0)
-        let card = UIView(); card.backgroundColor = NativeUi.paper; card.layer.cornerRadius = 16; card.elevate(12)
-        let scroll = UIScrollView()
-        scroll.pin(content, top: 8, leading: 20, bottom: 4, trailing: 20)
-        content.widthAnchor.constraint(equalTo: scroll.widthAnchor, constant: -40).isActive = true
-        let height = scroll.heightAnchor.constraint(equalTo: content.heightAnchor, constant: 12); height.priority = .defaultHigh; height.isActive = true
-        let button = ActionButton(type: .system); button.setTitle(close, for: .normal); button.titleLabel?.font = NativeUi.font(14, bold: true); button.setTitleColor(NativeUi.ink, for: .normal)
-        button.action = { UIView.animate(withDuration: 0.15, animations: { dim.alpha = 0 }) { _ in dim.removeFromSuperview() } }
-        card.pin(scroll, top: 16, leading: 0, trailing: 0)
-        card.pin(button, bottom: 8, trailing: 16, height: 44)
-        NSLayoutConstraint.activate([scroll.bottomAnchor.constraint(equalTo: button.topAnchor, constant: -4)])
-        dim.addSubview(card); card.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([card.centerXAnchor.constraint(equalTo: dim.centerXAnchor), card.centerYAnchor.constraint(equalTo: dim.centerYAnchor),
-                                     card.widthAnchor.constraint(equalTo: dim.widthAnchor, constant: -48),
-                                     card.heightAnchor.constraint(lessThanOrEqualTo: dim.safeAreaLayoutGuide.heightAnchor, constant: -48)])
-        dim.alpha = 0
-        UIView.animate(withDuration: 0.15) { dim.alpha = 1 }
+        Popups.dialog(nil, view: content, buttons: [Popups.Button(close)], scroll: true)
     }
 }

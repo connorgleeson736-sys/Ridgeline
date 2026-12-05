@@ -81,6 +81,8 @@ final class TrackSheet: NSObject {
     var onShown: () -> Void = {}
     /// Opens the Te Araroa offline bar (OfflineUi.openTeAraroa), on the leg holding the section [slug] if given.
     var onOpenTaOffline: (String?) -> Void = { _ in }
+    /// Opens the offline page painted along a track's line ([title] names the download).
+    var onOpenTrackOffline: ([Coordinate], String) -> Void = { _, _ in }
     let fine = NativeUi.text("", 11.5, color: NativeUi.muted)
     let prefs = UserDefaults(suiteName: "te-araroa") ?? .standard
     /// The walker's direction: northbound (Bluff to Cape Reinga) or southbound.
@@ -283,7 +285,7 @@ final class TrackSheet: NSObject {
         trackTitle = title; show(walkTitle, false); clear(sections)
         show(intro, false); intro.text = ""; show(factsScroll, false); facts.arrangedSubviews.forEach { $0.removeFromSuperview() }; clear(huts); show(page, false); page.setTitle("DOC page", for: .normal)
         aside.subviews.forEach { $0.removeFromSuperview() }; clear(taTop); clear(taBelow); clear(docAlerts); clear(taLink)
-        show(saveButton, false); show(offlineButton, false); show(offlineStatus, taDownloading); show(fine, false); show(statsRow, true)
+        show(saveButton, false); show(offlineButton, false); show(offlineStatus, false); show(fine, false); show(statsRow, true)
         onLine(nil, nil); onPoint(nil); onRange([]); loader.cancelTrackProfile(); chart.showAll(); lineNow = []
         if panel.isHidden { panel.isHidden = false; root.layoutIfNeeded(); panel.transform = CGAffineTransform(translationX: 0, y: full()) }
         // In front of the map and its controls; behind the layers panel when it is open.
@@ -475,20 +477,14 @@ final class TrackSheet: NSObject {
         onRange([]); chart.showAll(); lineFound(id, o.line, found, oriented: true)
     }
     private func pickOption(_ start: Bool) {
-        guard let c = choice, let host = root.window?.rootViewController else { return }
+        guard let c = choice else { return }
         let items: [(Int, String)] = start ? c.starts.indices.filter { s in c.options.contains { $0.start == s } }.map { ($0, c.starts[$0]) }
             : c.ends.indices.filter { c.option(choiceStart, $0) != nil }.map { ($0, c.ends[$0]) }
-        let menu = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        for (i, t) in items {
-            menu.addAction(UIAlertAction(title: (start ? "From " : "To ") + t, style: .default) { [weak self] _ in
-                guard let self = self else { return }
-                if start { self.choiceStart = i; if c.option(i, self.choiceEnd) == nil { self.choiceEnd = c.options.first { $0.start == i }!.end } } else { self.choiceEnd = i }
-                self.showOption(self.request)
-            })
-        }
-        menu.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        menu.popoverPresentationController?.sourceView = start ? fromChip : toChip
-        host.present(menu, animated: true)
+        Popups.menu(start ? fromChip : toChip, items.map { (i, t) in Popups.Item((start ? "From " : "To ") + t) { [weak self] in
+            guard let self = self else { return }
+            if start { self.choiceStart = i; if c.option(i, self.choiceEnd) == nil { self.choiceEnd = c.options.first { $0.start == i }!.end } } else { self.choiceEnd = i }
+            self.showOption(self.request)
+        } })
     }
     /// A hut or bivouac: DOC's category, bunks, bookings, walk from the road end,
     /// facilities, photo, page text, and its elevation.
@@ -586,6 +582,12 @@ final class TrackSheet: NSObject {
         if line.count < 2 { show(chart, false); return }
         if !currentTa && !currentIsHut { partOfTeAraroa(id, line) }
         lineNow = line; onLine(line, nil)
+        // A track or walk: Save as route, and Download for offline opens the offline page painted along it.
+        if !currentTa && !currentIsHut {
+            let title = name.text ?? ""
+            show(saveButton, true); saveButton.action = { [weak self] in guard let self = self else { return }; self.saveRoute(title, DocTracks.simplify(self.lineNow, 2000)) }
+            show(offlineButton, true); offlineButton.action = { [weak self] in guard let self = self else { return }; self.onOpenTrackOffline(self.lineNow, title) }
+        }
         if keepView { keepView = false; fitNext = false } else { fitNext = false; onFit(line) }
         let whole = TrackSheet.distance(DocTracks.length(line))
         stats[0].value(whole); wholeStats[0] = whole

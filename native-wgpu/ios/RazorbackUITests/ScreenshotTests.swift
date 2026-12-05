@@ -49,7 +49,10 @@ final class ScreenshotTests: XCTestCase {
         if search.exists {
             search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 11)); search.typeText("\n"); sleep(1)
         }
-        let offline = app.buttons["Download offline region"]
+        // The sidebar's Offline maps tab, then its Create new.
+        let offlineTab = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Offline maps")).firstMatch
+        if offlineTab.waitForExistence(timeout: 5) { offlineTab.tap(); sleep(1); keep("10b-offline-tab", app) }
+        let offline = app.buttons["Create a new offline download"]
         if offline.waitForExistence(timeout: 5) {
             offline.tap(); sleep(4)
             keep("11-offline-paint", app)
@@ -76,6 +79,8 @@ final class ScreenshotTests: XCTestCase {
         // A new route: two taps on the map, then the route sheet.
         kea.tap(); sleep(2)
         if field.exists { field.tap(); field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 9)); field.typeText("\n"); sleep(1) }
+        let routesTab = app.descendants(matching: .any)["Routes"].firstMatch
+        if routesTab.waitForExistence(timeout: 3) { routesTab.tap(); sleep(1) }
         let create = app.buttons["＋  Create new"]
         if create.waitForExistence(timeout: 5) {
             create.tap(); sleep(2)

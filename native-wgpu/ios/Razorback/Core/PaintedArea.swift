@@ -117,6 +117,18 @@ final class PaintedArea {
         lock.unlock()
         end()
     }
+    /// Cells the open stroke has changed so far.
+    func openKeys() -> Set<Int> { lock.lock(); defer { lock.unlock() }; return open.map { Set($0.keys) } ?? [] }
+    /// Sets the painted cells among [keys] to [detail], as one stroke.
+    func recolor(_ keys: [Int], _ detail: Int) {
+        begin()
+        lock.lock(); for k in keys where cells[k] != nil { set(k, detail) }; lock.unlock()
+        end()
+    }
+    /// The cells a corridor would paint, without painting them.
+    static func corridorKeys(_ points: [Coordinate], _ halfWidthMeters: Double) -> Set<Int> {
+        let a = PaintedArea(); a.corridor(points, halfWidthMeters, 0); return Set(a.snapshot().keys)
+    }
     func clear() {
         if isEmpty() { return }
         begin()

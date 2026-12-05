@@ -489,8 +489,9 @@ final class TileLoader {
     func fetch(_ url: URL) throws -> (Data, Int) {
         let text = url.absoluteString
         // A saved region's file: kept until the region is deleted; looked at again weekly.
-        if let stored = offline.read(text) { note(TileLoader.millis() + 7 * 86_400_000); return (stored, 200) }
         let region = Thread.current.threadDictionary[TileLoader.REGION] as? RegionBatch
+        // On a region download's thread a stored file joins that region (an edit or resume reuses it, nothing fetched).
+        if let stored = offline.read(text) { region?.join(text); note(TileLoader.millis() + 7 * 86_400_000); return (stored, 200) }
         var request = URLRequest(url: url)
         if offlineOnly && region == nil { request.cachePolicy = .returnCacheDataDontLoad }
         // A region download keeps under the map server's request limit.

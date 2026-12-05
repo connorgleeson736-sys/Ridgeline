@@ -536,7 +536,8 @@ extension TrackSheet {
         let extra: ((String) -> Data?) -> Void = { get in
             var seen = Set<String>()
             func once(_ url: String) -> Data? { seen.insert(url).inserted ? get(url) : nil }
-            for s in sections {
+            for (step, s) in sections.enumerated() {
+                _ = get("\(TileLoader.STEP)\(step)/\(sections.count)")
                 // The Trust's alerts: saved for offline, reduced to the alerts (shown with
                 // their date); not kept in the region (each section's data is ~600 KB).
                 let alertsUrl = TeAraroa.trackApi(s.slug)
@@ -555,7 +556,8 @@ extension TrackSheet {
                 }
             }
         }
-        let status: (String) -> Void = { [weak self] text in guard let self = self else { return }; self.offlineStatus.text = text; self.show(self.offlineStatus, true) }
+        // Progress shows as every download's does: the bar on the offline page and the chip on the map.
+        let status: (String) -> Void = { _ in }
         let lines = sections.map { d.line($0) }.filter { $0.count >= 2 }
         return (try? onOfflineDownload(title, cells, base, extra, lines, { p in status("Downloading \(title) · \(p)") }, done)) ?? false
     }

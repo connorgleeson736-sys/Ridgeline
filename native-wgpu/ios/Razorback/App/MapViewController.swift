@@ -100,6 +100,10 @@ final class MapViewController: UIViewController {
             let name = slug.flatMap { self.trackSheet.teAraroa?.bySlug[$0]?.name }.map { $0.count <= 24 ? $0 : "Back" } ?? "Te Araroa"
             offline?.openTeAraroa(slug, backLabel: name) { [weak self] in if let s = slug { self?.trackSheet.showTaSection(s) } else { self?.trackSheet.showTeAraroa() } }
         }
+        trackSheet.onOpenTrackOffline = { [weak self, weak offline] line, title in
+            guard let self = self else { return }
+            self.trackSheet.hide(); self.layersUi.dismiss(); offline?.paintTrack(line, title)
+        }
         // One bottom bar at a time: a track, a route or an offline page opening closes the others.
         offline.onOpened = { [weak self] in self?.trackSheet.hide(); self?.planner?.closeRoute() }
         // Offline bars move the map and its controls as the route and track bars do.

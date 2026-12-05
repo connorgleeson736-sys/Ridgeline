@@ -12,7 +12,9 @@ final class OfflineStore {
         /// More imagery saved with it (base names: the region holds several maps).
         var also: [String] = []
         /// NZ Topo saved with an aerial or satellite map (nil: as [overlays], older regions).
-        var topo: Bool? = nil }
+        var topo: Bool? = nil
+        /// When it was saved (or its edit made), ms since 1970; nil for regions saved before dates were kept.
+        var saved: Int64? = nil }
     struct Region { let id: String; let name: String; let status: String; let bytes: Int64; let resources: Int; let metadata: Metadata? }
     private var db: OpaquePointer?
     private let lock = NSLock()
@@ -39,8 +41,8 @@ final class OfflineStore {
             exec("CREATE INDEX IF NOT EXISTS membership_key ON membership(key)")
             exec("PRAGMA user_version=2")
         }
-        // A download the app did not finish (it was closed) is partial.
-        exec("UPDATE regions SET status='Partial · interrupted' WHERE status='Downloading'")
+        // A download the app was closed during: interrupted, keeping how far it got ("Downloading · 41%").
+        exec("UPDATE regions SET status='Partial · interrupted'||substr(status,12) WHERE status LIKE 'Downloading%'")
     }
     deinit { if db != nil { sqlite3_close(db) } }
     @discardableResult private func exec(_ sql: String) -> Bool { sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK }
@@ -66,6 +68,7 @@ final class OfflineStore {
         if let c = m.cells { o["cells"] = c }
         if !m.also.isEmpty { o["also"] = m.also }
         if let t = m.topo { o["topo"] = t }
+        if let d = m.saved { o["saved"] = d }
         return (try? JSONSerialization.data(withJSONObject: o)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
     private func decode(_ text: String?) -> Metadata? {
@@ -77,7 +80,7 @@ final class OfflineStore {
         guard b.inNewZealand else { return nil }
         let cells = (o["cells"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return Metadata(bounds: b, zoom: z.coerceIn(8, 19), basemap: o["basemap"] as? String ?? "LINZ", overlays: (o["overlays"] as? NSNumber)?.boolValue ?? true, cells: cells,
-                        also: o["also"] as? [String] ?? [], topo: (o["topo"] as? NSNumber)?.boolValue)
+                        also: o["also"] as? [String] ?? [], topo: (o["topo"] as? NSNumber)?.boolValue, saved: (o["saved"] as? NSNumber)?.int64Value)
     }
     private func hasResources() -> Bool {
         if resourceState >= 0 { return resourceState == 1 }
@@ -130,6 +133,33 @@ final class OfflineStore {
         if ok && exec("COMMIT") { resourceState = 1 } else { exec("ROLLBACK") } // Published only once committed.
     }
     func keep(_ region: String, _ url: String, _ body: Data) { keepAll(region, [(url, body)]) }
+    /// Stored keys of [urls] (as [read] finds them).
+    func keysOf(_ urls: [String]) -> [String] { urls.map { key($0) } }
+    /// Which of [keys] are already stored (in any region).
+    func existing(_ keys: [String]) -> Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        guard db != nil, !keys.isEmpty, hasResources() else { return [] }
+        let unique = Array(Set(keys)); var out = Set<String>(), start = 0
+        while start < unique.count {
+            let chunk = Array(unique[start..<min(unique.count, start + 400)]); start += 400
+            guard let st = prepare("SELECT key FROM resources WHERE key IN (" + chunk.map { _ in "?" }.joined(separator: ",") + ")") else { continue }
+            for (i, k) in chunk.enumerated() { bind(st, Int32(i + 1), k) }
+            while sqlite3_step(st) == SQLITE_ROW { if let k = text(st, 0) { out.insert(k) } }
+            sqlite3_finalize(st)
+        }
+        return out
+    }
+    /// Stored files (by key) joining [region] without being written again.
+    func join(_ region: String, _ keys: [String]) {
+        if keys.isEmpty { return }
+        lock.lock(); defer { lock.unlock() }
+        guard exec("BEGIN IMMEDIATE") else { return }
+        guard let m = prepare("INSERT OR IGNORE INTO membership(region,key) VALUES(?,?)") else { exec("ROLLBACK"); return }
+        defer { sqlite3_finalize(m) }
+        var ok = true
+        for k in keys { sqlite3_reset(m); bind(m, 1, region); bind(m, 2, k); if sqlite3_step(m) != SQLITE_DONE { ok = false; break } }
+        if !(ok && exec("COMMIT")) { exec("ROLLBACK") }
+    }
     func rename(_ id: String, _ name: String) {
         lock.lock(); defer { lock.unlock() }
         guard let s = prepare("UPDATE regions SET name=? WHERE id=?") else { return }

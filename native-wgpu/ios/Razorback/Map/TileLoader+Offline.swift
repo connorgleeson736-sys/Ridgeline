@@ -14,6 +14,8 @@ extension TileLoader {
     /// limit (1,000 a minute), shared with the visible map.
     static let DOWNLOAD_REQUESTS_PER_MINUTE = 900
     static let KEEP_BATCH = 48
+    /// A walker's extras ask for "\(STEP)3/12" to report their progress (nothing is fetched).
+    static let STEP = "razorback-step:"
     /// The thread-dictionary key of a region download's batch (its thread only).
     static let REGION = "RazorbackRegion"
 
@@ -22,6 +24,8 @@ extension TileLoader {
         let region: String
         private unowned let store: OfflineStore
         private var rows: [(String, Data)] = []
+        /// Stored files joining this region without being written again.
+        private var joined: [String] = []
         private let lock = NSLock()
         init(_ region: String, _ store: OfflineStore) { self.region = region; self.store = store }
         /// From the download thread and its prefetch thread.
@@ -29,7 +33,15 @@ extension TileLoader {
             lock.lock(); rows.append((url, body)); let full = rows.count >= TileLoader.KEEP_BATCH; lock.unlock()
             if full { flush() }
         }
-        func flush() { lock.lock(); let out = rows; rows.removeAll(); lock.unlock(); store.keepAll(region, out) }
+        /// A file the phone already has (an edit, a resume, an area another region holds): it joins this region.
+        func join(_ url: String) {
+            lock.lock(); joined.append(url); let full = joined.count >= TileLoader.KEEP_BATCH * 8; lock.unlock()
+            if full { flush() }
+        }
+        func flush() {
+            lock.lock(); let out = rows, keys = joined; rows.removeAll(); joined.removeAll(); lock.unlock()
+            store.join(region, store.keysOf(keys)); store.keepAll(region, out)
+        }
     }
     struct DownloadError: Error, CustomStringConvertible { let description: String }
     /// Files and size of a region download (typical tile sizes: an estimate).
@@ -128,7 +140,7 @@ extension TileLoader {
         downloadQueue.async { [weak self] in
             guard let self = self else { return }
             let region = resume.map { self.offline.reopen($0) } ?? self.offline.begin(name, OfflineStore.Metadata(bounds: bounds, zoom: detail, basemap: base.rawValue, overlays: labels != nil ? overlays : includeTopo, cells: encoded,
-                                                                                                                                   also: alsoBases.map { $0.rawValue }, topo: labels != nil ? topoRaster : nil))
+                                                                                                                                   also: alsoBases.map { $0.rawValue }, topo: labels != nil ? topoRaster : nil, saved: TileLoader.millis()))
             let batch = RegionBatch(region, self.offline)
             Thread.current.threadDictionary[TileLoader.REGION] = batch
             var demDone = Set<TileId>()
@@ -148,34 +160,45 @@ extension TileLoader {
                 if (pixels == nil || pixels!.contains { !$0.isFinite }) && id.z > 0 { try dem(TileId(id.z - 1, id.x / 2, id.y / 2)) }
             }
             func say(_ text: String) { DispatchQueue.main.async { progress(text) } }
+            // Each stage counts up in the bar: "Huts and pages · 3 / 12", "DOC tracks · 40 / 140", "Map · 1,240 / 5,600".
+            func stage(_ name: String, _ done: Int, _ total: Int) { say("\(name) · \(TileLoader.grouped(done)) / \(TileLoader.grouped(max(total, 1)))") }
+            var savedPercent = -1
             var status = "Ready"
             let prefetchQueue = DispatchQueue(label: "RazorbackRegionPrefetch", qos: .utility)
             let prefetching = DispatchGroup()
             do {
                 // The walker's extras first (small): usable offline even if the map stops part way.
                 if let extra = extra {
-                    say("huts, pages and alerts")
+                    stage("Huts and pages", 0, 1)
                     var stop: Error?
                     extra { url in
                         if stop != nil { return nil }
+                        // The walker's extras report each step by asking for STEP (nothing is fetched): "step:3/12".
+                        if url.hasPrefix(TileLoader.STEP) {
+                            let parts = url.dropFirst(TileLoader.STEP.count).split(separator: "/").map { Int($0) ?? 0 }
+                            if parts.count == 2 { stage("Huts and pages", parts[0], parts[1]) }
+                            return nil
+                        }
                         do { return try get(url) } catch { if state.cancelled { stop = error }; return nil }
                     }
                     if let s = stop { throw s }
                 }
                 // DOC's walks in the area: their lines, the walk list, and each walk's details,
                 // line, page and alerts, so a tapped track opens with its profile offline.
-                say("DOC tracks")
+                stage("DOC tracks", 0, 1)
                 func keep(_ url: String) throws -> Data? { do { return try get(url) } catch { if state.cancelled { throw error }; return nil } }
                 let infos = try keep(DocWalks.listUrl()).map { DocWalks.parseList(String(decoding: $0, as: UTF8.self)) } ?? [:]
                 var guids: [String] = [], seenGuid = Set<String>()
-                for (x, y) in DocWalks.dataTiles(bounds.west, bounds.south, bounds.east, bounds.north, painted) {
-                    try active()
+                let dataTiles = DocWalks.dataTiles(bounds.west, bounds.south, bounds.east, bounds.north, painted)
+                for (i, (x, y)) in dataTiles.enumerated() {
+                    try active(); stage("Finding DOC tracks", i, dataTiles.count)
                     if let body = try keep(DocWalks.linesUrl(DocWalks.DATA_ZOOM, x, y)) {
                         for w in DocTracks.parseWalkLines(String(decoding: body, as: UTF8.self)) where seenGuid.insert(w.guid).inserted { guids.append(w.guid) }
                     }
                 }
-                for g in guids.prefix(TileLoader.MAX_REGION_WALKS) {
-                    try active()
+                let walks = Array(guids.prefix(TileLoader.MAX_REGION_WALKS))
+                for (i, g) in walks.enumerated() {
+                    try active(); stage("DOC tracks", i, walks.count)
                     _ = try keep(DocTracks.walkByGuidUrl(g)); _ = try keep(DocTracks.lineUrl(g))
                     let page = infos[g].map { $0.page }.flatMap { $0.hasPrefix("https://") ? $0 : nil } ?? "https://www.doc.govt.nz/link/\(g.replacingOccurrences(of: "-", with: "")).aspx"
                     _ = try keep(page)
@@ -215,7 +238,10 @@ extension TileLoader {
                         if base != .TOPO { for dy in -1...1 { for dx in -1...1 {
                             try dem(TileId(dz, ((id.x / f + dx) % n + n) % n, (id.y / f + dy).coerceIn(0, n - 1)))
                         } } }
-                        if index % 5 == 0 || index == tiles.count - 1 { say(String(format: "%@ / %@", TileLoader.grouped(index + 1), TileLoader.grouped(tiles.count))) }
+                        if index % 5 == 0 || index == tiles.count - 1 { stage("Map", index + 1, tiles.count) }
+                        // How far it got, kept with the region (a stopped or interrupted download shows it).
+                        let percent = (index + 1) * 100 / tiles.count
+                        if percent >= savedPercent + 2 && percent < 100 { savedPercent = percent; self.offline.status(region, "Downloading · \(percent)%") }
                         index += 1; waits = 0
                     } catch let e as HttpError where e.status == 429 && waits < 6 {
                         // The map server says too many requests: wait and retry this tile.
@@ -226,7 +252,7 @@ extension TileLoader {
                     }
                 }
             } catch {
-                status = state.cancelled ? "Partial · cancelled" : "Partial · source unavailable"
+                status = (state.cancelled ? "Partial · cancelled" : "Partial · source unavailable") + (savedPercent >= 0 ? " · \(savedPercent)%" : "")
                 NSLog("Razorback: region download stopped: %@", "\(error)")
             }
             prefetching.wait()
@@ -234,6 +260,9 @@ extension TileLoader {
             self.offline.status(region, status)
             // An edited region: complete, it takes the old one's place (OfflineStore.replace).
             if status == "Ready", let old = replaces, old != region { self.offline.replace(old, region) }
+            // An edit that did not finish: the region it was to replace stays as it was; this
+            // copy says what it is (Resume finishes it).
+            else if status != "Ready", let old = replaces, old != region { self.offline.rename(region, "\(name) · unsaved changes") }
             Thread.current.threadDictionary[TileLoader.REGION] = nil
             let outcome = status == "Ready" ? "Ready" : state.cancelled ? "cancelled" : "failed"
             state.finish()
@@ -253,6 +282,9 @@ extension TileLoader {
     func printTile(_ base: MapSettings.Base, _ z: Int, _ x: Int, _ y: Int, lossless: Bool = false) -> Data? {
         // A PDF's NZ Topo: LINZ's lossless PNG when it can be had (else the map's own WebP, as saved offline).
         if lossless && base == .TOPO, let (data, status) = try? fetch(linz("topo-raster", TileId(z, x, y), "png")), (200...299).contains(status) { return data }
+        // NZ Topo as a download saves it (Topo250 or Topo50 by the map's switch), so saved regions'
+        // previews and PDFs work offline; else LINZ's combined map.
+        if base == .TOPO, let (data, status) = try? fetch(linz(TopoLayers.layer(z, settings.topoSwitch, density), TileId(z, x, y), "webp")), (200...299).contains(status) { return data }
         let url: URL
         switch base {
         case .TOPO: url = linz("topo-raster", TileId(z, x, y), "webp")

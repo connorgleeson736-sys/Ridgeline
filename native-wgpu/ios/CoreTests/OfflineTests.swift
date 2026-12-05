@@ -74,6 +74,18 @@ final class OfflineTests: XCTestCase {
         let b = a.bounds()!; XCTAssertTrue(b.west < 170.10 && b.east > 170.18 && b.south < -43.73 && b.north > -43.69)
         XCTAssertTrue(a.undo()); XCTAssertTrue(a.isEmpty())
     }
+    func testLineRecolourKeepsBrushedCells() {
+        let line = [Coordinate(170.10, -43.73), Coordinate(170.13, -43.71)]
+        let keys = PaintedArea.corridorKeys(line, 1000.0)
+        let a = PaintedArea(); a.corridor(line, 1000.0, 1)
+        XCTAssertEqual(keys, Set(a.snapshot().keys))
+        a.begin(); a.dab(mx, my, cell * 1.2, 3); let brushed = a.openKeys(); a.end()
+        XCTAssertFalse(brushed.isEmpty)
+        a.recolor(Array(keys.subtracting(brushed)), 0)
+        let cells = a.snapshot()
+        XCTAssertTrue(brushed.allSatisfy { cells[$0] == 3 }); XCTAssertTrue(keys.subtracting(brushed).allSatisfy { cells[$0] == 0 })
+        XCTAssertTrue(a.undo()); XCTAssertTrue(keys.subtracting(brushed).allSatisfy { a.detailAt($0) == 1 })
+    }
     func testStoredZoomsMapToTheSamePaintColours() {
         XCTAssertEqual(-1, PaintedArea.detailForZoom(12)); XCTAssertEqual(0, PaintedArea.detailForZoom(13))
         XCTAssertEqual(1, PaintedArea.detailForZoom(14)); XCTAssertEqual(2, PaintedArea.detailForZoom(16)); XCTAssertEqual(3, PaintedArea.detailForZoom(18))

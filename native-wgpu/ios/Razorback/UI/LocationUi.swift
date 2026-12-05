@@ -59,19 +59,10 @@ final class LocationUi: NSObject, CLLocationManagerDelegate {
     }
 }
 
-/// Android's Toast: a short note near the bottom of the screen that fades away.
+/// Android's Toast, now the app's own message (Popups.toast): a dark pill at the top of the
+/// map; several stack under each other.
 enum Toast {
-    static func show(_ view: UIView, _ text: String, long: Bool = true) {
-        guard let host = view.window ?? view.superview else { return }
-        let label = PaddedLabel(); label.text = text; label.font = NativeUi.font(14); label.textColor = .white; label.numberOfLines = 0; label.textAlignment = .center
-        label.backgroundColor = UIColor(white: 0.2, alpha: 0.92); label.layer.cornerRadius = 18; label.clipsToBounds = true
-        host.addSubview(label); label.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo: host.centerXAnchor), label.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -64),
-                                     label.widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -48)])
-        label.alpha = 0
-        UIView.animate(withDuration: 0.2) { label.alpha = 1 }
-        UIView.animate(withDuration: 0.3, delay: long ? 3.5 : 2, options: []) { label.alpha = 0 } completion: { _ in label.removeFromSuperview() }
-    }
+    static func show(_ view: UIView, _ text: String, long: Bool = true) { Popups.toast(text, long: long) }
 }
 /// A label with padding (Android's TextView padding).
 final class PaddedLabel: UILabel {

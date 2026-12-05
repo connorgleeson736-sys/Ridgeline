@@ -66,54 +66,15 @@ final class OfflineUi: NSObject {
         return top
     }
     private func confirm(_ message: String, _ action: String, destructive: Bool = false, _ run: @escaping () -> Void) {
-        let a = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        a.addAction(UIAlertAction(title: action, style: destructive ? .destructive : .default) { _ in run() })
-        presenter?.present(a, animated: true)
+        Popups.confirm(message, action, danger: destructive, run)
     }
-    /// Android's list dialog (setItems).
-    private func choose(_ title: String, _ items: [String], _ picked: @escaping (Int) -> Void) {
-        let a = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
-        for (i, item) in items.enumerated() { a.addAction(UIAlertAction(title: item, style: .default) { _ in picked(i) }) }
-        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        if let pop = a.popoverPresentationController { pop.sourceView = root; pop.sourceRect = CGRect(x: root.bounds.midX, y: root.bounds.midY, width: 1, height: 1); pop.permittedArrowDirections = [] }
-        presenter?.present(a, animated: true)
+    /// Android's list dialog: one of [items], the app's own popup.
+    private func choose(_ title: String, _ items: [String], selected: Int = -1, notes: [String]? = nil, _ picked: @escaping (Int) -> Void) {
+        Popups.choose(title, items, selected: selected, notes: notes, picked)
     }
-    /// A checklist over the map (several choices): [done] with what is ticked when Done is pressed.
+    /// Several choices: [done] with what is ticked when Done is pressed.
     private func checklist(_ title: String, _ items: [String], _ notes: [String], _ ticked: [Bool], _ done: @escaping ([Bool]) -> Void) {
-        var on = ticked
-        let shade = TapRow {}; shade.backgroundColor = UIColor(white: 0, alpha: 0.38)
-        root.pin(shade, top: 0, leading: 0, bottom: 0, trailing: 0)
-        let card = UIView(); card.backgroundColor = NativeUi.paper; card.layer.cornerRadius = 16; card.elevate(12)
-        let column = NativeUi.column()
-        let heading = NativeUi.text(title, 13, color: NativeUi.muted, bold: true); heading.textAlignment = .center
-        let headWrap = UIView(); headWrap.pin(heading, top: 14, leading: 16, bottom: 8, trailing: 16); column.addArrangedSubview(headWrap)
-        var boxes: [UILabel] = []
-        func style(_ i: Int) {
-            let b = boxes[i]; b.text = on[i] ? "✓" : ""; b.backgroundColor = on[i] ? NativeUi.orange : .clear
-            b.layer.borderColor = (on[i] ? NativeUi.orange : NativeUi.line).cgColor
-        }
-        for (i, item) in items.enumerated() {
-            let rule = UIView(); rule.backgroundColor = NativeUi.line; rule.heightAnchor.constraint(equalToConstant: 1).isActive = true; column.addArrangedSubview(rule)
-            let box = UILabel(); box.font = NativeUi.font(14, bold: true); box.textColor = .white; box.textAlignment = .center
-            box.layer.cornerRadius = 6; box.layer.borderWidth = 2; box.clipsToBounds = true
-            box.widthAnchor.constraint(equalToConstant: 22).isActive = true; box.heightAnchor.constraint(equalToConstant: 22).isActive = true
-            boxes.append(box)
-            let words = NativeUi.column(spacing: 1)
-            words.addArrangedSubview(NativeUi.text(item, 15.5)); words.addArrangedSubview(NativeUi.text(notes[i], 12, color: NativeUi.detail))
-            let stack = NativeUi.row(spacing: 14); stack.isUserInteractionEnabled = false
-            stack.addArrangedSubview(box); stack.addArrangedSubview(words)
-            let row = TapRow { on[i].toggle(); style(i) }
-            row.pin(stack, top: 11, leading: 18, bottom: 11, trailing: 16)
-            row.isAccessibilityElement = true; row.accessibilityLabel = item; row.accessibilityTraits = .button
-            column.addArrangedSubview(row); style(i)
-        }
-        let close: () -> Void = { [weak shade] in shade?.removeFromSuperview() }
-        let doneButton = smallButton("Done", primary: true, height: 46) { close(); done(on) }
-        doneButton.titleLabel?.font = NativeUi.font(14, bold: true)
-        let doneWrap = UIView(); doneWrap.pin(doneButton, top: 10, leading: 14, bottom: 12, trailing: 14); column.addArrangedSubview(doneWrap)
-        card.pin(column, top: 0, leading: 0, bottom: 0, trailing: 0)
-        shade.pin(card, leading: 10, bottom: 10, trailing: 10, guide: shade.safeAreaLayoutGuide)
+        Popups.tick(title, items, notes: notes, ticked: ticked, done)
     }
     private func km(_ v: Double) -> String { String(format: v < 10 ? "%.1f" : "%.0f", v) }
     /// Width and height of [b] in kilometres (at its middle latitude).
@@ -124,13 +85,19 @@ final class OfflineUi: NSObject {
 
     // ---- The bar ----
     private var bar: UIView?
-    private var progressLabel: UILabel?
-    private var progressRow: UIView?
     private var tick: Timer?
     private var paintPane: UIStackView?
     private var topoPane: UIStackView?
     /// Closes the offline bar (Android's back).
-    func back() -> Bool { if bar == nil { return false }; closeBar(); return true }
+    func back() -> Bool { if bar == nil { return false }; closeBar(); discardDraft(); return true }
+    /// Closing the offline page drops what was painted and not downloaded: it does not come
+    /// back the next time the page opens.
+    private func discardDraft() {
+        draftWork?.cancel(); draftWork = nil
+        if !area.isEmpty() { area.replace([:]) }
+        forgetLines()
+        prefs.removeObject(forKey: "cells")
+    }
     /// An offline bar opening (other bottom bars close).
     var onOpened: () -> Void = {}
     /// Height of the map the offline bar covers (points): the map and its controls keep above it.
@@ -139,9 +106,12 @@ final class OfflineUi: NSObject {
     var isOpen: Bool { bar != nil }
     private func closeBar(endEdit: Bool = true) {
         if endEdit { endEditing() }
+        // A closed page forgets its name: the next download starts without one.
+        if endEdit { regionName = ""; nameField = nil }
         stopPainting(); removeFrame(); hintView?.removeFromSuperview(); hintView = nil
         if bar != nil { onCover(0); onInset(0) }
-        bar?.removeFromSuperview(); bar = nil; progressLabel = nil; progressRow = nil; progressBar = nil; progressTitle = nil
+        bar?.removeFromSuperview(); bar = nil; footers.removeAll()
+        tintSource = nil; tintTimer?.invalidate(); tintTimer = nil
         tick?.invalidate(); tick = nil
         restoreStyle(); loader.coverageOverride = false
         if taBarOpen { taBarOpen = false; onHighlight(nil); terrain.coverage(nil, nil) }
@@ -158,9 +128,8 @@ final class OfflineUi: NSObject {
         let content = NativeUi.column()
         let paint = makePaintPane(), topo = NativeUi.column()
         paintPane = paint; topoPane = topo
-        content.addArrangedSubview(paint); content.addArrangedSubview(topo)
-        // The download bar, shared by both tabs.
-        content.addArrangedSubview(progressSection()); showProgress()
+        // The download bar at the foot of each tab, under Download.
+        content.addArrangedSubview(paint); content.addArrangedSubview(topo); showProgress()
         if editing != nil { topoTab = false }
         let tabs: UIView? = editing != nil ? nil : segmented(["Paint", "Region", "Te Araroa"], { [weak self] in self?.topoTab == true ? 1 : 0 }) { [weak self] i in
             guard let self = self else { return }
@@ -171,7 +140,7 @@ final class OfflineUi: NSObject {
             }
         }
         let title = editing.map { NativeUi.text("Editing \($0.name)") }
-        let panel = bottomPanel(title, "Close offline maps", 0.5, { [weak self] in self?.closeBar() }, content, under: tabs)
+        let panel = bottomPanel(title, "Close offline maps", 0.5, { [weak self] in self?.closeBar(); self?.discardDraft() }, content, under: tabs)
         bar = panel
         loader.coverageOverride = true
         select(topoTab)
@@ -237,7 +206,7 @@ final class OfflineUi: NSObject {
             let line = (ls.isEmpty ? inScope() : ls).flatMap { TeAraroaOffline.legLine(d, $0) }
             if line.count >= 2 { self.onHighlight(line); if move { self.terrain.focus(line, maximumZoom: 13, animate: true) } }
             let pick = chosen(), detail = self.taDetail
-            if pick.isEmpty { self.terrain.coverage(nil, nil); return }
+            if pick.isEmpty { self.tintCells(nil); return }
             self.taWorker.async { [weak self] in
                 let cells = TeAraroaOffline.legCells(d, pick, detail)
                 DispatchQueue.main.async { if isOpen() { self?.tintCells(cells, isOpen) } }
@@ -247,7 +216,7 @@ final class OfflineUi: NSObject {
             guard let self = self else { return }
             let pick = chosen(), detail = self.taDetail
             self.taEstimate += 1; let generation = self.taEstimate
-            let ok = !pick.isEmpty && !self.downloading; download.isEnabled = ok; download.alpha = ok ? 1 : 0.45
+            let ok = !pick.isEmpty || self.downloading; download.isEnabled = ok; download.alpha = ok ? 1 : 0.45
             if pick.isEmpty { estimate.textColor = NativeUi.muted; estimate.text = "Choose legs below."; return }
             estimate.textColor = NativeUi.ink
             let km = pick.reduce(0) { $0 + $1.length }
@@ -324,7 +293,8 @@ final class OfflineUi: NSObject {
         content.addArrangedSubview(listScroll)
         download.action = { [weak self] in
             guard let self = self else { return }
-            let pick = chosen(); if pick.isEmpty || self.downloading { return }
+            if self.downloading { self.loader.cancelDownload(); return }
+            let pick = chosen(); if pick.isEmpty { return }
             let detail = self.taDetail, base = self.taBase
             download.isEnabled = false; self.twoLines(estimate, "Preparing…", "")
             self.taWorker.async { [weak self] in
@@ -338,22 +308,19 @@ final class OfflineUi: NSObject {
                 }
                 DispatchQueue.main.async {
                     guard let self = self else { return }
-                    let started = self.teAraroaParts(tasks, base) { [weak self] _, message in
-                        self?.toast(message); self?.refreshRegions(); if isOpen() { refreshEstimate() }
+                    let started = self.teAraroaParts(tasks, base) { [weak self] ok, message in
+                        if !ok { self?.toast(message) }; self?.refreshRegions(); if isOpen() { refreshEstimate() }
                     }
                     if !started { self.toast("Another map download is running. Try again when it finishes."); refreshEstimate() }
                 }
             }
         }
-        let footer = NativeUi.row(spacing: 10)
-        estimate.setContentHuggingPriority(.defaultLow, for: .horizontal); estimate.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        footer.addArrangedSubview(estimate); footer.addArrangedSubview(download)
-        let footerWrap = UIView(); footerWrap.pin(footer, top: 10, leading: 0, bottom: 0, trailing: 0); content.addArrangedSubview(footerWrap)
-        content.addArrangedSubview(progressSection())
+        // The download bar at the foot, under Download, as on every offline page.
+        let footerWrap = UIView(); footerWrap.pin(footer(estimate, download), top: 10, leading: 0, bottom: 0, trailing: 0); content.addArrangedSubview(footerWrap)
         let heading: UILabel? = back == nil ? NativeUi.text("Te Araroa offline") : nil
         var backAction: (() -> Void)?
         if let b = back { backAction = { [weak self] in self?.closeBar(); b() } }
-        let panel = bottomPanel(heading, "Close Te Araroa offline", 0.62, { [weak self] in self?.closeBar() }, content, back: backAction, backLabel: backLabel, under: scope,
+        let panel = bottomPanel(heading, "Close Te Araroa offline", 0.62, { [weak self] in self?.closeBar(); self?.discardDraft() }, content, back: backAction, backLabel: backLabel, under: scope,
                                 tallFraction: OfflineUi.TALL_FRACTION) { [weak self] on in
             let screen = self?.root.safeAreaLayoutGuide.layoutFrame.height ?? 700
             listHeight.constant = 230 + (on ? (OfflineUi.TALL_FRACTION - 0.62) * screen : 0)
@@ -474,37 +441,50 @@ final class OfflineUi: NSObject {
     }
     /// The offline bar's tag (other bars keep the menus and this in front of them).
     static let BAR = 7302
+    /// Each page's footer: its size line or, while downloading, the download bar in its place, and
+    /// its Download button, which becomes Stop.
+    private struct Footer { let info: UIView; let progress: UIView; let title: UILabel; let bar: UIProgressView; let count: UILabel; let button: UIButton; let label: String }
+    private var footers: [Footer] = []
     private func showProgress() {
-        progressRow?.isHidden = !downloading
-        progressTitle?.text = downloadTitle.isBlank ? "Map" : downloadTitle
-        progressLabel?.text = downloading ? withPercent(progressText) : ""
-        if let b = progressBar { showFraction(b) }
+        let complete = !downloading && Date() < completeUntil
+        for f in footers {
+            f.progress.isHidden = !(downloading || complete); f.info.isHidden = downloading || complete
+            f.title.text = complete ? completeTitle : (downloadTitle.isBlank ? "Map" : downloadTitle)
+            f.count.text = downloading ? withPercent(progressText) : complete ? "✓ Download complete" : ""
+            if complete { f.bar.setProgress(1, animated: false) } else { showFraction(f.bar) }
+            f.button.setTitle(downloading ? "Stop" : f.label, for: .normal)
+            f.button.accessibilityLabel = downloading ? "Stop the download" : nil
+            if downloading { f.button.isEnabled = true; f.button.alpha = 1 }
+        }
+        if downloading, let ring = sidebarRing { ring.fraction = CGFloat(fraction(progressText) ?? 0) }
         showStatusChip()
     }
     /// The download's name, for the download bar and the status on the map.
     private var downloadTitle = ""
-    private var progressBar: UIProgressView?
-    private var progressTitle: UILabel?
-    /// The download bar: what is downloading, a bar filling as files arrive, how far, and Stop.
-    private func progressSection() -> UIView {
-        let section = NativeUi.column()
-        section.addArrangedSubview(label("Downloading"))
-        let title = NativeUi.text("", 13.5, bold: true); title.numberOfLines = 2; progressTitle = title
-        section.addArrangedSubview(title)
-        let line = downloadBar(); progressBar = line
-        let lineWrap = UIView(); lineWrap.pin(line, top: 6, leading: 0, bottom: 0, trailing: 0, height: 8); section.addArrangedSubview(lineWrap)
-        let count = NativeUi.text("", 12, color: NativeUi.muted); progressLabel = count
-        let countWrap = UIView(); countWrap.pin(count, top: 4, leading: 0, bottom: 0, trailing: 0); section.addArrangedSubview(countWrap)
+    /// A footer: [info] (the size) with the download bar in its place while downloading, then
+    /// [extra] buttons (with their widths) and [download] (Stop while a download runs).
+    private func footer(_ info: UIView, _ download: UIButton, _ extra: [(UIView, CGFloat)] = []) -> UIView {
+        let slot = UIView()
+        slot.pin(info, leading: 0, trailing: 0); info.centerYAnchor.constraint(equalTo: slot.centerYAnchor).isActive = true
+        info.topAnchor.constraint(greaterThanOrEqualTo: slot.topAnchor).isActive = true
+        let progress = NativeUi.column(); progress.isHidden = true
+        let title = NativeUi.text("", 13, bold: true); title.numberOfLines = 1; title.lineBreakMode = .byTruncatingTail
+        let bar = downloadBar(); let count = NativeUi.text("", 11.5, color: NativeUi.muted); count.numberOfLines = 1
+        progress.addArrangedSubview(title)
+        let barWrap = UIView(); barWrap.pin(bar, top: 5, leading: 0, bottom: 4, trailing: 0, height: 6); progress.addArrangedSubview(barWrap)
+        progress.addArrangedSubview(count)
+        slot.pin(progress, leading: 0, trailing: 0); progress.centerYAnchor.constraint(equalTo: slot.centerYAnchor).isActive = true
+        progress.topAnchor.constraint(greaterThanOrEqualTo: slot.topAnchor).isActive = true
+        slot.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
+        let fitInfo = slot.heightAnchor.constraint(equalTo: info.heightAnchor); fitInfo.priority = .defaultLow; fitInfo.isActive = true
+        footers.append(Footer(info: info, progress: progress, title: title, bar: bar, count: count, button: download, label: download.title(for: .normal) ?? "Download"))
         let row = NativeUi.row(spacing: 8)
-        let keep = NativeUi.text("Keep Razorback open until it finishes.", 12.5); keep.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        row.addArrangedSubview(keep)
-        let stop = smallButton("Stop", height: 40) { [weak self] in self?.loader.cancelDownload() }
-        stop.widthAnchor.constraint(equalToConstant: 84).isActive = true
-        row.addArrangedSubview(stop)
-        let rowWrap = UIView(); rowWrap.pin(row, top: 6, leading: 0, bottom: 0, trailing: 0); section.addArrangedSubview(rowWrap)
-        let wrap = UIView(); wrap.pin(section, top: 8, leading: 0, bottom: 0, trailing: 0)
-        progressRow = wrap
-        return wrap
+        slot.setContentHuggingPriority(.defaultLow, for: .horizontal); slot.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        row.addArrangedSubview(slot)
+        for (v, w) in extra { v.widthAnchor.constraint(equalToConstant: w).isActive = true; v.heightAnchor.constraint(equalToConstant: 46).isActive = true; row.addArrangedSubview(v) }
+        download.widthAnchor.constraint(equalToConstant: extra.isEmpty ? 124 : 104).isActive = true; download.heightAnchor.constraint(equalToConstant: 46).isActive = true
+        row.addArrangedSubview(download); row.setCustomSpacing(extra.isEmpty ? 10 : 8, after: extra.last?.0 ?? slot)
+        return row
     }
     private func downloadBar() -> UIProgressView {
         let b = UIProgressView(progressViewStyle: .default); b.progressTintColor = NativeUi.orange; b.trackTintColor = NativeUi.chip
@@ -518,9 +498,10 @@ final class OfflineUi: NSObject {
         guard parts.count == 2, let done = parts[0], let total = parts[1], total > 0 else { return nil }
         return min(1, max(0, done / total))
     }
+    /// The same bar on every page: it fills as files arrive, and waits empty while the huts,
+    /// pages and DOC tracks come first.
     private func showFraction(_ bar: UIProgressView) {
-        if let f = fraction(progressText) { bar.alpha = 1; bar.setProgress(Float(f), animated: true) }
-        else { bar.setProgress(0, animated: false); bar.alpha = 0.6 }
+        bar.alpha = 1; bar.setProgress(Float(fraction(progressText) ?? 0), animated: fraction(progressText) != nil)
     }
     /// "1,234 / 5,678" with its percentage added.
     private func withPercent(_ text: String) -> String {
@@ -540,14 +521,15 @@ final class OfflineUi: NSObject {
             let b = downloadBar(); statusBar = b
             chip.pin(t, top: 7, leading: 12, trailing: 12)
             chip.pin(b, leading: 12, bottom: 8, trailing: 12, height: 4); b.topAnchor.constraint(equalTo: t.bottomAnchor, constant: 5).isActive = true
-            mapHost.pin(chip, top: 100, centerX: true)
-            chip.widthAnchor.constraint(lessThanOrEqualTo: mapHost.widthAnchor, constant: -32).isActive = true
             chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
+            Popups.add(chip, first: true)
             statusChip = chip
         }
         statusText?.text = "Downloading \(downloadTitle.isBlank ? "map" : downloadTitle) · \(withPercent(progressText))"
         if let b = statusBar { showFraction(b) }
     }
+    /// A segmented choice's holder: [restyle] shows the current choice again.
+    final class SegmentBox: UIView { var restyle: () -> Void = {} }
     /// A small heading above a group (LEGS BETWEEN FOOD STOPS), with optional links on the right.
     private func label(_ text: String, _ links: [(String, () -> Void)] = []) -> UIView {
         let row = NativeUi.row(spacing: 0)
@@ -579,8 +561,8 @@ final class OfflineUi: NSObject {
         card.accessibilityTraits = on ? [.button, .selected] : .button
     }
     /// Segmented choice (tabs; Whole trail / North / South): the chosen one filled.
-    private func segmented(_ labels: [String], _ selected: @escaping () -> Int, _ choose: @escaping (Int) -> Void) -> UIView {
-        let box = UIView(); box.backgroundColor = NativeUi.chip; box.layer.cornerRadius = 11
+    private func segmented(_ labels: [String], _ selected: @escaping () -> Int, height: CGFloat = 34, size: CGFloat = 13, _ choose: @escaping (Int) -> Void) -> SegmentBox {
+        let box = SegmentBox(); box.backgroundColor = NativeUi.chip; box.layer.cornerRadius = height < 34 ? 9 : 11
         let row = UIStackView(); row.axis = .horizontal; row.distribution = .fillEqually
         box.pin(row, top: 3, leading: 3, bottom: 3, trailing: 3)
         var views: [TapRow] = []
@@ -589,20 +571,20 @@ final class OfflineUi: NSObject {
                 let on = i == selected()
                 v.backgroundColor = on ? NativeUi.ink : .clear
                 (v.viewWithTag(1) as? UILabel)?.textColor = on ? NativeUi.onInk : NativeUi.ink
-                (v.viewWithTag(1) as? UILabel)?.font = NativeUi.font(13, bold: on)
+                (v.viewWithTag(1) as? UILabel)?.font = NativeUi.font(size, bold: on)
                 v.accessibilityTraits = on ? [.button, .selected] : .button
             }
         }
         for (i, text) in labels.enumerated() {
             let v = TapRow { choose(i); style() }
             v.layer.cornerRadius = 8
-            let l = NativeUi.text(text, 13); l.textAlignment = .center; l.numberOfLines = 1; l.adjustsFontSizeToFitWidth = true; l.minimumScaleFactor = 0.8; l.tag = 1
+            let l = NativeUi.text(text, size); l.textAlignment = .center; l.numberOfLines = 1; l.adjustsFontSizeToFitWidth = true; l.minimumScaleFactor = 0.8; l.tag = 1
             v.pin(l, leading: 4, trailing: 4); l.centerYAnchor.constraint(equalTo: v.centerYAnchor).isActive = true
-            v.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            v.heightAnchor.constraint(equalToConstant: height).isActive = true
             v.isAccessibilityElement = true; v.accessibilityLabel = text
             views.append(v); row.addArrangedSubview(v)
         }
-        style()
+        style(); box.restyle = style
         return box
     }
     /// Bold first line (the size), plain second (files, legs).
@@ -653,12 +635,31 @@ final class OfflineUi: NSObject {
     }
     private func photoName(_ base: MapSettings.Base) -> String { base == .SATELLITE ? "Satellite" : "LINZ aerial" }
     /// The detail colours of [cells] shaded on the map, as the Paint tab shades a painting.
-    private func tintCells(_ cells: [Int: Int]?, _ current: @escaping () -> Bool = { true }) {
-        guard let cells = cells, !cells.isEmpty else { terrain.coverage(nil, nil); return }
+    /// The detail colours of [cells] shaded on the map, as the Paint tab shades a painting: drawn for
+    /// the area in view (as sharp at any zoom however much is chosen), again when the map moves.
+    private var tintSource: [Int: Int]?, tintDone: () -> Bool = { true }
+    private var tintArea: (Double, Double, Double)?, tintBusy = false, tintAgain = false, tintTimer: Timer?, tintGeneration = 0
+    private func tintCells(_ cells: [Int: Int]?, _ done: @escaping () -> Bool = { true }) {
+        tintTimer?.invalidate(); tintTimer = nil
+        guard let cells = cells, !cells.isEmpty else { tintSource = nil; tintArea = nil; terrain.coverage(nil, nil); return }
+        tintSource = cells; tintDone = done; tintArea = nil; tintGeneration += 1; tint(true)
+        tintTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in self?.tint(false) }
+    }
+    private func tint(_ force: Bool) {
+        guard let cells = tintSource else { tintTimer?.invalidate(); tintTimer = nil; return }
+        if !tintDone() { tintSource = nil; tintTimer?.invalidate(); tintTimer = nil; return }
+        guard let b = PaintedArea.boundsOf(cells) else { return }
+        let x0 = (b.west + 180) / 360, x1 = (b.east + 180) / 360, y0 = CameraMath.mercatorY(b.north), y1 = CameraMath.mercatorY(b.south)
+        let whole = max(x1 - x0, y1 - y0) / 2 * 1.04
+        let pose = terrain.pose, view = 4.0 / pow(2.0, pose.zoom)
+        // All of it when it fits the view's window; else the window around the view.
+        let (cx, cy, half) = whole <= view ? ((x0 + x1) / 2, (y0 + y1) / 2, whole) : ((pose.longitude + 180) / 360, CameraMath.mercatorY(pose.latitude), view)
+        let moved = tintArea.map { a in abs(a.0 - cx) > a.2 / 4 || abs(a.1 - cy) > a.2 / 4 || abs(log2(a.2 / half)) >= 0.5 } ?? true
+        if !force && !moved { return }
+        if tintBusy { tintAgain = true; return }
+        tintBusy = true
+        let generation = tintGeneration, done = tintDone
         overlayWorker.async { [weak self] in
-            guard let b = PaintedArea.boundsOf(cells) else { return }
-            let x0 = (b.west + 180) / 360, x1 = (b.east + 180) / 360, y0 = CameraMath.mercatorY(b.north), y1 = CameraMath.mercatorY(b.south)
-            let cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, half = max(x1 - x0, y1 - y0) / 2 * 1.04
             let n = CacheCoverage.SIZE, grid = PaintedArea.GRID
             var out = [UInt8](repeating: 0, count: n * n * 4)
             for row in 0..<n {
@@ -672,7 +673,14 @@ final class OfflineUi: NSObject {
                     out[i] = UInt8(color >> 16 & 255); out[i + 1] = UInt8(color >> 8 & 255); out[i + 2] = UInt8(color & 255); out[i + 3] = 120
                 }
             }
-            DispatchQueue.main.async { if current() { self?.terrain.coverage(out, [cx - half, cy - half, cx + half, cy + half]) } }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.tintBusy = false
+                if self.tintSource != nil && generation == self.tintGeneration && done() {
+                    self.terrain.coverage(out, [cx - half, cy - half, cx + half, cy + half]); self.tintArea = (cx, cy, half)
+                }
+                if self.tintAgain { self.tintAgain = false; self.tint(true) }
+            }
         }
     }
     /// A short note at the top of the map, as the map status.
@@ -685,8 +693,7 @@ final class OfflineUi: NSObject {
             let l = PaddedLabel(); l.insets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
             l.font = NativeUi.font(12); l.textColor = NativeUi.ink; l.backgroundColor = NativeUi.glass; l.layer.cornerRadius = 14; l.clipsToBounds = true
             l.numberOfLines = 2; l.textAlignment = .center
-            mapHost.pin(l, top: 62, centerX: true)
-            l.widthAnchor.constraint(lessThanOrEqualTo: mapHost.widthAnchor, constant: -32).isActive = true
+            Popups.add(l)
             hintView = l; view = l
         }
         view.text = text; view.alpha = 0
@@ -708,7 +715,7 @@ final class OfflineUi: NSObject {
         let words = NativeUi.text("Hold, then drag to paint", 13.5, color: NativeUi.onInk, bold: true); words.isUserInteractionEnabled = false
         view.pin(words, top: 9, leading: 16, bottom: 9, trailing: 16)
         view.isAccessibilityElement = true; view.accessibilityLabel = "Hold, then drag to paint."
-        mapHost.pin(view, top: 62, centerX: true)
+        Popups.add(view)
         paintHintView = view; view.alpha = 0
         UIView.animate(withDuration: 0.2) { view.alpha = 1 }
         let hide = DispatchWorkItem { [weak self, weak view] in
@@ -748,45 +755,77 @@ final class OfflineUi: NSObject {
             self.onUnfinished(rows.filter { self.unfinished($0) }.count)
             if rows.isEmpty { return }
             let heading = NativeUi.text("Saved regions", 17, bold: true)
-            let wrap = UIView(); wrap.pin(heading, top: 14, leading: 0, bottom: 2, trailing: 0); list.addArrangedSubview(wrap)
+            let wrap = UIView(); wrap.pin(heading, top: 16, leading: 0, bottom: 2, trailing: 0); list.addArrangedSubview(wrap)
             for region in rows { list.addArrangedSubview(self.regionCard(region, close)) }
         }
     }
     /// Stopped, interrupted or failed part way (not the one downloading now).
-    private func unfinished(_ region: OfflineStore.Region) -> Bool { region.status.hasPrefix("Partial") || region.status == "Downloading" && !downloading }
+    /// Stopped, interrupted or failed part way (not the one downloading now).
+    private func unfinished(_ region: OfflineStore.Region) -> Bool { region.status.hasPrefix("Partial") || region.status.hasPrefix("Downloading") && !downloading }
+    /// Why and where an unfinished download stopped: "Download failed at 62%".
+    private func stoppedNote(_ region: OfflineStore.Region) -> String {
+        let percent = region.status.range(of: "\\d+(?=%)", options: .regularExpression).map { String(region.status[$0]) }
+        let what = region.status.contains("cancelled") ? "Download stopped"
+            : region.status.contains("interrupted") || region.status.hasPrefix("Downloading") ? "Download interrupted" : "Download failed"
+        return percent.map { "\(what) at \($0)%" } ?? "\(what) part way"
+    }
+    /// The sidebar row's ring for the download now running.
+    private weak var sidebarRing: ProgressRing?
     private func link(_ text: String, _ action: @escaping () -> Void) -> ActionButton {
         let b = ActionButton(type: .custom); b.setTitle(text, for: .normal); b.titleLabel?.font = NativeUi.font(13); b.setTitleColor(NativeUi.link, for: .normal)
         b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 14); b.heightAnchor.constraint(equalToConstant: 36).isActive = true
         b.action = action
         return b
     }
+    /// A saved region: its overview, name and size; tap to see it on the map, ⋯ for the rest.
+    /// Downloading: a ring filling as it goes; unfinished: ⚠.
     private func regionCard(_ region: OfflineStore.Region, _ close: @escaping () -> Void) -> UIView {
-        let view = NativeUi.column()
-        let heading = NativeUi.row(spacing: 8)
+        let meta = region.metadata
+        let size = String(format: "%.0f MB", Double(region.bytes) / 1048576)
+        let row = TapRow { [weak self] in if let m = meta { close(); self?.viewRegion(region, m) } }
+        row.isAccessibilityElement = true; row.accessibilityTraits = .button
+        row.accessibilityLabel = "\(region.name), \(size)\(unfinished(region) ? ", unfinished" : "")"
+        let line = NativeUi.row(spacing: 10)
         let image = UIImageView(); image.contentMode = .scaleAspectFill; image.clipsToBounds = true; image.layer.cornerRadius = 8
         image.backgroundColor = NativeUi.chip; image.layer.borderWidth = 1; image.layer.borderColor = NativeUi.line.cgColor
-        image.accessibilityLabel = "Overview of \(region.name)"; image.isAccessibilityElement = true
         image.widthAnchor.constraint(equalToConstant: 50).isActive = true; image.heightAnchor.constraint(equalToConstant: 42).isActive = true
-        heading.addArrangedSubview(image)
+        line.addArrangedSubview(image)
         let details = NativeUi.column()
-        let name = NativeUi.text(region.name, 13.5, bold: true); name.numberOfLines = 2
+        let name = NativeUi.text(region.name, 13.5, bold: true); name.numberOfLines = 1; name.lineBreakMode = .byTruncatingTail
         details.addArrangedSubview(name)
-        let meta = region.metadata
-        let kind: String
-        if let m = meta { kind = m.cells != nil ? "Painted" : (m.basemap == "TOPO" ? "NZ Topo" : m.basemap == "SATELLITE" ? "Satellite" : "Aerial") + " · z\(m.zoom)" } else { kind = "" }
-        let status = region.status.components(separatedBy: " ·").first ?? region.status
-        let line = [kind, status, String(format: "%.1f MB", Double(region.bytes) / 1048576)].filter { !$0.isBlank }.joined(separator: " · ")
-        details.addArrangedSubview(NativeUi.text(line, 11.5, color: NativeUi.detail))
-        if unfinished(region) { details.addArrangedSubview(NativeUi.text("⚠ Unfinished: only part of it is saved. Resume to finish it.", 11.5, color: NativeUi.orange, bold: true)) }
-        heading.addArrangedSubview(details)
-        let headWrap = UIView(); headWrap.pin(heading, top: 10, leading: 0, bottom: 0, trailing: 0); view.addArrangedSubview(headWrap)
-        let actions = NativeUi.row(spacing: 0)
-        if let m = meta {
-            actions.addArrangedSubview(link("View") { [weak self] in close(); self?.viewRegion(region, m) })
-            if !downloading && region.status.hasPrefix("Partial") { actions.addArrangedSubview(link("Resume") { [weak self] in self?.resume(region, m) }) }
+        details.addArrangedSubview(NativeUi.text(meta?.saved.map { "\(size) · saved \(NativeUi.ago($0))" } ?? size, 11.5, color: NativeUi.detail))
+        details.setContentHuggingPriority(.defaultLow, for: .horizontal); details.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        line.addArrangedSubview(details)
+        let active = downloading && region.status.hasPrefix("Downloading")
+        if active {
+            let ring = ProgressRing(); ring.fraction = CGFloat(fraction(progressText) ?? 0); ring.accessibilityLabel = "Downloading"
+            ring.widthAnchor.constraint(equalToConstant: 22).isActive = true; ring.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            sidebarRing = ring
+            let holder = UIView(); holder.pin(ring, top: 0, leading: 0, bottom: 0, trailing: 7); line.addArrangedSubview(holder)
+        } else {
+            let warn = unfinished(region)
+            let more = ActionButton(type: .custom); more.setTitle(warn ? "⚠" : "⋯", for: .normal)
+            more.titleLabel?.font = NativeUi.font(warn ? 15 : 19); more.setTitleColor(warn ? NativeUi.orange : NativeUi.muted, for: .normal)
+            more.accessibilityLabel = warn ? "Unfinished. More for \(region.name)" : "More for \(region.name)"
+            more.widthAnchor.constraint(equalToConstant: 36).isActive = true; more.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            more.action = { [weak self, weak more] in if let m = more { self?.regionMenu(m, region, close) } }
+            line.addArrangedSubview(more)
         }
-        actions.addArrangedSubview(link("Rename") { [weak self] in self?.renameRegion(region) })
-        actions.addArrangedSubview(link("Delete") { [weak self] in
+        row.pin(line, top: 9, leading: 0, bottom: 9, trailing: 0)
+        let view = NativeUi.column()
+        view.addArrangedSubview(row)
+        let rule = UIView(); rule.backgroundColor = NativeUi.line; rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        view.addArrangedSubview(rule)
+        if let m = meta { thumbnail(region.id, m) { image.image = $0 } }
+        return view
+    }
+    /// A saved region's ⋯: Resume (when unfinished), Rename and Delete.
+    private func regionMenu(_ anchor: UIView, _ region: OfflineStore.Region, _ close: @escaping () -> Void) {
+        var items: [Popups.Item] = []
+        if unfinished(region) { items.append(Popups.Item(stoppedNote(region), note: true)) }
+        if let m = region.metadata, !downloading, unfinished(region) { items.append(Popups.Item("Resume") { [weak self] in self?.resume(region, m) }) }
+        items.append(Popups.Item("Rename") { [weak self] in self?.renameRegion(region) })
+        items.append(Popups.Item("Delete", danger: true) { [weak self] in
             self?.confirm("Delete \(region.name) from this device?", "Delete", destructive: true) {
                 guard let self = self else { return }
                 self.thumbCache[region.id] = nil
@@ -796,11 +835,7 @@ final class OfflineUi: NSObject {
                 }
             }
         })
-        actions.addArrangedSubview(UIView())
-        let actionsWrap = UIView(); actionsWrap.pin(actions, top: 4, leading: 0, bottom: 0, trailing: 0); view.addArrangedSubview(actionsWrap)
-        view.addArrangedSubview(NativeUi.divider())
-        if let m = meta { thumbnail(region.id, m) { image.image = $0 } }
-        return view
+        Popups.menu(anchor, items)
     }
     /// A saved region on the map: framed, its area shaded in the detail colours it was
     /// saved at (as on the Paint tab), with its name and a key. ✕ or Back closes.
@@ -866,7 +901,7 @@ final class OfflineUi: NSObject {
         if cells.isEmpty { toast("This region cannot be edited.", long: false); return }
         closeBar()
         editing = Editing(id: region.id, name: region.name, base: MapSettings.Base(rawValue: meta.basemap) ?? .LINZ, overlays: meta.overlays, draft: area.snapshot())
-        area.replace(cells); topoTab = false
+        area.replace(cells); forgetLines(); topoTab = false
         startRegion(); scheduleEstimate()
         terrain.focus([Coordinate(meta.bounds.west, meta.bounds.south), Coordinate(meta.bounds.east, meta.bounds.north)], maximumZoom: 17)
     }
@@ -885,18 +920,11 @@ final class OfflineUi: NSObject {
     private func endEditing() {
         guard let e = editing else { return }
         editing = nil
-        area.replace(e.draft); undoButton?.isEnabled = area.canUndo(); undoButton?.alpha = area.canUndo() ? 1 : 0.45
+        area.replace(e.draft); forgetLines(); undoButton?.isEnabled = area.canUndo(); undoButton?.alpha = area.canUndo() ? 1 : 0.45
         scheduleEstimate(); refreshOverlay(true)
     }
     private func renameRegion(_ region: OfflineStore.Region) {
-        let a = UIAlertController(title: "Rename region", message: nil, preferredStyle: .alert)
-        a.addTextField { f in f.text = region.name; f.delegate = self; f.tag = OfflineUi.NAME_FIELD }
-        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        a.addAction(UIAlertAction(title: "Save", style: .default) { [weak self, weak a] _ in
-            let name = (a?.textFields?.first?.text ?? "").ktrim
-            if !name.isEmpty { self?.loader.renameRegion(region.id, String(name.prefix(60))) { self?.refreshRegions() } }
-        })
-        presenter?.present(a, animated: true)
+        Popups.input("Rename region", region.name, max: 60) { [weak self] name in self?.loader.renameRegion(region.id, name) { self?.refreshRegions() } }
     }
     private static let NAME_FIELD = 6001
     /// A small overview: the region's imagery (from its own saved tiles) with the
@@ -925,9 +953,11 @@ final class OfflineUi: NSObject {
                         c.fill(CGRect(x: px(x), y: py(y), width: max(px(x + 1 / n) - px(x), 1), height: max(py(y + 1 / n) - py(y), 1)))
                     }
                 } else {
-                    c.setStrokeColor(NativeUi.rgb(214, 88, 37).cgColor); c.setLineWidth(2.5)
+                    // A whole region: its area shaded in the detail colour it was saved at, as painted ones are.
+                    let rgb = PaintedArea.COLORS[max(0, PaintedArea.detailForZoom(meta.zoom))]
+                    c.setFillColor(UIColor(red: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: CGFloat(0x88) / 255).cgColor)
                     let x0 = px((b.west + 180) / 360), y0 = py(CameraMath.mercatorY(b.north)), x1 = px((b.east + 180) / 360), y1 = py(CameraMath.mercatorY(b.south))
-                    c.stroke(CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0))
+                    c.fill(CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0))
                 }
             }
             DispatchQueue.main.async {
@@ -965,8 +995,15 @@ final class OfflineUi: NSObject {
         } catch { downloading = false; showProgress(); throw error }
         return true
     }
+    /// A download just finished: "Download complete" in the footer for a few seconds (and a message).
+    private var completeUntil = Date.distantPast, completeTitle = ""
     private func downloadDone() {
-        downloading = false; progressText = ""; showProgress(); refreshRegions()
+        if loader.lastDownloadOutcome == "Ready" {
+            completeTitle = downloadTitle.isBlank ? "Map" : downloadTitle; completeUntil = Date().addingTimeInterval(4)
+            toast("\(completeTitle) downloaded", long: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.1) { [weak self] in self?.showProgress() }
+        }
+        downloading = false; progressText = ""; showProgress(); updatePaintInfo(); refreshRegions()
         loader.storedCoverage { [weak self] c in self?.stored = c; self?.refreshOverlay(true) }
     }
 
@@ -974,6 +1011,21 @@ final class OfflineUi: NSObject {
     private let area = PaintedArea()
     private var brush = 2
     private var erasing = false
+    /// Cells painted along tracks and routes, which the cards recolour in Line mode; a
+    /// brush stroke over one makes it the brush's, so the line keeps what was added.
+    private var lineCells = Set<Int>()
+    private var lineMode = false
+    private lazy var lineDetail: Int = (prefs.object(forKey: "lineDetail") as? Int ?? brush).coerceIn(0, 3)
+    private weak var detailHeading: UILabel?
+    private weak var lineToggle: SegmentBox?
+    private func forgetLines() { lineCells.removeAll(); lineMode = false }
+    /// Paints along [points] at the line detail (or erases along it) and starts Line mode.
+    private func addLine(_ points: [Coordinate], _ erase: Bool) {
+        let keys = PaintedArea.corridorKeys(points, OfflineUi.ROUTE_HALF_WIDTH)
+        area.corridor(points, OfflineUi.ROUTE_HALF_WIDTH, erase ? -1 : lineDetail)
+        if erase { lineCells.subtract(keys) } else { lineCells.formUnion(keys); lineMode = true; erasing = false }
+        showBrush(); areaChanged(true)
+    }
     private var stored: CacheCoverage?
     private var info: UILabel?
     private var undoButton: UIButton?
@@ -996,19 +1048,39 @@ final class OfflineUi: NSObject {
         swatches = PaintedArea.NAMES.indices.map { i in
             detailCard(i) { [weak self] in
                 guard let self = self else { return }
-                self.brush = i; self.erasing = false; self.prefs.set(i, forKey: "brush"); self.showBrush()
+                if self.lineMode && !self.lineCells.isEmpty {
+                    self.lineDetail = i; self.prefs.set(i, forKey: "lineDetail")
+                    self.area.recolor(self.lineCells.filter { self.area.detailAt($0) >= 0 }, i); self.areaChanged(true); self.showBrush()
+                } else { self.brush = i; self.erasing = false; self.prefs.set(i, forKey: "brush"); self.showBrush() }
             }
         }
         for v in swatches { cards.addArrangedSubview(v) }
-        controls.addArrangedSubview(label("Brush detail")); controls.addArrangedSubview(cards)
+        // Line | Brush, once a track or route is painted: Line recolours the whole line.
+        // Small, and centred between the tabs above and the cards below (equal space each side).
+        let heading = NativeUi.row(spacing: 0)
+        let headingText = UILabel(); detailHeading = headingText
+        headingText.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        heading.addArrangedSubview(headingText)
+        let toggle = segmented(["Line", "Brush"], { [weak self] in self?.lineMode == true ? 0 : 1 }, height: 24, size: 12) { [weak self] i in
+            guard let self = self else { return }
+            self.lineMode = i == 0; if self.lineMode { self.erasing = false }; self.showBrush()
+        }
+        toggle.widthAnchor.constraint(equalToConstant: 118).isActive = true; lineToggle = toggle
+        heading.addArrangedSubview(toggle)
+        heading.heightAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
+        let headingWrap = UIView(); headingWrap.pin(heading, top: 5, leading: 2, bottom: 5, trailing: 0)
+        controls.addArrangedSubview(headingWrap); controls.addArrangedSubview(cards)
         // Tools: Undo, the eraser (on or off), Clear, and painting along a route.
-        let undo = smallButton("Undo", height: 40) { [weak self] in if self?.area.undo() == true { self?.areaChanged(true) } }
+        let undo = smallButton("Undo", height: 40) { [weak self] in
+            guard let self = self, self.area.undo() else { return }
+            self.lineCells = self.lineCells.filter { self.area.detailAt($0) >= 0 }; self.showBrush(); self.areaChanged(true)
+        }
         undoButton = undo
-        let erase = smallButton("Erase", height: 40) { [weak self] in guard let self = self else { return }; self.erasing.toggle(); self.showBrush() }
+        let erase = smallButton("Erase", height: 40) { [weak self] in guard let self = self else { return }; self.erasing.toggle(); if self.erasing { self.lineMode = false }; self.showBrush() }
         erase.accessibilityLabel = "Eraser"; eraseChip = erase
         let clear = smallButton("Clear", height: 40) { [weak self] in
             guard let self = self, !self.area.isEmpty() else { return }
-            self.confirm("Clear the painted area?", "Clear") { self.area.clear(); self.areaChanged(true) }
+            self.confirm("Clear the painted area?", "Clear", destructive: true) { self.area.clear(); self.forgetLines(); self.showBrush(); self.areaChanged(true) }
         }
         let route = smallButton("Route…", height: 40) { [weak self] in self?.paintRoute() }
         route.accessibilityLabel = "Paint along a route"
@@ -1035,16 +1107,17 @@ final class OfflineUi: NSObject {
         line.setContentHuggingPriority(.defaultLow, for: .horizontal); line.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let download = smallButton(editing != nil ? "Save changes" : "Download", primary: true, height: 46) { [weak self] in self?.downloadPainted(name.text ?? "") }
         download.titleLabel?.font = NativeUi.font(14, bold: true); paintDownload = download
-        download.widthAnchor.constraint(equalToConstant: 124).isActive = true
-        let footer = NativeUi.row(spacing: 10)
-        footer.addArrangedSubview(line); footer.addArrangedSubview(download)
-        let footerWrap = UIView(); footerWrap.pin(footer, top: 4, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(footerWrap)
+        let footerWrap = UIView(); footerWrap.pin(footer(line, download), top: 4, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(footerWrap)
         pane.addArrangedSubview(controls); pane.addArrangedSubview(routesTab)
         showBrush(); updatePaintInfo()
         return pane
     }
     private func showBrush() {
-        for (i, v) in swatches.enumerated() { styleCard(v, !erasing && i == brush) }
+        if lineCells.isEmpty { lineMode = false }
+        for (i, v) in swatches.enumerated() { styleCard(v, lineMode ? i == lineDetail : !erasing && i == brush) }
+        detailHeading?.attributedText = NSAttributedString(string: (lineMode ? "Line detail" : "Brush detail").uppercased(),
+                                                           attributes: [.kern: 0.4, .font: NativeUi.font(11.5, bold: true), .foregroundColor: NativeUi.muted])
+        lineToggle?.isHidden = lineCells.isEmpty; lineToggle?.restyle()
         eraseChip?.backgroundColor = erasing ? NativeUi.ink : NativeUi.surface
         eraseChip?.setTitleColor(erasing ? NativeUi.onInk : NativeUi.ink, for: .normal)
         eraseChip?.accessibilityTraits = erasing ? [.button, .selected] : .button
@@ -1054,7 +1127,8 @@ final class OfflineUi: NSObject {
         UIColor(red: CGFloat(argb >> 16 & 255) / 255, green: CGFloat(argb >> 8 & 255) / 255, blue: CGFloat(argb & 255) / 255, alpha: alpha)
     }
     private func startPainting() {
-        paintHint()
+        // "Hold, then drag to paint" only for a fresh painting, never over a download.
+        if area.isEmpty() && !downloading { paintHint() }
         if cursor == nil { let c = BrushCursor(); cursor = c; addOverMap(c); showBrush() }
         paintTabOn = true
         terrain.paintTouch = { [weak self] phase, x, y in self?.paintTouch(phase, x, y) }
@@ -1076,6 +1150,7 @@ final class OfflineUi: NSObject {
         let point = CGPoint(x: x / scale, y: y / scale)
         switch phase {
         case TerrainView.PAINT_START:
+            if lineMode { lineMode = false; showBrush(); toast((erasing ? "Erasing" : "Painting \(PaintedArea.NAMES[brush])") + " over the line", long: false) }
             if strokeActive { area.end() }
             area.begin(); strokeActive = true; lastGround = nil
             cursor?.show(point, CGFloat(brushPt)); pick(x, y)
@@ -1099,6 +1174,7 @@ final class OfflineUi: NSObject {
     }
     private func closeStroke() {
         if !strokeActive { return }
+        if !lineCells.isEmpty { lineCells.subtract(area.openKeys()) }
         area.end(); strokeActive = false; lastGround = nil; areaChanged(true)
     }
     /// [settled]: a stroke ended; save the draft and re-estimate.
@@ -1146,12 +1222,13 @@ final class OfflineUi: NSObject {
         else if let e = estimate { twoLines(line, String(format: "About %.0f MB", e.mib), "\(TileLoader.grouped(e.files)) files") }
         else { line.text = "" }
         undoButton?.isEnabled = area.canUndo(); undoButton?.alpha = area.canUndo() ? 1 : 0.45
-        let ok = !area.isEmpty() && estimateTiles <= TileLoader.MAX_PAINTED_TILES
+        // While a download runs the button is Stop, always usable.
+        let ok = downloading || !area.isEmpty() && estimateTiles <= TileLoader.MAX_PAINTED_TILES
         paintDownload?.isEnabled = ok; paintDownload?.alpha = ok ? 1 : 0.45
     }
     private func downloadPainted(_ name: String) {
         root.endEditing(true)
-        if downloading { toast("A region is already downloading.", long: false); return }
+        if downloading { loader.cancelDownload(); return }
         let cells = area.snapshot()
         guard let bounds = PaintedArea.boundsOf(cells), let top = cells.values.max() else { toast("Paint the area you want first.", long: false); return }
         let edit = editing
@@ -1169,12 +1246,24 @@ final class OfflineUi: NSObject {
                 toast("Saving changes to \(edit.name)", long: false)
             } else {
                 // The painting is now a saved region: clear it (Undo brings it back).
-                area.clear(); areaChanged(true)
+                area.clear(); forgetLines(); showBrush(); areaChanged(true)
             }
         } catch {
             downloading = false; showProgress()
             info?.textColor = NativeUi.orange; info?.text = "\(error)"
         }
+    }
+    /// The offline page's Paint tab, painted along a track at the line detail and named after it.
+    func paintTrack(_ line: [Coordinate], _ title: String) {
+        if line.count < 2 { return }
+        // A track's download is its own: what was painted before (a draft left on the Paint
+        // tab, or a saved region being edited) is not added to it.
+        endEditing()
+        topoTab = false; startRegion()
+        if !area.isEmpty() { area.clear(); forgetLines() }
+        addLine(line, false)
+        nameField?.text = title; regionName = title
+        terrain.focus(line, maximumZoom: 15, animate: true)
     }
     /// Paint along a route: the paint controls give way to a tab of the routes, each with
     /// its preview (as in the sidebar); choosing one paints (or erases) along it.
@@ -1188,20 +1277,21 @@ final class OfflineUi: NSObject {
         let along: ([Coordinate], String) -> Void = { [weak self] points, label in
             guard let self = self else { return }
             back()
-            self.area.corridor(points, OfflineUi.ROUTE_HALF_WIDTH, self.erasing ? -1 : self.brush); self.areaChanged(true)
+            self.addLine(points, self.erasing)
             self.toast((self.erasing ? "Erased along " : "Painted along ") + label, long: false)
             if !points.isEmpty { self.terrain.focus(points, maximumZoom: 15) }
         }
         pane.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let heading = NativeUi.row(spacing: 10)
-        let arrow = ActionButton(type: .system); arrow.setTitle("←", for: .normal); arrow.titleLabel?.font = NativeUi.font(19); arrow.setTitleColor(NativeUi.ink, for: .normal)
-        arrow.backgroundColor = NativeUi.chip; arrow.layer.cornerRadius = 17; arrow.accessibilityLabel = "Back to Paint"; arrow.action = back
-        arrow.widthAnchor.constraint(equalToConstant: 34).isActive = true; arrow.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        // The same back arrow as every bar's.
+        let arrow = ActionButton(type: .custom); NativeUi.back(arrow, "", to: "Paint"); arrow.action = back
+        arrow.contentEdgeInsets = UIEdgeInsets(top: 0, left: 2, bottom: 0, right: 6)
+        arrow.heightAnchor.constraint(equalToConstant: 40).isActive = true
         heading.addArrangedSubview(arrow)
         heading.addArrangedSubview(NativeUi.text(erasing ? "Erase along a route" : "Paint along a route", 16, bold: true))
         heading.addArrangedSubview(UIView())
         pane.addArrangedSubview(heading)
-        pane.addArrangedSubview(label(erasing ? "Eraser" : "Brush: \(PaintedArea.NAMES[brush])"))
+        pane.addArrangedSubview(label(erasing ? "Eraser" : "Line detail: \(PaintedArea.NAMES[lineDetail])"))
         let list = NativeUi.column()
         func km(_ m: Double) -> String { m >= 10_000 ? String(format: "%.0f km", m / 1000) : String(format: "%.1f km", m / 1000) }
         func row(_ name: String, _ detail: String, _ choose: @escaping () -> Void) -> (([Coordinate]) -> Void) {
@@ -1224,7 +1314,7 @@ final class OfflineUi: NSObject {
         if let o = open { let show = row("Open route · \(o.name)", "") { along(o.points, o.name) }; show(o.points) }
         for r in records where r.id != open?.id {
             var loaded: [Coordinate]?
-            let show = row(r.name, "\(km(r.lengthMeters)) · \(r.pointCount) waypoints") { [weak self] in
+            let show = row(r.name, "\(km(r.lengthMeters)) · edited \(NativeUi.ago(r.updatedMillis))") { [weak self] in
                 if let pts = loaded { along(pts, r.name) }
                 else { controller.loadOther(r.id) { route in if let route = route { along(route.points, route.summary.name) } else { self?.toast("Could not open that route.", long: false) } } }
             }
@@ -1359,7 +1449,7 @@ final class OfflineUi: NSObject {
             return r
         }
         func pick(_ title: String, _ items: [String], _ selected: Int, _ chosen: @escaping (Int) -> Void) {
-            choose(title, items.enumerated().map { $0.offset == selected ? "✓  " + $0.element : $0.element }, chosen)
+            choose(title, items, selected: selected, chosen)
         }
         let baseNames = ["LINZ aerial", "Satellite", "NZ Topo"]
         let baseNotes = ["Photos of the ground, sharpest in most places", "Esri imagery, where LINZ has gaps", "The Topo50 map at full detail"]
@@ -1482,11 +1572,10 @@ final class OfflineUi: NSObject {
             do { try self.savePdf(try bounds(), self.regionName.isBlank ? "Razorback map" : self.regionName) } catch { self.toast("\(error)") }
         }
         pdf.accessibilityLabel = "Export PDF"; pdf.titleLabel?.font = NativeUi.font(13)
-        pdf.widthAnchor.constraint(equalToConstant: 98).isActive = true
         let download = smallButton("Download", primary: true, height: 46) { [weak self] in
             guard let self = self else { return }
             self.root.endEditing(true)
-            if self.downloading { self.toast("A region is already downloading.", long: false); return }
+            if self.downloading { self.loader.cancelDownload(); return }
             do {
                 let b = try bounds()
                 self.regionName = name.text ?? ""
@@ -1504,12 +1593,10 @@ final class OfflineUi: NSObject {
             } catch { self.downloading = false; self.showProgress(); line.textColor = NativeUi.orange; line.text = "\(error)" }
         }
         download.titleLabel?.font = NativeUi.font(14, bold: true)
-        download.widthAnchor.constraint(equalToConstant: 104).isActive = true
-        // Footer: the size on the left, PDF and Download on the right.
-        let footer = NativeUi.row(spacing: 8)
-        footer.addArrangedSubview(line); footer.addArrangedSubview(pdf); footer.addArrangedSubview(download)
-        let footerWrap = UIView(); footerWrap.pin(footer, top: 6, leading: 0, bottom: 0, trailing: 0)
-        pane.addArrangedSubview(footerWrap)
+        // Footer: the size on the left (the download bar in its place while downloading), PDF and Download on the right.
+        footers.removeAll { $0.button.window == nil && $0.button !== paintDownload }
+        let footerWrap = UIView(); footerWrap.pin(footer(line, download, [(pdf, 98)]), top: 6, leading: 0, bottom: 0, trailing: 0)
+        pane.addArrangedSubview(footerWrap); showProgress()
         DispatchQueue.main.async { [weak self, weak overlay] in
             guard let self = self, let overlay = overlay else { return }
             overlay.layoutIfNeeded(); overlay.bottomInset = self.barInset
@@ -1561,9 +1648,7 @@ final class OfflineUi: NSObject {
         let declination = prefs.bool(forKey: "magneticGrid") ? magnetic?.declination(latitude, cx * 360 - 180, MagneticModel.year(Int64(Date().timeIntervalSince1970 * 1000))) : nil
         let route = routes?.state.points ?? []
         let cancelled = Cancelled()
-        let status = UIAlertController(title: "Export PDF", message: "Preparing the map…", preferredStyle: .alert)
-        status.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in cancelled.set() })
-        presenter?.present(status, animated: true)
+        let status = Popups.dialog("Export PDF", message: "Preparing the map…", buttons: [Popups.Button("Cancel") { cancelled.set() }], cancelable: false)
         let frameInfo = PrintPlan.Frame(cx: cx, cy: cy, width: width, height: height, bearing: bearing, widthMeters: widthMeters)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pdf-export", isDirectory: true)
@@ -1571,7 +1656,7 @@ final class OfflineUi: NSObject {
             try? FileManager.default.removeItem(at: folder)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let pieces = PrintRender.renderPieces(plan, { z, x, y in cancelled.value ? nil : loader.printTile(base, z, x, y, lossless: lossless) }, route, CGFloat(Double(plan.width) / (boxWidth / width * Double(pw)) * 2.2), piecesDir, lossless: lossless, quality: quality) { i, n in
-                if i % 4 == 0 { DispatchQueue.main.async { status.message = String(format: "Preparing the map · %d%%", i * 100 / max(1, n)) } }
+                if i % 4 == 0 { DispatchQueue.main.async { status?.message.text = String(format: "Preparing the map · %d%%", i * 100 / max(1, n)) } }
                 return !cancelled.value
             }
             var file: URL?
@@ -1582,14 +1667,13 @@ final class OfflineUi: NSObject {
             }
             try? FileManager.default.removeItem(at: piecesDir)
             DispatchQueue.main.async {
-                status.dismiss(animated: true) {
-                    guard let self = self else { return }
-                    guard let url = file else { if !cancelled.value { self.toast("Could not prepare the map.") }; return }
-                    self.pdfFile = url
-                    let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
-                    picker.delegate = self
-                    self.presenter?.present(picker, animated: true)
-                }
+                status?.dismiss()
+                guard let self = self else { return }
+                guard let url = file else { if !cancelled.value { self.toast("Could not prepare the map.") }; return }
+                self.pdfFile = url
+                let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+                picker.delegate = self
+                self.presenter?.present(picker, animated: true)
             }
         }
     }

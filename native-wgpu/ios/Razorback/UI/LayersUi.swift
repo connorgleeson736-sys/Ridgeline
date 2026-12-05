@@ -73,7 +73,10 @@ final class LayersUi {
         column.addArrangedSubview(scroll)
         if advanced { advancedTab(content) } else { basic(content) }
         let width = min(296, root.bounds.width - 82)
-        cover.pin(panel, top: 52, bottom: 16, trailing: 10, width: width, guide: cover.safeAreaLayoutGuide)
+        // As tall as its content, scrolling only when that is taller than the screen allows.
+        cover.pin(panel, top: 52, trailing: 10, width: width, guide: cover.safeAreaLayoutGuide)
+        panel.bottomAnchor.constraint(lessThanOrEqualTo: cover.safeAreaLayoutGuide.bottomAnchor, constant: -16).isActive = true
+        let fit = scroll.heightAnchor.constraint(equalTo: content.heightAnchor); fit.priority = .defaultHigh; fit.isActive = true
         cover.panel = panel
         root.pin(cover, top: 0, leading: 0, bottom: 0, trailing: 0)
         root.bringSubviewToFront(cover)
@@ -160,13 +163,8 @@ final class LayersUi {
         }
         let basesWrap = UIView(); basesWrap.pin(bases, top: 12, leading: 0, bottom: 0, trailing: 0)
         parent.addArrangedSubview(basesWrap)
-        if state.base == .TOPO { topoSwitch(parent, state) }
-        legend(parent, "Map detail")
-        let times: (Int) -> String = { String(format: "%.1f×", DetailPolicy.multiplier($0)) }
-        slider(parent, "Imagery detail", DetailPolicy.MAX, loader.imageryDetail, times) { [weak self] in self?.loader.detail(false, $0) }
-        slider(parent, "Terrain detail", DetailPolicy.MAX, loader.terrainDetail, times) { [weak self] in self?.loader.detail(true, $0) }
-        legend(parent, "Topographic overlays")
-        if state.base == .TOPO { note(parent, "NZ Topo includes printed labels. Overlay choices resume on aerial imagery.") }
+        // The map and its overlays only; detail, relief and the Topo50 zoom are under Advanced.
+        legend(parent, "Overlays")
         func set(_ f: @escaping (inout MapSettings.State, Bool) -> Void) -> (Bool) -> Void { { [weak self] v in self?.settings.change { var s = $0; f(&s, v); return s } } }
         check(parent, "Roads & road names", state.roads, set { $0.roads = $1 })
         check(parent, "Place, peak & water names", state.names, set { $0.names = $1; $0.peaks = $1 })
@@ -258,9 +256,13 @@ final class LayersUi {
             themes.addArrangedSubview(b)
         }
         parent.addArrangedSubview(themes)
-        legend(parent, "Terrain relief")
+        legend(parent, "Map detail")
+        let times: (Int) -> String = { String(format: "%.1f×", DetailPolicy.multiplier($0)) }
+        slider(parent, "Imagery detail", DetailPolicy.MAX, loader.imageryDetail, times) { [weak self] in self?.loader.detail(false, $0) }
+        slider(parent, "Terrain detail", DetailPolicy.MAX, loader.terrainDetail, times) { [weak self] in self?.loader.detail(true, $0) }
         slider(parent, "Terrain relief", 10, Int((state.relief - 1) * 10), { String(format: "%.1f×", 1 + Float($0) / 10) }) { [weak self] v in
             self?.settings.change { var s = $0; s.relief = 1 + Float(v) / 10; return s } }
+        topoSwitch(parent, state)
         parent.addArrangedSubview(NativeUi.divider())
         check(parent, "Imagery source borders", state.borders, set { $0.borders = $1 })
         check(parent, "Show stored map detail", loader.cacheCoverage) { [weak self] in loader.cacheCoverage($0); self?.coverageKey($0) }
@@ -276,10 +278,8 @@ final class LayersUi {
     private func about() {
         let notice = MapViewController.assets.text("licenses/maplibre-gl-js.txt") ?? ""
         let box = NativeUi.column()
-        box.addArrangedSubview(NativeUi.text("About Razorback Maps", 19, bold: true))
-        box.addArrangedSubview(NativeUi.space(8))
         box.addArrangedSubview(NativeUi.text("Razorback Maps\n3D topo maps and route planner for New Zealand · razorbackmaps.co.nz\n\nLINZ imagery, elevation and topographic data · CC BY 4.0. Esri World Imagery and contributors. Hunting permit areas, track summaries and huts: Department of Conservation · CC BY 4.0, shown live from DOC; a guide only.\n\nMapLibre adaptation notice:\n" + notice, 12))
-        Dialog.show(root, box)
+        Popups.dialog("About Razorback Maps", view: box, scroll: true)
     }
 }
 
