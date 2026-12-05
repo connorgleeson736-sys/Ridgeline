@@ -520,11 +520,13 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     el('div', { class: 'heading' }, el('h2', {}, 'Map layers'), el('button', { class: 'icon-button', type: 'button', 'aria-label': 'Close layers', onclick: () => close() }, '✕')),
     el('div', { class: 'bases' }, base('aerial', 'LINZ aerial'), config.esri ? base('satellite', 'Satellite') : null, base('topo', 'NZ Topo · 2D')),
     naturalBox,
-    switchBox,
     el('h3', {}, 'Topographic overlays'),
     topoNote,
     ...toggles.map(([key, label, keyClass]) => el('label', { class: 'check' }, el('span', {}, keyClass ? el('i', { class: `key ${keyClass}`, 'aria-hidden': 'true' }) : null, label), el('input', { type: 'checkbox', 'data-toggle': key, checked: settings[key], onchange: (e) => setGroup(key, e.target.checked) }))),
-    el('label', { class: 'relief' }, el('span', {}, 'Terrain relief'), reliefValue, relief),
+    // The detail sliders, folded away under Advanced as in the app.
+    el('details', { class: 'advanced' }, el('summary', {}, 'Advanced'),
+      el('label', { class: 'relief' }, el('span', {}, 'Terrain relief'), reliefValue, relief),
+      switchBox),
     el('a', { class: 'doc-link', href: 'https://www.doc.govt.nz/parks-and-recreation/know-before-you-go/alerts/', target: '_blank', rel: 'noopener' }, 'Check DOC alerts ↗'));
   const applyAll = () => { for (const ids of Object.values(GROUPS)) for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', shown(id, settings) ? 'visible' : 'none'); labels.refresh(); };
   function setBase(id, { keep3d = false } = {}) {

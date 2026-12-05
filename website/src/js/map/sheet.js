@@ -1,13 +1,13 @@
 // The bottom sheet, as the app's NativeSheet: a grip with × at the top right,
 // three stops (compact, expanded and full); tap the grip to go up a stop (from full,
 // back to compact), or drag it to the nearest.
-import { el, store } from './ui.js';
+import { el, store, backTo } from './ui.js';
 
 export class Sheet {
   constructor(root, { onClose = () => {} } = {}) {
     this.root = root;
     this.onClose = onClose;
-    this.back = el('button', { class: 'back', type: 'button', hidden: true }, '‹ Back');
+    this.back = el('button', { class: 'back', type: 'button', hidden: true }, '');
     this.closeButton = el('button', { class: 'close', type: 'button', 'aria-label': 'Close' }, '×');
     this.grip = el('div', { class: 'grip', role: 'button', tabindex: 0, 'aria-label': 'Resize panel' }, this.back, this.closeButton);
     // On a place's own page (lib/seo-pages.mjs) the panel's title is the page's heading.
@@ -67,7 +67,7 @@ export class Sheet {
     this.aside.replaceChildren();
     this.back.hidden = !this.stack.length;
     const prev = this.stack[this.stack.length - 1];
-    this.back.textContent = `‹ ${prev?.backLabel || prev?.title || 'Back'}`;
+    backTo(this.back, prev?.backLabel || prev?.title);
     this.body.replaceChildren();
     this.body.scrollTop = 0;
     this.root.hidden = false;

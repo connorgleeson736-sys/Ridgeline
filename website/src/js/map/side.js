@@ -2,7 +2,7 @@
 // Te Araroa section, a food stop, a place to stay) opens here, and the list beside it
 // narrows. Back (top left) steps back through what was opened, then to the list.
 // On phones there is no room beside it: the caller opens it in the sheet instead.
-import { el } from './ui.js';
+import { el, backTo } from './ui.js';
 
 const WIDE = matchMedia('(min-width: 800px)');
 
@@ -12,7 +12,7 @@ export class SidePanel {
     this.title = el('h2', { class: 'sheet-title' });
     this.subtitle = el('p', { class: 'sheet-subtitle' });
     this.body = el('div', { class: 'sheet-body' });
-    this.backButton = el('button', { class: 'back', type: 'button', onclick: () => this.back() }, '‹ Te Araroa');
+    this.backButton = el('button', { class: 'back', type: 'button', onclick: () => this.back() }, '');
     this.root = el('aside', { class: 'side-panel', hidden: true, 'aria-label': 'Details' },
       el('div', { class: 'side-top' }, this.backButton, el('button', { class: 'close', type: 'button', 'aria-label': 'Close', onclick: () => this.close() }, '×')),
       el('header', { class: 'sheet-head' }, el('div', { class: 'sheet-heading' }, this.title, this.subtitle), this.aside = el('div', { class: 'sheet-aside' })),
@@ -45,7 +45,7 @@ export class SidePanel {
     this.title.textContent = panel.title || '';
     this.subtitle.textContent = panel.subtitle || '';
     this.subtitle.hidden = !panel.subtitle;
-    this.backButton.textContent = `‹ ${this.stack.length ? this.stack[this.stack.length - 1].backLabel || 'Back' : this.home || 'Back'}`;
+    backTo(this.backButton, this.stack.length ? this.stack[this.stack.length - 1].backLabel : this.home);
     this.aside.replaceChildren();
     this.body.replaceChildren();
     this.body.scrollTop = 0;

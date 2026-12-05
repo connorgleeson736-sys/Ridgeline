@@ -55,15 +55,98 @@ export const store = {
   set(key, value) { try { localStorage.setItem('bushline.' + key, JSON.stringify(value)); return true; } catch { return false; } },
 };
 
-let toastTimer = 0;
-/** A short message at the top of the map. */
+/** A short message at the top of the map. Several stack under each other (at most three:
+ * the oldest goes), as in the app. */
 export function toast(text, ms = 3200) {
-  const node = document.getElementById('toast');
-  if (!node) return;
-  node.textContent = text;
-  node.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { node.hidden = true; }, ms);
+  const notes = document.getElementById('notes');
+  if (!notes) return;
+  const shown = notes.querySelectorAll('.toast.message');
+  if (shown.length >= 3) shown[0].remove();
+  const node = el('div', { class: 'toast message', role: 'status' }, text);
+  notes.append(node);
+  setTimeout(() => { node.classList.add('out'); setTimeout(() => node.remove(), 250); }, ms);
+}
+
+/** When something happened, as the app says it: "just now", "5 min ago", "2 h ago",
+ * "yesterday", "3 days ago", then "2 Nov" (this year) or "2 Nov 2025". */
+export function ago(t, now = Date.now()) {
+  if (!t) return '';
+  const min = Math.floor((now - t) / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const then = new Date(t), today = new Date(now);
+  const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()) - new Date(then.getFullYear(), then.getMonth(), then.getDate())) / 86_400_000);
+  if (min < 6 * 60) return `${Math.floor(min / 60)} h ago`;
+  if (days === 0) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days < 7) return `${days} days ago`;
+  return then.toLocaleDateString('en-NZ', then.getFullYear() === today.getFullYear() ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+/** A back button as in the app: a dark arrow alone, with "Te Araroa" beside it only on
+ * the pages that go back to the trail. */
+export function backTo(button, label) {
+  const named = label === 'Te Araroa';
+  button.replaceChildren(icon('back', 22), named ? el('span', {}, label) : '');
+  button.setAttribute('aria-label', `Back to ${label || 'the last page'}`);
+  button.title = `Back to ${label || 'the last page'}`;
+}
+
+// ---- Popups: the app's own dialogs and menus in place of the browser's. ----
+let popupClose = null;
+/** A dialog: {title, message, input: {value, placeholder}, buttons: [{label, danger, primary, value}]}.
+ * Resolves with the chosen button's value (and the text, for an input), or null when dismissed. */
+export function dialog({ title, message, input, buttons = [{ label: 'OK', primary: true, value: true }] }) {
+  popupClose?.(null);
+  return new Promise((resolve) => {
+    const field = input ? el('input', { class: 'popup-input', type: 'text', value: input.value ?? '', placeholder: input.placeholder ?? '', maxlength: input.max ?? 80, 'aria-label': title }) : null;
+    const cover = el('div', { class: 'popup-cover' });
+    const done = (v) => { if (popupClose !== done) return; popupClose = null; cover.remove(); removeEventListener('keydown', key, true); resolve(v == null ? null : input ? { value: v, text: field.value } : v); };
+    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } else if (e.key === 'Enter' && field) { e.preventDefault(); done(buttons.find((b) => b.primary)?.value ?? true); } };
+    const box = el('div', { class: 'popup', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+      title ? el('h3', {}, title) : null,
+      message ? el('p', {}, message) : null,
+      field,
+      el('div', { class: 'popup-buttons' }, ...buttons.map((b) => el('button', { type: 'button', class: `popup-button${b.primary ? ' primary' : ''}${b.danger ? ' danger' : ''}`, onclick: () => done(b.value) }, b.label))));
+    cover.append(box);
+    cover.addEventListener('pointerdown', (e) => { if (e.target === cover) done(null); });
+    document.body.append(cover);
+    popupClose = done;
+    addEventListener('keydown', key, true);
+    (field || box.querySelector('.primary') || box.querySelector('button'))?.focus();
+    if (field) field.select();
+  });
+}
+/** Asks for text (a name): resolves with it trimmed, or null. */
+export async function ask(title, value, { action = 'Save', placeholder = '' } = {}) {
+  const r = await dialog({ title, input: { value, placeholder }, buttons: [{ label: 'Cancel', value: null }, { label: action, primary: true, value: true }] });
+  const text = r?.text?.trim();
+  return text ? text : null;
+}
+/** Asks to confirm: resolves true or false. */
+export async function confirmPopup(title, action, { message, danger = false } = {}) {
+  return (await dialog({ title, message, buttons: [{ label: 'Cancel', value: null }, { label: action, primary: !danger, danger, value: true }] })) === true;
+}
+/** Shows text to copy (where the clipboard cannot be used). */
+export function showText(title, text) {
+  return dialog({ title, input: { value: text }, buttons: [{ label: 'Done', primary: true, value: true }] });
+}
+/** The ⋯ menu: [{label, danger, action}] under `anchor`. */
+export function menu(anchor, items) {
+  popupClose?.(null);
+  const cover = el('div', { class: 'popup-cover menu-cover' });
+  const done = () => { if (popupClose !== done) return; popupClose = null; cover.remove(); removeEventListener('keydown', key, true); anchor.focus?.(); };
+  const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(); } };
+  const list = el('div', { class: 'popup-menu', role: 'menu' }, ...items.map((it) => el('button', { type: 'button', role: 'menuitem', class: it.danger ? 'danger' : '', onclick: () => { done(); it.action(); } }, it.label)));
+  cover.append(list);
+  cover.addEventListener('pointerdown', (e) => { if (e.target === cover) done(); });
+  document.body.append(cover);
+  const r = anchor.getBoundingClientRect(), w = list.offsetWidth, h = list.offsetHeight;
+  list.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.right - w))}px`;
+  list.style.top = `${r.bottom + 4 + h > innerHeight - 8 ? Math.max(8, r.top - h - 4) : r.bottom + 4}px`;
+  popupClose = done;
+  addEventListener('keydown', key, true);
+  list.querySelector('button')?.focus();
 }
 
 export function debounce(fn, ms) {

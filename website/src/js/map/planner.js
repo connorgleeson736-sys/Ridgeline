@@ -3,7 +3,7 @@
 // anywhere else the route goes straight. Points lock onto huts, slide along the
 // tracks when dragged, and come off when pulled away. Routes are saved in this
 // browser and shared as links.
-import { el, icon, distance, height, store, toast, metresPerPixel } from './ui.js';
+import { el, icon, distance, height, store, toast, metresPerPixel, ago, ask, confirmPopup, showText, menu } from './ui.js';
 import { Chart, stats } from './chart.js';
 import { chartEvents } from './details.js';
 import { meters, length, nearestOn, bounds } from '../core/geo.js';
@@ -287,7 +287,7 @@ export function attach(ctx) {
     const link = `${location.origin}/#${encodeRoute({ name: route.name, points, waypoints })}`;
     const done = () => toast('Link copied. Open it on your phone to take the route with you.');
     if (navigator.share && matchMedia('(pointer: coarse)').matches) navigator.share({ title: route.name, text: `${route.name} – Razorback Maps`, url: link }).catch(() => {});
-    else navigator.clipboard?.writeText(link).then(done, () => prompt('Copy this link:', link));
+    else navigator.clipboard?.writeText(link).then(done, () => showText('Copy this link', link));
   }
   function reverse() {
     const { points, waypoints } = flatten(route.legs);
@@ -329,26 +329,60 @@ export function attach(ctx) {
     g.stroke();
     return c;
   }
-  /** The app's "Saved routes" drawer: Import GPX, Create new, then a card per route. */
+  /** The app's sidebar: Routes | Offline maps tabs. Routes: Import GPX and Create new, then a
+   * card per route, newest first, with when it was edited and a ⋯ menu. */
   function list(container) {
-    const routes = saved();
-    const day = (t) => new Date(t).toLocaleDateString('en-NZ', { day: 'numeric', month: 'short', year: 'numeric' });
+    const routes = saved().slice().sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    const tab = store.get('drawerTab', 'routes');
+    const choose = (t) => { store.set('drawerTab', t); list(container); };
+    const tabs = el('div', { class: 'tabs', role: 'tablist' },
+      ...[['routes', 'Routes'], ['offline', 'Offline maps']].map(([t, label]) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(t === tab), class: t === tab ? 'on' : '', onclick: () => choose(t) }, label)));
+    if (tab === 'offline') {
+      container.replaceChildren(tabs,
+        el('p', { class: 'empty' }, 'Offline maps are in the Razorback Maps app. Paint the area you need, download a whole track or route in one tap, or Te Araroa section by section, then use the map with no signal.'),
+        el('a', { class: 'btn primary block', href: '/about/#app' }, 'Get the app'));
+      return;
+    }
     const file = el('input', { type: 'file', accept: '.gpx,application/gpx+xml', hidden: true, onchange: (e) => { const f = e.target.files[0]; if (f) importGpx(f).then(() => list(container)); e.target.value = ''; } });
-    const rename = (r) => { const name = prompt('Route name', r.name); if (!name || !name.trim()) return; r.name = name.trim().slice(0, 80); store.set('routes', saved().map((x) => (x.id === r.id ? { ...x, name: r.name } : x))); if (route?.id === r.id) route.name = r.name; list(container); };
-    const remove = (r) => { store.set('routes', saved().filter((x) => x.id !== r.id)); if (route?.id === r.id) { clear(); sheet.close(); } list(container); };
+    const rename = async (r) => {
+      const name = await ask('Rename route', r.name);
+      if (!name) return;
+      r.name = name.slice(0, 80);
+      store.set('routes', saved().map((x) => (x.id === r.id ? { ...x, name: r.name } : x)));
+      if (route?.id === r.id) route.name = r.name;
+      list(container);
+    };
+    const remove = async (r) => {
+      if (!(await confirmPopup(`Delete “${r.name}”?`, 'Delete', { danger: true }))) return;
+      store.set('routes', saved().filter((x) => x.id !== r.id));
+      if (route?.id === r.id) { clear(); sheet.close(); }
+      list(container);
+    };
     const open = (r) => { ctx.closeDrawer(); load(r); };
     container.replaceChildren(...[
-      el('h2', {}, 'Saved routes'),
-      el('button', { class: 'btn block', type: 'button', onclick: () => file.click() }, 'Import GPX'), file,
-      el('button', { class: 'btn block', type: 'button', onclick: () => { ctx.closeDrawer(); newRoute(); } }, '＋  Create new'),
+      tabs,
+      el('div', { class: 'button-row' },
+        el('button', { class: 'btn', type: 'button', onclick: () => file.click() }, 'Import GPX'), file,
+        el('button', { class: 'btn', type: 'button', onclick: () => { ctx.closeDrawer(); newRoute(); } }, '＋  Create new')),
       routes.length ? null : el('p', { class: 'empty' }, 'No saved routes yet. Create one, then tap the map where you want to go. Near a track, the route follows it.'),
-      ...routes.map((r) => el('div', { class: 'route-card' },
-        el('div', { class: 'head' }, thumbnail(r.points), el('div', {}, el('b', {}, r.name), el('small', {}, `${distance(length(r.points))} · ${r.points.length > 1 ? `${r.waypoints?.length || 2} points` : ''} · ${day(r.updated)}`.replace(' ·  · ', ' · ')))),
-        el('div', { class: 'actions' },
-          el('button', { class: 'link', type: 'button', onclick: () => open(r) }, route?.id === r.id ? 'Opened' : 'Open'),
-          el('button', { class: 'link', type: 'button', onclick: () => rename(r) }, 'Rename'),
-          el('button', { class: 'link', type: 'button', onclick: () => shareRoute(r) }, 'Share'),
-          el('button', { class: 'link', type: 'button', onclick: () => remove(r) }, 'Delete')))),
+      ...routes.map((r) => {
+        const more = el('button', { class: 'more', type: 'button', 'aria-label': `More for ${r.name}`, 'aria-haspopup': 'menu' }, icon('more', 20));
+        more.addEventListener('click', (e) => {
+          e.stopPropagation();
+          menu(more, [
+            { label: route?.id === r.id ? 'Opened' : 'Open', action: () => open(r) },
+            { label: 'Rename', action: () => rename(r) },
+            { label: 'Share', action: () => shareRoute(r) },
+            { label: 'Delete', danger: true, action: () => remove(r) },
+          ]);
+        });
+        return el('div', { class: 'route-card' },
+          el('div', { class: 'head', role: 'button', tabindex: 0, onclick: () => open(r), onkeydown: (e) => { if (e.key === 'Enter') open(r); } },
+            thumbnail(r.points),
+            el('div', { class: 'text' }, el('b', {}, r.name), el('small', {}, [distance(length(r.points)), r.updated ? `edited ${ago(r.updated)}` : ''].filter(Boolean).join(' · '))),
+            route?.id === r.id ? el('span', { class: 'pill' }, 'Open') : null,
+            more));
+      }),
     ].filter(Boolean));
   }
   /** A GPX file's track (or route) as a saved route: its name, points and route points. */
@@ -369,7 +403,7 @@ export function attach(ctx) {
   function shareRoute(r) {
     const link = `${location.origin}/#${encodeRoute({ name: r.name, points: r.points, waypoints: r.waypoints })}`;
     if (navigator.share && matchMedia('(pointer: coarse)').matches) navigator.share({ title: r.name, url: link }).catch(() => {});
-    else navigator.clipboard?.writeText(link).then(() => toast('Link copied.'), () => prompt('Copy this link:', link));
+    else navigator.clipboard?.writeText(link).then(() => toast('Link copied.'), () => showText('Copy this link', link));
   }
   function newRoute() {
     ctx.closeDetails?.();
