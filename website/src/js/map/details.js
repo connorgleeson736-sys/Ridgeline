@@ -1,7 +1,7 @@
 // What a tap opens: a DOC walk's summary, a track, a hut or hunting areas.
 // The walk summary follows the app's: DOC's own line walked as DOC describes it
 // (DocRoute), its elevation profile and the huts along it.
-import { el, icon, distance, height, escape } from './ui.js';
+import { el, icon, distance, height, escape, offlineInApp } from './ui.js';
 import { Chart, stats } from './chart.js';
 import { route as docRoute, stated } from '../core/docroute.js';
 import { matchHut, guidOf, walkHuts } from '../core/walks.js';
@@ -198,7 +198,8 @@ export function openWalk(ctx, guid, { push = false } = {}) {
           sectionsBox.append(item);
         }
         const actions = el('div', { class: 'sheet-actions' });
-        if (line.length >= 2) actions.append(el('button', { class: 'btn', type: 'button', onclick: () => ctx.planner.fromLine(name, line) }, 'Save as route'));
+        if (line.length >= 2) actions.append(el('button', { class: 'btn', type: 'button', onclick: () => ctx.planner.fromLine(name, line) }, 'Save as route'),
+          el('button', { class: 'btn', type: 'button', onclick: () => offlineInApp(name) }, 'Download for offline'));
         const link = docLink(info?.page || ctx.overlays.infos()[guid]?.page, 'DOC page ↗');
         if (link) actions.append(link);
         // Last: the Te Araroa sections it is part of, below DOC's sections and the buttons.
@@ -272,6 +273,7 @@ export function openTrack(ctx, name, tapped, pieces, { push = false } = {}) {
       }).catch(() => {});
       body.append(el('div', { class: 'sheet-actions' }, ...[
         line.length >= 2 ? el('button', { class: 'btn', type: 'button', onclick: () => ctx.planner.fromLine(name || 'Track', line) }, 'Save as route') : null,
+        line.length >= 2 ? el('button', { class: 'btn', type: 'button', onclick: () => offlineInApp(name) }, 'Download for offline') : null,
       ].filter(Boolean)), ...[teAraroaLinks(ctx, line)].filter(Boolean));
       return () => { controller.abort(); ctx.select(null); ctx.marker(null); ctx.range(null); };
     },

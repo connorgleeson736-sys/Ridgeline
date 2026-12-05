@@ -92,6 +92,16 @@ export function backTo(button, label) {
   button.title = `Back to ${label || 'the last page'}`;
 }
 
+/** "Download for offline" on the web: offline maps are the app's, so this says so. */
+export async function offlineInApp(name) {
+  const r = await dialog({
+    title: 'Download for offline',
+    message: `Offline maps are in the Razorback Maps app. Download ${name ? `“${name}”` : 'this track'} in one tap, with its huts and Topo50, and use it with no signal.`,
+    buttons: [{ label: 'Not now', value: null }, { label: 'Get the app', primary: true, value: 'app' }],
+  });
+  if (r === 'app') location.href = '/about/#app';
+}
+
 // ---- Popups: the app's own dialogs and menus in place of the browser's. ----
 let popupClose = null;
 /** A dialog: {title, message, input: {value, placeholder}, buttons: [{label, danger, primary, value}]}.

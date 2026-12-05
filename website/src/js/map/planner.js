@@ -50,7 +50,15 @@ export function attach(ctx) {
     const list = saved().filter((r) => r.id !== route.id);
     list.unshift({ id: route.id, name: route.name, points, waypoints, updated: Date.now() });
     if (!store.set('routes', list.slice(0, MAX_ROUTES))) toast('This browser would not save the route. Share it as a link instead.');
+    else if (!route.saved && !store.get('appNudged', false)) {
+      // The first route saved in this browser: once, a pointer to taking it offline.
+      store.set('appNudged', true);
+      toast(el('span', {}, 'Route saved. ', el('a', { href: '/about/#app' }, 'Take it offline in the app ›')), 6000);
+      route.saved = true;
+      return true;
+    }
     route.saved = true;
+    return false;
   };
   const snapshot = () => { history.push(JSON.stringify(route.legs)); if (history.length > 60) history.shift(); };
 
@@ -260,7 +268,7 @@ export function attach(ctx) {
           el('button', { class: 'btn', type: 'button', onclick: share, disabled: route.legs.length < 2 }, 'Share'),
           el('button', { class: 'btn danger', type: 'button', onclick: () => deletePoint(selected), disabled: !drawing || selected < 0 }, 'Delete point'));
         body.append(name, statsBox, el('div', { class: 'chart-wrap grow' }, canvas), tools);
-        if (!drawing) body.append(el('div', { class: 'app-cta route-extra' }, el('p', {}, 'Take your routes offline on the hill with the Razorback Maps Android app.'), el('a', { class: 'btn', href: '/about/#app' }, 'Get the app')));
+        if (!drawing) body.append(el('div', { class: 'app-cta route-extra' }, el('p', {}, 'Take your routes offline on the hill with the Razorback Maps app.'), el('a', { class: 'btn', href: '/about/#app' }, 'Get the app')));
         updateStats();
         updateProfile();
         return () => { chart = null; statsBox = null; ctx.marker(null); ctx.range(null); };
@@ -415,11 +423,11 @@ export function attach(ctx) {
   function fromLine(name, line) {
     start(name);
     route.legs = unflatten(line, [0, line.length - 1]);
-    persist();
+    const nudged = persist();
     drawing = false;
     render();
     renderPanel();
-    toast('Saved to your routes. Edit it to change it.');
+    if (!nudged) toast('Saved to your routes. Edit it to change it.');
   }
   function startAt(point, name) {
     start(`From ${name}`);
