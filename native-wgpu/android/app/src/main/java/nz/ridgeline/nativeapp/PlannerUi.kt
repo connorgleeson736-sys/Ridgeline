@@ -43,6 +43,20 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private val panel=sheet.content
     private val title=EditText(activity).apply{setSingleLine();hint="Route name";textSize=13f;setTextColor(NativeUi.ink);filters=arrayOf(android.text.InputFilter.LengthFilter(80));background=null;contentDescription="Route name"}
     private val summary=TextView(activity).apply{textSize=12f;setPadding(0,dp(2),0,dp(2))}
+    /** Inside the name box, on the right: "Saving…" while a change is stored, then "✓ Saved". */
+    private val saveLabel=TextView(activity).apply{textSize=12f;maxLines=1;visibility=View.GONE;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
+    private fun showSaveLabel(){
+        val st=controller.state
+        val (text,color)=when{
+            st.points.isEmpty()->"" to NativeUi.muted
+            st.error!=null||st.saveState==RouteController.SaveState.ERROR->"Not saved" to NativeUi.orange
+            st.saveState==RouteController.SaveState.SAVING->"Saving…" to NativeUi.muted
+            st.saveState==RouteController.SaveState.SAVED->"✓ Saved" to SAVED_GREEN
+            else->"" to NativeUi.muted}
+        if(saveLabel.text.toString()!=text)saveLabel.text=text
+        saveLabel.setTextColor(color);saveLabel.setTypeface(null,if(color==SAVED_GREEN)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+        val v=if(text.isEmpty()||title.hasFocus())View.GONE else View.VISIBLE;if(saveLabel.visibility!=v)saveLabel.visibility=v
+    }
     /** Capacitor's section ends on the map: green A, orange B. */
     private val rangeBadges=listOf("A" to ElevationProfileView.START,"B" to ElevationProfileView.END).map{(label,color)->TextView(activity).apply{
         text=label;textSize=10f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(Color.WHITE);gravity=Gravity.CENTER;visibility=View.GONE;elevation=dp(3).toFloat()
@@ -161,8 +175,13 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         // Capacitor route sheet: name field, stats, a chart that fills the
         // expanded sheet, then Edit / Undo / Export GPX / Delete point.
         val heading=LinearLayout(activity)
-        title.background=android.graphics.drawable.GradientDrawable().apply{setColor(NativeUi.surface);cornerRadius=dp(4).toFloat();setStroke(dp(1),NativeUi.line)};title.setTextColor(NativeUi.ink);title.setPadding(dp(8),0,dp(8),0);title.textSize=16f
-        heading.addView(title,LinearLayout.LayoutParams(0,dp(40),1f))
+        // The name box, with "Saving…" / "✓ Saved" on its right (hidden while the name is typed).
+        val nameBox=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
+            background=android.graphics.drawable.GradientDrawable().apply{setColor(NativeUi.surface);cornerRadius=dp(4).toFloat();setStroke(dp(1),NativeUi.line)}}
+        title.background=null;title.setTextColor(NativeUi.ink);title.setPadding(dp(8),0,dp(6),0);title.textSize=16f;title.ellipsize=android.text.TextUtils.TruncateAt.END
+        nameBox.addView(title,LinearLayout.LayoutParams(0,-1,1f))
+        nameBox.addView(saveLabel,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(10)})
+        heading.addView(nameBox,LinearLayout.LayoutParams(0,dp(40),1f))
         panel.addView(heading,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
         // Same columns as the tool buttons below (equal widths, 8 dp gaps), centred.
         // Stats size to their text (two lines, larger phone fonts too) and line up by their tops.
@@ -201,7 +220,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){if(!changingTitle)controller.name(s.toString())}
             override fun afterTextChanged(s:Editable?){}
         })
-        title.setOnFocusChangeListener{_,focused->if(!focused)controller.flush()}
+        title.setOnFocusChangeListener{_,focused->if(!focused)controller.flush();showSaveLabel()}
         // The chart draws its own readout; the map shows one cursor, or A and B
         // for a dragged section (Capacitor hides the cursor while selecting).
         chart.onInspect={p,_->if(chart.rangeEnds()==null)onProfilePoint(p.point)}
@@ -240,11 +259,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             if(title.text.toString()!=state.name&&!title.hasFocus()){changingTitle=true;title.setText(state.name);changingTitle=false}
             show(edit,if(state.drawing)"Done"else"Edit");edit.isEnabled=state.loaded&&!state.busy
             undo.isEnabled=state.drawing&&state.canUndo&&!state.busy;delete.isEnabled=state.drawing&&state.selected>=0&&!state.busy
-            val saved=state.error?:when(state.saveState){RouteController.SaveState.SAVING->"Saving…";RouteController.SaveState.SAVED->"Saved";RouteController.SaveState.ERROR->"Not saved";else->"Tap the map to add points"}
             if(change!=RouteController.Change.PREVIEW&&state.points!==summaryPoints){summaryPoints=state.points;routeLength=NativeGeo.length(state.points)}
-            // When it was last edited (as in the sidebar), not the number of waypoints.
-            val edited=state.records.firstOrNull{it.id==state.id}?.updatedMillis
-            show(summary,if(state.error==null&&state.saveState==RouteController.SaveState.SAVED&&edited!=null)"Edited ${NativeUi.ago(edited)}" else if(state.points.isEmpty())"Tap the map to add points" else saved);(if(sheet.expanded()&&state.drawing)View.VISIBLE else View.GONE).let{if(summary.visibility!=it)summary.visibility=it}
+            showSaveLabel()
+            show(summary,state.error?:if(state.points.isEmpty())"Tap the map to add points" else "");(if(sheet.expanded()&&state.drawing&&summary.text.isNotEmpty())View.VISIBLE else View.GONE).let{if(summary.visibility!=it)summary.visibility=it}
             if(state.id!=lastId){lastId=state.id;preferences.edit().apply{if(state.id==null)remove("active")else putString("active",state.id)}.apply()}
             show(stats[0],"Distance\n${formatDistance(routeLength)}")
             if(state.id!=null)passive[state.id]=state.points
@@ -609,6 +626,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     override fun close(){closed=true;dragWork.shutdownNow();main.removeCallbacks(settle);loader.cancelProfile();controller.close();files.shutdown()}
     private fun formatDistance(m:Double)=if(m>=1000)String.format(java.util.Locale.ROOT,"%.2f km",m/1000)else"${m.roundToInt()} m"
     private companion object{
+        val SAVED_GREEN=android.graphics.Color.rgb(46,139,78)
         /** A tap within this distance (dp on screen) of a track follows it. */
         const val FOLLOW_DP=22.0
         /** Longest wait for the map's tracks before a tap is drawn straight. */
