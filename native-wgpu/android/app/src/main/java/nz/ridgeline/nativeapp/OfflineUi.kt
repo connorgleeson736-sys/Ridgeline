@@ -91,7 +91,15 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         return (b.east-b.west)*111.32*cos(lat) to (b.north-b.south)*110.57
     }
     /** Back closes the offline bar. */
-    fun back():Boolean{if(bar==null)return false;closeBar();return true}
+    fun back():Boolean{if(bar==null)return false;closeBar();discardDraft();return true}
+    /** Closing the offline page drops what was painted and not downloaded: it does not come
+     * back the next time the page opens. */
+    private fun discardDraft(){
+        root.removeCallbacks(draftRun)
+        if(!area.isEmpty())area.replace(emptyMap())
+        forgetLines()
+        runCatching{draftWriter.execute{prefs.edit().remove("cells").apply()}}
+    }
     /** An offline bar opening (other bottom bars close). */
     var onOpened:()->Unit={}
     /** Height of the map the offline bar covers (px): the map and its controls keep above it. */
@@ -228,7 +236,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         content.addView(footer(estimate,download),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         // The download bar at the foot, under Download, as on every offline page.
         val heading=if(back==null)NativeUi.text(activity,"Te Araroa offline",13.5f) else null
-        val panel=bottomPanel(heading,"Close Te Araroa offline",.62f,{closeBar()},content,back=back?.let{b->{closeBar();b()}},backLabel=backLabel,under=scope,
+        val panel=bottomPanel(heading,"Close Te Araroa offline",.62f,{closeBar();discardDraft()},content,back=back?.let{b->{closeBar();b()}},backLabel=backLabel,under=scope,
             tallFraction=TALL_FRACTION,onTall={on->val screen=(root.height.takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)
                 legsScroll.layoutParams=legsScroll.layoutParams.apply{height=dp(230)+if(on)((TALL_FRACTION-.62f)*screen).toInt() else 0}})
         panelRef[0]=panel
@@ -256,7 +264,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             when(i){0->if(topoTab)select(false);1->if(!topoTab)select(true);else->root.post{openTeAraroa(null,"Offline maps"){startRegion()}}}}
         val heading=if(e!=null)NativeUi.text(activity,"Editing ${e.name}",13.5f) else null
         if(e!=null)topoTab=false
-        val panel=bottomPanel(heading,"Close offline maps",.5f,{closeBar()},content,under=tabs)
+        val panel=bottomPanel(heading,"Close offline maps",.5f,{closeBar();discardDraft()},content,under=tabs)
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel
         loader.coverageOverride=true
         panel.addOnLayoutChangeListener{_,_,top,_,bottom,_,_,_,_->val h=bottom-top;frame?.let{f->if(h>0&&f.bottomInset!=h){f.bottomInset=h;if(pageSize==CUSTOM)f.custom()else f.page(pageSize,landscape);refreshTopoInfo()}}}
@@ -674,11 +682,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         (card.findViewWithTag<View>("name") as? TextView)?.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
     }
     /** Segmented choice (tabs, Whole trail / North / South): the chosen one filled. */
-    private fun segmented(labels:List<String>,selected:()->Int,choose:(Int)->Unit):LinearLayout{
-        val row=LinearLayout(activity).apply{background=NativeUi.background(activity,NativeUi.chip,11);setPadding(dp(3),dp(3),dp(3),dp(3))}
-        val views=labels.map{l->TextView(activity).apply{text=l;textSize=13f;gravity=Gravity.CENTER;isClickable=true;maxLines=1}}
+    private fun segmented(labels:List<String>,selected:()->Int,height:Int=34,size:Float=13f,choose:(Int)->Unit):LinearLayout{
+        val row=LinearLayout(activity).apply{background=NativeUi.background(activity,NativeUi.chip,if(height<34)9 else 11);setPadding(dp(3),dp(3),dp(3),dp(3))}
+        val views=labels.map{l->TextView(activity).apply{text=l;textSize=size;gravity=Gravity.CENTER;isClickable=true;maxLines=1}}
         fun style(){for((i,v)in views.withIndex()){val on=i==selected();v.setTextColor(if(on)NativeUi.onInk else NativeUi.ink);v.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL);v.background=if(on)NativeUi.background(activity,NativeUi.ink,8)else NativeUi.pressable(activity,null)}}
-        for((i,v)in views.withIndex()){v.setOnClickListener{choose(i);style()};row.addView(v,LinearLayout.LayoutParams(0,dp(34),1f))}
+        for((i,v)in views.withIndex()){v.setOnClickListener{choose(i);style()};row.addView(v,LinearLayout.LayoutParams(0,dp(height),1f))}
         style();row.tag=Runnable{style()};return row
     }
     /** Bold first line (the size), plain second (files, legs). */
@@ -788,8 +796,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // Line | Brush, once a track or route is painted: Line recolours the whole line.
         val heading=label("Brush detail")
         detailHeading=(0 until heading.childCount).map{heading.getChildAt(it)}.filterIsInstance<TextView>().firstOrNull()
-        val toggle=segmented(listOf("Line","Brush"),{if(lineMode)0 else 1}){i->lineMode=i==0;if(lineMode)erasing=false;showBrush()}
-        lineToggle=toggle;heading.addView(toggle,LinearLayout.LayoutParams(dp(150),-2))
+        // Small, and centred between the tabs above and the cards below (equal space each side).
+        val toggle=segmented(listOf("Line","Brush"),{if(lineMode)0 else 1},height=24,size=12f){i->lineMode=i==0;if(lineMode)erasing=false;showBrush()}
+        lineToggle=toggle;heading.addView(toggle,LinearLayout.LayoutParams(dp(118),-2))
+        heading.setPadding(dp(2),dp(5),0,dp(5))
         controls.addView(heading)
         val cards=LinearLayout(activity).apply{isBaselineAligned=false}
         swatches=PaintedArea.NAMES.indices.map{i->detailCard(i).also{v->v.setOnClickListener{
