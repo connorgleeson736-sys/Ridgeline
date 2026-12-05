@@ -268,7 +268,7 @@ export function attach(ctx) {
           el('button', { class: 'btn', type: 'button', onclick: share, disabled: route.legs.length < 2 }, 'Share'),
           el('button', { class: 'btn danger', type: 'button', onclick: () => deletePoint(selected), disabled: !drawing || selected < 0 }, 'Delete point'));
         body.append(name, statsBox, el('div', { class: 'chart-wrap grow' }, canvas), tools);
-        if (!drawing) body.append(el('div', { class: 'app-cta route-extra' }, el('p', {}, 'Take your routes offline on the hill with the Razorback Maps app.'), el('a', { class: 'btn', href: '/about/#app' }, 'Get the app')));
+        if (!drawing) body.append(el('div', { class: 'app-cta route-extra' }, el('p', {}, 'Take your routes offline with the Razorback Maps app.'), el('a', { class: 'btn', href: '/about/#app' }, 'Get the app')));
         updateStats();
         updateProfile();
         return () => { chart = null; statsBox = null; ctx.marker(null); ctx.range(null); };
