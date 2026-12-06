@@ -76,7 +76,7 @@ final class LayersUi {
         // As tall as its content, scrolling only when that is taller than the screen allows.
         cover.pin(panel, top: 52, trailing: 10, width: width, guide: cover.safeAreaLayoutGuide)
         panel.bottomAnchor.constraint(lessThanOrEqualTo: cover.safeAreaLayoutGuide.bottomAnchor, constant: -16).isActive = true
-        let fit = scroll.heightAnchor.constraint(equalTo: content.heightAnchor); fit.priority = .defaultHigh; fit.isActive = true
+        let fit = scroll.heightAnchor.constraint(equalTo: content.heightAnchor); fit.priority = UILayoutPriority(749); fit.isActive = true  // below text compression (750): scroll, never squash
         cover.panel = panel
         root.pin(cover, top: 0, leading: 0, bottom: 0, trailing: 0)
         root.bringSubviewToFront(cover)
@@ -114,6 +114,7 @@ final class LayersUi {
         let row = NativeUi.row()
         let name = NativeUi.text(label, 14); name.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let shown = NativeUi.text(format(value), 14)
+        shown.setContentHuggingPriority(.required, for: .horizontal); shown.textAlignment = .right
         row.addArrangedSubview(name); row.addArrangedSubview(shown)
         let wrap = UIView(); wrap.pin(row, top: 10, leading: 0, bottom: 0, trailing: 0)
         parent.addArrangedSubview(wrap)
@@ -184,6 +185,7 @@ final class LayersUi {
         let row = NativeUi.row()
         let name = NativeUi.text("Topo50 from zoom", 14); name.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let value = NativeUi.text(shown(current, !state.topoSwitch.isFinite), 14)
+        value.setContentHuggingPriority(.required, for: .horizontal); value.textAlignment = .right
         row.addArrangedSubview(name); row.addArrangedSubview(value)
         let wrap = UIView(); wrap.pin(row, top: 12, leading: 0, bottom: 0, trailing: 0); parent.addArrangedSubview(wrap)
         let start = Int(((current.coerceIn(TopoLayers.MIN_SWITCH, TopoLayers.MAX_SWITCH) - TopoLayers.MIN_SWITCH) * 2).rounded())
@@ -319,11 +321,32 @@ final class StepSlider: UISlider {
         self.change = change; last = value
         super.init(frame: .zero)
         minimumValue = 0; maximumValue = Float(max); self.value = Float(value)
-        minimumTrackTintColor = NativeUi.ink; thumbTintColor = NativeUi.ink
+        // Android's SeekBar: a thin track and a round ink thumb (not iOS's large glass thumb).
+        restyle()
         addTarget(self, action: #selector(moved), for: .valueChanged)
         addTarget(self, action: #selector(released), for: [.touchUpInside, .touchUpOutside, .touchCancel])
     }
     required init?(coder: NSCoder) { fatalError() }
+    /// Images drawn in the current theme's colours (redrawn when light/dark changes).
+    private func restyle() {
+        traitCollection.performAsCurrent {
+            let ink = NativeUi.ink.resolvedColor(with: traitCollection), line = NativeUi.line.resolvedColor(with: traitCollection)
+            let thumb = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { _ in
+                ink.setFill(); UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 20, height: 20)).fill()
+            }
+            func track(_ color: UIColor) -> UIImage {
+                UIGraphicsImageRenderer(size: CGSize(width: 5, height: 4)).image { _ in
+                    color.setFill(); UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: 5, height: 4), cornerRadius: 2).fill()
+                }.resizableImage(withCapInsets: UIEdgeInsets(top: 0, left: 2, bottom: 0, right: 2))
+            }
+            setThumbImage(thumb, for: .normal); setThumbImage(thumb, for: .highlighted)
+            setMinimumTrackImage(track(ink), for: .normal); setMaximumTrackImage(track(line), for: .normal)
+        }
+    }
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previous) { restyle() }
+    }
     @objc private func moved() { let v = Int(value.rounded()); if v != last { last = v; change(v, false) } }
     @objc private func released() { let v = Int(value.rounded()); value = Float(v); last = v; change(v, true) }
 }

@@ -361,7 +361,7 @@ final class OfflineUi: NSObject {
         let scroll = UIScrollView(); scroll.showsVerticalScrollIndicator = true; scroll.keyboardDismissMode = .interactive
         scroll.pin(content, top: 0, leading: 0, bottom: 0, trailing: 0)
         content.widthAnchor.constraint(equalTo: scroll.widthAnchor).isActive = true
-        let fit = scroll.heightAnchor.constraint(equalTo: content.heightAnchor); fit.priority = .defaultHigh; fit.isActive = true
+        let fit = scroll.heightAnchor.constraint(equalTo: content.heightAnchor); fit.priority = UILayoutPriority(749); fit.isActive = true
         panel.pin(scroll, leading: 16, trailing: 16)
         if let u = under {
             // Full width under the grip row, as Android's (16 pt each side, 6 pt below).
