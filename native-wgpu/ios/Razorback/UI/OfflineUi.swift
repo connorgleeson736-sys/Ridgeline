@@ -31,6 +31,22 @@ final class OfflineUi: NSObject {
         brush = (prefs.object(forKey: "brush") as? Int ?? 2).coerceIn(0, 3)
         zoomChoice = (prefs.object(forKey: "regionZoom") as? Int ?? 2).coerceIn(0, 4)
         regionOverlays = prefs.object(forKey: "regionOverlays") as? Bool ?? true
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+    }
+    /// The open bar's foot and its scrolling content: the keyboard lifts the bar above it
+    /// and the field being typed in scrolls into view (Android pans the window the same way).
+    private var barBottom: NSLayoutConstraint?
+    private weak var barScroll: UIScrollView?
+    @objc private func keyboardChanged(_ note: Notification) {
+        guard let bottom = barBottom, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, root.window != nil else { return }
+        let overlap = max(0, root.bounds.maxY - root.convert(end, from: nil).minY)
+        if bottom.constant == -overlap { return }
+        bottom.constant = -overlap
+        let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        UIView.animate(withDuration: duration) { self.root.layoutIfNeeded() } completion: { [weak self] _ in
+            guard overlap > 0, let scroll = self?.barScroll, let field = scroll.firstResponderView() else { return }
+            scroll.scrollRectToVisible(field.convert(field.bounds, to: scroll).insetBy(dx: 0, dy: -12), animated: true)
+        }
     }
 
     // ---- Small controls, as Android's ----
@@ -369,7 +385,11 @@ final class OfflineUi: NSObject {
             scroll.topAnchor.constraint(equalTo: u.bottomAnchor, constant: 6).isActive = true
         } else { scroll.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true }
         scroll.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -12).isActive = true
-        root.pin(panel, leading: 0, bottom: 0, trailing: 0)
+        root.pin(panel, leading: 0, trailing: 0)
+        let foot = panel.bottomAnchor.constraint(equalTo: root.bottomAnchor); foot.isActive = true
+        barBottom = foot; barScroll = scroll
+        // With the keyboard up the bar keeps below the status bar: its content scrolls instead.
+        panel.topAnchor.constraint(greaterThanOrEqualTo: root.safeAreaLayoutGuide.topAnchor).isActive = true
         // A fraction of the whole height under the top bar, as Android (its root includes the gesture area).
         let normal = scroll.heightAnchor.constraint(lessThanOrEqualTo: root.heightAnchor, multiplier: maxFraction); normal.isActive = true
         let tall = tallFraction.map { scroll.heightAnchor.constraint(lessThanOrEqualTo: root.heightAnchor, multiplier: $0) }
@@ -1492,7 +1512,7 @@ final class OfflineUi: NSObject {
         _ = row("Maps", mapValue) { [weak self] in
             guard let self = self else { return }
             let now = self.regionMaps()
-            self.checklist("Maps to download · choose one or more", baseNames, baseNotes, self.regionBases.map { now.contains($0) }) { [weak self] ticked in
+            self.checklist("Maps to download", baseNames, baseNotes, self.regionBases.map { now.contains($0) }) { [weak self] ticked in
                 guard let self = self else { return }
                 let chosen = self.regionBases.enumerated().filter { ticked[$0.offset] }.map { $0.element }
                 if chosen.isEmpty { return }
@@ -2050,5 +2070,14 @@ final class AndroidSwitch: UIControl {
         }
         if animated { UIView.animate(withDuration: 0.15, animations: apply) } else { apply() }
         accessibilityValue = isOn ? "On" : "Off"
+    }
+}
+
+private extension UIView {
+    /// The first responder among this view's subviews (a field being typed in), if any.
+    func firstResponderView() -> UIView? {
+        if isFirstResponder { return self }
+        for v in subviews { if let r = v.firstResponderView() { return r } }
+        return nil
     }
 }

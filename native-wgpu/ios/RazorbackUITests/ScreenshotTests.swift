@@ -156,9 +156,9 @@ final class ScreenshotTests: XCTestCase {
         }
         // Dark: Layers > Advanced > Dark, then the main pages again.
         app.buttons["Map layers"].tap(); sleep(2)
-        if !app.buttons["Dark"].exists, app.buttons["Advanced"].exists { app.buttons["Advanced"].tap(); sleep(1) }
-        if app.buttons["Dark"].waitForExistence(timeout: 3) {
-            app.buttons["Dark"].tap(); sleep(3)
+        if !app.buttons["Theme: Dark"].exists, app.buttons["Advanced"].exists { app.buttons["Advanced"].tap(); sleep(1) }
+        if app.buttons["Theme: Dark"].waitForExistence(timeout: 3) {
+            app.buttons["Theme: Dark"].tap(); sleep(3)
             keep("26-dark-layers", app)
             map.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap(); sleep(8)
             keep("27-dark-map", app)
