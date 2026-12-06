@@ -487,7 +487,12 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         field.attributedPlaceholder = NSAttributedString(string: "Search places, huts, tracks", attributes: [.foregroundColor: NativeUi.hint])
         field.backgroundColor = NativeUi.chip; field.layer.cornerRadius = 10; field.layer.borderWidth = 1; field.layer.borderColor = NativeUi.line.cgColor
         field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1)); field.leftViewMode = .always
-        field.clearButtonMode = .whileEditing; field.returnKeyType = .search; field.text = searchQuery; field.delegate = self
+        // A small ✕ inside the field clears the search (shown only while it has text), as Android's.
+        let clear = ActionButton(type: .system); clear.setTitle("✕", for: .normal); clear.titleLabel?.font = NativeUi.font(13); clear.setTitleColor(NativeUi.muted, for: .normal)
+        clear.accessibilityLabel = "Clear search"; clear.frame = CGRect(x: 0, y: 0, width: 36, height: 32)
+        clear.action = { [weak field, weak self] in guard let f = field else { return }; f.text = ""; f.becomeFirstResponder(); self?.searchChanged(f) }
+        field.rightView = clear; field.rightViewMode = .always; clear.isHidden = searchQuery.isEmpty
+        field.clearButtonMode = .never; field.returnKeyType = .search; field.text = searchQuery; field.delegate = self
         field.accessibilityLabel = "Search places, huts and tracks"
         field.addTarget(self, action: #selector(searchChanged(_:)), for: .editingChanged)
         field.heightAnchor.constraint(equalToConstant: 40).isActive = true
@@ -571,6 +576,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     @objc private func offlineTabTapped() { preferences.set(true, forKey: "offlineTab"); applyTab() }
     @objc private func searchChanged(_ field: UITextField) {
         searchQuery = field.text ?? ""
+        field.rightView?.isHidden = searchQuery.isEmpty
         searchWork?.cancel(); let w = DispatchWorkItem { [weak self] in self?.runSearch() }
         searchWork = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: w)
     }

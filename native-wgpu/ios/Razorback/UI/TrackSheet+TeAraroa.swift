@@ -133,7 +133,7 @@ extension TrackSheet {
         guard let d = teAraroa, let s = d.bySlug[slug] else { return }
         remember({ [weak self] in self?.showTaSection(slug, push: false, fromList: fromList) }, false, label: shortName(s.name), ta: true, push: push)
         // "‹ Te Araroa" takes precedence over any earlier page.
-        stack.removeAll(); returnTo = nil; taBack = true; NativeUi.back(backButton, "Te Araroa"); backButton.isHidden = false
+        stack.removeAll(); returnTo = nil; taBack = true; NativeUi.back(backButton, "Te Araroa"); backButton.isHidden = false; backButton.accessibilityLabel = "Back to Te Araroa"
         let id = begin(s.name, false)
         let sub = s.alternative ? "\(TeAraroa.optionKind(s).0) · leaves the trail at km \(km(kmIn(d, nobo ? s.to : s.from))), rejoins at km \(km(kmIn(d, nobo ? s.from : s.to)))"
             : "Section \(s.n) · \(kmRange(d, s.from, s.to))"
@@ -394,6 +394,7 @@ extension TrackSheet {
         let heading = TapRow { [weak items, weak chevron] in
             guard let items = items else { return }
             items.isHidden.toggle(); chevron?.text = items.isHidden ? "▸" : "▾"
+            chevron?.superview?.superview?.accessibilityLabel = (items.isHidden ? "Show " : "Hide ") + "\(noun.lowercased())s"
         }
         heading.accessibilityLabel = "Show \(noun.lowercased())s"; heading.isAccessibilityElement = true
         let headLine = NativeUi.row()

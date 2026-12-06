@@ -343,10 +343,10 @@ final class OfflineUi: NSObject {
         panel.tag = OfflineUi.BAR
         // The grip row exactly as the track bar's: the notch in the middle, × at the end, and at
         // the start "‹ page" back (orange) or the page's name.
-        let grip = UIView()
+        let grip = UIView(); grip.isAccessibilityElement = false; grip.accessibilityLabel = "Move the panel"
         let bar = UIView(); bar.backgroundColor = NativeUi.grip; bar.layer.cornerRadius = 2
         grip.pin(bar, width: 32, height: 4, centerX: true); bar.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
-        let x = ActionButton(type: .system); x.setTitle("×", for: .normal); x.titleLabel?.font = NativeUi.font(22); x.setTitleColor(NativeUi.ink, for: .normal)
+        let x = ActionButton(type: .system); x.setTitle("×", for: .normal); x.titleLabel?.font = NativeUi.font(19); x.setTitleColor(NativeUi.ink, for: .normal)
         x.accessibilityLabel = closeLabel; x.action = close
         grip.pin(x, top: 0, bottom: 0, trailing: 0, width: 46)
         if let b = back {
@@ -1514,7 +1514,7 @@ final class OfflineUi: NSObject {
         }
         let name = field("Region name", regionName)
         name.subviews.filter { $0.backgroundColor == NativeUi.line }.forEach { $0.isHidden = true }
-        name.textAlignment = .right
+        name.textAlignment = .right; name.font = NativeUi.font(14.5)
         _ = row("Name", name, tap: nil)
         // Exact coordinates, folded away.
         let coords = ["West", "South", "East", "North"].map { label -> UITextField in
