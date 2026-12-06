@@ -341,7 +341,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Ends an edit without saving (or after Save changes started): the user's own painting returns. */
     private fun endEditing(){
         val e=editing?:return;editing=null
-        area.replace(e.draft);forgetLines();undoButton?.isEnabled=area.canUndo();scheduleEstimate();refreshOverlay(true)
+        area.replace(e.draft);forgetLines();undoButton?.let{it.isEnabled=area.canUndo();it.alpha=if(it.isEnabled)1f else .45f};scheduleEstimate();refreshOverlay(true)
     }
     /** After an edit is saved the bar stays open on an ordinary Paint tab. */
     private fun tabsAfterEdit(){if(bar!=null)startRegion()}
@@ -891,7 +891,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun closeStroke(keep:Boolean){if(keep&&lineCells.isNotEmpty())lineCells-=area.openKeys();if(keep)area.end()else area.cancel();strokeActive=false;stroke++;pending=0;closing=null;areaChanged(true)}
     /** [settled]: a stroke ended; save the draft and re-estimate. */
     private fun areaChanged(settled:Boolean){
-        refreshOverlay(true);undoButton?.isEnabled=area.canUndo()
+        refreshOverlay(true);undoButton?.let{it.isEnabled=area.canUndo();it.alpha=if(it.isEnabled)1f else .45f}
         if(settled){scheduleEstimate();saveDraft()}
     }
     private val draftWriter=java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -919,7 +919,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
             estimateTiles>TileLoader.MAX_PAINTED_TILES->{line.setTextColor(NativeUi.orange);line.text="Too large: paint a smaller area or a lower detail"}
             else->estimate?.let{twoLines(line,String.format(java.util.Locale.ROOT,"About %.0f MB",it.mib),String.format(java.util.Locale.ROOT,"%,d files",it.files))}?:run{line.text=""}
         }
-        undoButton?.isEnabled=area.canUndo()
+        undoButton?.let{it.isEnabled=area.canUndo();it.alpha=if(it.isEnabled)1f else .45f}
         // While a download runs the button is Stop, always usable.
         paintDownload?.let{val ok=downloading||!area.isEmpty()&&estimateTiles<=TileLoader.MAX_PAINTED_TILES;it.isEnabled=ok;it.alpha=if(ok)1f else .45f}
     }

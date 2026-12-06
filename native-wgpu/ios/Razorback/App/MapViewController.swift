@@ -14,6 +14,7 @@ final class MapViewController: UIViewController {
     private var compass: MapControls.Compass!
     private var perspective: MapControls.Perspective!
     private let status = PaddedLabel()
+    private let topNotes = UIStackView()
     private var trackSheet: TrackSheet!
     private var planner: PlannerUi?
     private var offlineUi: OfflineUi!
@@ -40,7 +41,9 @@ final class MapViewController: UIViewController {
         status.text = "Loading map…"; status.font = NativeUi.font(11); status.textColor = NativeUi.ink
         status.backgroundColor = NativeUi.glass; status.layer.cornerRadius = 14; status.clipsToBounds = true
         status.insets = UIEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
-        mapHost.pin(status, top: 62, centerX: true)
+        // The top notes (status, then "Drawing route"): a column, so a hidden one takes no space (Android's GONE).
+        topNotes.axis = .vertical; topNotes.alignment = .center; topNotes.spacing = 4
+        mapHost.pin(topNotes, top: 62, centerX: true); topNotes.addArrangedSubview(status)
         terrain.onStatus = { [weak self] message in self?.status.text = message; self?.status.isHidden = message.isEmpty }
 
         // Credits: the "i" toggles them.
@@ -141,7 +144,7 @@ final class MapViewController: UIViewController {
         note.backgroundColor = NativeUi.glass; note.layer.cornerRadius = 14; note.clipsToBounds = true; note.insets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
         note.isHidden = true; note.isUserInteractionEnabled = true; note.accessibilityLabel = "Drawing route. Tap to finish."
         note.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(finishDrawing)))
-        status.superview?.pin(note, centerX: true); note.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 4).isActive = true
+        topNotes.addArrangedSubview(note)
         planner.onFollowing = { note.text = $0 ? "Finding the track…" : "Drawing route  ·  Done" }
         planner.onDrawing = { note.isHidden = !$0 }
         // Search: DOC walks (by their page's id) and huts open their summaries.

@@ -234,7 +234,7 @@ enum Popups {
         let s = UIStackView(); s.axis = .vertical; s.alignment = .center; s.spacing = 8; s.tag = stackTag
         s.isUserInteractionEnabled = true
         host.pin(s, leading: 24, trailing: 24, guide: nil)
-        s.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor, constant: 52).isActive = true
+        s.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor, constant: 62).isActive = true  // Android: 62 dp
         return s
     }
     /// Adds [view] to the top column; [first]: above what is there (the download chip).

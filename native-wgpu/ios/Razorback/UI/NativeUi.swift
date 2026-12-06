@@ -36,6 +36,8 @@ enum NativeUi {
     static let grip = dynamic(rgb(141, 145, 152), rgb(110, 115, 123))
 
     static func font(_ size: CGFloat, bold: Bool = false) -> UIFont { .systemFont(ofSize: size, weight: bold ? .bold : .regular) }
+    /// Android's Button text: medium weight (its textAppearanceButton), not regular.
+    static func buttonFont(_ size: CGFloat) -> UIFont { .systemFont(ofSize: size, weight: .medium) }
     static func text(_ value: String, _ size: CGFloat = 13, color: UIColor = ink, bold: Bool = false) -> UILabel {
         let l = UILabel(); l.text = value; l.font = font(size, bold: bold); l.textColor = color; l.numberOfLines = 0
         return l
@@ -44,7 +46,7 @@ enum NativeUi {
     /// Android's rounded button: white (or ink when [primary]) with a thin line, 44 tall.
     static func button(_ title: String, primary: Bool = false, _ action: @escaping () -> Void) -> UIButton {
         let b = ActionButton(type: .system)
-        b.setTitle(title, for: .normal); b.titleLabel?.font = font(12)
+        b.setTitle(title, for: .normal); b.titleLabel?.font = buttonFont(12)
         b.setTitleColor(primary ? onInk : ink, for: .normal)
         b.backgroundColor = primary ? ink : surface
         b.layer.cornerRadius = 7; b.layer.borderWidth = 1; b.layer.borderColor = line.cgColor

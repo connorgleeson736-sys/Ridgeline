@@ -111,7 +111,7 @@ final class TrackSheet: NSObject {
         // Grip: the bar, Back (top left) and × (top right).
         let bar = UIView(); bar.backgroundColor = NativeUi.grip; bar.layer.cornerRadius = 2
         grip.pin(bar, width: 32, height: 4, centerX: true); bar.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
-        let close = ActionButton(type: .system); close.setTitle("×", for: .normal); close.titleLabel?.font = NativeUi.font(19); close.setTitleColor(NativeUi.ink, for: .normal)
+        let close = ActionButton(type: .system); close.setTitle("×", for: .normal); close.titleLabel?.font = NativeUi.buttonFont(19); close.setTitleColor(NativeUi.ink, for: .normal)
         close.accessibilityLabel = "Close track summary"; close.action = { [weak self] in self?.closeOrReturn() }
         grip.pin(close, top: 0, bottom: 0, trailing: 0, width: 46)
         NativeUi.back(backButton, ""); backButton.isHidden = true
@@ -137,6 +137,7 @@ final class TrackSheet: NSObject {
         let topRow = NativeUi.row(spacing: 12)
         topRow.addArrangedSubview(photo); topRow.addArrangedSubview(titles); topRow.addArrangedSubview(aside)
         aside.setContentHuggingPriority(.required, for: .horizontal); aside.setContentCompressionResistancePriority(.required, for: .horizontal)
+        titles.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)  // the title takes the spare width; the pill keeps to its words
         header.addArrangedSubview(topRow)
         top.pin(grip, top: 0, leading: 0, trailing: 0, height: 28)
         let headerWrap = UIView(); headerWrap.pin(header, top: 0, leading: 16, bottom: 10, trailing: 16)

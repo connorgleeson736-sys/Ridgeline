@@ -165,7 +165,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     }
     private func tool(_ text: String, _ action: @escaping () -> Void) -> UIButton {
         let b = NativeUi.button(text, action)
-        b.titleLabel?.font = NativeUi.font(11); b.titleLabel?.numberOfLines = 2; b.titleLabel?.textAlignment = .center
+        b.titleLabel?.font = NativeUi.buttonFont(11); b.titleLabel?.numberOfLines = 2; b.titleLabel?.textAlignment = .center
         b.titleLabel?.adjustsFontSizeToFitWidth = true; b.titleLabel?.minimumScaleFactor = 0.85
         b.contentEdgeInsets = UIEdgeInsets(top: 2, left: 4, bottom: 2, right: 4)
         for c in b.constraints where c.firstAttribute == .height { c.isActive = false }
@@ -518,8 +518,8 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         let tabsWrap = UIView(); tabsWrap.pin(tabs, top: 8, leading: 0, bottom: 6, trailing: 0); column.addArrangedSubview(tabsWrap)
         unfinishedView = offlineTab
         // Routes: Import GPX and Create new, side by side.
-        let importButton = NativeUi.button("Import GPX") { [weak self] in self?.dismissDrawer(); self?.importGpx() }; importButton.titleLabel?.font = NativeUi.font(13)
-        let createButton = NativeUi.button("＋  Create new") { [weak self] in self?.newRoute() }; createButton.titleLabel?.font = NativeUi.font(13)
+        let importButton = NativeUi.button("Import GPX") { [weak self] in self?.dismissDrawer(); self?.importGpx() }; importButton.titleLabel?.font = NativeUi.buttonFont(13)
+        let createButton = NativeUi.button("＋  Create new") { [weak self] in self?.newRoute() }; createButton.titleLabel?.font = NativeUi.buttonFont(13)
         let buttons = NativeUi.row(spacing: 6); buttons.alignment = .fill; buttons.distribution = .fillEqually
         buttons.addArrangedSubview(importButton); buttons.addArrangedSubview(createButton)
         buttons.heightAnchor.constraint(equalToConstant: 38).isActive = true
@@ -537,7 +537,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         column.addArrangedSubview(bannerBox); combineBanner = banner
         // Offline maps: Create new opens the offline page (Paint, Region, Te Araroa).
         let offlineButton = NativeUi.button("＋  Create new") { [weak self] in self?.dismissDrawer(); self?.onOffline() }
-        offlineButton.titleLabel?.font = NativeUi.font(13); offlineButton.accessibilityLabel = "Create a new offline download"
+        offlineButton.titleLabel?.font = NativeUi.buttonFont(13); offlineButton.accessibilityLabel = "Create a new offline download"
         offlineButton.heightAnchor.constraint(equalToConstant: 38).isActive = true
         column.addArrangedSubview(offlineButton)
         let list = NativeUi.column(); drawerList = list

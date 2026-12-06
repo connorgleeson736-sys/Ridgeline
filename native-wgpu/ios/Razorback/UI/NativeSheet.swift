@@ -39,7 +39,7 @@ final class NativeSheet: NSObject {
         skirt.backgroundColor = NativeUi.paper
         let bar = UIView(); bar.backgroundColor = NativeUi.grip; bar.layer.cornerRadius = 2
         grip.pin(bar, width: 32, height: 4, centerX: true); bar.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
-        let close = ActionButton(type: .system); close.setTitle("×", for: .normal); close.titleLabel?.font = NativeUi.font(19); close.setTitleColor(NativeUi.ink, for: .normal)
+        let close = ActionButton(type: .system); close.setTitle("×", for: .normal); close.titleLabel?.font = NativeUi.buttonFont(19); close.setTitleColor(NativeUi.ink, for: .normal)
         close.accessibilityLabel = "Close route"; close.action = { [weak self] in self?.onClose() }
         grip.pin(close, top: 0, bottom: 0, trailing: 0, width: 46)
         grip.isAccessibilityElement = true; grip.accessibilityTraits = .button

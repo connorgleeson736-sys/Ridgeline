@@ -61,7 +61,9 @@ extension TrackSheet {
             }
             pill.addArrangedSubview(b)
         }
-        aside.pin(pill, top: 0, leading: 0, bottom: 0, trailing: 0)
+        // Sized to its words at the right (Android's wrap_content), not stretched across.
+        aside.pin(pill, top: 0, bottom: 0, trailing: 0); pill.leadingAnchor.constraint(greaterThanOrEqualTo: aside.leadingAnchor).isActive = true
+        pill.setContentHuggingPriority(.required, for: .horizontal)
     }
     /// The Trust's notes (bundled), read once.
     private func notes(_ callback: @escaping ([String: TeAraroa.Notes]) -> Void) {

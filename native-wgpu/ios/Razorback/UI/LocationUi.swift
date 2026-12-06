@@ -68,7 +68,6 @@ enum Toast {
 final class PaddedLabel: UILabel {
     var insets = UIEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
     override func drawText(in rect: CGRect) { super.drawText(in: rect.inset(by: insets)) }
-    override var intrinsicContentSize: CGSize { let s = super.intrinsicContentSize; return CGSize(width: s.width + insets.left + insets.right, height: s.height + insets.top + insets.bottom) }
     override func textRect(forBounds bounds: CGRect, limitedToNumberOfLines n: Int) -> CGRect {
         let r = super.textRect(forBounds: bounds.inset(by: insets), limitedToNumberOfLines: n)
         return r.inset(by: UIEdgeInsets(top: -insets.top, left: -insets.left, bottom: -insets.bottom, right: -insets.right))

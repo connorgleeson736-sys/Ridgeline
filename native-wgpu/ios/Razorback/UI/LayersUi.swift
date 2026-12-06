@@ -331,13 +331,13 @@ final class StepSlider: UISlider {
     private func restyle() {
         traitCollection.performAsCurrent {
             let ink = NativeUi.ink.resolvedColor(with: traitCollection), line = NativeUi.line.resolvedColor(with: traitCollection)
-            let thumb = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { _ in
-                ink.setFill(); UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 20, height: 20)).fill()
+            let thumb = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).image { _ in
+                ink.setFill(); UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 12, height: 12)).fill()
             }
             func track(_ color: UIColor) -> UIImage {
-                UIGraphicsImageRenderer(size: CGSize(width: 5, height: 4)).image { _ in
-                    color.setFill(); UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: 5, height: 4), cornerRadius: 2).fill()
-                }.resizableImage(withCapInsets: UIEdgeInsets(top: 0, left: 2, bottom: 0, right: 2))
+                UIGraphicsImageRenderer(size: CGSize(width: 3, height: 2)).image { _ in
+                    color.setFill(); UIRectFill(CGRect(x: 0, y: 0, width: 3, height: 2))
+                }.resizableImage(withCapInsets: UIEdgeInsets(top: 0, left: 1, bottom: 0, right: 1))
             }
             setThumbImage(thumb, for: .normal); setThumbImage(thumb, for: .highlighted)
             setMinimumTrackImage(track(ink), for: .normal); setMaximumTrackImage(track(line), for: .normal)

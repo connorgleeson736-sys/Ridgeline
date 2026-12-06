@@ -36,7 +36,7 @@ final class OfflineUi: NSObject {
     // ---- Small controls, as Android's ----
     private func smallButton(_ title: String, primary: Bool = false, height: CGFloat = 36, _ action: @escaping () -> Void) -> ActionButton {
         let b = ActionButton(type: .system)
-        b.setTitle(title, for: .normal); b.titleLabel?.font = NativeUi.font(12); b.titleLabel?.adjustsFontSizeToFitWidth = true; b.titleLabel?.minimumScaleFactor = 0.8
+        b.setTitle(title, for: .normal); b.titleLabel?.font = NativeUi.buttonFont(12); b.titleLabel?.adjustsFontSizeToFitWidth = true; b.titleLabel?.minimumScaleFactor = 0.8
         b.setTitleColor(primary ? NativeUi.onInk : NativeUi.ink, for: .normal); b.setTitleColor(NativeUi.muted, for: .disabled)
         b.backgroundColor = primary ? NativeUi.ink : NativeUi.surface
         b.layer.cornerRadius = 7; b.layer.borderWidth = 1; b.layer.borderColor = NativeUi.line.cgColor
@@ -346,7 +346,7 @@ final class OfflineUi: NSObject {
         let grip = UIView(); grip.isAccessibilityElement = false; grip.accessibilityLabel = "Move the panel"
         let bar = UIView(); bar.backgroundColor = NativeUi.grip; bar.layer.cornerRadius = 2
         grip.pin(bar, width: 32, height: 4, centerX: true); bar.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
-        let x = ActionButton(type: .system); x.setTitle("×", for: .normal); x.titleLabel?.font = NativeUi.font(19); x.setTitleColor(NativeUi.ink, for: .normal)
+        let x = ActionButton(type: .system); x.setTitle("×", for: .normal); x.titleLabel?.font = NativeUi.buttonFont(19); x.setTitleColor(NativeUi.ink, for: .normal)
         x.accessibilityLabel = closeLabel; x.action = close
         grip.pin(x, top: 0, bottom: 0, trailing: 0, width: 46)
         if let b = back {
@@ -370,8 +370,9 @@ final class OfflineUi: NSObject {
         } else { scroll.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true }
         scroll.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -12).isActive = true
         root.pin(panel, leading: 0, bottom: 0, trailing: 0)
-        let normal = scroll.heightAnchor.constraint(lessThanOrEqualTo: root.safeAreaLayoutGuide.heightAnchor, multiplier: maxFraction); normal.isActive = true
-        let tall = tallFraction.map { scroll.heightAnchor.constraint(lessThanOrEqualTo: root.safeAreaLayoutGuide.heightAnchor, multiplier: $0) }
+        // A fraction of the whole height under the top bar, as Android (its root includes the gesture area).
+        let normal = scroll.heightAnchor.constraint(lessThanOrEqualTo: root.heightAnchor, multiplier: maxFraction); normal.isActive = true
+        let tall = tallFraction.map { scroll.heightAnchor.constraint(lessThanOrEqualTo: root.heightAnchor, multiplier: $0) }
         // Drags: on the grip row anywhere, and vertical drags in the bar's top [DRAG_ZONE] pt.
         let drag = PanelDrag(panel, grip: grip); panelDrag = drag
         // The map keeps to the space above the bar, as with the route and track bars.
@@ -1068,7 +1069,6 @@ final class OfflineUi: NSObject {
         }
         toggle.widthAnchor.constraint(equalToConstant: 118).isActive = true; lineToggle = toggle
         heading.addArrangedSubview(toggle)
-        heading.heightAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
         let headingWrap = UIView(); headingWrap.pin(heading, top: 5, leading: 2, bottom: 5, trailing: 0)
         controls.addArrangedSubview(headingWrap); controls.addArrangedSubview(cards)
         // Tools: Undo, the eraser (on or off), Clear, and painting along a route.
@@ -1085,7 +1085,7 @@ final class OfflineUi: NSObject {
         }
         let route = smallButton("Route…", height: 40) { [weak self] in self?.paintRoute() }
         route.accessibilityLabel = "Paint along a route"
-        for b in [undo, erase, clear, route] { b.titleLabel?.font = NativeUi.font(13); b.contentEdgeInsets = .zero }
+        for b in [undo, erase, clear, route] { b.titleLabel?.font = NativeUi.buttonFont(13); b.contentEdgeInsets = .zero }
         // A drawn undo arrow at icon size beside the word, both centred.
         undo.setImage(UIImage(systemName: "arrow.uturn.backward", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)), for: .normal)
         undo.tintColor = NativeUi.ink; undo.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: -5); undo.accessibilityLabel = "Undo"
@@ -1423,8 +1423,8 @@ final class OfflineUi: NSObject {
             stack.addArrangedSubview(titleLabel); stack.addArrangedSubview(trailing)
             let r: UIView
             if let t = tap {
-                let chevron = NativeUi.text("›", 20, color: NativeUi.hint); chevron.setContentHuggingPriority(.required, for: .horizontal)
-                stack.addArrangedSubview(chevron); stack.isUserInteractionEnabled = false
+                let chevron = NativeUi.text("›", 20, color: NativeUi.hint); chevron.widthAnchor.constraint(equalToConstant: 18).isActive = true
+                stack.setCustomSpacing(4, after: trailing); stack.addArrangedSubview(chevron); stack.isUserInteractionEnabled = false
                 let tr = TapRow(t); tr.isAccessibilityElement = true; tr.accessibilityLabel = title; tr.accessibilityTraits = .button; r = tr
             } else { r = UIView() }
             r.pin(stack, leading: 0, trailing: 0); stack.centerYAnchor.constraint(equalTo: r.centerYAnchor).isActive = true
@@ -1436,7 +1436,7 @@ final class OfflineUi: NSObject {
         }
         func value() -> UILabel { let v = NativeUi.text("", 14, color: NativeUi.muted); v.textAlignment = .right; v.numberOfLines = 1; v.lineBreakMode = .byTruncatingTail; return v }
         func switchRow(_ title: String, _ on: Bool, note: String? = nil, _ changed: @escaping (Bool) -> Void) -> UIView {
-            let sw = UISwitch(); sw.isOn = on; sw.onTintColor = NativeUi.orange
+            let sw = AndroidSwitch(); sw.isOn = on
             sw.addAction(UIAction { _ in changed(sw.isOn) }, for: .valueChanged)
             let spacer = UIView(); spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
             let wrap = NativeUi.row(spacing: 0); wrap.addArrangedSubview(spacer); wrap.addArrangedSubview(sw)
@@ -1514,8 +1514,10 @@ final class OfflineUi: NSObject {
         }
         let name = field("Region name", regionName)
         name.subviews.filter { $0.backgroundColor == NativeUi.line }.forEach { $0.isHidden = true }
-        name.textAlignment = .right; name.font = NativeUi.font(14.5)
-        _ = row("Name", name, tap: nil)
+        name.textAlignment = .left; name.font = NativeUi.font(14.5)
+        name.constraints.filter { $0.firstAttribute == .height }.forEach { $0.constant = 30 }
+        let nameRow = row("Name", name, tap: nil)
+        if let s = nameRow.subviews.first as? UIStackView, let t = s.arrangedSubviews.first { s.setCustomSpacing(16, after: t) }
         // Exact coordinates, folded away.
         let coords = ["West", "South", "East", "North"].map { label -> UITextField in
             let f = field(label, ""); f.keyboardType = .numbersAndPunctuation; f.font = NativeUi.font(13); return f
@@ -1572,7 +1574,7 @@ final class OfflineUi: NSObject {
             self.regionName = name.text ?? ""
             do { try self.savePdf(try bounds(), self.regionName.isBlank ? "Razorback map" : self.regionName) } catch { self.toast("\(error)") }
         }
-        pdf.accessibilityLabel = "Export PDF"; pdf.titleLabel?.font = NativeUi.font(13)
+        pdf.accessibilityLabel = "Export PDF"; pdf.titleLabel?.font = NativeUi.buttonFont(13)
         let download = smallButton("Download", primary: true, height: 46) { [weak self] in
             guard let self = self else { return }
             self.root.endEditing(true)
@@ -2000,5 +2002,39 @@ enum PrintRender {
             backing.setFill(); UIBezierPath(roundedRect: CGRect(x: w - 14 - cw, y: h - 17, width: cw + 8, height: 11), cornerRadius: 3).fill()
             text(credit, 6.5, UIColor(red: 70 / 255, green: 80 / 255, blue: 74 / 255, alpha: 1), bold: false, w - 10, h - 9, align: .right)
         }
+    }
+}
+
+/// Android's Switch, as the Region page draws it: a thin rounded track (orange when on, grey
+/// when off) and a round thumb at its end (orange on; white with a shadow off).
+final class AndroidSwitch: UIControl {
+    var isOn = false { didSet { if oldValue != isOn { layout(animated: window != nil) } } }
+    private let track = UIView(), thumb = UIView()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        track.layer.cornerRadius = 7; track.isUserInteractionEnabled = false
+        thumb.layer.cornerRadius = 10; thumb.isUserInteractionEnabled = false
+        thumb.layer.shadowColor = UIColor.black.cgColor; thumb.layer.shadowOpacity = 0.3; thumb.layer.shadowRadius = 1.5; thumb.layer.shadowOffset = CGSize(width: 0, height: 1)
+        addSubview(track); addSubview(thumb)
+        isAccessibilityElement = true; accessibilityTraits = .button
+        addTarget(self, action: #selector(tapped), for: .touchUpInside)
+        layout(animated: false)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var intrinsicContentSize: CGSize { CGSize(width: 52, height: 44) }
+    @objc private func tapped() { isOn.toggle(); sendActions(for: .valueChanged) }
+    override func layoutSubviews() { super.layoutSubviews(); layout(animated: false) }
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) { super.traitCollectionDidChange(previous); layout(animated: false) }
+    private func layout(animated: Bool) {
+        let w = bounds.width > 0 ? bounds.width : 52, h = bounds.height > 0 ? bounds.height : 44
+        track.frame = CGRect(x: w - 34 - 6, y: (h - 14) / 2, width: 34, height: 14)
+        let x = isOn ? track.frame.maxX - 20 + 3 : track.frame.minX - 3
+        let apply = {
+            self.thumb.frame = CGRect(x: x, y: (h - 20) / 2, width: 20, height: 20)
+            self.thumb.backgroundColor = self.isOn ? NativeUi.orange : NativeUi.surface
+            self.track.backgroundColor = (self.isOn ? NativeUi.orange : NativeUi.grip).withAlphaComponent(0.3)
+        }
+        if animated { UIView.animate(withDuration: 0.15, animations: apply) } else { apply() }
+        accessibilityValue = isOn ? "On" : "Off"
     }
 }
