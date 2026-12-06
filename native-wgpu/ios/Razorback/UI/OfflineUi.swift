@@ -478,7 +478,9 @@ final class OfflineUi: NSObject {
         slot.pin(progress, leading: 0, trailing: 0); progress.centerYAnchor.constraint(equalTo: slot.centerYAnchor).isActive = true
         progress.topAnchor.constraint(greaterThanOrEqualTo: slot.topAnchor).isActive = true
         slot.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
-        let fitInfo = slot.heightAnchor.constraint(equalTo: info.heightAnchor); fitInfo.priority = .defaultLow; fitInfo.isActive = true
+        // The slot is as tall as the size text (at least 46): without this the text could stretch.
+        info.setContentHuggingPriority(.required, for: .vertical); progress.setContentHuggingPriority(.required, for: .vertical)
+        let fitInfo = slot.heightAnchor.constraint(equalTo: info.heightAnchor); fitInfo.priority = .defaultHigh; fitInfo.isActive = true
         footers.append(Footer(info: info, progress: progress, title: title, bar: bar, count: count, button: download, label: download.title(for: .normal) ?? "Download"))
         let row = NativeUi.row(spacing: 8)
         slot.setContentHuggingPriority(.defaultLow, for: .horizontal); slot.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

@@ -62,10 +62,7 @@ final class ScreenshotTests: XCTestCase {
             sleep(4)
             keep("11b-offline-painted", app)
             let region = app.descendants(matching: .any)["Region"].firstMatch
-            if region.waitForExistence(timeout: 3) { region.tap(); sleep(6); keep("12-offline-region", app)
-                // The element tree with frames, to check the footer's layout.
-                let tree = XCTAttachment(string: app.debugDescription); tree.name = "12-tree"; tree.lifetime = .keepAlways; add(tree)
-            }
+            if region.waitForExistence(timeout: 3) { region.tap(); sleep(6); keep("12-offline-region", app) }
             if app.buttons["Close offline maps"].exists { app.buttons["Close offline maps"].tap(); sleep(2) }
         }
         // Te Araroa from search: the trail's page in the summary sheet.
