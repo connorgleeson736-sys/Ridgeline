@@ -27,7 +27,10 @@ final class MapViewController: UIViewController {
         root.backgroundColor = NativeUi.paper
         view = root
         let mapHost = UIView()
-        root.pin(mapHost, top: 0, leading: 0, bottom: 0, trailing: 0, guide: root.safeAreaLayoutGuide)
+        // The map runs to the bottom edge (under the home indicator), as Android's runs under
+        // its gesture bar; the controls at its foot keep above the indicator.
+        root.pin(mapHost, top: 0, leading: 0, trailing: 0, guide: root.safeAreaLayoutGuide)
+        mapHost.bottomAnchor.constraint(equalTo: root.bottomAnchor).isActive = true
         mapHost.pin(terrain, top: 0, leading: 0, bottom: 0, trailing: 0)
         terrain.accessibilityIdentifier = "map"
         // An accessibility element of its own (it is no longer the screen's root view).
@@ -52,12 +55,12 @@ final class MapViewController: UIViewController {
         attribution.layer.cornerRadius = 12; attribution.textContainerInset = UIEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
         attribution.attributedText = MapViewController.credits(); attribution.linkTextAttributes = [.foregroundColor: NativeUi.ink, .underlineStyle: NSUnderlineStyle.single.rawValue]
         attribution.isHidden = true
-        mapHost.pin(attribution, bottom: 8, trailing: 44)
+        mapHost.pin(attribution, bottom: 8, trailing: 44, guide: root.safeAreaLayoutGuide)
         attribution.leadingAnchor.constraint(greaterThanOrEqualTo: mapHost.leadingAnchor, constant: 60).isActive = true
         let info = MapControls.iconButton("Show map attribution", MapControls.infoIcon) { attribution.isHidden.toggle() }
         info.backgroundColor = .clear; info.layer.shadowOpacity = 0
-        mapHost.pin(info, bottom: 6, trailing: 6, width: 36, height: 36)
-        mapHost.pin(scale, leading: 12, bottom: 14, width: 102, height: 20)
+        mapHost.pin(info, bottom: 6, trailing: 6, width: 36, height: 36, guide: root.safeAreaLayoutGuide)
+        mapHost.pin(scale, leading: 12, bottom: 14, width: 102, height: 20, guide: root.safeAreaLayoutGuide)
 
         // Kea launcher and locate (top left); 2D/3D, compass and layers (top right).
         let launcher = MapControls.logo(MapViewController.assets) { [weak self] in
@@ -184,7 +187,9 @@ final class MapViewController: UIViewController {
     /// perspective moves to the map above it.
     private var coverViews: [UIView] = []
     private func mapCover(_ cover: CGFloat) {
-        for v in coverViews { v.transform = CGAffineTransform(translationX: 0, y: -cover) }
+        // Bars include the home indicator's strip, which the controls already keep above.
+        let lift = max(0, cover - view.safeAreaInsets.bottom)
+        for v in coverViews { v.transform = CGAffineTransform(translationX: 0, y: -lift) }
         terrain.cover(Int(Double(cover) * terrain.pixelScaleValue))
     }
     private func wireTrackSheet(attribution: UIView, info: UIView) {

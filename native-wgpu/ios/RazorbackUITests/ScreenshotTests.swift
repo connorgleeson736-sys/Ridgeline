@@ -185,6 +185,9 @@ final class ScreenshotTests: XCTestCase {
         let kea = app.buttons["Razorback Maps — open planner"]
         guard kea.waitForExistence(timeout: 3) else { return false }
         kea.tap(); sleep(2)
+        // A search left in the field shows its results in place of the tabs.
+        let clear = app.buttons["Clear search"]
+        if clear.exists && clear.isHittable { clear.tap(); sleep(1) }
         let tab = element(app, "BEGINSWITH", "Offline maps")
         if tab.waitForExistence(timeout: 5) { tab.tap(); sleep(1) }
         let create = app.buttons["Create a new offline download"]
