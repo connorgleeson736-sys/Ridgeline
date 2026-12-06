@@ -8,19 +8,23 @@ PKG="${RIDGELINE_PACKAGE:-nz.ridgeline.nativeapp}"
 W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1); H=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f2)
 shot(){ adb exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; }
 dump(){ adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/.ui.xml" >/dev/null 2>&1; }
-# find MODE VALUE: centre "x y" of the first node whose text or content-desc matches
-# (MODE: eq, starts, ends, contains), or nothing.
-find(){ dump; python3 -I - "$OUT/.ui.xml" "$1" "$2" <<'EOF'
+# find MODE VALUE [box]: centre "x y" (or with box, its bounds "x1 y1 x2 y2") of the first node
+# whose text or content-desc matches (MODE: eq, starts, ends, contains; field: an empty
+# text field by its hint), or nothing.
+find(){ dump; python3 -I - "$OUT/.ui.xml" "$1" "$2" "${3:-}" <<'EOF'
 import sys,re,xml.etree.ElementTree as T
-path,mode,want=sys.argv[1:4]
+path,mode,want,box=sys.argv[1:5]
 try: root=T.parse(path).getroot()
 except Exception: sys.exit(0)
-ok={'eq':lambda s:s==want,'starts':lambda s:s.startswith(want),'ends':lambda s:s.endswith(want),'contains':lambda s:want in s}[mode]
+ok={'eq':lambda s:s==want,'starts':lambda s:s.startswith(want),'ends':lambda s:s.endswith(want),'contains':lambda s:want in s,'field':lambda s:s==want}[mode]
 for n in root.iter('node'):
     edit=(n.get('class') or '').endswith('EditText')  # a field's typed text is not a target
-    for s in (n.get('content-desc') or '','' if edit else n.get('text') or ''):
+    if mode=='field': texts=(n.get('hint') or '',n.get('text') or '') if edit else ()
+    else: texts=(n.get('content-desc') or '','' if edit else n.get('text') or '')
+    for s in texts:
         if s and ok(s):
-            a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')));print((a+c)//2,(b+d)//2);sys.exit(0)
+            a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
+            print(a,b,c,d) if box else print((a+c)//2,(b+d)//2);sys.exit(0)
 EOF
 }
 tapon(){ local p; for _ in 1 2 3 4 5; do p=$(find "$1" "$2"); [ -n "$p" ] && { adb shell input tap $p; return 0; }; sleep 1; done; echo "not found: $1 $2"; return 1; }
@@ -61,5 +65,53 @@ tapon eq "Clear search"; adb shell input keyevent 111; sleep 1
 tapon eq "Routes"; sleep 1
 if tapon contains "Create new"; then sleep 2
   adb shell input tap $(at 35 35); sleep 3; adb shell input tap $(at 60 45); sleep 10; shot 14-route-drawing
+fi
+
+# More pages, on a fresh launch (as the iOS testMorePages): the route sheet and its chart
+# (a section with A and B on the map, then a tap that clears it), the Region page's pickers,
+# size card, keyboard and a started download, a hut, then the main pages in dark.
+cancel(){ tapon eq "Cancel" >/dev/null && sleep 1; }
+open_offline(){ tapon ends "open planner" || return 1; sleep 2; tapon starts "Offline maps"; sleep 1; tapon eq "Create a new offline download" || return 1; sleep 4; }
+adb shell am force-stop "$PKG"; sleep 2
+adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 20
+tapon ends "open planner"; sleep 2
+tapon eq "Routes"; sleep 1
+if tapon contains "Create new"; then sleep 2
+  adb shell input tap $(at 35 35); sleep 3; adb shell input tap $(at 60 45); sleep 10
+  tapon starts "Resize route panel" && { sleep 3; shot 15-route-expanded; }
+  read x1 y1 x2 y2 <<<"$(find starts "Route elevation profile" box)"
+  if [ -n "${x2:-}" ]; then
+    cy=$(( (y1+y2)/2 )); w=$(( x2-x1 )); sx=$(( x1 + w/4 )); ex=$(( x1 + w*7/10 ))
+    adb shell input motionevent DOWN $sx $cy
+    for i in 1 2 3 4 5 6 7 8; do adb shell input motionevent MOVE $(( sx + (ex-sx)*i/8 )) $cy; done
+    adb shell input motionevent UP $ex $cy; sleep 3; shot 16-chart-section
+    adb shell input tap $(( x1 + w/2 )) $cy; sleep 3; shot 17-chart-cleared
+  fi
+  tapon eq "Close route"; sleep 2
+fi
+if open_offline; then
+  tapon eq "Region"; sleep 4
+  tapon eq "Maps" && { sleep 2; shot 18-region-maps; cancel; }
+  tapon eq "Page" && { sleep 2; shot 19-region-page; cancel; }
+  tapon eq "Detail" && { sleep 2; shot 20-region-detail; cancel; }
+  tapon starts "About" && { sleep 2; shot 21-region-info; adb shell input tap $(at 50 15); sleep 1; }
+  tapon field "Region name" && { sleep 2; shot 22-region-keyboard; adb shell input keyevent 111; sleep 1; }
+  if tapon eq "Download"; then sleep 8; shot 23-region-downloading; tapon eq "Stop the download"; sleep 3; shot 24-region-stopped; fi
+  tapon eq "Close offline maps"; sleep 2
+fi
+tapon ends "open planner"; sleep 2
+if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Mueller Hut"; sleep 5; adb shell input keyevent 111; sleep 1
+  tapon ends "Mueller Hut" && { sleep 8; shot 25-hut; }
+  tapon eq "Close track summary"; sleep 2
+  tapon eq "Close saved routes"; sleep 1
+fi
+# Dark: Layers > Advanced > Dark (the app restarts in dark).
+tapon eq "Map layers"; sleep 2
+[ -n "$(find eq "Dark")" ] || { tapon eq "Advanced"; sleep 1; }
+if tapon eq "Dark"; then sleep 12
+  tapon eq "Map layers" && { sleep 2; shot 26-dark-layers; adb shell input tap $(at 20 50); sleep 2; }
+  shot 27-dark-map
+  tapon ends "open planner" && { sleep 2; shot 28-dark-menu; tapon eq "Close saved routes"; sleep 1; }
+  if open_offline; then shot 29-dark-paint; tapon eq "Region" && { sleep 4; shot 30-dark-region; }; tapon eq "Close offline maps"; sleep 2; fi
 fi
 rm -f "$OUT/.ui.xml"

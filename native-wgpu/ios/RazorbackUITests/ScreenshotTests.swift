@@ -2,7 +2,7 @@ import XCTest
 
 /// Drives the app in the Simulator and keeps screenshots (exported by the workflow).
 final class ScreenshotTests: XCTestCase {
-    override func setUp() { continueAfterFailure = false }
+    override func setUp() { continueAfterFailure = false; executionTimeAllowance = 420 }
     private func keep(_ name: String, _ app: XCUIApplication) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name
@@ -88,5 +88,107 @@ final class ScreenshotTests: XCTestCase {
             map.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45)).tap(); sleep(10)
             keep("14-route-drawing", app)
         }
+    }
+    /// More pages, on a fresh launch: the route sheet and its chart (A and B), the Region page's
+    /// pickers, size card, keyboard and a started download, a hut, then the same in dark.
+    func testMorePages() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.otherElements["map"].waitForExistence(timeout: 20))
+        sleep(20)
+        let map = app.otherElements["map"]
+        let kea = app.buttons["Razorback Maps — open planner"]
+        let field = app.textFields["Search places, huts and tracks"]
+        kea.tap(); sleep(2)
+        let routesTab = app.descendants(matching: .any)["Routes"].firstMatch
+        if routesTab.waitForExistence(timeout: 3) { routesTab.tap(); sleep(1) }
+        let create = app.buttons["＋  Create new"]
+        if create.waitForExistence(timeout: 5) {
+            create.tap(); sleep(2)
+            map.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.35)).tap(); sleep(3)
+            map.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45)).tap(); sleep(10)
+            // The route sheet expanded, its elevation chart: a dragged section (A and B on the
+            // map), then a tap that clears it (A and B must go).
+            let grip = element(app, "BEGINSWITH", "Resize route panel")
+            if grip.waitForExistence(timeout: 3) { grip.tap(); sleep(3); keep("15-route-expanded", app) }
+            let chart = element(app, "BEGINSWITH", "Route elevation profile")
+            if chart.waitForExistence(timeout: 3) {
+                chart.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+                    .press(forDuration: 0.05, thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)))
+                sleep(3); keep("16-chart-section", app)
+                chart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); sleep(3)
+                keep("17-chart-cleared", app)
+            }
+            if app.buttons["Close route"].exists { app.buttons["Close route"].tap(); sleep(2) }
+        }
+        // The Region page's pickers, its size card, the keyboard on its name, and a download started.
+        if openOffline(app) {
+            let region = app.descendants(matching: .any)["Region"].firstMatch
+            if region.waitForExistence(timeout: 3) { region.tap(); sleep(4) }
+            for (row, shot) in [("Maps", "18-region-maps"), ("Page", "19-region-page"), ("Detail", "20-region-detail")] {
+                let b = app.buttons[row]
+                if b.waitForExistence(timeout: 3) { b.tap(); sleep(2); keep(shot, app); cancel(app) }
+            }
+            let size = element(app, "BEGINSWITH", "About")
+            if size.waitForExistence(timeout: 3) {
+                size.tap(); sleep(2); keep("21-region-info", app)
+                map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap(); sleep(1)
+            }
+            let name = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "Region name")).firstMatch
+            if name.waitForExistence(timeout: 3) { name.tap(); sleep(2); keep("22-region-keyboard", app); name.typeText("\n"); sleep(1) }
+            let download = app.buttons["Download"]
+            if download.waitForExistence(timeout: 3) {
+                download.tap(); sleep(8); keep("23-region-downloading", app)
+                let stop = app.buttons["Stop the download"]
+                if stop.exists { stop.tap(); sleep(3) }
+                keep("24-region-stopped", app)
+            }
+            if app.buttons["Close offline maps"].exists { app.buttons["Close offline maps"].tap(); sleep(2) }
+        }
+        // A hut from search: its page.
+        kea.tap(); sleep(2)
+        if field.waitForExistence(timeout: 5) {
+            field.tap(); field.typeText("Mueller Hut"); sleep(5)
+            let hut = element(app, "ENDSWITH", "Mueller Hut")
+            if hut.waitForExistence(timeout: 5) { hut.tap(); sleep(8); keep("25-hut", app) }
+            if app.buttons["Close track summary"].exists { app.buttons["Close track summary"].tap(); sleep(2) }
+            if app.buttons["Close saved routes"].exists { app.buttons["Close saved routes"].tap(); sleep(1) }
+        }
+        // Dark: Layers > Advanced > Dark, then the main pages again.
+        app.buttons["Map layers"].tap(); sleep(2)
+        if !app.buttons["Dark"].exists, app.buttons["Advanced"].exists { app.buttons["Advanced"].tap(); sleep(1) }
+        if app.buttons["Dark"].waitForExistence(timeout: 3) {
+            app.buttons["Dark"].tap(); sleep(3)
+            keep("26-dark-layers", app)
+            map.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap(); sleep(8)
+            keep("27-dark-map", app)
+            kea.tap(); sleep(2); keep("28-dark-menu", app)
+            if app.buttons["Close saved routes"].exists { app.buttons["Close saved routes"].tap(); sleep(1) }
+            if openOffline(app) {
+                keep("29-dark-paint", app)
+                let region = app.descendants(matching: .any)["Region"].firstMatch
+                if region.waitForExistence(timeout: 3) { region.tap(); sleep(4); keep("30-dark-region", app) }
+                if app.buttons["Close offline maps"].exists { app.buttons["Close offline maps"].tap(); sleep(2) }
+            }
+        }
+    }
+    /// The first element whose label matches ([op]: BEGINSWITH, ENDSWITH, ...).
+    private func element(_ app: XCUIApplication, _ op: String, _ value: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label \(op) %@", value)).firstMatch
+    }
+    /// A picker's Cancel.
+    private func cancel(_ app: XCUIApplication) {
+        let c = app.buttons["Cancel"]; if c.exists { c.tap(); sleep(1) }
+    }
+    /// The routes menu's Offline maps tab, then Create new: the offline bar's Paint page.
+    private func openOffline(_ app: XCUIApplication) -> Bool {
+        let kea = app.buttons["Razorback Maps — open planner"]
+        guard kea.waitForExistence(timeout: 3) else { return false }
+        kea.tap(); sleep(2)
+        let tab = element(app, "BEGINSWITH", "Offline maps")
+        if tab.waitForExistence(timeout: 5) { tab.tap(); sleep(1) }
+        let create = app.buttons["Create a new offline download"]
+        guard create.waitForExistence(timeout: 5) else { return false }
+        create.tap(); sleep(4); return true
     }
 }
