@@ -214,13 +214,20 @@ final class TerrainView: UIView {
     /// Elevation-chart section ends (A, B), projected after each frame like labels.
     private var rangeMarkerPoints: [Coordinate] = []
     private var markerPose: CameraPose?
+    /// Whether A and B were last reported as shown, so clearing them reports once.
+    private var markersShown = false
     var onRangeMarkers: ([Coordinate], [Float]) -> Void = { _, _ in }
-    func rangeMarkers(_ points: [Coordinate]) { if points == rangeMarkerPoints { return }; rangeMarkerPoints = points; markerPose = nil; requestFrame() }
+    func rangeMarkers(_ points: [Coordinate]) {
+        if points == rangeMarkerPoints { return }
+        rangeMarkerPoints = points; markerPose = nil
+        // Cleared: hidden at once, without waiting for a frame to be drawn.
+        if points.isEmpty { if markersShown { markersShown = false; onRangeMarkers([], []) } } else { requestFrame() }
+    }
     private func projectMarkers(_ pose: CameraPose) {
         let markers = rangeMarkerPoints
-        if markers.isEmpty { if markerPose != nil { markerPose = nil; onRangeMarkers([], []) }; return }
+        if markers.isEmpty { markerPose = nil; if markersShown { markersShown = false; onRangeMarkers([], []) }; return }
         if markerPose == pose { return }
-        markerPose = pose
+        markerPose = pose; markersShown = true
         var w = ByteWriter(); for m in markers { w.double((m.longitude + 180) / 360); w.double(CameraMath.mercatorY(m.latitude)) }
         var input = w.bytes, output = [UInt8](repeating: 0, count: markers.count * 12)
         let n = Int(input.withUnsafeMutableBufferPointer { i in output.withUnsafeMutableBufferPointer { o in rl_project(handle, i.baseAddress, i.count, o.baseAddress, o.count) } })
