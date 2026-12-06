@@ -22,6 +22,9 @@ jobs:
       LINZ_API_KEY: ${{ secrets.LINZ_API_KEY }}
     steps:
       - uses: actions/checkout@v4
+      # The emulator needs several GB free: drop toolchains this job never uses.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL /usr/share/swift && df -h /
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21', cache: gradle }
       - uses: actions/cache@v4
@@ -56,6 +59,7 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
+          disk-size: 3000M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -skin 1206x2622
           script: |
             adb shell wm density 480
