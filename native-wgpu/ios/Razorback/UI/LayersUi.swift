@@ -343,6 +343,10 @@ final class StepSlider: UISlider {
             setMinimumTrackImage(track(ink), for: .normal); setMaximumTrackImage(track(line), for: .normal)
         }
     }
+    /// Android's SeekBar keeps 16 dp at each end, so the thumb is never cut off.
+    override func trackRect(forBounds bounds: CGRect) -> CGRect {
+        let r = super.trackRect(forBounds: bounds); return CGRect(x: bounds.minX + 16, y: r.minY, width: bounds.width - 32, height: r.height)
+    }
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previous) { restyle() }
