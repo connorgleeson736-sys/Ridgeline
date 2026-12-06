@@ -24,8 +24,8 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private let sheet: NativeSheet
     private let title = UITextField()
     private let summary = NativeUi.text("", 12)
-    /// Inside the name box, on the right: "Saving…" while a change is stored, then "✓ Saved".
-    private let saveLabel = NativeUi.text("", 12)
+    /// At the start of the sheet's grip row: "Saving…" while a change is stored, then "✓ Saved".
+    private var saveLabel: UILabel { sheet.status }
     private static let SAVED_GREEN = NativeUi.rgb(46, 139, 78)
     private func showSaveLabel() {
         let st = controller.state
@@ -37,7 +37,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         else { (text, color) = ("", NativeUi.muted) }
         if saveLabel.text != text { saveLabel.text = text; if !text.isEmpty { UIAccessibility.post(notification: .announcement, argument: text) } }
         saveLabel.textColor = color; saveLabel.font = NativeUi.font(12, bold: color == PlannerUi.SAVED_GREEN)
-        let hidden = text.isEmpty || title.isFirstResponder
+        let hidden = text.isEmpty
         if saveLabel.isHidden != hidden { saveLabel.isHidden = hidden }
     }
     private let chart = ElevationProfileView()
@@ -93,19 +93,12 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         sheet.attach()
         // The route sheet: name, stats, a chart filling the expanded sheet, then the tools.
         title.placeholder = "Route name"; title.font = NativeUi.font(16); title.textColor = NativeUi.ink
-        // The name box, with "Saving…" / "✓ Saved" on its right (hidden while the name is typed).
-        let nameBox = UIStackView(); nameBox.axis = .horizontal; nameBox.alignment = .center; nameBox.spacing = 6
-        nameBox.backgroundColor = NativeUi.surface; nameBox.layer.cornerRadius = 4; nameBox.layer.borderWidth = 1; nameBox.layer.borderColor = NativeUi.line.cgColor
-        nameBox.isLayoutMarginsRelativeArrangement = true; nameBox.layoutMargins = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 10)
-        title.setContentHuggingPriority(.defaultLow, for: .horizontal); title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        saveLabel.numberOfLines = 1; saveLabel.isHidden = true
-        saveLabel.setContentHuggingPriority(.required, for: .horizontal); saveLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        nameBox.addArrangedSubview(title); nameBox.addArrangedSubview(saveLabel)
-        title.heightAnchor.constraint(equalTo: nameBox.heightAnchor).isActive = true
+        // The name box ("Saving…" / "✓ Saved" is on the grip row above, low or raised).
+        title.backgroundColor = NativeUi.surface; title.layer.cornerRadius = 4; title.layer.borderWidth = 1; title.layer.borderColor = NativeUi.line.cgColor
         title.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 1)); title.leftViewMode = .always; title.returnKeyType = .done
         title.delegate = self; title.accessibilityLabel = "Route name"
         title.addTarget(self, action: #selector(nameChanged), for: .editingChanged)
-        heading.pin(nameBox, top: 0, leading: 0, bottom: 6, trailing: 0, height: 40)
+        heading.pin(title, top: 0, leading: 0, bottom: 6, trailing: 0, height: 40)
         sheet.content.addArrangedSubview(heading)
         statRow.axis = .horizontal; statRow.distribution = .fillEqually; statRow.spacing = 8; statRow.alignment = .top
         for s in stats { s.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true; statRow.addArrangedSubview(s) }

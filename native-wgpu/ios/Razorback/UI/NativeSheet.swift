@@ -13,6 +13,9 @@ final class NativeSheet: NSObject {
     let panel = UIView()
     let content = NativeUi.column()
     private let grip = UIView()
+    /// Small text at the start of the grip row (the route's "Saving…" / "✓ Saved"), as the offline
+    /// pages put their title there: seen whether the sheet is low or raised.
+    let status = NativeUi.text("", 12)
     private let skirt = UIView()
     private var index = 0
     private var startHeight: CGFloat = 0
@@ -41,6 +44,9 @@ final class NativeSheet: NSObject {
         grip.pin(close, top: 0, bottom: 0, trailing: 0, width: 46)
         grip.isAccessibilityElement = true; grip.accessibilityTraits = .button
         panel.pin(grip, top: 0, leading: 0, trailing: 0, height: NativeSheet.GRIP_DP)
+        status.numberOfLines = 1; status.isHidden = true; status.isUserInteractionEnabled = false
+        panel.pin(status, leading: 16); status.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
+        status.trailingAnchor.constraint(lessThanOrEqualTo: grip.centerXAnchor, constant: -24).isActive = true
         let scroll = UIScrollView(); scroll.showsVerticalScrollIndicator = false
         scroll.pin(content, top: 0, leading: 16, bottom: 8, trailing: 16)
         content.widthAnchor.constraint(equalTo: scroll.widthAnchor, constant: -32).isActive = true

@@ -38,6 +38,10 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     }
     val content=NativeUi.column(context).apply{setPadding(dp(16),0,dp(16),dp(8))}
     private val grip=FrameLayout(context).apply{contentDescription="Resize route panel";isClickable=true;isFocusable=true}
+    /** Small text at the start of the grip row (the route's "Saving…" / "✓ Saved"), as the offline
+     * pages put their title there: seen whether the sheet is low or raised. */
+    val status=android.widget.TextView(context).apply{textSize=12f;maxLines=1;gravity=Gravity.CENTER_VERTICAL;visibility=View.GONE
+        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
     private var index=0
     private var startY=0f;private var startHeight=0;private var dragged=false;private var dragging=false
     private var visible=false
@@ -52,6 +56,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         grip.addView(View(context).apply{background=NativeUi.background(context,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER))
         grip.addView(NativeUi.button(context,"×"){onClose()}.apply{contentDescription="Close route";background=null;textSize=19f;setPadding(0,0,0,0)},FrameLayout.LayoutParams(dp(46),dp(GRIP_DP),Gravity.END))
         panel.addView(grip,LinearLayout.LayoutParams(-1,dp(GRIP_DP)))
+        grip.addView(status,FrameLayout.LayoutParams(-2,dp(GRIP_DP),Gravity.START or Gravity.CENTER_VERTICAL).apply{marginStart=dp(16)})
         panel.addView(ScrollView(context).apply{isFillViewport=true;addView(content)},LinearLayout.LayoutParams(-1,0,1f))
         root.addView(panel,FrameLayout.LayoutParams(-1,dp(COMPACT_DP),Gravity.BOTTOM))
         root.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->if(visible&&!dragging)settle(index)}

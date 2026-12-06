@@ -43,8 +43,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private val panel=sheet.content
     private val title=EditText(activity).apply{setSingleLine();hint="Route name";textSize=13f;setTextColor(NativeUi.ink);filters=arrayOf(android.text.InputFilter.LengthFilter(80));background=null;contentDescription="Route name"}
     private val summary=TextView(activity).apply{textSize=12f;setPadding(0,dp(2),0,dp(2))}
-    /** Inside the name box, on the right: "Saving…" while a change is stored, then "✓ Saved". */
-    private val saveLabel=TextView(activity).apply{textSize=12f;maxLines=1;visibility=View.GONE;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
+    /** At the start of the sheet's grip row: "Saving…" while a change is stored, then "✓ Saved". */
+    private val saveLabel get()=sheet.status
     private fun showSaveLabel(){
         val st=controller.state
         val (text,color)=when{
@@ -55,7 +55,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             else->"" to NativeUi.muted}
         if(saveLabel.text.toString()!=text)saveLabel.text=text
         saveLabel.setTextColor(color);saveLabel.setTypeface(null,if(color==SAVED_GREEN)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        val v=if(text.isEmpty()||title.hasFocus())View.GONE else View.VISIBLE;if(saveLabel.visibility!=v)saveLabel.visibility=v
+        val v=if(text.isEmpty())View.GONE else View.VISIBLE;if(saveLabel.visibility!=v)saveLabel.visibility=v
     }
     /** Capacitor's section ends on the map: green A, orange B. */
     private val rangeBadges=listOf("A" to ElevationProfileView.START,"B" to ElevationProfileView.END).map{(label,color)->TextView(activity).apply{
@@ -175,12 +175,11 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         // Capacitor route sheet: name field, stats, a chart that fills the
         // expanded sheet, then Edit / Undo / Export GPX / Delete point.
         val heading=LinearLayout(activity)
-        // The name box, with "Saving…" / "✓ Saved" on its right (hidden while the name is typed).
+        // The name box ("Saving…" / "✓ Saved" is on the grip row above, low or raised).
         val nameBox=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
             background=android.graphics.drawable.GradientDrawable().apply{setColor(NativeUi.surface);cornerRadius=dp(4).toFloat();setStroke(dp(1),NativeUi.line)}}
         title.background=null;title.setTextColor(NativeUi.ink);title.setPadding(dp(8),0,dp(6),0);title.textSize=16f;title.ellipsize=android.text.TextUtils.TruncateAt.END
         nameBox.addView(title,LinearLayout.LayoutParams(0,-1,1f))
-        nameBox.addView(saveLabel,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(10)})
         heading.addView(nameBox,LinearLayout.LayoutParams(0,dp(40),1f))
         panel.addView(heading,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
         // Same columns as the tool buttons below (equal widths, 8 dp gaps), centred.

@@ -282,6 +282,7 @@ final class OfflineUi: NSObject {
         }
         styleDetails()
         content.addArrangedSubview(label("Detail")); content.addArrangedSubview(cards)
+        content.addArrangedSubview(NativeUi.space(6))
         content.addArrangedSubview(label("Legs between food stops", [
             ("Select all", { [weak self] in guard let self = self else { return }; for l in inScope() where !self.taChosen.contains(l.key) { self.taChosen.append(l.key) }; fillList(); refreshEstimate(); showOnMap(inScope(), true) }),
             ("Clear", { [weak self] in self?.taChosen.removeAll(); fillList(); refreshEstimate(); showOnMap([], false) })]))
@@ -363,11 +364,11 @@ final class OfflineUi: NSObject {
         let fit = scroll.heightAnchor.constraint(equalTo: content.heightAnchor); fit.priority = .defaultHigh; fit.isActive = true
         panel.pin(scroll, leading: 16, trailing: 16)
         if let u = under {
-            panel.pin(u, leading: 16); u.topAnchor.constraint(equalTo: grip.bottomAnchor, constant: 2).isActive = true
-            u.trailingAnchor.constraint(lessThanOrEqualTo: panel.trailingAnchor, constant: -16).isActive = true
-            scroll.topAnchor.constraint(equalTo: u.bottomAnchor, constant: 8).isActive = true
-        } else { scroll.topAnchor.constraint(equalTo: grip.bottomAnchor, constant: 2).isActive = true }
-        scroll.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -10).isActive = true
+            // Full width under the grip row, as Android's (16 pt each side, 6 pt below).
+            panel.pin(u, leading: 16, trailing: 16); u.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true
+            scroll.topAnchor.constraint(equalTo: u.bottomAnchor, constant: 6).isActive = true
+        } else { scroll.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true }
+        scroll.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -12).isActive = true
         root.pin(panel, leading: 0, bottom: 0, trailing: 0)
         let normal = scroll.heightAnchor.constraint(lessThanOrEqualTo: root.safeAreaLayoutGuide.heightAnchor, multiplier: maxFraction); normal.isActive = true
         let tall = tallFraction.map { scroll.heightAnchor.constraint(lessThanOrEqualTo: root.safeAreaLayoutGuide.heightAnchor, multiplier: $0) }
@@ -1107,7 +1108,7 @@ final class OfflineUi: NSObject {
         line.setContentHuggingPriority(.defaultLow, for: .horizontal); line.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let download = smallButton(editing != nil ? "Save changes" : "Download", primary: true, height: 46) { [weak self] in self?.downloadPainted(name.text ?? "") }
         download.titleLabel?.font = NativeUi.font(14, bold: true); paintDownload = download
-        let footerWrap = UIView(); footerWrap.pin(footer(line, download), top: 4, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(footerWrap)
+        let footerWrap = UIView(); footerWrap.pin(footer(line, download), top: 2, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(footerWrap)
         pane.addArrangedSubview(controls); pane.addArrangedSubview(routesTab)
         showBrush(); updatePaintInfo()
         return pane
