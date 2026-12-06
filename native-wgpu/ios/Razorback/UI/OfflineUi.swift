@@ -217,7 +217,7 @@ final class OfflineUi: NSObject {
             let pick = chosen(), detail = self.taDetail
             self.taEstimate += 1; let generation = self.taEstimate
             let ok = !pick.isEmpty || self.downloading; download.isEnabled = ok; download.alpha = ok ? 1 : 0.45
-            if pick.isEmpty { estimate.textColor = NativeUi.muted; estimate.text = "Choose legs below."; return }
+            if pick.isEmpty { estimate.textColor = NativeUi.muted; self.plain(estimate, "Choose legs below."); return }
             estimate.textColor = NativeUi.ink
             let km = pick.reduce(0) { $0 + $1.length }
             let lo = Int(pick.reduce(0) { $0 + $1.days.0 }.rounded()), hi = Int(pick.reduce(0) { $0 + $1.days.1 }.rounded())
@@ -592,8 +592,20 @@ final class OfflineUi: NSObject {
         return box
     }
     /// Bold first line (the size), plain second (files, legs).
+    /// Each size label's own text size: setting attributed text makes the label's font that of
+    /// its first run (the larger bold heading), so reading it back would grow on every refresh.
+    private var baseSizes: [ObjectIdentifier: CGFloat] = [:]
+    private func baseSize(_ view: UILabel) -> CGFloat {
+        let id = ObjectIdentifier(view)
+        if let s = baseSizes[id] { return s }
+        baseSizes[id] = view.font.pointSize; return view.font.pointSize
+    }
+    /// One plain line in a size label, at its own size.
+    private func plain(_ view: UILabel, _ text: String) {
+        view.font = NativeUi.font(baseSize(view)); view.text = text
+    }
     private func twoLines(_ view: UILabel, _ head: String, _ sub: String) {
-        let size = view.font.pointSize
+        let size = baseSize(view)
         let text = NSMutableAttributedString(string: head, attributes: [.font: NativeUi.font(size * 1.18, bold: true), .foregroundColor: view.textColor ?? NativeUi.ink])
         withDot(text, size)
         if !sub.isEmpty { text.append(NSAttributedString(string: "\n" + sub, attributes: [.font: NativeUi.font(size), .foregroundColor: view.textColor ?? NativeUi.ink])) }
@@ -1220,10 +1232,10 @@ final class OfflineUi: NSObject {
         guard let line = info else { return }
         line.textColor = NativeUi.ink
         if area.isEmpty() { line.textColor = NativeUi.muted; line.attributedText = withDot(NSMutableAttributedString(string: "Hold, then drag to paint", attributes: [.font: NativeUi.font(12.5), .foregroundColor: NativeUi.muted]), 12.5) }
-        else if estimateRevision != area.revision && estimate == nil { line.text = "Working out the size…" }
-        else if estimateTiles > TileLoader.MAX_PAINTED_TILES { line.textColor = NativeUi.orange; line.text = "Too large: paint a smaller area or a lower detail" }
+        else if estimateRevision != area.revision && estimate == nil { plain(line, "Working out the size…") }
+        else if estimateTiles > TileLoader.MAX_PAINTED_TILES { line.textColor = NativeUi.orange; plain(line, "Too large: paint a smaller area or a lower detail") }
         else if let e = estimate { twoLines(line, String(format: "About %.0f MB", e.mib), "\(TileLoader.grouped(e.files)) files") }
-        else { line.text = "" }
+        else { plain(line, "") }
         undoButton?.isEnabled = area.canUndo(); undoButton?.alpha = area.canUndo() ? 1 : 0.45
         // While a download runs the button is Stop, always usable.
         let ok = downloading || !area.isEmpty() && estimateTiles <= TileLoader.MAX_PAINTED_TILES
@@ -1568,7 +1580,7 @@ final class OfflineUi: NSObject {
                 let e = try self.loader.regionEstimate(b, zoom(), maps, self.regionOverlays)
                 let count = maps.count > 1 ? " · \(maps.count) maps" : ""
                 self.twoLines(line, String(format: "About %.0f MB", e.mib), "\(self.km(w)) × \(self.km(h)) km\(count) · \(TileLoader.grouped(e.files)) files")
-            } catch { line.textColor = NativeUi.orange; line.text = "\(error)" }
+            } catch { line.textColor = NativeUi.orange; self.plain(line, "\(error)") }
         }
         overlay.onChange = { [weak self] in self?.refreshTopoInfo() }
         let pdf = smallButton("Export PDF", height: 46) { [weak self] in
@@ -1595,7 +1607,7 @@ final class OfflineUi: NSObject {
                     try self.loader.downloadRegion(title, b, zoom(), base: imagery[0], includeTopo: maps.contains(.TOPO), also: Array(imagery.dropFirst()), labels: self.regionOverlays,
                                                    progress: progress) { [weak self] in self?.downloadDone() }
                 }
-            } catch { self.downloading = false; self.showProgress(); line.textColor = NativeUi.orange; line.text = "\(error)" }
+            } catch { self.downloading = false; self.showProgress(); line.textColor = NativeUi.orange; self.plain(line, "\(error)") }
         }
         download.titleLabel?.font = NativeUi.font(14, bold: true)
         // Footer: the size on the left (the download bar in its place while downloading), PDF and Download on the right.
