@@ -35,9 +35,13 @@ enum NativeUi {
     /// The drag handle on bottom bars.
     static let grip = dynamic(rgb(141, 145, 152), rgb(110, 115, 123))
 
-    static func font(_ size: CGFloat, bold: Bool = false) -> UIFont { .systemFont(ofSize: size, weight: bold ? .bold : .regular) }
+    /// Android's typeface, Roboto (bundled in Fonts/, SIL Open Font License), so text measures
+    /// and looks as on Android; the system font only if a file is missing.
+    static func font(_ size: CGFloat, bold: Bool = false) -> UIFont {
+        UIFont(name: bold ? "Roboto-Bold" : "Roboto-Regular", size: size) ?? .systemFont(ofSize: size, weight: bold ? .bold : .regular)
+    }
     /// Android's Button text: medium weight (its textAppearanceButton), not regular.
-    static func buttonFont(_ size: CGFloat) -> UIFont { .systemFont(ofSize: size, weight: .medium) }
+    static func buttonFont(_ size: CGFloat) -> UIFont { UIFont(name: "Roboto-Medium", size: size) ?? .systemFont(ofSize: size, weight: .medium) }
     static func text(_ value: String, _ size: CGFloat = 13, color: UIColor = ink, bold: Bool = false) -> UILabel {
         let l = UILabel(); l.text = value; l.font = font(size, bold: bold); l.textColor = color; l.numberOfLines = 0
         return l
@@ -61,7 +65,7 @@ enum NativeUi {
     }
     /// Back: a dark arrow, with a page's name only where one is given (Te Araroa's sections).
     static func back(_ b: UIButton, _ title: String, to page: String = "") {
-        b.setTitle(title, for: .normal); b.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium); b.setTitleColor(ink, for: .normal)
+        b.setTitle(title, for: .normal); b.titleLabel?.font = buttonFont(14); b.setTitleColor(ink, for: .normal)
         b.setImage(UIImage(systemName: "arrow.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)), for: .normal); b.tintColor = ink
         b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: title.isEmpty ? 10 : 16)
         b.titleEdgeInsets = UIEdgeInsets(top: 0, left: title.isEmpty ? 0 : 6, bottom: 0, right: title.isEmpty ? 0 : -6)

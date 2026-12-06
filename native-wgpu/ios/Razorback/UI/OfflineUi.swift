@@ -1959,7 +1959,7 @@ enum PrintRender {
             c.restoreGState()
             let backing = UIColor(white: 1, alpha: 225 / 255)
             func text(_ s: String, _ size: CGFloat, _ color: UIColor, bold: Bool, _ x: CGFloat, _ baseline: CGFloat, align: NSTextAlignment) {
-                let font = UIFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
+                let font = NativeUi.font(size, bold: bold)
                 let str = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color])
                 let width = str.size().width
                 let left = align == .center ? x - width / 2 : align == .right ? x - width : x
@@ -1997,7 +1997,7 @@ enum PrintRender {
                 text(km >= 1 ? "\(jroundInt(km)) km" : "\(jroundInt(km * 1000)) m", 9, ink, bold: true, x + len + 6, y + 1, align: .left)
             }
             // Source credit (required by the data licence), small, bottom right.
-            let font = UIFont.systemFont(ofSize: 6.5)
+            let font = NativeUi.font(6.5)
             let cw = NSAttributedString(string: credit, attributes: [.font: font]).size().width
             backing.setFill(); UIBezierPath(roundedRect: CGRect(x: w - 14 - cw, y: h - 17, width: cw + 8, height: 11), cornerRadius: 3).fill()
             text(credit, 6.5, UIColor(red: 70 / 255, green: 80 / 255, blue: 74 / 255, alpha: 1), bold: false, w - 10, h - 9, align: .right)

@@ -38,6 +38,8 @@ targets:
         UIRequiresFullScreen: true
         NSLocationWhenInUseUsageDescription: Razorback Maps shows where you are on the map and follows you along your route.
         ITSAppUsesNonExemptEncryption: false
+        # Roboto, Android's typeface (Razorback/Fonts, SIL Open Font License 1.1).
+        UIAppFonts: [Roboto-Regular.ttf, Roboto-Medium.ttf, Roboto-Bold.ttf]
         # From the build environment (xcodebuild exposes LINZ_API_KEY as a build setting).
         LINZApiKey: $(LINZ_API_KEY)
     settings:
