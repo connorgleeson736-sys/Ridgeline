@@ -66,7 +66,9 @@ jobs:
             adb install -r -g native-wgpu/android/app/build/outputs/apk/debug/*.apk
             adb shell pm grant nz.ridgeline.nativeapp android.permission.ACCESS_FINE_LOCATION || true
             bash native-wgpu/tools/android-screens.sh shots/UI
-            adb logcat -d -t 400 > shots/logcat.txt || true
+            adb logcat -d -b crash > shots/crash.txt || true
+            adb logcat -d > shots/logcat.txt || true
+            grep -E "AndroidRuntime|DEBUG|ridgeline|wgpu|RustPanic|libc" shots/logcat.txt | head -150 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

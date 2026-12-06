@@ -27,7 +27,9 @@ tapon(){ local p; for _ in 1 2 3 4 5; do p=$(find "$1" "$2"); [ -n "$p" ] && { a
 at(){ echo $(( W * $1 / 100 )) $(( H * $2 / 100 )); }
 type_text(){ adb shell input text "$(printf %s "$1" | sed 's/ /%s/g')"; }
 
-adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null
+adb logcat -c
+adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity"
+for t in 2 5 10 20; do sleep 2; adb shell pidof "$PKG" >/dev/null && echo "running after ~${t}s" || { echo "::error::the app is not running"; break; }; done
 sleep 20; shot 01-map-20s
 sleep 25; shot 02-map-45s
 # The layers panel; Advanced; a tap outside closes it.
