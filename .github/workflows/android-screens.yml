@@ -1,0 +1,71 @@
+# Android screenshots of the same screens as the iOS workflow's ScreenshotTests, on an
+# emulator the iPhone's size in points (1206 × 2622 pixels at 3×, so 402 × 874 dp), to
+# compare the two apps side by side. A debug x86_64 build; no signing keys needed.
+name: Android screens
+on:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths:
+      - 'native-wgpu/android/app/src/**'
+      - 'native-wgpu/ios/**'
+      - 'native-wgpu/tools/android-screens.sh'
+      - '.github/workflows/android-screens.yml'
+  workflow_dispatch:
+concurrency:
+  group: android-screens-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  screens:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      LINZ_API_KEY: ${{ secrets.LINZ_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21', cache: gradle }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native-wgpu/target
+          key: android-x86-rust-${{ hashFiles('native-wgpu/Cargo.lock') }}-${{ hashFiles('native-wgpu/renderer/**', 'native-wgpu/core/**') }}
+          restore-keys: android-x86-rust-${{ hashFiles('native-wgpu/Cargo.lock') }}-
+      - name: Android NDK and Rust target
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          rustup target add x86_64-linux-android
+      - name: Emulator APK (x86_64, debug)
+        env:
+          RIDGELINE_ABIS: x86_64
+          RIDGELINE_BUILD_TYPE: debug
+          RIDGELINE_SKIP_CHECKS: '1'
+          RIDGELINE_TESTS_NONBLOCKING: '1'
+          RIDGELINE_BUNDLE_OVERVIEWS: '0'
+        run: native-wgpu/tools/build-android.sh
+      - name: Hardware acceleration for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Screens
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -skin 1206x2622
+          script: |
+            adb shell wm density 480
+            adb install -r -g native-wgpu/android/app/build/outputs/apk/debug/*.apk
+            adb shell pm grant nz.ridgeline.nativeapp android.permission.ACCESS_FINE_LOCATION || true
+            bash native-wgpu/tools/android-screens.sh shots/UI
+            adb logcat -d -t 400 > shots/logcat.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-screens
+          path: shots
+          if-no-files-found: warn
