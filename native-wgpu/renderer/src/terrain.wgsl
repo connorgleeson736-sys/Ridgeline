@@ -46,7 +46,8 @@ fn shade(i:Out,dx:vec2<f32>,dy:vec2<f32>,normal:vec3<f32>)->vec4<f32>{
  rgb=mix(vec3<f32>(scene.grade.x),vec3<f32>(scene.grade.y),rgb);
  // Reference Igor model (315deg, strength .16), using existing terrain gradients.
  // Disabled by default. No duplicate hillshade source, decoder, texture or draw pass.
- if(scene.style.x>0.5&&abs(normal.z)>0.000001){
+ let flags=u32(scene.style.x+0.5);
+ if((flags&1u)!=0u&&abs(normal.z)>0.000001){
   let zoomFactor=select(0.3,select(0.35,0.4,i.demzoom<2.),i.demzoom<4.5);
   let amplification=exp2(-min(0.,i.demzoom-15.)*zoomFactor);
   let deriv=vec2<f32>(-normal.x,normal.y)/normal.z*(0.16*2.*amplification);
@@ -57,7 +58,22 @@ fn shade(i:Out,dx:vec2<f32>,dy:vec2<f32>,normal:vec3<f32>)->vec4<f32>{
   let strength=1.-abs((angle-floor(angle/2.)*2.)-1.);
   rgb=rgb*(1.-slope)+vec3<f32>(52./255.,64./255.,75./255.)*(slope*strength)+vec3<f32>(1.)*(slope*(1.-strength));
  }
+ if((flags&2u)!=0u&&abs(normal.z)>0.000001){rgb=slope_bands(rgb,normal);}
  return clamp(vec4<f32>(rgb*p.a,p.a),vec4<f32>(0.),vec4<f32>(1.));
+}
+// Slope-angle shading in avalanche bands (27-29, 30-31, 32-34, 35-45, 46-50, 51+
+// degrees). [normal] is from the true (unexaggerated) ground heights, so the angle
+// is the real slope whatever the relief setting.
+fn slope_bands(rgb:vec3<f32>,normal:vec3<f32>)->vec3<f32>{
+ let deg=degrees(atan(length(normal.xy)/abs(normal.z)));
+ if(deg<27.){return rgb;}
+ var c=vec3<f32>(45./255.,58./255.,140./255.);
+ if(deg<30.){c=vec3<f32>(232./255.,232./255.,106./255.);}
+ else if(deg<32.){c=vec3<f32>(245./255.,200./255.,66./255.);}
+ else if(deg<35.){c=vec3<f32>(243./255.,154./255.,43./255.);}
+ else if(deg<46.){c=vec3<f32>(224./255.,65./255.,43./255.);}
+ else if(deg<51.){c=vec3<f32>(142./255.,63./255.,168./255.);}
+ return mix(rgb,c,0.5);
 }
 
 // Topographic lines painted for this image tile (overlay.rs), laid over the

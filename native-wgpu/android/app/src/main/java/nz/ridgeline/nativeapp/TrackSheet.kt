@@ -90,6 +90,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private val closedBadge=TextView(activity).apply{text="Closed";textSize=11f;setTextColor(Color.WHITE);setTypeface(null,Typeface.BOLD);setPadding(dp(7),dp(1),dp(7),dp(2));background=NativeUi.background(activity,Color.rgb(196,64,52),8);visibility=View.GONE}
     private val stats=listOf("Distance","Ascent","Descent","Highest").map{Stat(it)}
     private val body=NativeUi.column(activity).apply{setPadding(dp(16),0,dp(16),dp(18))}
+    /** Today's avalanche danger where the line enters a rated region (AvalancheNotice). */
+    private val avalanche=AvalancheNotice(activity)
     private val chart=ElevationProfileView(activity).apply{message=""}
     private val intro=TextView(activity).apply{textSize=13.5f;setTextColor(NativeUi.ink);setLineSpacing(0f,1.15f);visibility=View.GONE}
     /** DOC's walk name, when the track is part of a walk called something else. */
@@ -188,6 +190,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         statsRow=LinearLayout(activity).apply{isBaselineAligned=false;for((i,v) in stats.withIndex())addView(v.apply{minHeight=dp(40);maxLines=2},LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(8)})}
         // The figures scroll with the page; only the name and photo stay at the top.
         body.addView(statsRow,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        body.addView(avalanche.view,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
         body.addView(taTop,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
         body.addView(optionScroll,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
         fromChip.setOnClickListener{pickOption(it,true)};toChip.setOnClickListener{pickOption(it,false)}
@@ -714,6 +717,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
             wholeStats=arrayOf(values.lastOrNull()?.let{distance(it.distance)}?:wholeStats[0],if(measured&&totals.complete)metres(totals.ascent)else null,
                 if(measured&&totals.complete)metres(totals.descent)else null,totals.high?.let(::metres))
             if(selected<0)for(i in 0..3)stats[i].value(wholeStats[i])else select(selected,false)
+            avalanche.update(line,totals.high)
             chart.refreshInspection()
         }
         val b=DocTracks.bounds(line+pieces.flatten())?:return

@@ -150,6 +150,15 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     private var appliedMarkers:List<Coordinate>?=null;private var markerPose:CameraPose?=null;private var markerSize=0L
     internal var onRangeMarkers:(List<Coordinate>,FloatArray)->Unit={_,_->}
     fun rangeMarkers(points:List<Coordinate>){if(points==rangeMarkers)return;rangeMarkers=points;requestFrame()}
+    /** Points shown as views over the map (waypoint pins, a dropped pin, ruler points and
+     * labels), projected each frame the camera moves, as the range markers. */
+    @Volatile private var pinPoints:List<Coordinate> = emptyList()
+    private var appliedPins:List<Coordinate>?=null;private var pinPose:CameraPose?=null;private var pinSize=0L
+    private var pinInput:ByteBuffer?=null;private var pinOutput:ByteBuffer?=null
+    internal var onPins:(List<Coordinate>,FloatArray)->Unit={_,_->}
+    fun pins(points:List<Coordinate>){if(points==pinPoints)return;pinPoints=points;requestFrame()}
+    /** Press and hold the map (not while drawing a route or painting): x, y in pixels. */
+    var onLongPress:((Double,Double)->Unit)?=null
     @Volatile private var labelPlacement:Pair<NativeLabelAtlas,ByteBuffer>?=null
     private var appliedPlacement:Pair<NativeLabelAtlas,ByteBuffer>?=null
     private var curveAtlas:NativeLabelAtlas?=null;private var curveSet:NativeLabels.Curves?=null;private var curvePose:Pair<CameraPose,List<Double>>?=null
@@ -166,7 +175,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
 
     /** The map is in 3D (lower resolution while moving applies only then). */
     @Volatile private var threeDNow=true
-    internal fun configure(value:MapSettings.State,resetGeometry:Boolean=false){threeDNow=value.threeD;val previous=stylePacket;val bytes=ByteBuffer.allocateDirect(24).order(ByteOrder.LITTLE_ENDIAN).apply{putInt(value.base.ordinal);putInt(if(value.natural)1 else 0);putInt(if(value.hillshade)1 else 0);putFloat(value.relief);putInt(if(value.sky ushr 24==0)(if(NativeUi.dark)NIGHT_SKY else CLEAR_SKY)else value.sky);putInt(if(value.threeD)1 else 0);rewind()};stylePacket=StylePacket(bytes,resetGeometry||(previous?.resetGeometry==true&&previous!==appliedStyle),!value.needsElevation());requestFrame()}
+    internal fun configure(value:MapSettings.State,resetGeometry:Boolean=false){threeDNow=value.threeD;val previous=stylePacket;val bytes=ByteBuffer.allocateDirect(28).order(ByteOrder.LITTLE_ENDIAN).apply{putInt(value.base.ordinal);putInt(if(value.natural)1 else 0);putInt(if(value.hillshade)1 else 0);putFloat(value.relief);putInt(if(value.sky ushr 24==0)(if(NativeUi.dark)NIGHT_SKY else CLEAR_SKY)else value.sky);putInt(if(value.threeD)1 else 0);putInt(if(value.slope)1 else 0);rewind()};stylePacket=StylePacket(bytes,resetGeometry||(previous?.resetGeometry==true&&previous!==appliedStyle),!value.needsElevation());requestFrame()}
     internal fun clearGeometry(){uploads.clearGeometry();gpu.post{if(handle!=0L){NativeBridge.clearGeometry(handle);refreshResidency()};safetyPose=null;post{onData()};requestFrame()}}
     internal fun clearImages(){uploads.clearImages();gpu.post{if(handle!=0L){NativeBridge.clearImages(handle);refreshResidency()};post{onData()};requestFrame()}}
     @Volatile private var demandPacket:ByteBuffer?=null
@@ -545,6 +554,19 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
                 appliedMarkers=markers;markerPose=pose;markerSize=size
                 post{if(rangeMarkers===markers)onRangeMarkers(markers,positions)}
             }
+            val pinsNow=pinPoints
+            if(pinsNow!==appliedPins||pinsNow.isNotEmpty()&&(pinPose!=pose||pinSize!=size||geometryChanged)){
+                val positions=if(pinsNow.isEmpty())FloatArray(0)else{
+                    // The renderer reads whole buffers: sized exactly, reused while the count holds.
+                    val input=pinInput?.takeIf{it.capacity()==pinsNow.size*16}?:ByteBuffer.allocateDirect(pinsNow.size*16).order(ByteOrder.LITTLE_ENDIAN).also{pinInput=it}
+                    val output=pinOutput?.takeIf{it.capacity()==pinsNow.size*12}?:ByteBuffer.allocateDirect(pinsNow.size*12).order(ByteOrder.LITTLE_ENDIAN).also{pinOutput=it}
+                    input.clear();for(m in pinsNow)input.putDouble((m.longitude+180)/360).putDouble(CameraMath.mercatorY(m.latitude))
+                    input.rewind();output.clear()
+                    val n=NativeBridge.project(handle,input,output);output.rewind();FloatArray(n*3){output.float}
+                }
+                appliedPins=pinsNow;pinPose=pose;pinSize=size
+                post{if(pinPoints===pinsNow)onPins(pinsNow,positions)}
+            }
             val atlas=appliedLayers?.atlas;val now=android.os.SystemClock.uptimeMillis()
             if(atlas!=null&&atlas.labels.isNotEmpty()){
                 val revision=NativeBridge.labelVisibility(handle,labelVisibilityBytes,atlas.labels.size)
@@ -848,6 +870,12 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         override fun onDown(e:MotionEvent)=true
         override fun onSingleTapUp(e:MotionEvent):Boolean {if(routeEditing)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
         override fun onSingleTapConfirmed(e:MotionEvent):Boolean {if(!routeEditing)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
+        override fun onLongPress(e:MotionEvent){
+            if(routeEditing||paintTouch!=null||painting||multiTouch||e.pointerCount>1)return
+            val action=onLongPress?:return
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            action(e.x.toDouble(),e.y.toDouble())
+        }
         override fun onDoubleTap(e:MotionEvent):Boolean{if(!routeEditing)easeControls((zoom+1).coerceIn(4.0,maxZoom),bearing,e.x.toDouble(),e.y.toDouble());return true}
         override fun onDoubleTapEvent(e:MotionEvent):Boolean {if(routeEditing&&e.actionMasked==MotionEvent.ACTION_UP)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
         override fun onScroll(a:MotionEvent?,b:MotionEvent,dx:Float,dy:Float):Boolean {

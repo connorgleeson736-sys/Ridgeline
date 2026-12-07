@@ -114,6 +114,8 @@ class RouteController(
     /** Load passive routes only when requested, preserving the metadata-only list path. */
     fun loadOther(key:String,callback:(SavedRoute?)->Unit){if(closed)return;io.execute{val route=runCatching{storage.load(key)}.getOrNull();post{callback(route)}}}
     fun import(route:GpxCodec.Imported){navigate{reset(route.points,route.name,null,false);dirty=true;emit(Change.OPENED);save(0)}}
+    /** A recorded track as a saved route: drawn as a line (no dot at every fix), its ends as waypoints. */
+    fun importTrack(name:String,points:List<Coordinate>){navigate{reset(points,name,null,false,List(points.size){it!=0&&it!=points.lastIndex});dirty=true;emit(Change.OPENED);save(0)}}
     fun rename(key:String,value:String) {
         val title=value.trim();require(title.isNotEmpty()&&title.length<=80){"Use a route name of 1–80 characters."}
         if(!editable())return

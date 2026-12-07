@@ -7,6 +7,8 @@ pub struct MapStyle {
     pub relief: f32,
     pub sky: u32,
     pub three_d: bool,
+    /// Slope-angle shading (avalanche bands) over the map.
+    pub slope: bool,
 }
 impl Default for MapStyle {
     fn default() -> Self {
@@ -18,10 +20,21 @@ impl Default for MapStyle {
             // Alpha 0: the clear-sky gradient (sky.rs).
             sky: 0x0078b5fe,
             three_d: true,
+            slope: false,
         }
     }
 }
 impl MapStyle {
+    /// Shading drawn from the terrain's slope (hillshade, slope angle) needs real
+    /// heights, also on a flat map.
+    pub fn shades_relief(&self) -> bool {
+        (self.hillshade && self.basemap != 2) || self.slope
+    }
+    /// The shader's flags: 1 hillshade, 2 slope-angle shading.
+    pub fn relief_flags(&self) -> f32 {
+        (if self.hillshade && self.basemap != 2 { 1. } else { 0. })
+            + if self.slope { 2. } else { 0. }
+    }
     pub fn height_scale(&self) -> f32 {
         if self.three_d { self.relief } else { 0. }
     }
@@ -35,7 +48,8 @@ impl MapStyle {
         }
     }
     pub fn from_packet(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != 24 {
+        // 24 bytes (before slope shading) or 28 (with its flag last).
+        if bytes.len() != 24 && bytes.len() != 28 {
             return None;
         }
         let int = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
@@ -44,7 +58,9 @@ impl MapStyle {
         let natural = int(4);
         let hillshade = int(8);
         let relief = f32::from_le_bytes(bytes[12..16].try_into().unwrap());
+        let slope = if bytes.len() == 28 { int(24) } else { 0 };
         if three_d > 1
+            || slope > 1
             || basemap > 2
             || natural > 1
             || hillshade > 1
@@ -60,6 +76,7 @@ impl MapStyle {
             relief,
             sky: int(16),
             three_d: three_d != 0,
+            slope: slope != 0,
         })
     }
 }

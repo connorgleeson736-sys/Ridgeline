@@ -1882,11 +1882,7 @@ impl Renderer {
             matrix: matrix.to_cols_array(),
             grade: self.map_style.grade(),
             style: [
-                if self.map_style.hillshade && self.map_style.basemap != 2 {
-                    1.
-                } else {
-                    0.
-                },
+                self.map_style.relief_flags(),
                 world as f32,
                 if self.map_style.basemap == 2 { 1. } else { 0. },
                 if self.coverage_bounds.is_some() { 1. } else { 0. },
@@ -1965,9 +1961,7 @@ impl Renderer {
                 now,
                 self.exact_route_sources.contains(&id)
                     || self.interiors.values().any(|p| p.parent == id)
-                    || (!self.map_style.three_d
-                        && self.map_style.hillshade
-                        && self.map_style.basemap != 2),
+                    || (!self.map_style.three_d && self.map_style.shades_relief()),
                 self.map_style.height_scale(),
             );
             self.adaptive_levels.insert(id, step);
@@ -1999,7 +1993,7 @@ impl Renderer {
             }
             let exact = self.exact_route_sources.contains(&id)
                 || self.interiors.values().any(|p| p.parent == id)
-                || (!self.map_style.three_d && self.map_style.hillshade && self.map_style.basemap != 2);
+                || (!self.map_style.three_d && self.map_style.shades_relief());
             let plan = adaptive::plan_blocks(
                 tile,
                 id,

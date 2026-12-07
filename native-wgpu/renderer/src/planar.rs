@@ -17,7 +17,7 @@ impl Renderer {
     }
 
     pub fn upload_plane(&mut self, id: TileId) -> Result<(), UploadError> {
-        if self.map_style.three_d || (self.map_style.hillshade && self.map_style.basemap != 2) {
+        if self.map_style.three_d || self.map_style.shades_relief() {
             return Err(UploadError::InvalidGeometry);
         }
         if self.touch_geometry(id) {

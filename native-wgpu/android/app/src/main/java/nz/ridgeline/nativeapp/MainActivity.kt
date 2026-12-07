@@ -21,6 +21,8 @@ class MainActivity:Activity(){
     private lateinit var offlineUi:OfflineUi
     private lateinit var layersUi:LayersUi
     private lateinit var mapLayers:MapLayers
+    private lateinit var field:FieldUi
+    private lateinit var avalanche:AvalancheUi
     /** The trail is loaded: its pages can open (set up once the sheet exists). */
     private var teAraroaReady:(TeAraroa)->Unit={}
     private fun dp(value:Int)=(value*resources.displayMetrics.density+.5f).toInt()
@@ -129,9 +131,9 @@ class MainActivity:Activity(){
             offlineUi.openTeAraroa(slug,name){if(slug!=null)trackSheet.showTaSection(slug)else trackSheet.showTeAraroa()}}
         trackSheet.onOpenTrackOffline={line,title->trackSheet.hide();layersUi.dismiss();offlineUi.paintTrack(line,title)}
         // One bottom bar at a time: a track, a route or an offline page opening closes the others.
-        offlineUi.onOpened={trackSheet.hide();planner.closeRoute()}
-        trackSheet.onShown={offlineUi.back();planner.closeRoute()}
-        planner.onRouteSheet={trackSheet.hide();offlineUi.back()}
+        offlineUi.onOpened={trackSheet.hide();planner.closeRoute();if(::field.isInitialized)field.hide()}
+        trackSheet.onShown={offlineUi.back();planner.closeRoute();if(::field.isInitialized)field.hide()}
+        planner.onRouteSheet={trackSheet.hide();offlineUi.back();if(::field.isInitialized)field.hide()}
         loader.powerSaving=terrain.powerSaving
         trackSheet.onLine={line,part->planner.highlightTrack(line,part)}
         trackSheet.onClosed={planner.relayout()}
@@ -217,8 +219,16 @@ class MainActivity:Activity(){
         }
         planner.onProfilePoint={terrain.inspect(it)}
         layersUi=LayersUi(this,root,terrain,loader,offlineUi){planner.newRoute()}
-        layersUi.coverageKey(loader.cacheCoverage)
+        layersUi.coverageKey(loader.cacheCoverage);layersUi.slopeKey(loader.mapSettings.state.slope)
         location=LocationUi(this,mapHost,terrain,false)
+        // Press and hold for grid references, waypoints, the ruler and track recording (one bar).
+        field=FieldUi(this,root,mapHost,terrain,loader,planner)
+        field.showWaypoints=loader.mapSettings.state.waypoints
+        field.onShown={trackSheet.hide();offlineUi.back();planner.closeRoute();layersUi.dismiss()}
+        field.onCover={cover->planner.onMapCover(cover)}
+        field.onInset={terrain.bottomInset=it}
+        planner.savedWaypoints={box,close->field.fillWaypoints(box,close)}
+        avalanche=AvalancheUi(this,mapHost,terrain,loader,mapLayers)
         // While drawing: a small note like the status message; tap it to finish.
         val drawingNote=TextView(this).apply{
             text="Drawing route  ·  Done";textSize=11f;setPadding(dp(10),dp(5),dp(10),dp(5))
@@ -234,6 +244,8 @@ class MainActivity:Activity(){
         val launcher=MapControls.logo(this){layersUi.dismiss();planner.showRoutes()}
         mapHost.addView(launcher,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(10)})
         mapHost.addView(location.button,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(62)})
+        mapHost.addView(field.recordButton,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(114)})
+        mapHost.addView(field.rulerButton,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(166)})
         val perspective=MapControls.Perspective(this){enabled->loader.mapSettings.change{it.copy(threeD=enabled,base=if(enabled&&it.base==MapSettings.Base.TOPO)it.lastPhoto else it.base)}}
         perspective.set(loader.mapSettings.state.threeD)
         mapHost.addView(perspective,FrameLayout.LayoutParams(-2,dp(34),Gravity.TOP or Gravity.END).apply{marginEnd=dp(54);topMargin=dp(10)})
@@ -263,13 +275,13 @@ class MainActivity:Activity(){
             scale.postDelayed(settleScale,300)
         }
         updateChrome()
-        terrain.onCamera={updateChrome();loader.cameraChanged();mapLayers.refresh();planner.cameraChanged()}
-        loader.mapSettings.onChange={before,after->perspective.set(after.threeD);terrain.maxZoom=if(after.base==MapSettings.Base.TOPO)16.0 else 19.0;if(before.threeD!=after.threeD)terrain.dimension(after.threeD);loader.changeMapStyle(before,after);mapLayers.refresh()}
+        terrain.onCamera={updateChrome();loader.cameraChanged();mapLayers.refresh();planner.cameraChanged();avalanche.refresh()}
+        loader.mapSettings.onChange={before,after->perspective.set(after.threeD);field.showWaypoints=after.waypoints;if(before.avalanche!=after.avalanche)avalanche.refresh();if(before.slope!=after.slope)layersUi.slopeKey(after.slope);terrain.maxZoom=if(after.base==MapSettings.Base.TOPO)16.0 else 19.0;if(before.threeD!=after.threeD)terrain.dimension(after.threeD);loader.changeMapStyle(before,after);mapLayers.refresh()}
         loader.externalDiagnostics={mapLayers.snapshot()}
         if(!loader.mapSettings.state.threeD)terrain.dimension(false)
         if(loader.mapSettings.state.base==MapSettings.Base.TOPO)terrain.maxZoom=16.0
         terrain.configure(loader.mapSettings.state)
-        if(android.os.Build.VERSION.SDK_INT>=33)onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(!layersUi.dismiss()&&!trackSheet.back()&&!offlineUi.back()&&!planner.back())finish()}
+        if(android.os.Build.VERSION.SDK_INT>=33)onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(!layersUi.dismiss()&&!field.back()&&!trackSheet.back()&&!offlineUi.back()&&!planner.back())finish()}
     }
     override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
         if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN&&::layersUi.isInitialized)layersUi.touchDown(event.rawX,event.rawY)
@@ -281,9 +293,11 @@ class MainActivity:Activity(){
     @Deprecated("Legacy Android back dispatch")
     // API 33+ uses the OnBackInvokedDispatcher registered in onCreate above.
     @android.annotation.SuppressLint("GestureBackNavigation")
-    override fun onBackPressed(){if((!::layersUi.isInitialized||!layersUi.dismiss())&&(!::trackSheet.isInitialized||!trackSheet.back())&&(!::offlineUi.isInitialized||!offlineUi.back())&&(!::planner.isInitialized||!planner.back()))super.onBackPressed()}
-    override fun onRequestPermissionsResult(request:Int,permissions:Array<out String>,grants:IntArray){super.onRequestPermissionsResult(request,permissions,grants);if(::location.isInitialized&&grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})location.permission(request)}
-    override fun onActivityResult(request:Int,result:Int,data:android.content.Intent?){super.onActivityResult(request,result,data);if(::planner.isInitialized)planner.result(request,result,data);if(::offlineUi.isInitialized)offlineUi.result(request,result,data)}
+    override fun onBackPressed(){if((!::layersUi.isInitialized||!layersUi.dismiss())&&(!::field.isInitialized||!field.back())&&(!::trackSheet.isInitialized||!trackSheet.back())&&(!::offlineUi.isInitialized||!offlineUi.back())&&(!::planner.isInitialized||!planner.back()))super.onBackPressed()}
+    override fun onRequestPermissionsResult(request:Int,permissions:Array<out String>,grants:IntArray){super.onRequestPermissionsResult(request,permissions,grants)
+        if(::location.isInitialized&&grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})location.permission(request)
+        if(::field.isInitialized){if(grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})field.permission(request)else field.permissionDenied(request)}}
+    override fun onActivityResult(request:Int,result:Int,data:android.content.Intent?){super.onActivityResult(request,result,data);if(::field.isInitialized)field.result(request,result,data);if(::planner.isInitialized)planner.result(request,result,data);if(::offlineUi.isInitialized)offlineUi.result(request,result,data)}
     override fun onPause(){resumed=false;if(::mapLayers.isInitialized)mapLayers.setActive(false);if(::location.isInitialized)location.stop();if(::planner.isInitialized)planner.pause();if(::terrain.isInitialized)terrain.setActive(false);if(::loader.isInitialized)loader.setActive(false);super.onPause()}
     override fun onTrimMemory(level:Int){
         super.onTrimMemory(level)
@@ -298,5 +312,5 @@ class MainActivity:Activity(){
         override fun onAvailable(n:android.net.Network){failureShown=false}
     }
     private companion object{const val FAILURE_MILLIS=4000L}
-    override fun onDestroy(){runCatching{getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(network)};if(::trackSheet.isInitialized)trackSheet.close();if(::mapLayers.isInitialized)mapLayers.close();if(::planner.isInitialized)planner.close();if(::loader.isInitialized)loader.close();if(::terrain.isInitialized)terrain.close();super.onDestroy()}
+    override fun onDestroy(){if(::field.isInitialized)field.close();runCatching{getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(network)};if(::trackSheet.isInitialized)trackSheet.close();if(::mapLayers.isInitialized)mapLayers.close();if(::planner.isInitialized)planner.close();if(::loader.isInitialized)loader.close();if(::terrain.isInitialized)terrain.close();super.onDestroy()}
 }

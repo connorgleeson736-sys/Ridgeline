@@ -1,0 +1,516 @@
+package nz.ridgeline.nativeapp
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.*
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.*
+import kotlin.math.*
+
+/** Tools for being out there: press and hold the map for a point's grid reference
+ * (Topo50 and NZTM), waypoints, a ruler with bearings, and GPS track recording. They share
+ * one compact bottom bar, sized to what it shows; one bottom bar shows at a time. */
+internal class FieldUi(private val activity:Activity,private val root:FrameLayout,private val mapHost:FrameLayout,private val terrain:TerrainView,
+                       private val loader:TileLoader,private val planner:PlannerUi){
+    private fun dp(v:Int)=NativeUi.dp(activity,v)
+    private fun dpf(v:Float)=v*activity.resources.displayMetrics.density
+    private val main=Handler(Looper.getMainLooper())
+    val waypoints=WaypointStore(activity)
+    private val magnetic by lazy{runCatching{MagneticModel(activity.assets.open("wmm/WMM2025.COF").bufferedReader().use{it.readText()})}.getOrNull()}
+    /** A bar opened: the other bottom bars close. */
+    var onShown:()->Unit={}
+    var onCover:(Int)->Unit={}
+    var onInset:(Int)->Unit={}
+
+    // ---- The bar ----
+    private val panel=object:LinearLayout(activity){override fun performClick():Boolean{super.performClick();return true}}.apply{
+        orientation=LinearLayout.VERTICAL;visibility=View.GONE;isClickable=true
+        background=GradientDrawable().apply{setColor(NativeUi.paper);val r=dpf(20f);cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)}
+        clipToOutline=true;elevation=dpf(12f)
+    }
+    private val close=TextView(activity).apply{text="×";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);isClickable=true;background=NativeUi.pressable(activity,null)}
+    private val content=NativeUi.column(activity).apply{setPadding(dp(16),0,dp(16),dp(12))}
+    private enum class Mode{NONE,POINT,WAYPOINT,EDIT,MEASURE,RECORD}
+    private var mode=Mode.NONE
+    /** After a waypoint added while recording, the recording bar comes back. */
+    private var returnToRecording=false
+
+    // ---- Map controls (left column, under locate) ----
+    private val recordIcon=RecordIcon()
+    val recordButton=MapControls.iconButton(activity,recordIcon,"Record a GPS track"){recordTapped()}
+    private val rulerIcon=RulerIcon()
+    val rulerButton=MapControls.iconButton(activity,rulerIcon,"Measure distance and bearing"){if(mode==Mode.MEASURE)hide()else startMeasure(null)}
+
+    // ---- Pins over the map ----
+    private val pinLayer=FrameLayout(activity).apply{clipChildren=false}
+    private class Pin(val at:Coordinate,val view:View,val ax:Float,val ay:Float)
+    private var pins=emptyList<Pin>()
+    private var dropped:Coordinate?=null
+    var showWaypoints=true;set(v){field=v;rebuildPins()}
+
+    // ---- Ruler ----
+    private val ruler=ArrayList<Coordinate>()
+    private var rulerHeights:Pair<Double,Double>?=null
+    // ---- Recording ----
+    private val tick=object:Runnable{override fun run(){if(mode==Mode.RECORD)fillRecording();updateRecordButton();if(Recorder.state!=Recorder.State.IDLE)main.postDelayed(this,1000)}}
+    private var recordingLineAt=0L
+    private val recorderChanged:()->Unit={recordingChanged()}
+
+    init{
+        val top=FrameLayout(activity)
+        top.addView(View(activity).apply{background=NativeUi.background(activity,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER))
+        top.addView(close,FrameLayout.LayoutParams(dp(44),dp(28),Gravity.END or Gravity.CENTER_VERTICAL))
+        panel.addView(top,LinearLayout.LayoutParams(-1,dp(26)))
+        panel.addView(content,LinearLayout.LayoutParams(-1,-2))
+        close.setOnClickListener{hide()}
+        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+        // The bar rides above the keyboard while a field in it is typed in.
+        panel.setOnApplyWindowInsetsListener{v,insets->
+            if(android.os.Build.VERSION.SDK_INT>=30){val ime=insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom
+                v.translationY=-max(0,ime-bars).toFloat()}
+            insets}
+        panel.addOnLayoutChangeListener{_,_,top2,_,bottom,_,oldTop,_,oldBottom->if(panel.visibility==View.VISIBLE&&bottom-top2!=oldBottom-oldTop)reportCover()}
+        mapHost.addView(pinLayer,1,FrameLayout.LayoutParams(-1,-1))
+        terrain.onPins={points,positions->place(points,positions)}
+        terrain.onLongPress={x,y->terrain.pick(x,y){hit->if(hit!=null)longPress(Coordinate(hit[0],hit[1]))}}
+        planner.interceptTap={x,y->tapped(x,y)}
+        waypoints.onChange={rebuildPins()}
+        Recorder.listen(recorderChanged)
+        Recorder.restore(activity)
+        if(Recorder.state!=Recorder.State.IDLE)RecordingService.start(activity)
+        recordingChanged()
+        rebuildPins()
+    }
+    private fun reportCover(){val h=if(panel.visibility==View.VISIBLE)panel.height else 0;onCover(h);onInset(h)}
+    private fun open(next:Mode){
+        val wasOpen=panel.visibility==View.VISIBLE
+        if(next!=Mode.MEASURE&&mode==Mode.MEASURE)endMeasure()
+        mode=next;panel.visibility=View.VISIBLE
+        if(!wasOpen)onShown()
+        panel.post{reportCover()}
+    }
+    /** Closes the bar (a recording carries on; the ruler is cleared). */
+    fun hide(){
+        if(mode==Mode.NONE&&panel.visibility!=View.VISIBLE)return
+        if(mode==Mode.MEASURE)endMeasure()
+        if(mode==Mode.EDIT)hideKeyboard()
+        mode=Mode.NONE;returnToRecording=false;dropped=null;panel.visibility=View.GONE;content.removeAllViews();rebuildPins();reportCover()
+    }
+    fun back():Boolean{if(panel.visibility!=View.VISIBLE)return false
+        if(mode==Mode.EDIT&&returnToRecording){showRecording();return true}
+        hide();return true}
+    private fun hideKeyboard(){(activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(root.windowToken,0)}
+
+    // ---- Small view helpers ----
+    private fun title(text:String,size:Float=17f)=TextView(activity).apply{this.text=text;textSize=size;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD);maxLines=1;ellipsize=TextUtils.TruncateAt.END}
+    private fun muted(text:String,size:Float=12f)=TextView(activity).apply{this.text=text;textSize=size;setTextColor(NativeUi.muted);maxLines=2;ellipsize=TextUtils.TruncateAt.END}
+    private fun headRow(left:View,right:View?):LinearLayout=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
+        addView(left,LinearLayout.LayoutParams(0,-2,1f));if(right!=null)addView(right,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})}
+    private fun buttons(vararg items:View):LinearLayout=LinearLayout(activity).apply{isBaselineAligned=false
+        for((i,b) in items.withIndex())addView(b.apply{(this as? TextView)?.apply{maxLines=1;textSize=12.5f}},LinearLayout.LayoutParams(0,dp(38),1f).apply{if(i>0)marginStart=dp(8)})}
+    private fun button(text:String,primary:Boolean=false,action:()->Unit)=NativeUi.button(activity,text,primary,action).apply{minimumHeight=0;minHeight=0}
+    private fun stat(label:String,value:String)=NativeUi.column(activity).apply{gravity=Gravity.CENTER_HORIZONTAL
+        addView(TextView(activity).apply{text=label;textSize=10.5f;setTextColor(NativeUi.muted);gravity=Gravity.CENTER})
+        addView(TextView(activity).apply{text=value;textSize=15f;setTextColor(NativeUi.ink);setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));gravity=Gravity.CENTER;maxLines=1})}
+    private fun statRow(vararg values:Pair<String,String>)=LinearLayout(activity).apply{for(v in values)addView(stat(v.first,v.second),LinearLayout.LayoutParams(0,-2,1f))}
+
+    // ---- Where am I (for "1.8 km away") ----
+    private fun here():Coordinate?{
+        Recorder.fixes.lastOrNull()?.takeIf{Recorder.state!=Recorder.State.IDLE}?.let{return it.point}
+        if(activity.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)!=PackageManager.PERMISSION_GRANTED)return null
+        val m=activity.getSystemService(android.location.LocationManager::class.java)?:return null
+        return runCatching{m.getProviders(true).mapNotNull{m.getLastKnownLocation(it)}.filter{System.currentTimeMillis()-it.time<10*60_000}.minByOrNull{it.accuracy}}.getOrNull()
+            ?.let{Coordinate(it.longitude,it.latitude)}?.takeIf{it.inNewZealand()}
+    }
+    private fun heightAt(p:Coordinate,done:(Double?)->Unit){
+        loader.trackProfile(listOf(p,Coordinate(p.longitude+.00002,p.latitude))){values,fine->if(fine||values.firstOrNull()?.height!=null)done(values.firstOrNull()?.height)}
+    }
+
+    // ---- Point card (press and hold the map) ----
+    private fun longPress(p:Coordinate){
+        if(mode==Mode.MEASURE){addRulerPoint(p);return}
+        showPoint(p)
+    }
+    fun showPoint(p:Coordinate){
+        open(Mode.POINT);dropped=p;rebuildPins()
+        content.removeAllViews()
+        val g=NzGrid.nztm(p);val topo=NzGrid.topo50(g)
+        val right=muted("",12f)
+        content.addView(headRow(title(topo?:"Outside Topo50"),right))
+        content.addView(muted("NZTM ${NzGrid.nztmText(g)} · ${NzGrid.latLonText(p)}",11.5f).apply{setPadding(0,dp(2),0,dp(10));setTextIsSelectable(true)})
+        var height:Double?=null
+        val away=here()?.let{FieldGeo.distance(FieldGeo.meters(it,p))+" away"}
+        fun detail(){right.text=listOfNotNull(height?.let(FieldGeo::height),away).joinToString(" · ")}
+        detail();heightAt(p){h->if(mode==Mode.POINT&&dropped==p){height=h;detail()}}
+        content.addView(buttons(
+            button("Add waypoint",true){editWaypoint(null,p,height)},
+            button("Measure"){startMeasure(p)},
+            button("Copy"){copy(p,height)}))
+    }
+    private fun copy(p:Coordinate,height:Double?){
+        val g=NzGrid.nztm(p)
+        val text=listOfNotNull(NzGrid.topo50(g),"NZTM ${floor(g.easting).toLong()} ${floor(g.northing).toLong()}",NzGrid.latLonText(p),height?.let(FieldGeo::height)).joinToString(" · ")
+        (activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Grid reference",text))
+        Popups.toast(activity,"Copied $text")
+    }
+
+    // ---- Waypoints ----
+    private fun showWaypoint(w:Waypoint){
+        open(Mode.WAYPOINT);dropped=null;rebuildPins()
+        content.removeAllViews()
+        val head=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
+        head.addView(ImageView(activity).apply{setImageDrawable(WaypointIcon(w.kind,false))},LinearLayout.LayoutParams(dp(22),dp(22)).apply{marginEnd=dp(8)})
+        head.addView(title(w.name.ifBlank{Waypoint.KINDS[w.kind]}),LinearLayout.LayoutParams(0,-2,1f))
+        head.addView(muted(Waypoint.KINDS[w.kind],12f),LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
+        content.addView(head)
+        val away=here()?.let{FieldGeo.distance(FieldGeo.meters(it,w.point))+" away"}
+        content.addView(muted(listOfNotNull(NzGrid.topo50(w.point),w.height?.let(FieldGeo::height),away).joinToString(" · "),12f).apply{setPadding(0,dp(3),0,0);setTextIsSelectable(true)})
+        if(w.note.isNotBlank())content.addView(NativeUi.text(activity,w.note,13.5f).apply{setPadding(0,dp(6),0,0)})
+        content.addView(View(activity),LinearLayout.LayoutParams(1,dp(10)))
+        content.addView(buttons(
+            button("Edit"){editWaypoint(w,w.point,w.height)},
+            button("Measure"){startMeasure(w.point)},
+            button("Delete"){Popups.confirm(activity,"Delete ${w.name.ifBlank{Waypoint.KINDS[w.kind]}}?","Delete",danger=true){waypoints.delete(w.id);hide()}}.apply{setTextColor(NativeUi.link)}))
+    }
+    private fun editWaypoint(existing:Waypoint?,at:Coordinate,knownHeight:Double?){
+        open(Mode.EDIT);dropped=at;rebuildPins()
+        content.removeAllViews()
+        var kind=existing?.kind?:0;var height=knownHeight
+        content.addView(title(if(existing==null)"New waypoint" else "Edit waypoint",16f).apply{setPadding(0,0,0,dp(8))})
+        fun field(hint:String,value:String,lines:Int)=EditText(activity).apply{this.hint=hint;setText(value);textSize=14.5f;setTextColor(NativeUi.ink);setHintTextColor(NativeUi.hint)
+            background=NativeUi.background(activity,NativeUi.surface,8,true);setPadding(dp(12),dp(9),dp(12),dp(9))
+            if(lines==1)setSingleLine()else{maxLines=lines;inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES}
+            filters=arrayOf(android.text.InputFilter.LengthFilter(if(lines==1)80 else 500))}
+        val name=field("Name",existing?.name.orEmpty(),1).apply{contentDescription="Waypoint name";inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS}
+        content.addView(name,LinearLayout.LayoutParams(-1,-2))
+        val kinds=LinearLayout(activity)
+        val boxes=ArrayList<View>()
+        fun styleKinds(){for((i,b) in boxes.withIndex()){b.background=NativeUi.pressable(activity,GradientDrawable().apply{setColor(NativeUi.surface);cornerRadius=dpf(8f);setStroke(dp(if(i==kind)2 else 1),if(i==kind)NativeUi.ink else NativeUi.line)});b.isSelected=i==kind}}
+        for((i,k) in Waypoint.KINDS.withIndex()){
+            val box=NativeUi.column(activity).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,dp(5));isClickable=true;contentDescription=k
+                addView(ImageView(activity).apply{setImageDrawable(WaypointIcon(i,false))},LinearLayout.LayoutParams(dp(20),dp(20)))
+                addView(TextView(activity).apply{text=k;textSize=11f;setTextColor(NativeUi.ink);gravity=Gravity.CENTER;maxLines=1},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(3)})
+                setOnClickListener{kind=i;styleKinds()}}
+            boxes.add(box);kinds.addView(box,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(6)})
+        }
+        styleKinds()
+        content.addView(kinds,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        val where=muted("",12f).apply{setPadding(0,dp(6),0,dp(6))}
+        fun describe(){where.text=listOfNotNull(NzGrid.topo50(at),height?.let(FieldGeo::height)).joinToString(" · ")}
+        describe();if(height==null)heightAt(at){h->if(mode==Mode.EDIT&&dropped==at){height=h;describe()}}
+        content.addView(where)
+        val note=field("Note (optional)",existing?.note.orEmpty(),3).apply{contentDescription="Waypoint note"}
+        content.addView(note,LinearLayout.LayoutParams(-1,-2))
+        content.addView(View(activity),LinearLayout.LayoutParams(1,dp(10)))
+        content.addView(buttons(
+            button("Cancel"){hideKeyboard();if(returnToRecording)showRecording()else if(existing!=null)showWaypoint(existing)else hide()},
+            button("Save",true){
+                hideKeyboard()
+                val w=Waypoint(existing?.id?:java.util.UUID.randomUUID().toString(),name.text.toString().trim(),kind,note.text.toString().trim(),at,height,existing?.created?:System.currentTimeMillis())
+                waypoints.save(w)
+                Popups.toast(activity,"Waypoint saved")
+                if(returnToRecording)showRecording()else showWaypoint(w)
+            }))
+    }
+    /** The Routes tab of the kea menu: saved waypoints under the routes, with Export GPX. */
+    fun fillWaypoints(box:LinearLayout,close:()->Unit){
+        box.removeAllViews()
+        val list=waypoints.all.sortedByDescending{it.created}
+        if(list.isEmpty())return
+        val head=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(14),0,dp(4))}
+        head.addView(title("Waypoints",14f),LinearLayout.LayoutParams(0,-2,1f))
+        head.addView(TextView(activity).apply{text="Export GPX";textSize=13f;setTextColor(NativeUi.link);isClickable=true;setPadding(dp(8),dp(4),0,dp(4));background=NativeUi.pressable(activity,null)
+            setOnClickListener{close();exportWaypoints()}})
+        box.addView(head)
+        for(w in list){
+            val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(8),0,dp(8));isClickable=true;background=NativeUi.pressable(activity,null)
+                contentDescription="${w.name.ifBlank{Waypoint.KINDS[w.kind]}}, ${Waypoint.KINDS[w.kind]}"
+                setOnClickListener{close();terrain.goTo(w.point,13.5);showWaypoint(w)}}
+            row.addView(ImageView(activity).apply{setImageDrawable(WaypointIcon(w.kind,true))},LinearLayout.LayoutParams(dp(26),dp(34)).apply{marginEnd=dp(10)})
+            val words=NativeUi.column(activity)
+            words.addView(TextView(activity).apply{text=w.name.ifBlank{Waypoint.KINDS[w.kind]};textSize=13.5f;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD);maxLines=1;ellipsize=TextUtils.TruncateAt.END})
+            words.addView(TextView(activity).apply{text=listOfNotNull(Waypoint.KINDS[w.kind],NzGrid.topo50(w.point)).joinToString(" · ");textSize=11.5f;setTextColor(NativeUi.detail);maxLines=1})
+            row.addView(words,LinearLayout.LayoutParams(0,-2,1f))
+            box.addView(row);box.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
+        }
+    }
+    private fun exportWaypoints(){
+        if(waypoints.all.isEmpty())return
+        activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/gpx+xml";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"waypoints.gpx")},EXPORT_WAYPOINTS)
+    }
+    fun result(request:Int,result:Int,data:Intent?){
+        if(request!=EXPORT_WAYPOINTS||result!=Activity.RESULT_OK)return
+        val uri=data?.data?:return;val bytes=WaypointStore.gpx(waypoints.all)
+        Thread{val ok=runCatching{activity.contentResolver.openOutputStream(uri,"wt")?.use{it.write(bytes)}!=null}.getOrDefault(false)
+            main.post{Popups.toast(activity,if(ok)"Waypoints saved" else "GPX could not be saved")}}.start()
+    }
+
+    // ---- Ruler ----
+    private fun startMeasure(from:Coordinate?){
+        ruler.clear();rulerHeights=null;from?.let{ruler.add(it)}
+        open(Mode.MEASURE);dropped=null;rulerIcon.on=true
+        fillMeasure();drawRuler()
+    }
+    private fun endMeasure(){ruler.clear();rulerHeights=null;rulerIcon.on=false;drawRuler()}
+    private fun addRulerPoint(p:Coordinate){ruler.add(p);rulerHeights=null;fillMeasure();drawRuler();measureHeights()}
+    /** Map taps: the ruler takes them while measuring; a tap elsewhere closes a point card. */
+    private fun tapped(x:Double,y:Double):Boolean{
+        if(mode==Mode.MEASURE){terrain.pick(x,y){hit->if(hit!=null&&mode==Mode.MEASURE)addRulerPoint(Coordinate(hit[0],hit[1]))};return true}
+        if(mode==Mode.POINT){hide();return true}
+        return false
+    }
+    private fun measureHeights(){
+        if(ruler.size<2)return
+        val points=ruler.toList()
+        loader.trackProfile(points){values,fine->
+            if(mode!=Mode.MEASURE||ruler!=points||!fine)return@trackProfile
+            val t=NativeGeo.totals(values.map{it.height})
+            if(t.complete){rulerHeights=t.ascent to t.descent;fillMeasure()}
+        }
+    }
+    private fun declination(p:Coordinate)=magnetic?.declination(p.latitude,p.longitude,MagneticModel.year(System.currentTimeMillis()))
+    private fun bearings(a:Coordinate,b:Coordinate):String{
+        val t=FieldGeo.bearing(a,b);val d=declination(a)
+        return "${FieldGeo.degrees(t)} T"+(d?.let{" · ${FieldGeo.degrees(t-it)} M"}?:"")
+    }
+    private fun fillMeasure(){
+        content.removeAllViews()
+        val total=FieldGeo.length(ruler)
+        val head=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
+        head.addView(title(if(ruler.size<2)"Measure" else FieldGeo.distance(total)),LinearLayout.LayoutParams(-2,-2))
+        if(ruler.size>=2){val a=ruler[ruler.size-2];val b=ruler.last()
+            head.addView(NativeUi.text(activity,bearings(a,b),13.5f).apply{maxLines=1},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(10)})}
+        content.addView(head)
+        val detail=when{
+            ruler.isEmpty()->"Tap the map where to measure from."
+            ruler.size==1->"Tap the map to measure to (press and hold works too)."
+            else->listOfNotNull(if(ruler.size>2)"${ruler.size-1} legs · bearing of the last" else null,
+                rulerHeights?.let{"${FieldGeo.height(it.first)} up · ${FieldGeo.height(it.second)} down"}).joinToString(" · ").ifEmpty{"Tap to add more points."}
+        }
+        content.addView(muted(detail,12f).apply{setPadding(0,dp(2),0,dp(10))})
+        content.addView(buttons(
+            button("Undo"){if(ruler.isNotEmpty()){ruler.removeAt(ruler.lastIndex);rulerHeights=null;fillMeasure();drawRuler();measureHeights()}}.apply{isEnabled=ruler.isNotEmpty();alpha=if(ruler.isNotEmpty())1f else .45f},
+            button("Clear"){ruler.clear();rulerHeights=null;fillMeasure();drawRuler()}.apply{isEnabled=ruler.isNotEmpty();alpha=if(ruler.isNotEmpty())1f else .45f},
+            button("Save as route",true){if(ruler.size>=2){val pts=ruler.toList();hide();planner.controller.import(GpxCodec.Imported("Measured line",pts))}}.apply{isEnabled=ruler.size>=2;alpha=if(ruler.size>=2)1f else .45f}))
+    }
+    private fun drawRuler(){overlays();rebuildPins()}
+
+    // ---- Recording ----
+    private fun recordTapped(){
+        when(Recorder.state){
+            Recorder.State.IDLE->startRecording()
+            else->showRecording()
+        }
+    }
+    private var pendingStart=false
+    private fun startRecording(){
+        val needed=ArrayList<String>()
+        if(activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){needed.add(Manifest.permission.ACCESS_FINE_LOCATION);needed.add(Manifest.permission.ACCESS_COARSE_LOCATION)}
+        if(android.os.Build.VERSION.SDK_INT>=33&&activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        if(needed.isNotEmpty()&&!pendingStart){pendingStart=true;activity.requestPermissions(needed.toTypedArray(),PERMISSIONS);return}
+        pendingStart=false
+        if(activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){Popups.toast(activity,"Recording needs precise location.",true);return}
+        val power=activity.getSystemService(android.os.PowerManager::class.java)
+        val prefs=activity.getSharedPreferences("recording",0)
+        if(power!=null&&!power.isIgnoringBatteryOptimizations(activity.packageName)&&!prefs.getBoolean("batteryAsked",false)){
+            prefs.edit().putBoolean("batteryAsked",true).apply()
+            Popups.dialog(activity,"Keep recording with the screen off","Razorback keeps recording while the phone is locked, with a notification showing. Some phones still stop apps in the background to save battery. To be safe, let Razorback run without battery restrictions.",
+                buttons=listOf(Popups.Button("Not now"){begin()},Popups.Button("Open settings",Popups.Kind.PRIMARY){
+                    runCatching{activity.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))};begin()}))
+            return
+        }
+        begin()
+    }
+    private fun begin(){Recorder.start(activity);showRecording();Popups.toast(activity,"Recording started")}
+    fun permission(request:Int){if(request==PERMISSIONS&&pendingStart)startRecording()}
+    fun permissionDenied(request:Int){if(request==PERMISSIONS){pendingStart=false;Popups.toast(activity,"Recording needs location permission.",true)}}
+    private fun showRecording(){returnToRecording=false;open(Mode.RECORD);dropped=null;rebuildPins();fillRecording()}
+    private var recordViews:Array<TextView>?=null
+    private fun fillRecording(){
+        if(Recorder.state==Recorder.State.IDLE){hide();return}
+        val paused=Recorder.state==Recorder.State.PAUSED
+        val headline="${if(paused)"Paused" else "Recording"} · ${FieldGeo.duration(Recorder.elapsed())}"
+        val gps=Recorder.accuracy?.let{"GPS ±${it.roundToInt()} m"}?:"Finding GPS…"
+        val values=arrayOf(FieldGeo.distance(Recorder.distance),FieldGeo.height(Recorder.ascent),if(paused)"—" else FieldGeo.speed(Recorder.speed),Recorder.altitude?.let(FieldGeo::height)?:"—")
+        val views=recordViews
+        if(views!=null&&content.childCount>0&&content.tag==paused){
+            views[0].text=headline;views[1].text=gps;for(i in 0..3)views[i+2].text=values[i];return}
+        content.removeAllViews();content.tag=paused
+        val dot=View(activity).apply{background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(if(paused)NativeUi.muted else NativeUi.orange)}}
+        val head=TextView(activity).apply{text=headline;textSize=13.5f;setTextColor(if(paused)NativeUi.muted else NativeUi.orange);setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL))}
+        val acc=muted(gps,11.5f)
+        content.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
+            addView(dot,LinearLayout.LayoutParams(dp(9),dp(9)).apply{marginEnd=dp(7)});addView(head,LinearLayout.LayoutParams(0,-2,1f));addView(acc)})
+        val labels=listOf("Distance","Ascent","Speed","Elevation")
+        val row=statRow(*labels.zip(values.toList()).toTypedArray())
+        content.addView(row,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(10)})
+        val valueViews=(0 until 4).map{((row.getChildAt(it) as LinearLayout).getChildAt(1) as TextView)}
+        recordViews=arrayOf(head,acc,*valueViews.toTypedArray())
+        content.addView(buttons(
+            button(if(paused)"Resume" else "Pause"){if(paused)Recorder.resume(activity)else Recorder.pause(activity)},
+            button("Waypoint"){val at=Recorder.fixes.lastOrNull()
+                if(at==null)Popups.toast(activity,"Waiting for a GPS fix.")else{returnToRecording=true;editWaypoint(null,at.point,at.altitude);returnToRecording=true}},
+            button("Stop & save",true){stopRecording()}))
+    }
+    private fun stopRecording(){
+        val field=EditText(activity).apply{setSingleLine();setText(Recorder.defaultName());textSize=15f;setTextColor(NativeUi.ink);filters=arrayOf(android.text.InputFilter.LengthFilter(80))
+            background=NativeUi.background(activity,NativeUi.surface,10);setPadding(dp(12),dp(10),dp(12),dp(10));selectAll()}
+        val summary="${FieldGeo.distance(Recorder.distance)} · ${FieldGeo.duration(Recorder.elapsed())} · ${FieldGeo.height(Recorder.ascent)} up"
+        Popups.dialog(activity,"Save recording",summary,view=field,buttons=listOf(
+            Popups.Button("Discard",Popups.Kind.PLAIN){Popups.confirm(activity,"Discard this recording? It cannot be recovered.","Discard",danger=true){Recorder.stop(activity);hide()}},
+            Popups.Button("Keep recording"),
+            Popups.Button("Save",Popups.Kind.PRIMARY){
+                val name=field.text.toString().trim().ifEmpty{Recorder.defaultName()}
+                val points=Recorder.stop(activity).map{it.point}
+                hide()
+                if(points.size<2)Popups.toast(activity,"Too short to save: no distance recorded.",true)
+                else{planner.controller.importTrack(name,DocTracks.simplify(points));Popups.toast(activity,"Saved to your routes")}
+            }))
+    }
+    private fun recordingChanged(){
+        updateRecordButton()
+        main.removeCallbacks(tick);if(Recorder.state!=Recorder.State.IDLE)main.post(tick)
+        if(mode==Mode.RECORD)fillRecording()
+        val now=android.os.SystemClock.uptimeMillis()
+        if(now-recordingLineAt>=2000||Recorder.state==Recorder.State.IDLE){recordingLineAt=now;overlays();rebuildPins()}
+    }
+    private fun updateRecordButton(){
+        val state=Recorder.state
+        recordIcon.state=state
+        recordButton.contentDescription=when(state){Recorder.State.IDLE->"Record a GPS track";Recorder.State.PAUSED->"Recording paused. Show recording.";else->"Recording ${FieldGeo.duration(Recorder.elapsed())}. Show recording."}
+    }
+
+    // ---- Lines and pins on the map ----
+    private fun overlays(){
+        val paths=ArrayList<Triple<List<Coordinate>,Int,Int>>()
+        if(Recorder.state!=Recorder.State.IDLE&&Recorder.fixes.size>=2)paths.add(Triple(DocTracks.simplify(Recorder.fixes.map{it.point}),RECORD_LINE,-1))
+        if(ruler.size>=2)paths.add(Triple(ruler.toList(),RULER_LINE,-1))
+        planner.overlayPaths(paths)
+    }
+    private fun rebuildPins(){
+        val out=ArrayList<Pin>()
+        if(showWaypoints)for(w in waypoints.all){
+            val v=ImageView(activity).apply{setImageDrawable(WaypointIcon(w.kind,true));contentDescription="Waypoint ${w.name.ifBlank{Waypoint.KINDS[w.kind]}}";isClickable=true
+                background=null;setOnClickListener{showWaypoint(w)}}
+            out.add(Pin(w.point,v.apply{layoutParams=FrameLayout.LayoutParams(dp(28),dp(38))},.5f,1f))
+        }
+        Recorder.fixes.lastOrNull()?.takeIf{Recorder.state!=Recorder.State.IDLE}?.let{f->
+            out.add(Pin(f.point,View(activity).apply{background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(RECORD_LINE);setStroke(dp(2),Color.WHITE)};layoutParams=FrameLayout.LayoutParams(dp(14),dp(14))},.5f,.5f))}
+        for((i,p) in ruler.withIndex()){
+            val colour=when(i){0->0xff2e7d46.toInt();ruler.lastIndex->0xffd8342b.toInt();else->Color.WHITE}
+            out.add(Pin(p,View(activity).apply{background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(colour);setStroke(dp(2),if(colour==Color.WHITE)RULER_LINE else Color.WHITE)};layoutParams=FrameLayout.LayoutParams(dp(14),dp(14))},.5f,.5f))
+        }
+        for(i in 1 until ruler.size){val a=ruler[i-1];val b=ruler[i]
+            val mid=Coordinate((a.longitude+b.longitude)/2,(a.latitude+b.latitude)/2)
+            val label=TextView(activity).apply{text="${FieldGeo.distance(FieldGeo.meters(a,b))} · ${FieldGeo.degrees(FieldGeo.bearing(a,b))}";textSize=11f;setTextColor(NativeUi.ink)
+                setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));setPadding(dp(8),dp(3),dp(8),dp(3));background=NativeUi.background(activity,NativeUi.glass,10);elevation=dp(2).toFloat()
+                layoutParams=FrameLayout.LayoutParams(-2,-2);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+            out.add(Pin(mid,label,.5f,.5f))
+        }
+        dropped?.let{p->out.add(Pin(p,TargetView().apply{layoutParams=FrameLayout.LayoutParams(dp(34),dp(34));importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},.5f,.5f))}
+        pinLayer.removeAllViews()
+        for(p in out){p.view.visibility=View.INVISIBLE;pinLayer.addView(p.view)}
+        pins=out
+        terrain.pins(out.map{it.at})
+    }
+    private fun place(points:List<Coordinate>,positions:FloatArray){
+        val list=pins;if(list.size!=points.size)return
+        for((i,p) in list.withIndex()){
+            val visible=i*3+2<positions.size&&positions[i*3+2]>0f
+            if(!visible){p.view.visibility=View.INVISIBLE;continue}
+            val w=if(p.view.width>0)p.view.width else p.view.layoutParams.width.coerceAtLeast(0)
+            val h=if(p.view.height>0)p.view.height else p.view.layoutParams.height.coerceAtLeast(0)
+            p.view.translationX=positions[i*3]-w*p.ax;p.view.translationY=positions[i*3+1]-h*p.ay
+            p.view.visibility=View.VISIBLE
+            if(p.view.width==0)p.view.post{p.view.translationX=positions[i*3]-p.view.width*p.ax;p.view.translationY=positions[i*3+1]-p.view.height*p.ay}
+        }
+    }
+
+    // ---- Drawn icons ----
+    /** A waypoint's symbol: on a teardrop pin ([pin]) or in a round badge. */
+    inner class WaypointIcon(private val kind:Int,private val pin:Boolean):Drawable(){
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun draw(canvas:Canvas){
+            val b=bounds;val w=b.width().toFloat()
+            val r=if(pin)w*.46f else min(w,b.height().toFloat())*.48f
+            val cx=b.exactCenterX();val cy=if(pin)b.top+r+dpf(1f) else b.exactCenterY()
+            paint.style=Paint.Style.FILL
+            if(pin){
+                paint.color=Color.argb(70,0,0,0);canvas.drawOval(cx-r*.45f,b.bottom-dpf(4f),cx+r*.45f,b.bottom.toFloat(),paint)
+                val path=Path().apply{moveTo(cx,b.bottom-dpf(2f));lineTo(cx-r*.62f,cy+r*.72f);lineTo(cx+r*.62f,cy+r*.72f);close()}
+                paint.color=Waypoint.COLOURS[kind];canvas.drawPath(path,paint)
+            }
+            paint.color=Waypoint.COLOURS[kind];canvas.drawCircle(cx,cy,r,paint)
+            paint.style=Paint.Style.STROKE;paint.strokeWidth=dpf(1.8f);paint.color=Color.WHITE;canvas.drawCircle(cx,cy,r-dpf(.9f),paint)
+            symbol(canvas,cx,cy,r*.52f)
+        }
+        private fun symbol(c:Canvas,x:Float,y:Float,s:Float){
+            paint.color=Color.WHITE;paint.style=Paint.Style.FILL
+            when(kind){
+                0->{c.drawPath(Path().apply{moveTo(x,y-s);lineTo(x+s*1.05f,y+s*.8f);lineTo(x-s*1.05f,y+s*.8f);close()},paint);paint.color=Waypoint.COLOURS[0];c.drawPath(Path().apply{moveTo(x,y-s*.05f);lineTo(x+s*.35f,y+s*.8f);lineTo(x-s*.35f,y+s*.8f);close()},paint)}
+                1->{c.drawPath(Path().apply{moveTo(x,y-s*1.05f);cubicTo(x+s*.4f,y-s*.4f,x+s*.85f,y,x+s*.85f,y+s*.3f);cubicTo(x+s*.85f,y+s*.8f,x+s*.45f,y+s*1.05f,x,y+s*1.05f);cubicTo(x-s*.45f,y+s*1.05f,x-s*.85f,y+s*.8f,x-s*.85f,y+s*.3f);cubicTo(x-s*.85f,y,x-s*.4f,y-s*.4f,x,y-s*1.05f);close()},paint)}
+                2->{c.drawRoundRect(x-s*.17f,y-s*.95f,x+s*.17f,y+s*.35f,s*.12f,s*.12f,paint);c.drawCircle(x,y+s*.75f,s*.19f,paint)}
+                3->{c.drawRoundRect(x-s*1.0f,y-s*.55f,x+s*1.0f,y+s*.8f,s*.22f,s*.22f,paint);c.drawRect(x-s*.35f,y-s*.8f,x+s*.35f,y-s*.5f,paint);paint.color=Waypoint.COLOURS[3];c.drawCircle(x,y+s*.12f,s*.38f,paint)}
+                else->{c.drawRect(x-s*.7f,y-s*.95f,x-s*.48f,y+s*1.0f,paint);c.drawPath(Path().apply{moveTo(x-s*.5f,y-s*.95f);lineTo(x+s*.9f,y-s*.55f);lineTo(x-s*.5f,y-s*.1f);close()},paint)}
+            }
+        }
+        override fun getIntrinsicWidth()=dp(if(pin)28 else 20)
+        override fun getIntrinsicHeight()=dp(if(pin)38 else 20)
+        override fun setAlpha(alpha:Int){paint.alpha=alpha}
+        override fun setColorFilter(filter:ColorFilter?){paint.colorFilter=filter}
+        @Deprecated("Drawable API") override fun getOpacity()=PixelFormat.TRANSLUCENT
+    }
+    /** The dropped pin: a red dot in a ring. */
+    private inner class TargetView:View(activity){
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas:Canvas){val cx=width/2f;val cy=height/2f
+            paint.style=Paint.Style.STROKE;paint.strokeWidth=dpf(4f);paint.color=Color.argb(150,255,255,255);canvas.drawCircle(cx,cy,width/2f-dpf(3f),paint)
+            paint.strokeWidth=dpf(2f);paint.color=0xffd8342b.toInt();canvas.drawCircle(cx,cy,width/2f-dpf(3f),paint)
+            paint.style=Paint.Style.FILL;canvas.drawCircle(cx,cy,dpf(5.5f),paint);paint.style=Paint.Style.STROKE;paint.strokeWidth=dpf(1.8f);paint.color=Color.WHITE;canvas.drawCircle(cx,cy,dpf(5.5f),paint)}
+    }
+    /** Record: a red dot; recording: a red square on red (stop-like), paused: two bars. */
+    private inner class RecordIcon:Drawable(){
+        var state=Recorder.State.IDLE;set(v){if(field!=v){field=v;invalidateSelf()}}
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun draw(canvas:Canvas){val cx=bounds.exactCenterX();val cy=bounds.exactCenterY();val u=bounds.width()/24f
+            paint.style=Paint.Style.FILL
+            when(state){
+                Recorder.State.IDLE->{paint.color=0xffe03e2d.toInt();canvas.drawCircle(cx,cy,7*u,paint)}
+                Recorder.State.RECORDING->{paint.color=0x33e03e2d;canvas.drawCircle(cx,cy,10*u,paint);paint.color=0xffe03e2d.toInt();canvas.drawRoundRect(cx-5*u,cy-5*u,cx+5*u,cy+5*u,1.5f*u,1.5f*u,paint)}
+                Recorder.State.PAUSED->{paint.color=0xffe03e2d.toInt();canvas.drawRoundRect(cx-5.5f*u,cy-6*u,cx-1.5f*u,cy+6*u,u,u,paint);canvas.drawRoundRect(cx+1.5f*u,cy-6*u,cx+5.5f*u,cy+6*u,u,u,paint)}
+            }}
+        override fun getIntrinsicWidth()=dp(24);override fun getIntrinsicHeight()=dp(24)
+        override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:ColorFilter?){}
+        @Deprecated("Drawable API") override fun getOpacity()=PixelFormat.TRANSLUCENT
+    }
+    /** A ruler: a slanted bar with ticks (ink; blue while measuring). */
+    private inner class RulerIcon:Drawable(){
+        var on=false;set(v){if(field!=v){field=v;invalidateSelf()}}
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND}
+        override fun draw(canvas:Canvas){val b=bounds;val u=b.width()/24f
+            paint.color=if(on)RULER_LINE else NativeUi.ink;paint.strokeWidth=1.8f*u
+            canvas.save();canvas.translate(b.left.toFloat(),b.top.toFloat());canvas.rotate(-45f,12*u,12*u)
+            canvas.drawRoundRect(2.5f*u,8.5f*u,21.5f*u,15.5f*u,1.5f*u,1.5f*u,paint)
+            for(i in 1..5){val x=2.5f*u+i*19f*u/6;canvas.drawLine(x,8.5f*u,x,8.5f*u+(if(i%2==0)3.5f else 2.2f)*u,paint)}
+            canvas.restore()}
+        override fun getIntrinsicWidth()=dp(24);override fun getIntrinsicHeight()=dp(24)
+        override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:ColorFilter?){}
+        @Deprecated("Drawable API") override fun getOpacity()=PixelFormat.TRANSLUCENT
+    }
+    fun close(){Recorder.unlisten(recorderChanged);main.removeCallbacks(tick)}
+    companion object{
+        const val PERMISSIONS=4202
+        const val EXPORT_WAYPOINTS=4301
+        val RULER_LINE=0xff2478d6.toInt()
+        val RECORD_LINE=0xffe03e2d.toInt()
+    }
+}

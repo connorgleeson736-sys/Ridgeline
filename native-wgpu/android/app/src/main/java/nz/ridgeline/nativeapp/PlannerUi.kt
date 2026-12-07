@@ -23,6 +23,13 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private val passive=linkedMapOf<String,List<Coordinate>>()
     private val loading=hashSetOf<String>()
     private var lastPaths=emptyList<Triple<List<Coordinate>,Int,Int>>()
+    private val avalanche=AvalancheNotice(activity)
+    private var avalancheLine=emptyList<Coordinate>();private var avalancheHigh:Double?=null
+    /** Lines drawn with the routes (the ruler, a recording): see [overlayPaths]. */
+    private var extraPaths=emptyList<Triple<List<Coordinate>,Int,Int>>()
+    fun overlayPaths(paths:List<Triple<List<Coordinate>,Int,Int>>){if(paths==extraPaths)return;extraPaths=paths;syncRoutes()}
+    /** First refusal of a map tap while no route is drawn (the ruler takes them). */
+    var interceptTap:((Double,Double)->Boolean)?=null
     private var lastShape=emptyList<Boolean>()
     private var summaryPoints=emptyList<Coordinate>()
     private var routeLength=0.0
@@ -114,6 +121,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     var onDrawing:(Boolean)->Unit={}
     /** The route bar opening (other bottom bars close). */
     var onRouteSheet:()->Unit={}
+    /** Fills the kea menu's waypoint list (FieldUi); the function closes the menu. */
+    var savedWaypoints:(LinearLayout,()->Unit)->Unit={_,_->}
     private var routeSheetOpen=false
     /** Bottom map controls move above the route sheet's overlapping edge. */
     var onMapCover:(Int)->Unit={}
@@ -186,6 +195,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         // Stats size to their text (two lines, larger phone fonts too) and line up by their tops.
         val statRow=LinearLayout(activity)
         panel.addView(statRow.apply{isBaselineAligned=false;for((i,v) in stats.withIndex())addView(v.apply{gravity=Gravity.CENTER;minHeight=dp(40);maxLines=2},LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(8)})})
+        // Today's avalanche danger on the route (shown when the sheet is raised).
+        panel.addView(avalanche.view,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
         panel.addView(chart,LinearLayout.LayoutParams(-1,0,1f).apply{topMargin=dp(4)})
         val export=button("Export GPX"){exportGpx()}.apply{setOnLongClickListener{shareGpx();true};contentDescription="Export GPX. Long press to share."}
         delete.setTextColor(android.content.res.ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(Color.argb(110,186,99,53),Color.rgb(186,99,53))))
@@ -205,7 +216,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         statRow.addOnLayoutChangeListener(resize);tools.addOnLayoutChangeListener(resize)
         sheet.onClose={controller.unload()}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
-        sheet.onSnap={expanded->chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;heading.visibility=if(expanded)View.VISIBLE else View.GONE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded)chart.clearInspection()}
+        sheet.onSnap={expanded->if(expanded)avalanche.update(avalancheLine,avalancheHigh)else avalanche.view.visibility=View.GONE;chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;heading.visibility=if(expanded)View.VISIBLE else View.GONE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded)chart.clearInspection()}
         for(badge in rangeBadges)mapHost.addView(badge,1,android.widget.FrameLayout.LayoutParams(dp(22),dp(22)))
         terrain.onRangeMarkers={points,positions->
             for((i,badge) in rangeBadges.withIndex()){
@@ -243,7 +254,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
                     }
                 }
             }
-            else onIdleTap(x,y)
+            else if(interceptTap?.invoke(x,y)!=true)onIdleTap(x,y)
         }
         terrain.onWaypointDragStart={index->controller.beginDrag(index).also{if(it)startDrag()}}
         terrain.onWaypointDrag={p->dragTo(p)}
@@ -289,7 +300,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             if(closed||profilePoints!=points)return@profile
             profileValues=values;chart.data(values);val totals=NativeGeo.totals(values.map{it.height})
             val measured=values.count{it.height!=null}>=2
-            stats[1].text="Ascent\n"+if(measured&&totals.complete)metres(totals.ascent)else"—";stats[2].text="Descent\n"+if(measured&&totals.complete)metres(totals.descent)else"—";stats[3].text="Highest\n${totals.high?.let(::metres)?:"—"}"
+            stats[1].text="Ascent\n"+if(measured&&totals.complete)metres(totals.ascent)else"—";stats[2].text="Descent\n"+if(measured&&totals.complete)metres(totals.descent)else"—";stats[3].text="Highest\n${totals.high?.let(::metres)?:"—"}";avalancheLine=points;avalancheHigh=totals.high;if(sheet.expanded())avalanche.update(points,totals.high)
             if(values.count{it.height!=null}<2)chart.message="Elevation unavailable";chart.refreshInspection()
             // Huts on the route (at its start or end, or passed on the way): marked on the profile.
             files.execute{
@@ -423,6 +434,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         // with it every line): long walks are simplified for drawing only.
         trackLine?.let{paths.add(Triple(DocTracks.simplify(it),if(trackPart!=null)trackDim else trackColor,-1))}
         trackPart?.let{paths.add(Triple(DocTracks.simplify(it),trackColor,-1))}
+        paths.addAll(extraPaths)
         if(paths!=lastPaths||state.shape!=lastShape){lastPaths=paths;lastShape=state.shape;terrain.routes(paths,state.shape)}
     }
     /** A tapped DOC track drawn over the map while its summary is open. */
@@ -492,14 +504,17 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         drawerList=NativeUi.column(activity)
         val results=NativeUi.column(activity).apply{visibility=View.GONE};searchResults=results
         val regions=NativeUi.column(activity)
-        sidebar.addView(ScrollView(activity).apply{addView(NativeUi.column(activity).apply{addView(results);addView(drawerList);addView(regions)})},LinearLayout.LayoutParams(-1,0,1f))
+        // Waypoints under the saved routes (Routes tab).
+        val waypointBox=NativeUi.column(activity)
+        sidebar.addView(ScrollView(activity).apply{addView(NativeUi.column(activity).apply{addView(results);addView(drawerList);addView(waypointBox);addView(regions)})},LinearLayout.LayoutParams(-1,0,1f))
+        savedWaypoints(waypointBox){dismissDrawer()}
         savedRegions(regions){dismissDrawer()}
         val list=drawerList!!
         applyTab={
             val offline=preferences.getBoolean("offlineTab",false)
             for((v,on)in listOf(routesTabView to !offline,offlineTabView to offline)){v.isSelected=on;v.setTextColor(if(on)NativeUi.onInk else NativeUi.ink);v.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
                 v.background=if(on)NativeUi.background(activity,NativeUi.ink,8) else NativeUi.pressable(activity,null)}
-            buttons.visibility=if(offline)View.GONE else View.VISIBLE;list.visibility=buttons.visibility
+            buttons.visibility=if(offline)View.GONE else View.VISIBLE;list.visibility=buttons.visibility;waypointBox.visibility=buttons.visibility
             offlineButtons.visibility=if(offline)View.VISIBLE else View.GONE;regions.visibility=offlineButtons.visibility
             showUnfinished()
         }

@@ -508,6 +508,7 @@ final class TerrainView: UIView {
         withUnsafeBytes(of: s.relief.bitPattern.littleEndian) { out.append(contentsOf: $0) }
         // The clear sky by day, the night gradient in dark mode (the website's colours).
         i32(s.sky >> 24 == 0 ? (traitCollection.userInterfaceStyle == .dark ? NIGHT_SKY : CLEAR_SKY) : s.sky); i32(s.threeD ? 1 : 0)
+        i32(s.slope ? 1 : 0)
         return out
     }
     /// The wanted tiles as the renderer's demand packet: counts, then (z, x, y) for terrain then imagery.
