@@ -18,6 +18,8 @@ final class MapViewController: UIViewController {
     private var trackSheet: TrackSheet!
     private var planner: PlannerUi?
     private var offlineUi: OfflineUi!
+    private var field: FieldUi?
+    private var avalanche: AvalancheUi!
     private var trackLine: [Coordinate]?, trackPart: [Coordinate]?
     private var scaleAt = 0.0
     private var settleScale: DispatchWorkItem?
@@ -37,6 +39,7 @@ final class MapViewController: UIViewController {
         terrain.isAccessibilityElement = true; terrain.accessibilityLabel = "Map"; terrain.accessibilityTraits = .allowsDirectInteraction
         layersUi = LayersUi(root, terrain)
         layersUi.coverageKey(terrain.loader.cacheCoverage)
+        layersUi.slopeKey(terrain.loader.mapSettings.state.slope)
         root.touchDown = { [weak self] p in self?.layersUi.touchDown(p) }
         location = LocationUi(terrain)
 
@@ -111,12 +114,12 @@ final class MapViewController: UIViewController {
             self.trackSheet.hide(); self.layersUi.dismiss(); offline?.paintTrack(line, title)
         }
         // One bottom bar at a time: a track, a route or an offline page opening closes the others.
-        offline.onOpened = { [weak self] in self?.trackSheet.hide(); self?.planner?.closeRoute() }
+        offline.onOpened = { [weak self] in self?.trackSheet.hide(); self?.planner?.closeRoute(); self?.field?.hide() }
         // Offline bars move the map and its controls as the route and track bars do.
         offline.onCover = { [weak self] cover in self?.mapCover(cover) }
         offline.onInset = { [weak self] inset in guard let terrain = self?.terrain else { return }; terrain.bottomInset = Int(Double(inset) * terrain.pixelScaleValue) }
-        trackSheet.onShown = { [weak self, weak offline] in _ = offline?.back(); self?.planner?.closeRoute() }
-        planner?.onRouteSheet = { [weak self, weak offline] in self?.trackSheet.hide(); _ = offline?.back() }
+        trackSheet.onShown = { [weak self, weak offline] in _ = offline?.back(); self?.planner?.closeRoute(); self?.field?.hide() }
+        planner?.onRouteSheet = { [weak self, weak offline] in self?.trackSheet.hide(); _ = offline?.back(); self?.field?.hide() }
         trackSheet.onOfflineDownload = { [weak offline] title, cells, base, extra, profiles, progress, done in
             try offline?.startCorridor(title, cells, base, extra, profiles, progress, done) ?? false
         }
@@ -124,8 +127,27 @@ final class MapViewController: UIViewController {
         planner?.onOffline = { [weak self, weak offline] in self?.layersUi.dismiss(); offline?.startRegion() }
         planner?.savedRegions = { [weak offline] list, close in offline?.fillSavedRegions(list, close) }
 
-        terrain.onStyle = { [weak self] after in self?.perspective.set(after.threeD) }
-        terrain.onCamera = { [weak self] in self?.updateChrome(); self?.planner?.cameraChanged() }
+        // Field tools: the point card, waypoints, the ruler and track recording (left column, under locate).
+        if let planner = planner {
+            let field = FieldUi(root, mapHost, terrain, planner); self.field = field
+            field.onShown = { [weak self, weak offline] in self?.trackSheet.hide(); _ = offline?.back(); self?.planner?.closeRoute(); self?.layersUi.dismiss() }
+            field.onCover = { [weak self] cover in self?.mapCover(cover) }
+            field.onInset = { [weak self] inset in guard let terrain = self?.terrain else { return }; terrain.bottomInset = Int(Double(inset) * terrain.pixelScaleValue) }
+            planner.savedWaypoints = { [weak field] box, close in field?.fillWaypoints(box, close) }
+            mapHost.pin(field.recordButton, top: 114, leading: 10, width: 44, height: 44)
+            mapHost.pin(field.rulerButton, top: 166, leading: 10, width: 44, height: 44)
+        }
+        avalanche = AvalancheUi(mapHost, terrain)
+        var lastStyle = settings.state
+        terrain.onStyle = { [weak self] after in
+            guard let self = self else { return }
+            let before = lastStyle; lastStyle = after
+            self.perspective.set(after.threeD)
+            self.field?.showWaypoints = after.waypoints
+            if before.avalanche != after.avalanche { self.avalanche.refresh() }
+            if before.slope != after.slope { self.layersUi.slopeKey(after.slope) }
+        }
+        terrain.onCamera = { [weak self] in self?.updateChrome(); self?.planner?.cameraChanged(); self?.avalanche.refresh() }
         updateChrome()
     }
     private func wirePlanner(_ planner: PlannerUi, status: UIView) {

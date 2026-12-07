@@ -26,6 +26,23 @@ final class TerrainGestures {
     private(set) var active = false
     /// Painting (the offline painter): a press held still for HOLD_TO_PAINT starts a stroke.
     private var painting = false, hold: DispatchWorkItem?, holdStart = (0.0, 0.0), holdLast = (0.0, 0.0)
+    /// Press and hold (the point card): a still finger for LONG_PRESS seconds.
+    private var press: DispatchWorkItem?, pressStart = (0.0, 0.0)
+    static let LONG_PRESS = 0.5
+    private func disarmPress() { press?.cancel(); press = nil }
+    private func armPress(_ x: Double, _ y: Double) {
+        disarmPress(); pressStart = (x, y)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.press != nil, self.touches.count == 1, let handler = self.view.onLongPress else { return }
+            self.press = nil
+            self.pendingTap?.cancel(); self.pendingTap = nil; self.downAt = nil; self.lastTap = nil
+            self.motion.clear(); self.coast = nil
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            handler(self.pressStart.0, self.pressStart.1)
+        }
+        press = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + TerrainGestures.LONG_PRESS, execute: work)
+    }
     init(_ view: TerrainView) { self.view = view }
     private func disarmHold() { hold?.cancel(); hold = nil }
     private func armHold(_ x: Double, _ y: Double) {
@@ -76,6 +93,8 @@ final class TerrainGestures {
         for t in new where !touches.contains(where: { $0 === t }) { touches.append(t) }
         if touches.count == 1 && view.paintTouch != nil { let (x, y) = pixels(touches[0]); armHold(x, y) }
         else { disarmHold() }
+        if touches.count == 1 && view.paintTouch == nil && !view.routeEditing && view.onLongPress != nil { let (x, y) = pixels(touches[0]); armPress(x, y) }
+        else { disarmPress() }
         if painting && touches.count >= 2 {
             // A second finger: keep the stroke, then move the map from both fingers.
             painting = false
@@ -105,6 +124,10 @@ final class TerrainGestures {
     func moved(_ changed: Set<UITouch>) {
         if painting, let t = touches.first {
             let (x, y) = pixels(t); view.paintTouch?(TerrainView.PAINT_MOVE, x, y); return
+        }
+        if press != nil, let t = touches.first {
+            let (x, y) = pixels(t)
+            if hypot(x - pressStart.0, y - pressStart.1) > 10 * scale { disarmPress() }
         }
         if hold != nil, let t = touches.first {
             let (x, y) = pixels(t); holdLast = (x, y)
@@ -140,7 +163,7 @@ final class TerrainGestures {
     }
     func ended(_ gone: Set<UITouch>, cancelled: Bool) {
         let remaining = touches.filter { t in !gone.contains(where: { $0 === t }) }
-        disarmHold()
+        disarmHold(); disarmPress()
         if painting {
             touches = remaining
             if remaining.isEmpty {

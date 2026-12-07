@@ -172,6 +172,74 @@ final class ScreenshotTests: XCTestCase {
             }
         }
     }
+    /// Field tools on a fresh launch: the point card (press and hold), a waypoint saved and its
+    /// card, the ruler over three points, slope shading and the avalanche layer, the waypoints
+    /// in the routes menu, then a recording (location allowed) and its bar.
+    func testFieldTools() {
+        let app = XCUIApplication()
+        addUIInterruptionMonitor(withDescription: "Location") { alert in
+            for label in ["Allow While Using App", "Allow Once", "Allow"] where alert.buttons[label].exists { alert.buttons[label].tap(); return true }
+            return false
+        }
+        app.launch()
+        XCTAssertTrue(app.otherElements["map"].waitForExistence(timeout: 20))
+        sleep(25)
+        let map = app.otherElements["map"]
+        map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)).press(forDuration: 0.9)
+        sleep(4)
+        keep("31-point-card", app)
+        let add = app.buttons["Add waypoint"]
+        if add.waitForExistence(timeout: 3) {
+            add.tap(); sleep(2)
+            let name = app.textFields["Waypoint name"]
+            if name.waitForExistence(timeout: 3) { name.tap(); name.typeText("Camp spot"); sleep(1) }
+            keep("32-waypoint-editor", app)
+            let water = app.descendants(matching: .any)["Water"].firstMatch
+            if water.exists { water.tap() }
+            if app.buttons["Save"].exists { app.buttons["Save"].tap(); sleep(3) }
+            keep("33-waypoint-card", app)
+            if app.buttons["Close"].exists { app.buttons["Close"].tap(); sleep(1) }
+        }
+        let ruler = app.buttons["Measure distance and bearing"]
+        if ruler.waitForExistence(timeout: 3) {
+            ruler.tap(); sleep(1)
+            for (dx, dy) in [(0.3, 0.3), (0.6, 0.38), (0.55, 0.6)] { map.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)).tap(); sleep(2) }
+            sleep(4)
+            keep("34-ruler", app)
+            if app.buttons["Close"].exists { app.buttons["Close"].tap(); sleep(1) }
+        }
+        // Slope shading and the avalanche layer, from the layers panel.
+        app.buttons["Map layers"].tap(); sleep(2)
+        for label in ["Slope angle (avalanche terrain)", "Avalanche advisory (today's danger)"] {
+            let box = app.buttons[label]
+            if box.waitForExistence(timeout: 3) { if !box.isHittable { app.swipeUp() }; box.tap(); sleep(1) }
+        }
+        keep("35-layers-snow", app)
+        map.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap(); sleep(15)
+        keep("36-slope-avalanche", app)
+        let chip = element(app, "BEGINSWITH", "Avalanche advisory:")
+        if chip.waitForExistence(timeout: 5) { chip.tap(); sleep(2); keep("36b-avalanche-card", app); chip.tap(); sleep(1) }
+        // The waypoint in the routes menu.
+        let kea = app.buttons["Razorback Maps — open planner"]
+        kea.tap(); sleep(2)
+        let routesTab = app.descendants(matching: .any)["Routes"].firstMatch
+        if routesTab.waitForExistence(timeout: 3) { routesTab.tap(); sleep(1) }
+        keep("37-menu-waypoints", app)
+        if app.buttons["Close saved routes"].exists { app.buttons["Close saved routes"].tap(); sleep(1) }
+        // A recording: location allowed, the recording bar.
+        let record = app.buttons["Record a GPS track"]
+        if record.waitForExistence(timeout: 3) {
+            record.tap(); sleep(3)
+            app.tap()  // lets the interruption monitor answer the location prompt
+            sleep(8)
+            keep("38-recording", app)
+            let stop = app.buttons["Stop & save"]
+            if stop.waitForExistence(timeout: 3) {
+                stop.tap(); sleep(2); keep("39-recording-save", app)
+                if app.buttons["Discard"].exists { app.buttons["Discard"].tap(); sleep(1); if app.buttons["Discard"].exists { app.buttons["Discard"].tap(); sleep(1) } }
+            }
+        }
+    }
     /// The first element whose label matches ([op]: BEGINSWITH, ENDSWITH, ...).
     private func element(_ app: XCUIApplication, _ op: String, _ value: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label \(op) %@", value)).firstMatch

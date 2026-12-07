@@ -174,6 +174,49 @@ final class LayersUi {
         check(parent, "Contour lines & heights", state.contours, set { $0.contours = $1 })
         check(parent, "Hunting permit areas", state.hunting, key: LayersUi.huntingKey, set { $0.hunting = $1 })
         check(parent, "Te Araroa", state.teAraroa, key: LayersUi.teAraroaKey, set { $0.teAraroa = $1 })
+        check(parent, "My waypoints", state.waypoints, key: LayersUi.waypointKey, set { $0.waypoints = $1 })
+        legend(parent, "Snow & avalanche")
+        check(parent, "Slope angle (avalanche terrain)", state.slope, key: LayersUi.stripes(LayersUi.SLOPE_COLOURS), set { $0.slope = $1 })
+        check(parent, "Avalanche advisory (today's danger)", state.avalanche, key: LayersUi.stripes(Array(Avalanche.COLOURS[1...5])), set { $0.avalanche = $1 })
+        note(parent, "Slopes of 30–45° are where most avalanches start. The advisory is the NZ Avalanche Advisory's (avalanche.net.nz), in season. Neither replaces training and your own judgement.", 12, top: 4, bottom: 4)
+    }
+    /// terrain.wgsl's slope bands: 27–29°, 30–31°, 32–34°, 35–45°, 46–50°, 51°+.
+    static let SLOPE_COLOURS: [Int32] = [Int32(bitPattern: 0xffe8e86a), Int32(bitPattern: 0xfff5c842), Int32(bitPattern: 0xfff39a2b), Int32(bitPattern: 0xffe0412b), Int32(bitPattern: 0xff8e3fa8), Int32(bitPattern: 0xff2d3a8c)]
+    /// A key strip of colours (slope bands, danger ratings).
+    static func stripes(_ colours: [Int32]) -> (CGContext, CGRect) -> Void {
+        { c, b in
+            let h: CGFloat = 10, top = b.midY - h / 2, w = b.width / CGFloat(colours.count)
+            for (i, v) in colours.enumerated() { c.setFillColor(NativeUi.argb(v).cgColor); c.fill(CGRect(x: b.minX + CGFloat(i) * w, y: top, width: w, height: h)) }
+        }
+    }
+    /// A small orange teardrop, as the waypoint pins.
+    static let waypointKey: (CGContext, CGRect) -> Void = { c, b in
+        let r: CGFloat = 5, cx = b.minX + r + 2, cy = b.midY - r * 0.4
+        c.setFillColor(NativeUi.argb(Waypoint.COLOURS[4]).cgColor)
+        c.move(to: CGPoint(x: cx, y: cy + r * 2.1)); c.addLine(to: CGPoint(x: cx - r * 0.7, y: cy + r * 0.6)); c.addLine(to: CGPoint(x: cx + r * 0.7, y: cy + r * 0.6)); c.closePath(); c.fillPath()
+        c.fillEllipse(in: CGRect(x: cx - r, y: cy - r, width: 2 * r, height: 2 * r))
+        c.setFillColor(UIColor.white.cgColor); c.fillEllipse(in: CGRect(x: cx - r * 0.4, y: cy - r * 0.4, width: r * 0.8, height: r * 0.8))
+    }
+    /// The slope bands, on the map above the scale bar while slope shading is on.
+    private var slopeKeyView: UIView?
+    func slopeKey(_ on: Bool) {
+        slopeKeyView?.removeFromSuperview(); slopeKeyView = nil
+        guard on else { return }
+        let row = NativeUi.row(spacing: 2)
+        for (i, label) in ["27°", "30°", "32°", "35°", "46°", "51°"].enumerated() {
+            if i > 0 { row.setCustomSpacing(5, after: row.arrangedSubviews.last!) }
+            let sw = UIView(); sw.backgroundColor = NativeUi.argb(LayersUi.SLOPE_COLOURS[i])
+            sw.widthAnchor.constraint(equalToConstant: 9).isActive = true; sw.heightAnchor.constraint(equalToConstant: 9).isActive = true
+            row.addArrangedSubview(sw); row.addArrangedSubview(NativeUi.text(label, 10.5))
+        }
+        let key = UIView(); key.backgroundColor = NativeUi.glass; key.layer.cornerRadius = 12; key.isUserInteractionEnabled = false
+        key.pin(row, top: 4, leading: 8, bottom: 4, trailing: 8)
+        key.isAccessibilityElement = true; key.accessibilityLabel = "Slope angle: yellow 27 to 29 degrees, through orange and red, to purple and blue 46 degrees and steeper"
+        root.insertSubview(key, at: min(1, root.subviews.count))
+        key.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([key.leadingAnchor.constraint(equalTo: root.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+                                     key.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.bottomAnchor, constant: -40)])
+        slopeKeyView = key
     }
     /// Where NZ Topo changes from Topo250 to the detailed Topo50: a map zoom, in half steps; applied on release.
     private func topoSwitch(_ parent: UIStackView, _ state: MapSettings.State) {

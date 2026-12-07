@@ -234,6 +234,27 @@ final class TerrainView: UIView {
         let r = ByteReader(output)
         onRangeMarkers(markers, (0..<(max(0, n) * 3)).map { r.float(at: $0 * 4) })
     }
+    /// Pins over the map (waypoints, the ruler, a dropped pin): projected after each frame
+    /// the camera moved, as A and B; [onPins] gets x, y (pixels) and a visible flag each.
+    private var pinPoints: [Coordinate] = []
+    private var pinPose: CameraPose?
+    var onPins: ([Coordinate], [Float]) -> Void = { _, _ in }
+    func pins(_ points: [Coordinate]) {
+        pinPoints = points; pinPose = nil
+        if points.isEmpty { onPins([], []) } else { requestFrame() }
+    }
+    private func projectPins(_ pose: CameraPose) {
+        let points = pinPoints
+        if points.isEmpty || pinPose == pose { return }
+        pinPose = pose
+        var w = ByteWriter(); for m in points { w.double((m.longitude + 180) / 360); w.double(CameraMath.mercatorY(m.latitude)) }
+        var input = w.bytes, output = [UInt8](repeating: 0, count: points.count * 12)
+        let n = Int(input.withUnsafeMutableBufferPointer { i in output.withUnsafeMutableBufferPointer { o in rl_project(handle, i.baseAddress, i.count, o.baseAddress, o.count) } })
+        let r = ByteReader(output)
+        onPins(points, (0..<(max(0, min(n, points.count)) * 3)).map { r.float(at: $0 * 4) })
+    }
+    /// Press and hold on the map (pixels), when not drawing a route or painting.
+    var onLongPress: ((Double, Double) -> Void)?
     /// Status notes for the top of the map ("" hides it): loading until the first tiles are drawn.
     var onStatus: (String) -> Void = { _ in }
     private var loaded = false
@@ -787,6 +808,7 @@ final class TerrainView: UIView {
             let r = ByteReader(out)
             projected = (0..<(max(0, min(n, 2048)) * 3)).map { r.float(at: $0 * 4) }
             projectMarkers(rendered)
+            projectPins(rendered)
             // The detail focus: the ground under the view's centre, measured after frames.
             let now = TerrainView.millis()
             let sample = surfaceFocus.needsSample(rendered, Int(w), Int(h), pixelScale, now, focusCoverDirty, gestures.active)

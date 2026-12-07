@@ -105,6 +105,33 @@ if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Mueller H
   tapon eq "Close track summary"; sleep 2
   tapon eq "Close saved routes"; sleep 1
 fi
+# Field tools: the point card (press and hold), a waypoint and its card, the ruler, slope
+# shading and the avalanche layer, the waypoints in the menu, then a recording and its bar.
+longpress(){ adb shell input swipe $1 $2 $1 $2 900; }
+longpress $(at 50 42); sleep 4; shot 31-point-card
+if tapon eq "Add waypoint"; then sleep 2
+  tapon eq "Waypoint name" && { sleep 1; type_text "Camp spot"; sleep 1; }
+  shot 32-waypoint-editor
+  adb shell input keyevent 111; sleep 1
+  tapon eq "Water"; tapon eq "Save" && sleep 3
+  shot 33-waypoint-card
+  tapon eq "×"; sleep 1
+fi
+if tapon eq "Measure distance and bearing"; then sleep 1
+  adb shell input tap $(at 30 30); sleep 2; adb shell input tap $(at 60 38); sleep 2; adb shell input tap $(at 55 60); sleep 6
+  shot 34-ruler; tapon eq "×"; sleep 1
+fi
+if tapon eq "Map layers"; then sleep 2
+  tapon eq "Slope angle (avalanche terrain)"; sleep 1; tapon eq "Avalanche advisory (today's danger)"; sleep 1
+  shot 35-layers-snow; adb shell input tap $(at 20 50); sleep 15; shot 36-slope-avalanche
+  tapon starts "Avalanche advisory:" && { sleep 2; shot 36b-avalanche-card; tapon starts "Avalanche advisory:"; sleep 1; }
+fi
+tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; shot 37-menu-waypoints; tapon eq "Close saved routes"; sleep 1; }
+adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null; adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null
+if tapon eq "Record a GPS track"; then sleep 3
+  tapon eq "Not now"; sleep 6; shot 38-recording
+  tapon eq "Stop & save" && { sleep 2; shot 39-recording-save; tapon eq "Discard" && { sleep 1; tapon eq "Discard"; sleep 1; }; }
+fi
 # Dark: Layers > Advanced > Dark (the app restarts in dark).
 tapon eq "Map layers"; sleep 2
 [ -n "$(find eq "Dark")" ] || { tapon eq "Advanced"; sleep 1; }

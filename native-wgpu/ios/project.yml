@@ -36,7 +36,8 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UIRequiresFullScreen: true
-        NSLocationWhenInUseUsageDescription: Razorback Maps shows where you are on the map and follows you along your route.
+        NSLocationWhenInUseUsageDescription: Razorback Maps shows where you are on the map and records your GPS track, including while the phone is locked during a recording.
+        UIBackgroundModes: [location]
         ITSAppUsesNonExemptEncryption: false
         # Roboto, Android's typeface (Razorback/Fonts, SIL Open Font License 1.1).
         UIAppFonts: [Roboto-Regular.ttf, Roboto-Medium.ttf, Roboto-Bold.ttf]

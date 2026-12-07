@@ -588,7 +588,7 @@ final class MapLayers {
             if state != displayState { displayState = state; lastKey = nil; schedulePublication() }
             let zoom = view.pose.zoom
             // Overlays off and already cleared: no selection, fetching or publishing.
-            if current.isEmpty && tiles.isEmpty && leases.isEmpty && mask(state).isEmpty && !(state.borders && state.base == .LINZ) && !state.hunting && huntingTiles.count == 0 && !farTracks(state, zoom) && !(state.teAraroa && teAraroaValue != nil) && taWanted.isEmpty { return }
+            if current.isEmpty && tiles.isEmpty && leases.isEmpty && mask(state).isEmpty && !(state.borders && state.base == .LINZ) && !state.hunting && huntingTiles.count == 0 && !farTracks(state, zoom) && !(state.teAraroa && teAraroaValue != nil) && taWanted.isEmpty && !(state.avalanche && !avalancheValue.isEmpty) && avWanted.isEmpty { return }
             if timerPending { return }
             let every = view.powerSaving ? R.POWER_SELECTION : R.SELECTION
             let wait = (every - (MapLayers.now() - lastSelectionAt)).coerceIn(0, every)
@@ -614,8 +614,9 @@ final class MapLayers {
         let hunting = state.hunting && pose.zoom >= HuntingAreas.MIN_ZOOM
         let far = farTracks(state, pose.zoom)
         let trail = state.teAraroa && teAraroaValue != nil
-        if mask(state).isEmpty && !(state.borders && state.base == .LINZ && pose.zoom >= 8) && !hunting && !far && !trail {
-            releaseAll(); current = []; tiles = [:]; tileOrder = []; huntingWanted = []; taWanted = []; lastKey = nil; schedulePublication(); return
+        let avalanche = state.avalanche && !avalancheValue.isEmpty
+        if mask(state).isEmpty && !(state.borders && state.base == .LINZ && pose.zoom >= 8) && !hunting && !far && !trail && !avalanche {
+            releaseAll(); current = []; tiles = [:]; tileOrder = []; huntingWanted = []; taWanted = []; avWanted = []; lastKey = nil; schedulePublication(); return
         }
         let pw = max(1, Int((Double(v.width) / v.scale).rounded())), ph = max(1, Int((Double(v.height) / v.scale).rounded()))
         let wanted: [TileId]
@@ -635,6 +636,10 @@ final class MapLayers {
         var trailWanted: [TileId] = []
         if trail { let z = R.taZoom(pose.zoom); var seen = Set<TileId>(); for id in wanted { let t = R.parent(id, z); if seen.insert(t).inserted { trailWanted.append(t) } }; trailWanted = Array(trailWanted.prefix(96)) }
         if trailWanted != taWanted { taWanted = trailWanted; lastKey = nil }
+        // Avalanche regions: large areas, painted on tiles no finer than zoom 11.
+        var avalancheWanted: [TileId] = []
+        if avalanche { let z = Int(floor(pose.zoom) - 1).coerceIn(5, 11); var seen = Set<TileId>(); for id in wanted { let t = R.parent(id, z); if seen.insert(t).inserted { avalancheWanted.append(t) } }; avalancheWanted = Array(avalancheWanted.prefix(96)) }
+        if avalancheWanted != avWanted { avWanted = avalancheWanted; lastKey = nil }
         updateDocWalks(state.tracks && state.overlays() && pose.zoom >= DocWalks.MIN_ZOOM || far, wanted)
         schedulePublication(); pump()
     }
@@ -733,6 +738,15 @@ final class MapLayers {
         set { let v = newValue; worker.async { [self] in teAraroaValue = v; taCache.removeAll(); taGroups.removeAll(); taNameCache = nil; nameGroups.removeAll(); taRevision += 1; lastKey = nil }; refresh() }
     }
     private var taWanted: [TileId] = [], taRevision: Int64 = 0
+    // ---- Avalanche advisory regions (AvalancheUi sets them with their colours) ----
+    private var avalancheValue: [(HuntingAreas.Area, Int32)] = []
+    /// Each region's outline and today's danger colour (ARGB).
+    var avalancheRegions: [(HuntingAreas.Area, Int32)] {
+        get { worker.sync { avalancheValue } }
+        set { let v = newValue; worker.async { [self] in avalancheValue = v; avGroups.removeAll(); avRevision += 1; lastKey = nil }; refresh() }
+    }
+    private var avWanted: [TileId] = [], avRevision: Int64 = 0
+    private var avGroups: [TileId: LineGroup] = [:]
     private var taGroups: [TileId: LineGroup] = [:]
     /// The trail's lines in Mercator (main or option), simplified for a tile zoom.
     private var taCache: [Int: [(Bool, [VectorTile.Point])]] = [:]
@@ -855,6 +869,7 @@ final class MapLayers {
     private struct PublishKey: Equatable {
         let state: MapSettings.State; let ordered: [TileId]; let stamps: [TileId: Int]; let zoom: Double
         let huntingRevision: Int64; let huntingWanted: [TileId]; let docRevision: Int64; let taWanted: [TileId]; let taRevision: Int64; let painted: [Int64]?
+        let avWanted: [TileId]; let avRevision: Int64
     }
     /// For tests: publishes now (worker queue).
     func publishNow() { worker.sync { lastKey = nil; publish() } }
@@ -871,7 +886,8 @@ final class MapLayers {
         var stampMap: [TileId: Int] = [:]
         for (id, t) in tiles { stampMap[id] = t.stamp }
         let key = PublishKey(state: state, ordered: ordered, stamps: stampMap, zoom: zoom, huntingRevision: huntingRevision, huntingWanted: huntingWanted,
-                             docRevision: docRevision, taWanted: taWanted, taRevision: taRevision, painted: painted?.map { $0.id })
+                             docRevision: docRevision, taWanted: taWanted, taRevision: taRevision, painted: painted?.map { $0.id },
+                             avWanted: avWanted, avRevision: avRevision)
         if key == lastKey { return }
         lastKey = key
         var groups: [LineGroup] = [], labels: [TopographyStyle.Label] = []
@@ -976,6 +992,30 @@ final class MapLayers {
                 } }
             }
         } else { huntingGroups.removeAll() }
+        // Avalanche advisory regions: hatched in today's danger colour inside a solid outline.
+        let regions = avalancheValue
+        if state.avalanche && !regions.isEmpty {
+            avGroups = avGroups.filter { avWanted.contains($0.key) }
+            for id in avWanted {
+                if avGroups[id] == nil {
+                    let b = id.bounds; var lines: [TopographyStyle.Line] = []
+                    let spacing = HuntingAreas.hatchSpacing(id.z) * 1.5
+                    for (area, colour) in regions {
+                        let ab = area.bounds
+                        if ab[0] > b[2] || ab[2] < b[0] || ab[1] > b[3] || ab[3] < b[1] { continue }
+                        let hatch = Int32(bitPattern: (UInt32(bitPattern: colour) & 0x00ffffff) | 0x99000000)
+                        let solid = Int32(bitPattern: UInt32(bitPattern: colour) | 0xff000000)
+                        for part in HuntingAreas.hatch(area, b, spacing) { lines.append(TopographyStyle.Line(points: part, color: hatch, width: 1.6, dash: 0, gap: 0, order: Int(Int32.max) - 3)) }
+                        for ring in area.rings { for part in BoundaryIndex.clip(ring, b) where part.count >= 2 {
+                            lines.append(TopographyStyle.Line(points: part, color: Int32(bitPattern: 0xCC1B1B1B), width: 4.2, dash: 0, gap: 0, order: Int(Int32.max) - 3))
+                            lines.append(TopographyStyle.Line(points: part, color: solid, width: 2.6, dash: 0, gap: 0, order: Int(Int32.max) - 2))
+                        } }
+                    }
+                    avGroups[id] = group(id.z + 320, id.x, id.y, b, lines)
+                }
+                if let g = avGroups[id], g.lines > 0 { groups.append(g) }
+            }
+        } else { avGroups.removeAll() }
         // Te Araroa: its line and bypasses, its food stops, shops and places to stay, and its name.
         if state.teAraroa, let trail = teAraroaValue {
             taGroups = taGroups.filter { taWanted.contains($0.key) }

@@ -50,6 +50,19 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private let rangeBadges: [UILabel]
     // Wiring (MainActivity).
     var onIdleTap: (Double, Double) -> Void = { _, _ in }
+    /// Taps before onIdleTap (the ruler, a point card): true when taken.
+    var interceptTap: ((Double, Double) -> Bool)?
+    /// Lines drawn with the routes (the ruler, a recording).
+    private var extraPaths: [([Coordinate], Int32, Int32)] = []
+    func overlayPaths(_ paths: [([Coordinate], Int32, Int32)]) {
+        if paths.count == extraPaths.count && zip(paths, extraPaths).allSatisfy({ $0.0 == $1.0 && $0.1 == $1.1 && $0.2 == $1.2 }) { return }
+        extraPaths = paths; syncRoutes()
+    }
+    /// Saved waypoints in the Routes tab (FieldUi fills it).
+    var savedWaypoints: (UIStackView, @escaping () -> Void) -> Void = { _, _ in }
+    /// Today's avalanche danger on the route (shown when the sheet is raised).
+    let avalanche = AvalancheNotice()
+    private var avalancheLine: [Coordinate] = [], avalancheHigh: Double?
     /// A search result chosen: true if it opened its own summary (tracks, huts).
     var onPlace: (PlaceSearch.Place) -> Bool = { _ in false }
     /// Results ahead of the place names (Te Araroa and its sections).
@@ -105,6 +118,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         sheet.content.addArrangedSubview(statRow)
         let chartWrap = UIView(); chartWrap.pin(chart, top: 4, leading: 0, bottom: 0, trailing: 0)
         chartWrap.setContentHuggingPriority(.defaultLow, for: .vertical); chart.heightAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
+        sheet.content.addArrangedSubview(avalanche.view)
         sheet.content.addArrangedSubview(chartWrap)
         spacer.setContentHuggingPriority(.defaultLow, for: .vertical)
         sheet.content.addArrangedSubview(spacer)
@@ -130,6 +144,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         sheet.onInset = { [weak self] in self?.onMapInset($0) }
         sheet.onSnap = { [weak self] expanded in
             guard let self = self else { return }
+            if expanded { self.avalanche.update(self.avalancheLine, self.avalancheHigh) } else { self.avalanche.view.isHidden = true }
             chartWrap.isHidden = !expanded; self.spacer.isHidden = expanded; self.heading.isHidden = !expanded
             self.summary.isHidden = !(expanded && self.controller.state.drawing && !(self.summary.text ?? "").isEmpty)
             if !expanded { self.chart.clearInspection() }
@@ -239,6 +254,8 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             self.stats[1].value(measured && totals.complete ? TrackSheet.metres(totals.ascent) : nil)
             self.stats[2].value(measured && totals.complete ? TrackSheet.metres(totals.descent) : nil)
             self.stats[3].value(totals.high.map(TrackSheet.metres))
+            self.avalancheLine = points; self.avalancheHigh = totals.high
+            if self.sheet.expanded() { self.avalanche.update(points, totals.high) }
             if !measured { self.chart.message = "Elevation unavailable" }
             self.chart.refreshInspection()
             // Huts on the route (at its ends, or passed on the way): marked on the profile.
@@ -284,7 +301,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private func mapTap(_ x: Double, _ y: Double, _ index: Int) {
         let state = controller.state
         if index >= 0 && state.drawing { controller.select(index); return }
-        if !state.drawing { onIdleTap(x, y); return }
+        if !state.drawing { if interceptTap?(x, y) != true { onIdleTap(x, y) }; return }
         let epoch = state.revision
         let insertion = nearestSegment(x, y)
         // On or near a hut (its dot or its name): the point locks onto the hut.
@@ -406,6 +423,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         // The map draws at most 2,000 points a line: long walks are simplified for drawing only.
         if let l = trackLine { paths.append((DocTracks.simplify(l), trackPart != nil ? PlannerUi.trackDim : PlannerUi.trackColor, -1)) }
         if let l = trackPart { paths.append((DocTracks.simplify(l), PlannerUi.trackColor, -1)) }
+        paths.append(contentsOf: extraPaths)
         let same = paths.count == lastPaths.count && zip(paths, lastPaths).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 && $0.2 == $1.2 }
         if !same || state.shape != lastShape { lastPaths = paths; lastShape = state.shape; terrain.routes(paths, state.shape) }
     }
@@ -543,13 +561,14 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         let list = NativeUi.column(); drawerList = list
         let results = NativeUi.column(); results.isHidden = true; searchResults = results
         let scroll = UIScrollView(); let inner = NativeUi.column()
-        let regions = NativeUi.column()
-        inner.addArrangedSubview(results); inner.addArrangedSubview(list); inner.addArrangedSubview(regions)
+        let regions = NativeUi.column(), waypointBox = NativeUi.column()
+        inner.addArrangedSubview(results); inner.addArrangedSubview(list); inner.addArrangedSubview(waypointBox); inner.addArrangedSubview(regions)
         scroll.pin(inner, top: 0, leading: 0, bottom: 0, trailing: 0); inner.widthAnchor.constraint(equalTo: scroll.widthAnchor).isActive = true
         scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
         column.addArrangedSubview(scroll)
         savedRegions(regions) { [weak self] in self?.dismissDrawer() }
-        applyTab = { [weak self, weak routesTab, weak offlineTab, weak buttons, weak offlineButton, weak list, weak regions] in
+        savedWaypoints(waypointBox) { [weak self] in self?.dismissDrawer() }
+        applyTab = { [weak self, weak routesTab, weak offlineTab, weak buttons, weak offlineButton, weak list, weak regions, weak waypointBox] in
             guard let self = self else { return }
             let offline = self.preferences.bool(forKey: "offlineTab")
             routesTab?.text = "Routes"
@@ -557,12 +576,12 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
                 v?.backgroundColor = on ? NativeUi.ink : .clear; v?.textColor = on ? NativeUi.onInk : NativeUi.ink; v?.font = NativeUi.font(13, bold: on)
                 v?.accessibilityTraits = on ? [.button, .selected] : .button
             }
-            buttons?.isHidden = offline || self.combineFrom != nil; list?.isHidden = offline
+            buttons?.isHidden = offline || self.combineFrom != nil; list?.isHidden = offline; waypointBox?.isHidden = offline || waypointBox?.arrangedSubviews.isEmpty != false
             offlineButton?.isHidden = !offline; regions?.isHidden = !offline
             self.showUnfinished()
         }
         applyTab()
-        routesContent = [tabsWrap, buttons, offlineButton, list, regions]
+        routesContent = [tabsWrap, buttons, offlineButton, list, waypointBox, regions]
         loadSearch()
         let width = min(300, root.bounds.width - 64)
         overlay.pin(sidebar, top: 10, leading: 10, bottom: 10, width: width, guide: overlay.safeAreaLayoutGuide)

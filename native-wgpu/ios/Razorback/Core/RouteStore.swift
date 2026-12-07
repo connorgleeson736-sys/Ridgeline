@@ -199,6 +199,10 @@ final class RouteController {
         io.async { [storage] in let route = (try? storage.load(key)) ?? nil; self.post { callback(route) } }
     }
     func importRoute(_ route: GpxCodec.Imported) { navigate { self.reset(route.points, route.name, nil, false); self.dirty = true; self.emit(.opened); self.save(0) } }
+    /// A recorded track saved as a route: its points follow the line (no waypoint dots) except the ends.
+    func importTrack(_ name: String, _ points: [Coordinate]) {
+        navigate { self.reset(points, name, nil, false, points.indices.map { $0 != 0 && $0 != points.count - 1 }); self.dirty = true; self.emit(.opened); self.save(0) }
+    }
     func rename(_ key: String, _ value: String) throws {
         let title = value.ktrim
         guard !title.isEmpty && title.utf16.count <= 80 else { throw RouteBlob.Failure(description: "Use a route name of 1–80 characters.") }
