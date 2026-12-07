@@ -1133,11 +1133,13 @@ pub(crate) unsafe fn configure(handle: i64, input: Buf) -> u8 {
     // As JNI's with_env did: a panic or an unreadable buffer gives the default.
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<u8, BridgeError> {
             let buffer = input;
-            if env.get_direct_buffer_capacity(&buffer)? != 24 {
+            // 24 bytes (before slope shading) or 28 (with its flag).
+            let size = env.get_direct_buffer_capacity(&buffer)?;
+            if size != 24 && size != 28 {
                 return Ok(0);
             }
             let bytes =
-                unsafe { std::slice::from_raw_parts(env.get_direct_buffer_address(&buffer)?, 24) };
+                unsafe { std::slice::from_raw_parts(env.get_direct_buffer_address(&buffer)?, size) };
             let Some(style) = crate::MapStyle::from_packet(bytes) else {
                 return Ok(0);
             };
