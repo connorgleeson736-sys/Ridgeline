@@ -193,3 +193,24 @@ extension UIView {
         layer.shadowRadius = dp; layer.shadowOffset = CGSize(width: 0, height: dp * 0.5)
     }
 }
+
+/// Reports a view's vertical slide (its on-screen transform, as drawn) on every frame of an
+/// animation, as Android's animator update listeners do: the map follows a bar as it
+/// slides instead of jumping to where it will stop.
+final class SlideFollower: NSObject {
+    private var link: CADisplayLink?
+    private var end: CFTimeInterval = 0
+    private weak var view: UIView?
+    private var report: (CGFloat) -> Void = { _ in }
+    func follow(_ view: UIView, for duration: TimeInterval, _ report: @escaping (CGFloat) -> Void) {
+        link?.invalidate()
+        self.view = view; self.report = report; end = CACurrentMediaTime() + duration + 0.03
+        let l = CADisplayLink(target: self, selector: #selector(tick)); l.add(to: .main, forMode: .common); link = l
+    }
+    func stop() { link?.invalidate(); link = nil }
+    @objc private func tick() {
+        guard let v = view else { stop(); return }
+        if CACurrentMediaTime() >= end { stop(); report(v.transform.ty); return }
+        report((v.layer.presentation() ?? v.layer).affineTransform().ty)
+    }
+}

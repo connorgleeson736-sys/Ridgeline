@@ -226,7 +226,10 @@ final class TrackSheet: NSObject {
     /// Middle: the chart and the chips below it, with the map still usable above.
     private func middle() -> CGFloat { min(max(compact() + 300, (inner() * 0.55).rounded()), full()) }
     private func stop(_ l: Int) -> CGFloat { l == 0 ? compact() : l == 1 ? middle() : full() }
-    private func cover() { onCover(visible && !panel.isHidden ? max(0, full() - panel.transform.ty) : 0) }
+    private func cover() { cover(panel.transform.ty) }
+    /// The map's cover with the sheet slid down by [ty] (as drawn while it animates).
+    private func cover(_ ty: CGFloat) { onCover(visible && !panel.isHidden ? max(0, full() - ty) : 0) }
+    private let slide = SlideFollower()
     func place(_ animate: Bool) {
         root.layoutIfNeeded()
         if heightConstraint?.constant != full() { heightConstraint?.constant = full(); root.layoutIfNeeded() }
@@ -238,18 +241,20 @@ final class TrackSheet: NSObject {
             UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]) {
                 self.panel.transform = CGAffineTransform(translationX: 0, y: target)
             }
-            // The map's chrome follows the sheet's top as it slides.
-            let steps = 8
-            for i in 1...steps { DispatchQueue.main.asyncAfter(deadline: .now() + 0.22 * Double(i) / Double(steps)) { [weak self] in self?.cover() } }
-            onCover(visible ? shown : 0)
-        } else { panel.transform = CGAffineTransform(translationX: 0, y: target); cover() }
+            // The map and its chrome follow the sheet's top as it slides.
+            slide.follow(panel, for: 0.22) { [weak self] ty in self?.cover(ty) }
+        } else { slide.stop(); panel.transform = CGAffineTransform(translationX: 0, y: target); cover() }
         grip.accessibilityLabel = level == 2 ? "Collapse track summary" : "Expand track summary"
     }
     func settle(_ l: Int) { level = l.coerceIn(0, 2); if level == 0 { bodyScroll.setContentOffset(.zero, animated: true) }; place(true) }
     @objc private func tapTop() { settle(level < 2 ? level + 1 : 1) }
     @objc private func pan(_ g: UIPanGestureRecognizer) {
         switch g.state {
-        case .began: dragging = true; panel.layer.removeAllAnimations(); startShift = panel.transform.ty
+        case .began:
+            // Caught mid-slide: it stays where it is drawn.
+            let drawn = (panel.layer.presentation() ?? panel.layer).affineTransform().ty
+            dragging = true; slide.stop(); panel.layer.removeAllAnimations()
+            panel.transform = CGAffineTransform(translationX: 0, y: drawn); startShift = drawn
         case .changed:
             let y = (startShift + g.translation(in: root).y).coerceIn(0, full())
             panel.transform = CGAffineTransform(translationX: 0, y: y); cover()
@@ -415,11 +420,13 @@ final class TrackSheet: NSObject {
         if !visible { return }
         visible = false; request += 1; loader.cancelTrackProfile(); onLine(nil, nil); onPoint(nil); onRange([]); chart.clearInspection()
         onInset(0); onClosed()
-        UIView.animate(withDuration: 0.16, animations: { self.panel.transform = CGAffineTransform(translationX: 0, y: self.full()) }) { _ in
-            if !self.visible { self.panel.isHidden = true }
+        let full = self.full()
+        UIView.animate(withDuration: 0.16, animations: { self.panel.transform = CGAffineTransform(translationX: 0, y: full) }) { _ in
+            if !self.visible { self.slide.stop(); self.panel.isHidden = true }
             self.onCover(0); self.onClosed()
         }
-        onCover(0)
+        // As on Android: the map follows the sheet down (visible is already false here).
+        slide.follow(panel, for: 0.16) { [weak self] ty in self?.onCover(max(0, full - ty)) }
     }
     func back() -> Bool { if !visible { return false }; if level > 0 { settle(level - 1) } else if !stack.isEmpty { goBack() } else { closeOrReturn() }; return true }
 

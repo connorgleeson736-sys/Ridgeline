@@ -396,9 +396,9 @@ final class OfflineUi: NSObject {
         // Drags: on the grip row anywhere, and vertical drags in the bar's top [DRAG_ZONE] pt.
         let drag = PanelDrag(panel, grip: grip); panelDrag = drag
         // The map keeps to the space above the bar, as with the route and track bars.
-        drag.onMove = { [weak self, weak panel] in
+        drag.onMove = { [weak self, weak panel, weak drag] in
             guard let self = self, let p = panel, self.bar === p else { return }
-            let shown = max(0, p.frame.height - p.transform.ty); self.onCover(shown); self.onInset(shown)
+            let shown = max(0, p.frame.height - (drag?.slideTy ?? p.transform.ty)); self.onCover(shown); self.onInset(shown)
         }
         if let t = tall { drag.setTall = { [weak self] on in normal.isActive = !on; t.isActive = on; onTall(on); self?.root.layoutIfNeeded() } }
         let pan = UIPanGestureRecognizer(target: drag, action: #selector(PanelDrag.pan(_:))); pan.delegate = drag
@@ -420,6 +420,9 @@ final class OfflineUi: NSObject {
         private var start: CGFloat = 0
         /// Its height on screen changed (the map moves with it).
         var onMove: () -> Void = {}
+        /// The bar's slide as drawn, while it animates to a stop (nil: as set).
+        var slideTy: CGFloat?
+        private let slide = SlideFollower()
         /// The third, tall stop (nil: only open and tucked).
         var setTall: ((Bool) -> Void)?
         private var tall = false
@@ -438,8 +441,10 @@ final class OfflineUi: NSObject {
             return at.y < OfflineUi.DRAG_ZONE && abs(v.y) > abs(v.x) * 1.2
         }
         private func settle(_ y: CGFloat) {
-            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: { self.panel?.transform = CGAffineTransform(translationX: 0, y: y) }) { _ in self.onMove() }
-            onMove()
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: { self.panel?.transform = CGAffineTransform(translationX: 0, y: y) }) { _ in self.slideTy = nil; self.onMove() }
+            // The map follows the bar as it springs to its stop, as on Android.
+            guard let p = panel else { return }
+            slide.follow(p, for: 0.25) { [weak self] ty in self?.slideTy = ty; self?.onMove(); self?.slideTy = nil }
         }
         @objc func tap() {
             guard let p = panel else { return }
@@ -449,7 +454,10 @@ final class OfflineUi: NSObject {
         @objc func pan(_ g: UIPanGestureRecognizer) {
             guard let p = panel else { return }
             switch g.state {
-            case .began: p.layer.removeAllAnimations(); start = p.transform.ty
+            case .began:
+                // Caught mid-slide: it stays where it is drawn.
+                let drawn = (p.layer.presentation() ?? p.layer).affineTransform().ty
+                slide.stop(); p.layer.removeAllAnimations(); p.transform = CGAffineTransform(translationX: 0, y: drawn); start = drawn
             case .changed: p.transform = CGAffineTransform(translationX: 0, y: min(max(0, start + g.translation(in: p.superview).y), tucked)); onMove()
             case .ended, .cancelled, .failed:
                 let v = g.velocity(in: p.superview).y, y = p.transform.ty, dy = g.translation(in: p.superview).y
