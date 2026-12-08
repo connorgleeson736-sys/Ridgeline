@@ -1105,8 +1105,8 @@ final class OfflineUi: NSObject {
         downloading = true; downloadTitle = region.name; progressText = "Resuming…"; currentReplaces = meta.replaces; showProgress()
         // The region's own choices, not the panel's current ones.
         do {
-            try loader.downloadRegion(region.name, meta.bounds, meta.zoom, base: base, includeTopo: meta.topo ?? meta.overlays, resume: region.id, painted: cells,
-                                      also: meta.also.compactMap { MapSettings.Base(rawValue: $0) }, labels: meta.topo != nil ? meta.overlays : nil, replaces: meta.replaces,
+            try loader.downloadRegion(region.name, meta.bounds, meta.zoom, base: base, includeTopo: meta.topo ?? meta.overlays, resume: region.id, painted: cells, replaces: meta.replaces,
+                                      also: meta.also.compactMap { MapSettings.Base(rawValue: $0) }, labels: meta.topo != nil ? meta.overlays : nil,
                                       progress: { [weak self] p in self?.progressText = p; self?.showProgress() }) { [weak self] in self?.downloadDone() }
         } catch { downloading = false; currentReplaces = nil; showProgress(); toast("\(error)"); return }
         refreshRegions()
