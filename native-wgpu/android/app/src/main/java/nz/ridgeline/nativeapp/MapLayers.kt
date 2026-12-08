@@ -694,7 +694,36 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
     fun sprites(owner:String,list:List<MapSprite>){
         if(list.isEmpty()&&spriteSets[owner]==null)return
         if(list.isEmpty())spriteSets.remove(owner)else spriteSets[owner]=list
-        spriteRevision++;runCatching{worker.execute{lastKey=null;schedulePublication(0)}}
+        spriteRevision++
+        // Straight to the renderer with the names already chosen, on a thread of its own: not
+        // behind tile downloads, decoding and the full rebuild on the cartography thread.
+        if(spritesPending.compareAndSet(false,true))runCatching{spriteWorker.execute{spritesPending.set(false);runCatching{publishSprites()}}}
+    }
+    private val spriteWorker=Executors.newSingleThreadExecutor{Thread(it,"RidgelineMapPictures").apply{isDaemon=true}}
+    private val spritesPending=java.util.concurrent.atomic.AtomicBoolean(false)
+    /** The names of the last full publication (before the pictures), and its line groups. */
+    @Volatile private var baseLabels=emptyList<TopographyStyle.Label>()
+    /** Guards the atlas (both publications build it). */
+    private val labelLock=Any()
+    private fun spriteLabels(pose:CameraPose):List<TopographyStyle.Label>{
+        val out=ArrayList<TopographyStyle.Label>()
+        for((owner,list)in spriteSets)for((i,s)in list.withIndex()){
+            if(pose.zoom<s.minZoom)continue
+            out.add(TopographyStyle.Label(VectorTile.Point((s.point.longitude+180)/360,CameraMath.mercatorY(s.point.latitude)),"",0f,0,-100.0,key="sprite:$owner:$i",anchor=if(s.bottom)"bottom" else "center",sprite=s.bitmap))
+        }
+        return out
+    }
+    /** The pictures changed: the last names with the pictures now, to the renderer. */
+    private fun publishSprites(){
+        if(closed||!active)return
+        val pose=view.planningPose
+        val batch=synchronized(labelLock){
+            val chosen=TopographyStyle.candidates(baseLabels+spriteLabels(pose),pose,view.width,view.height,view.pixelScale)
+            if(chosen==lastLabels)return
+            atlas=NativeLabels.atlas(chosen,view.context.assets);lastLabels=chosen
+            NativeLayerBatch(lastGroups,atlas)
+        }
+        main.post{if(!closed)view.mapLayers(batch)}
     }
     // ---- Avalanche advisory regions (AvalancheUi sets them with their colours) ----
     /** Each region's outline and today's danger colour. */
@@ -821,7 +850,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         val ordered=current.sortedWith(compareBy<GpuUploadQueue.Id>{it.z}.thenBy{it.x}.thenBy{it.y})
         val painted=if(state.teAraroa)teAraroa?.let{paintedNames(it,pose)}else null
         if(painted==null)nameHits=emptyList()
-        val key=listOf(state,ordered,tiles.mapValues{it.value.body.stamp?.fingerprint?:it.value.body.bytes.hashCode()},zoom,huntingRevision,huntingWanted,docRevision,taWanted,taRevision,painted,avWanted,avRevision,spriteRevision)
+        val key=listOf(state,ordered,tiles.mapValues{it.value.body.stamp?.fingerprint?:it.value.body.bytes.hashCode()},zoom,huntingRevision,huntingWanted,docRevision,taWanted,taRevision,painted,avWanted,avRevision)
         if(key==lastKey)return;lastKey=key
         // Like MapLibre's buckets: each source tile is decoded, styled, clipped and
         // packed once per styling; a publication only concatenates cached groups,
@@ -959,15 +988,14 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         }else taGroups.clear()
         // A camera-dependent atlas order repainted/reuploaded the same strings on pans.
         // Fixed priority/key order keeps atlas slots stable; screen placement still follows camera.
-        for((owner,list)in spriteSets)for((i,s)in list.withIndex()){
-            if(pose.zoom<s.minZoom)continue
-            labels.add(TopographyStyle.Label(VectorTile.Point((s.point.longitude+180)/360,CameraMath.mercatorY(s.point.latitude)),"",0f,0,-100.0,key="sprite:$owner:$i",anchor=if(s.bottom)"bottom" else "center",sprite=s.bitmap))
+        baseLabels=labels.toList()
+        val batch=synchronized(labelLock){
+            val chosen=TopographyStyle.candidates(labels+spriteLabels(pose),pose,view.width,view.height,view.pixelScale)
+            if(groups.size!=lastGroups.size||groups.indices.any{groups[it]!==lastGroups[it]})lastGroups=groups
+            lastBuildMs=(System.nanoTime()-start)/1_000_000
+            if(chosen!=lastLabels){val a=System.nanoTime();atlas=NativeLabels.atlas(chosen,view.context.assets);lastLabels=chosen;lastAtlasMs=(System.nanoTime()-a)/1_000_000}
+            NativeLayerBatch(lastGroups,atlas)
         }
-        val chosen=TopographyStyle.candidates(labels,pose,view.width,view.height,view.pixelScale)
-        if(groups.size!=lastGroups.size||groups.indices.any{groups[it]!==lastGroups[it]})lastGroups=groups
-        lastBuildMs=(System.nanoTime()-start)/1_000_000
-        if(chosen!=lastLabels){val a=System.nanoTime();atlas=NativeLabels.atlas(chosen,view.context.assets);lastLabels=chosen;lastAtlasMs=(System.nanoTime()-a)/1_000_000}
-        val batch=NativeLayerBatch(lastGroups,atlas)
         diagnostics="Topography tiles: ${tiles.size} prepared (${current.count{it in tiles}}/${current.size} in view) · downloading ${leases.size}/$PARALLEL_TILES · oldest ${leaseStarted.values.minOrNull()?.let{(System.currentTimeMillis()-it)/1000}?:0} s · stale releases $staleReleases · refused $refused · decoded $decoded · hunting ${huntingTiles.size}/${huntingWanted.size} tiles, ${huntingLeases.size} loading, $huntingFailures failed\nVector decode: $lastDecodeMs ms · layer build: $lastBuildMs ms · font atlas: $lastAtlasMs ms\nLine groups: ${groups.size} · lines ${groups.sumOf{it.lines}} · label candidates ${atlas.labels.size} · atlas ${atlas.width}×${atlas.height}"
         main.post{if(!closed)view.mapLayers(batch)}
     }
@@ -978,5 +1006,5 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
     }
     private fun group(z:Int,x:Int,y:Int,clip:DoubleArray,lines:List<TopographyStyle.Line>)=LineGroup.pack(z,x,y,clip,lines)
     private fun clip(path:List<VectorTile.Point>,box:DoubleArray)=BoundaryIndex.clip(path,box)
-    override fun close(){closed=true;routeJobs.shutdownNow();timer?.cancel(false);publication?.cancel(false);retryWake?.cancel(false);releaseAll();worker.shutdownNow();view.onLayerProjection={_,_->}}
+    override fun close(){closed=true;spriteWorker.shutdownNow();routeJobs.shutdownNow();timer?.cancel(false);publication?.cancel(false);retryWake?.cancel(false);releaseAll();worker.shutdownNow();view.onLayerProjection={_,_->}}
 }

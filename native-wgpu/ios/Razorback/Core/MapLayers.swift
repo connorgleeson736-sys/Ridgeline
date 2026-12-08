@@ -797,14 +797,46 @@ final class MapLayers {
         return hits.contains { PaintedName.covers(f, $0.0, $0.1, $0.2, p) }
     }
     // ---- Pictures fixed to the map (MapSprite), by owner: drawn with the names ----
-    private var spriteSets: [String: [MapSprite]] = [:], spriteRevision: Int64 = 0
-    /// Replaces [owner]'s pictures on the map (empty: removes them).
+    private var spriteSets: [String: [MapSprite]] = [:]
+    /// Guards the pictures, the atlas and what both publications share.
+    private let labelLock = NSLock()
+    private var spritesPending = false
+    /// The names of the last full publication (before the pictures).
+    private var baseLabels: [TopographyStyle.Label] = []
+    private let spriteQueue = DispatchQueue(label: "RazorbackMapPictures", qos: .userInteractive)
+    /// Replaces [owner]'s pictures on the map (empty: removes them). They go straight to the
+    /// renderer with the names already chosen, on a queue of their own: not behind tile
+    /// downloads, decoding and the full rebuild on the cartography queue.
     func sprites(_ owner: String, _ list: [MapSprite]) {
-        worker.async { [self] in
-            if list.isEmpty && spriteSets[owner] == nil { return }
-            if list.isEmpty { spriteSets[owner] = nil } else { spriteSets[owner] = list }
-            spriteRevision += 1; lastKey = nil; schedulePublication(0)
-        }
+        labelLock.lock()
+        if list.isEmpty && spriteSets[owner] == nil { labelLock.unlock(); return }
+        if list.isEmpty { spriteSets[owner] = nil } else { spriteSets[owner] = list }
+        let schedule = !spritesPending; spritesPending = true
+        labelLock.unlock()
+        if schedule { spriteQueue.async { [weak self] in self?.publishSprites() } }
+    }
+    /// The pictures as labels at this camera (call with labelLock held).
+    private func spriteLabels(_ pose: CameraPose) -> [TopographyStyle.Label] {
+        var out: [TopographyStyle.Label] = []
+        for (owner, list) in spriteSets { for (i, s) in list.enumerated() where pose.zoom >= s.minZoom {
+            var l = TopographyStyle.Label(point: VectorTile.Point((s.point.longitude + 180) / 360, CameraMath.mercatorY(s.point.latitude)), text: "", size: 0, color: 0, priority: -100)
+            l.key = "sprite:\(owner):\(i)"; l.anchor = s.bottom ? "bottom" : "center"; l.sprite = s.image
+            out.append(l)
+        } }
+        return out
+    }
+    /// The pictures changed: the last names with the pictures now, to the renderer.
+    private func publishSprites() {
+        labelLock.lock()
+        spritesPending = false
+        if closed || !active { labelLock.unlock(); return }
+        let v = view, pose = v.pose
+        let chosen = TopographyStyle.candidates(baseLabels + spriteLabels(pose), pose, v.width, v.height, v.scale)
+        if chosen == lastLabels { labelLock.unlock(); return }
+        atlas = deps.atlas(chosen); lastLabels = chosen
+        let batch = Batch(lastGroups, atlas)
+        labelLock.unlock()
+        deps.post { [weak self] in if let self = self, !self.closed { self.onBatch(batch) } }
     }
     private func taPaths(_ t: TeAraroa, _ z: Int) -> [(Bool, [VectorTile.Point])] {
         if let c = taCache[z] { return c }
@@ -891,7 +923,7 @@ final class MapLayers {
     private struct PublishKey: Equatable {
         let state: MapSettings.State; let ordered: [TileId]; let stamps: [TileId: Int]; let zoom: Double
         let huntingRevision: Int64; let huntingWanted: [TileId]; let docRevision: Int64; let taWanted: [TileId]; let taRevision: Int64; let painted: [Int64]?
-        let avWanted: [TileId]; let avRevision: Int64; let spriteRevision: Int64
+        let avWanted: [TileId]; let avRevision: Int64
     }
     /// For tests: publishes now (worker queue).
     func publishNow() { worker.sync { lastKey = nil; publish() } }
@@ -910,7 +942,7 @@ final class MapLayers {
         for (id, t) in tiles { stampMap[id] = t.stamp }
         let key = PublishKey(state: state, ordered: ordered, stamps: stampMap, zoom: zoom, huntingRevision: huntingRevision, huntingWanted: huntingWanted,
                              docRevision: docRevision, taWanted: taWanted, taRevision: taRevision, painted: painted?.map { $0.id },
-                             avWanted: avWanted, avRevision: avRevision, spriteRevision: spriteRevision)
+                             avWanted: avWanted, avRevision: avRevision)
         if key == lastKey { return }
         lastKey = key
         var groups: [LineGroup] = [], labels: [TopographyStyle.Label] = []
@@ -1088,15 +1120,13 @@ final class MapLayers {
         } else { taGroups.removeAll() }
         // Fixed priority/key order keeps atlas slots stable; screen placement still follows the camera.
         // Nearest the camera first when there are more than the renderer takes (TopographyStyle.candidates).
-        for (owner, list) in spriteSets { for (i, s) in list.enumerated() where pose.zoom >= s.minZoom {
-            var l = TopographyStyle.Label(point: VectorTile.Point((s.point.longitude + 180) / 360, CameraMath.mercatorY(s.point.latitude)), text: "", size: 0, color: 0, priority: -100)
-            l.key = "sprite:\(owner):\(i)"; l.anchor = s.bottom ? "bottom" : "center"; l.sprite = s.image
-            labels.append(l)
-        } }
-        let chosen = TopographyStyle.candidates(labels, pose, v.width, v.height, v.scale)
+        labelLock.lock()
+        baseLabels = labels
+        let chosen = TopographyStyle.candidates(labels + spriteLabels(pose), pose, v.width, v.height, v.scale)
         if groups.count != lastGroups.count || zip(groups, lastGroups).contains(where: { $0 !== $1 }) { lastGroups = groups }
         if chosen != lastLabels { atlas = deps.atlas(chosen); lastLabels = chosen }
         let batch = Batch(lastGroups, atlas)
+        labelLock.unlock()
         diagnostics = "Topography tiles: \(tiles.count) prepared (\(current.filter { tiles[$0] != nil }.count)/\(current.count) in view) · downloading \(leases.count)/\(R.PARALLEL_TILES) · stale releases \(staleReleases) · decoded \(decoded) · hunting \(huntingTiles.count)/\(huntingWanted.count) tiles, \(huntingLeases.count) loading, \(huntingFailures) failed\nLine groups: \(groups.count) · lines \(groups.sumOfInt { $0.lines }) · label candidates \(atlas.labels.count) · atlas \(atlas.width)×\(atlas.height)"
         deps.post { [weak self] in if let self = self, !self.closed { self.onBatch(batch) } }
     }
