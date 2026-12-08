@@ -23,6 +23,7 @@ import { Sheet } from './sheet.js';
 import { SidePanel } from './side.js';
 import { openWalk, openTrack, openHut, openHunting, openTeAraroa, openTeAraroaPlace, openTeAraroaStop, openTeAraroaShop, pickOnTeAraroa } from './details.js';
 import * as teAraroa from './te-araroa.js';
+import { attach as attachField } from './field.js';
 import { walkFor } from '../core/walks.js';
 import { el, icon, store, toast } from './ui.js';
 import { dataUrl } from './data-url.js';
@@ -282,6 +283,8 @@ async function main() {
   ctx.overlays = overlays;
   const planner = attachPlanner(ctx);
   ctx.planner = planner;
+  const field = attachField(ctx);
+  ctx.field = field;
 
   // ---- The kea: search and saved routes (the app's drawer) ----
   const cover = $('drawer-cover'), drawerBody = $('drawer-body'), launcher = $('launcher');
@@ -347,6 +350,8 @@ async function main() {
   // ---- Taps: route points while drawing; else huts, tracks, hunting areas ----
   map.on('click', (e) => {
     if (!cover.hidden) { closeDrawer(); return; }
+    // Placing a waypoint or measuring takes the tap.
+    if (field.busy && field.tap(e)) return;
     if (planner.drawing) {
       const p = e.point, near = map.queryRenderedFeatures([[p.x - 8, p.y - 8], [p.x + 8, p.y + 8]], { layers: ['waypoints', 'route-line'] });
       if (near.some((f) => f.layer.id === 'waypoints')) return;
@@ -355,6 +360,7 @@ async function main() {
       planner.tap(e.lngLat);
       return;
     }
+    if (field.tap(e)) return;
     identify(e);
   });
   function nearestFeature(point, layers, px) {
@@ -427,7 +433,7 @@ async function main() {
   }
   const sameAsWalk = (a, b) => !!b && a.toLowerCase() === b.toLowerCase();
   // Pointer cursor over what can be tapped.
-  const tappable = ['nz-huts-dot', 'nz-huts-label', 'te-araroa', 'te-araroa-name', 'te-araroa-option', 'te-araroa-places', 'te-araroa-food', 'te-araroa-shops', 'nz-tracks', 'nz-tracks-label', 'doc-walks', 'doc-walk-names'];
+  const tappable = ['nz-huts-dot', 'nz-huts-label', 'te-araroa', 'te-araroa-name', 'te-araroa-option', 'te-araroa-places', 'te-araroa-food', 'te-araroa-shops', 'nz-tracks', 'nz-tracks-label', 'doc-walks', 'doc-walk-names', 'field-waypoints'];
   for (const l of tappable) {
     map.on('mouseenter', l, () => { if (!planner.drawing) map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', l, () => { if (!planner.drawing) map.getCanvas().style.cursor = ''; });

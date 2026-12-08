@@ -507,3 +507,30 @@ body.promo .app-cta { display: none !important; }
 .layers-panel details.advanced { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
 .layers-panel details.advanced summary { cursor: pointer; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 4px 0; }
 .toast.message a { pointer-events: auto; color: inherit; font-weight: 700; text-decoration: underline; }
+
+/* ---- Create new menu (the app's): icon and name; a line above Measure ---- */
+.drawer-body .create-new { margin: 10px 0 0; }
+.popup-menu button.with-icon { display: flex; align-items: center; gap: 12px; }
+.popup-menu .ic { display: inline-grid; }
+.popup-menu svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.popup-menu .menu-line { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+
+/* ---- Field tools: waypoints and the ruler ---- */
+.notes .place-hint { pointer-events: auto; display: flex; gap: 14px; align-items: center; border: 0; padding: 9px 16px; border-radius: 16px; background: var(--ink); color: var(--on-ink); font: inherit; font-size: 13.5px; cursor: pointer; }
+.notes .place-hint span { opacity: .7; }
+.field-input { display: block; width: 100%; box-sizing: border-box; margin: 0 0 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14.5px; resize: vertical; }
+.field-kinds { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.field-kinds button { display: grid; justify-items: center; gap: 3px; padding: 6px 2px 5px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 11px; cursor: pointer; }
+.field-kinds button.on { border: 2px solid var(--ink); padding: 5px 1px 4px; }
+.field-dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.2); flex: none; }
+.field-where { margin: 8px 0; }
+.field-stats { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; margin: 4px 0 10px; }
+.field-stats small { display: block; color: var(--muted); font-size: 11px; }
+.field-stats b { font-size: 15px; font-weight: 600; }
+.field-list-head { display: flex; justify-content: space-between; align-items: center; margin: 14px 0 4px; }
+.field-list-head .link { border: 0; background: none; color: var(--link, var(--ink)); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; }
+.field-row { display: flex; gap: 10px; align-items: center; width: 100%; padding: 8px 0; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.field-row .text { display: grid; }
+.field-row small { color: var(--muted); font-size: 11.5px; }
+.field-actions { display: flex; gap: 8px; margin-top: 10px; }
+.field-actions .btn { flex: 1; }

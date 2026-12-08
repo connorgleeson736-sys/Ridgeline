@@ -367,11 +367,17 @@ export function attach(ctx) {
       list(container);
     };
     const open = (r) => { ctx.closeDrawer(); load(r); };
+    // Create new, above the tabs: a small menu of what can be made (the app's).
+    const create = el('button', { class: 'btn block create-new', type: 'button', 'aria-haspopup': 'menu' }, '＋  Create new');
+    create.addEventListener('click', () => menu(create, [
+      { label: 'Route', icon: 'route', action: () => { ctx.closeDrawer(); newRoute(); } },
+      { label: 'Waypoint', icon: 'pin', action: () => ctx.field?.newWaypoint() },
+      { label: 'Import GPX', icon: 'upload', action: () => file.click() },
+      { label: 'Measure', icon: 'ruler', divider: true, action: () => ctx.field?.measure() },
+    ], { alignStart: true }));
     container.replaceChildren(...[
+      create, file,
       tabs,
-      el('div', { class: 'button-row' },
-        el('button', { class: 'btn', type: 'button', onclick: () => file.click() }, 'Import GPX'), file,
-        el('button', { class: 'btn', type: 'button', onclick: () => { ctx.closeDrawer(); newRoute(); } }, '＋  Create new')),
       routes.length ? null : el('p', { class: 'empty' }, 'No saved routes yet. Create one, then tap the map where you want to go. Near a track, the route follows it.'),
       ...routes.map((r) => {
         const more = el('button', { class: 'more', type: 'button', 'aria-label': `More for ${r.name}`, 'aria-haspopup': 'menu' }, icon('more', 20));
@@ -391,6 +397,7 @@ export function attach(ctx) {
             route?.id === r.id ? el('span', { class: 'pill' }, 'Open') : null,
             more));
       }),
+      ctx.field?.list(),
     ].filter(Boolean));
   }
   /** A GPX file's track (or route) as a saved route: its name, points and route points. */
