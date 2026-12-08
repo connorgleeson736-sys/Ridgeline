@@ -81,12 +81,9 @@ class ElevationProfileView(context:Context):View(context){
     var pins:List<Triple<Double,String,Int>> = emptyList();set(value){if(field!=value){field=value;marks=markers.map{Mark(it.first,it.second,-1)}+value.map{Mark(it.first,it.second,it.third)};picked=-1;dirty=true;invalidate()}}
     /** A waypoint kind's round badge. */
     var pinIcon:(Int)->android.graphics.drawable.Drawable? ={null}
-    /** While a point is inspected: "+ Waypoint here" adds a waypoint there (null hides it). */
-    var onAddHere:((Coordinate)->Unit)?=null;set(value){field=value;invalidate()}
     private class Mark(val d:Double,val name:String,val kind:Int)
     private var marks=emptyList<Mark>()
     private var picked=-1
-    private val addBox=RectF();private var addDown=false
     /** Zoomed distance window [v0, v1] (pinch, two-finger pan; double-tap resets); v1 <= v0 is the whole line. */
     private var v0=0.0;private var v1=0.0
     private var pinching=false;private var anchorA=0.0;private var anchorB=0.0
@@ -222,15 +219,6 @@ class ElevationProfileView(context:Context):View(context){
             p.height?.let{h->paint.style=Paint.Style.FILL;paint.color=END;canvas.drawCircle(x(p.distance),y(h),4*density,paint)}
         }
         tooltip(canvas,p,selected)
-        addButton(canvas,if(selected==null)p else null)
-    }
-    /** "+ Waypoint here" at the chart's lower right while a point is inspected. */
-    private fun addButton(canvas:Canvas,p:NativeGeo.ProfilePoint?){
-        if(p==null||onAddHere==null){addBox.setEmpty();return}
-        val label="+ Waypoint here";text.textSize=12*scaled;text.isFakeBoldText=true;text.textAlign=Paint.Align.CENTER
-        val w=text.measureText(label)+22*density;val h=28*density;val bx=right-w;val by=bottom-h-6*density
-        addBox.set(bx,by,bx+w,by+h);paint.style=Paint.Style.FILL;paint.color=NativeUi.ink;canvas.drawRoundRect(addBox,h/2,h/2,paint)
-        text.color=NativeUi.onInk;canvas.drawText(label,addBox.centerX(),addBox.centerY()+4.2f*scaled,text);text.isFakeBoldText=false
     }
     /** Capacitor tooltip: elevation, distance and grade at the cursor, or the
      * section's distance, ascent and descent while dragging. */
@@ -262,8 +250,6 @@ class ElevationProfileView(context:Context):View(context){
         if(samples.size<2||width==0||!measured)return false
         when(e.actionMasked){
             MotionEvent.ACTION_DOWN->{parent.requestDisallowInterceptTouchEvent(true);pinching=false;grabEnd=-1
-                // "+ Waypoint here": a tap on it adds a waypoint at the inspected point.
-                addDown=!addBox.isEmpty&&addBox.contains(e.x,e.y)&&cursor!=null;if(addDown)return true
                 // Near A or B of the chosen section: that end moves with the finger.
                 range?.let{r->val da=abs(x(r.first)-e.x);val db=abs(x(r.second)-e.x);val tol=22*density
                     if(min(da,db)<=tol){grabEnd=if(da<=db)0 else 1;grabOther=if(grabEnd==0)r.second else r.first;start=null;return true}}
@@ -276,7 +262,6 @@ class ElevationProfileView(context:Context):View(context){
                 anchorA=distanceAt(e.getX(0));anchorB=distanceAt(e.getX(1));invalidate();return true
             }
             MotionEvent.ACTION_MOVE->{
-                if(addDown)return true
                 if(pinching){
                     if(e.pointerCount<2)return true
                     val xa=e.getX(0);val xb=e.getX(1);if(abs(xb-xa)<8*density||anchorA==anchorB)return true
@@ -290,7 +275,6 @@ class ElevationProfileView(context:Context):View(context){
                 val from=start?:return false;val d=distanceAt(e.x);moved=moved||abs(e.x-downX)>=4*density;if(moved)select(from,d)else inspect(d);return true}
             MotionEvent.ACTION_UP->{
                 parent.requestDisallowInterceptTouchEvent(false)
-                if(addDown){addDown=false;val c=cursor;if(c!=null&&addBox.contains(e.x,e.y)){performClick();onAddHere?.invoke(c.point)};return true}
                 if(pinching){pinching=false;return true}
                 if(grabEnd>=0){grabEnd=-1;picked=-1;return true}
                 val from=start?:return false;start=null;val d=distanceAt(e.x)
@@ -302,7 +286,7 @@ class ElevationProfileView(context:Context):View(context){
                 val hit=markerHit(e.x,e.y)
                 if(hit>=0){picked=hit;cursor=null;range=null;section=null;onRange(null);NativeGeo.profileAt(samples,marks[hit].d)?.let{onInspect(it,false)};invalidate();performClick();return true}
                 picked=-1;range=null;section=null;onRange(null);inspect(d);performClick();return true}
-            MotionEvent.ACTION_CANCEL->{addDown=false;if(grabEnd>=0){grabEnd=-1;parent.requestDisallowInterceptTouchEvent(false);return true}
+            MotionEvent.ACTION_CANCEL->{if(grabEnd>=0){grabEnd=-1;parent.requestDisallowInterceptTouchEvent(false);return true}
                 start=null;pinching=false;cursor=null;range=null;section=null;onRange(null);onLeave();parent.requestDisallowInterceptTouchEvent(false);invalidate();return true}
         };return true
     }

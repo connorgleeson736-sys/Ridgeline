@@ -4,6 +4,7 @@
 // grade); drag to measure a section from A to B, then drag A or B to move that end (dragging backwards travels
 // the line in reverse, so ascent and descent swap); pinch or wheel to zoom the
 // distance axis, double-tap to show it all.
+import { drawWaypoint } from './field.js';
 
 const START = 'rgb(72,115,88)', END = 'rgb(186,99,53)';
 const MIN_SPAN = 60;
@@ -161,8 +162,10 @@ export class Chart {
   box() { const w = this.canvas.clientWidth, h = this.canvas.clientHeight; return { left: 42, right: Math.max(43, w - 42), top: 22, bottom: Math.max(23, h - 30), w, h }; }
   dAt(px) { const b = this.box(); return this.lo + Math.min(1, Math.max(0, (px - b.left) / (b.right - b.left))) * (this.hi - this.lo); }
   x(d) { const b = this.box(); return b.left + ((d - this.lo) / Math.max(1e-6, this.hi - this.lo)) * (b.right - b.left); }
-  set(samples, markers = []) { this.samples = samples || []; this.markers = markers; this.bands = []; this.cursor = null; this.range = null; this.sec = null; this.v0 = this.v1 = 0; this.picked = -1; this.draw(); }
-  setMarkers(markers) { this.markers = markers || []; this.draw(); }
+  set(samples, markers = this.markers) { this.samples = samples || []; if (markers !== this.markers) { this.huts = markers || []; this.pins = []; } this.markers = markers || []; this.bands = []; this.cursor = null; this.range = null; this.sec = null; this.v0 = this.v1 = 0; this.picked = -1; this.draw(); }
+  /** Huts: [[along, name]]. Waypoints near the line ([setPins]): [[along, name, kind]]. */
+  setMarkers(markers) { this.huts = markers || []; this.markers = [...this.huts, ...(this.pins || [])]; this.picked = -1; this.draw(); }
+  setPins(pins) { this.pins = pins || []; this.markers = [...(this.huts || []), ...this.pins]; this.picked = -1; this.draw(); }
   /** Shaded spans (a leg of a walk), zoomed to (the app's focus). */
   focus(spans) {
     this.bands = spans || [];
@@ -251,10 +254,11 @@ export class Chart {
         g.fillStyle = '#fff'; g.font = font(10, true); g.textAlign = 'center'; g.fillText(label, px, b.top + 3.5);
       }
     }
-    // Huts along the line.
+    // Huts along the line; waypoints near it as their own badges.
     this.markers.forEach((m, i) => {
       const p = this.markerAt(i);
       if (!p) return;
+      if (m[2] != null) { const s = i === this.picked ? 18 : 14; drawWaypoint(g, p[0] - s / 2, p[1] - s / 2 - 2, s, s, m[2], false); return; }
       const [mx, my] = p, r = 4.5 * (i === this.picked ? 1.35 : 1);
       const hut = new Path2D();
       hut.moveTo(mx - r, my); hut.lineTo(mx, my - r); hut.lineTo(mx + r, my); hut.lineTo(mx + r * 0.75, my); hut.lineTo(mx + r * 0.75, my + r); hut.lineTo(mx - r * 0.75, my + r); hut.lineTo(mx - r * 0.75, my); hut.closePath();

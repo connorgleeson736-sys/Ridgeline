@@ -1,7 +1,7 @@
 // Field tools, as the app's FieldUi: waypoints (placed with a tap on the map, kept in this
 // browser) and a ruler with distances and bearings. Both show in the bottom sheet.
 import { el, store, toast, distance, ago, confirmPopup } from './ui.js';
-import { meters } from '../core/geo.js';
+import { meters, nearestOn } from '../core/geo.js';
 import { topo50, nztmText, latLonText } from './grid.js';
 
 /** The kinds of waypoint and their colours (the app's Waypoint.KINDS and COLOURS). */
@@ -24,7 +24,7 @@ const latLon = (p) => `${Math.abs(p[1]).toFixed(5)}° ${p[1] < 0 ? 'S' : 'N'}, $
 
 /** A waypoint's symbol (the app's WaypointIcon): on a teardrop pin ([pin], 28×38) or in a
  * round badge, drawn into [g] in the box x, y, w, h. */
-function drawWaypoint(g, x0, y0, w, h, kind, pin) {
+export function drawWaypoint(g, x0, y0, w, h, kind, pin) {
   const colour = COLOURS[kind];
   const r = pin ? w * 0.46 : Math.min(w, h) * 0.48;
   const cx = x0 + w / 2, cy = pin ? y0 + r + 1 : y0 + h / 2, bottom = y0 + h;
@@ -137,9 +137,9 @@ export function attach(ctx) {
 
   // ---- The note at the top ----
   let hint = null;
-  function showHint() {
+  function showHint(text = 'Tap the map to place a waypoint', cancel = () => sheet.close()) {
     hideHint();
-    hint = el('button', { type: 'button', class: 'toast place-hint', onclick: () => sheet.close() }, el('b', {}, 'Tap the map to place a waypoint'), el('span', {}, 'Cancel'));
+    hint = el('button', { type: 'button', class: 'toast place-hint', onclick: cancel }, el('b', {}, text), el('span', {}, 'Cancel'));
     document.getElementById('notes')?.prepend(hint);
   }
   function hideHint() { hint?.remove(); hint = null; }
@@ -166,8 +166,9 @@ export function attach(ctx) {
     if (fresh) { sheet.stack = []; sheet.show(panel); } else sheet.open(panel);
   }
   /** A waypoint's sheet: name, kind and note; a new one ([w] null) waits for a tap on the map. */
-  function edit(w, at = null) {
+  function edit(w, at = null, { along = false } = {}) {
     let point = w?.point || at, kind = w?.kind ?? 0;
+    if (along) held = at;
     sheet.open({
       kind: 'waypoint-edit', title: w ? 'Edit waypoint' : 'New waypoint', size: 'fit',
       render(body) {
@@ -181,7 +182,7 @@ export function attach(ctx) {
         drawKinds(); describe();
         body.append(name, kinds, where, note,
           el('div', { class: 'button-row field-actions' },
-            el('button', { class: 'btn', type: 'button', onclick: () => (w ? show(w) : sheet.close()) }, 'Cancel'),
+            el('button', { class: 'btn', type: 'button', onclick: () => (w ? show(w) : along ? sheet.pop() : sheet.close()) }, 'Cancel'),
             el('button', { class: 'btn primary', type: 'button', onclick: () => {
               if (!point) { toast('Tap the map to place the waypoint first.'); return; }
               const saved = { id: w?.id || Math.random().toString(36).slice(2, 12), name: name.value.trim(), kind, note: note.value.trim(), point, created: w?.created || Date.now() };
@@ -189,13 +190,28 @@ export function attach(ctx) {
               save([saved, ...list]);
               toast('Waypoint saved.');
               held = null; onPlace = null; hideHint();
-              // The card replaces the form (no Back to it).
-              show(saved, true);
+              // From a track: back to it, the new waypoint on its profile. Otherwise the
+              // card replaces the form (no Back to it).
+              if (along) sheet.pop(); else show(saved, true);
             } }, 'Save')));
-        if (!w) onPlace = (p) => { point = p; held = p; hideHint(); describe(); render(); };
+        if (!w && !along) onPlace = (p) => { point = p; held = p; hideHint(); describe(); render(); };
+        render();
         return () => { onPlace = null; held = null; hideHint(); render(); };
       },
-    });
+    }, { push: along });
+  }
+  /** A new waypoint at a point on a track: Save or Cancel returns to the track. */
+  function addAt(p) { hideHint(); onPlace = null; edit(null, p, { along: true }); }
+  /** A new waypoint on [line]: the next map tap, moved onto the line. */
+  function placeOn(line) {
+    const stop = () => { onPlace = null; hideHint(); };
+    onPlace = (p) => { stop(); addAt(nearestOn(line, p).at); };
+    showHint('Tap the track to place a waypoint', stop);
+  }
+  /** Saved waypoints within [max] metres of [line]: [along, name, kind] for its profile. */
+  function near(line, max = 50) {
+    if (!line || line.length < 2) return [];
+    return all().map((w) => { const n = nearestOn(line, w.point); return n.d <= max ? [n.along, w.name || KINDS[w.kind], w.kind] : null; }).filter(Boolean);
   }
   function newWaypoint() {
     ctx.closeDrawer();
@@ -263,5 +279,5 @@ export function attach(ctx) {
     document.body.append(a); a.click(); a.remove();
   }
 
-  return { tap, newWaypoint, measure, list, render, icon: menuIcon, get busy() { return !!onPlace || measuring; } };
+  return { tap, newWaypoint, addAt, placeOn, near, measure, list, render, icon: menuIcon, get busy() { return !!onPlace || measuring; } };
 }

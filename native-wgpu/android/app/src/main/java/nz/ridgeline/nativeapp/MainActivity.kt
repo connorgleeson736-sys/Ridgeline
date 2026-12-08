@@ -230,11 +230,10 @@ class MainActivity:Activity(){
         field.onCover={cover->planner.onMapCover(cover)}
         field.onInset={terrain.bottomInset=it}
         planner.savedWaypoints={box,close->field.fillWaypoints(box,close)}
-        // Waypoints along a track: pins on its profile, Add waypoint (tap the line) and "+ Waypoint here".
+        // Waypoints along a track: pins on its profile and Add waypoint (tap the line).
         trackSheet.nearWaypoints={line->field.near(line)}
         trackSheet.chartPinIcon={kind->field.badgeIcon(kind)}
         trackSheet.onPlaceWaypoint={line->field.placeOn(line){trackSheet.reopen()}}
-        trackSheet.onAddWaypointAt={p->field.addAt(p){trackSheet.reopen()}}
         field.onWaypoints={trackSheet.refreshPins()}
         avalanche=AvalancheUi(this,mapHost,terrain,loader,mapLayers)
         field.onRecordChip={avalanche.lowered=it};avalanche.lowered=field.recordChip.visibility==View.VISIBLE
