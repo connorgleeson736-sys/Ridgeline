@@ -687,6 +687,15 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
     @Volatile var teAraroa:TeAraroa?=null
         set(v){field=v;runCatching{worker.execute{taCache.clear();taGroups.clear();taRevision++;lastKey=null;refresh()}}}
     private var taWanted=emptyList<GpuUploadQueue.Id>();private var taRevision=0L
+    // ---- Pictures fixed to the map (MapSprite), by owner: drawn with the names ----
+    private val spriteSets=java.util.concurrent.ConcurrentHashMap<String,List<MapSprite>>()
+    @Volatile private var spriteRevision=0L
+    /** Replaces [owner]'s pictures on the map (empty: removes them). */
+    fun sprites(owner:String,list:List<MapSprite>){
+        if(list.isEmpty()&&spriteSets[owner]==null)return
+        if(list.isEmpty())spriteSets.remove(owner)else spriteSets[owner]=list
+        spriteRevision++;runCatching{worker.execute{lastKey=null;schedulePublication(0)}}
+    }
     // ---- Avalanche advisory regions (AvalancheUi sets them with their colours) ----
     /** Each region's outline and today's danger colour. */
     @Volatile var avalancheRegions:List<Pair<HuntingAreas.Area,Int>> = emptyList()
@@ -802,7 +811,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         val state=loader.mapSettings.state;val pose=view.planningPose;val zoom=floor(pose.zoom*4)/4
         val ordered=current.sortedWith(compareBy<GpuUploadQueue.Id>{it.z}.thenBy{it.x}.thenBy{it.y})
         val painted=if(state.teAraroa)teAraroa?.let{paintedNames(it,pose)}else null
-        val key=listOf(state,ordered,tiles.mapValues{it.value.body.stamp?.fingerprint?:it.value.body.bytes.hashCode()},zoom,huntingRevision,huntingWanted,docRevision,taWanted,taRevision,painted,avWanted,avRevision)
+        val key=listOf(state,ordered,tiles.mapValues{it.value.body.stamp?.fingerprint?:it.value.body.bytes.hashCode()},zoom,huntingRevision,huntingWanted,docRevision,taWanted,taRevision,painted,avWanted,avRevision,spriteRevision)
         if(key==lastKey)return;lastKey=key
         // Like MapLibre's buckets: each source tile is decoded, styled, clipped and
         // packed once per styling; a publication only concatenates cached groups,
@@ -940,6 +949,10 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         }else taGroups.clear()
         // A camera-dependent atlas order repainted/reuploaded the same strings on pans.
         // Fixed priority/key order keeps atlas slots stable; screen placement still follows camera.
+        for((owner,list)in spriteSets)for((i,s)in list.withIndex()){
+            if(pose.zoom<s.minZoom)continue
+            labels.add(TopographyStyle.Label(VectorTile.Point((s.point.longitude+180)/360,CameraMath.mercatorY(s.point.latitude)),"",0f,0,-100.0,key="sprite:$owner:$i",anchor=if(s.bottom)"bottom" else "center",sprite=s.bitmap))
+        }
         val chosen=TopographyStyle.candidates(labels,pose,view.width,view.height,view.pixelScale)
         if(groups.size!=lastGroups.size||groups.indices.any{groups[it]!==lastGroups[it]})lastGroups=groups
         lastBuildMs=(System.nanoTime()-start)/1_000_000

@@ -149,7 +149,9 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     private val markerInput=ByteBuffer.allocateDirect(32).order(ByteOrder.LITTLE_ENDIAN);private val markerOutput=ByteBuffer.allocateDirect(24).order(ByteOrder.LITTLE_ENDIAN)
     private var appliedMarkers:List<Coordinate>?=null;private var markerPose:CameraPose?=null;private var markerSize=0L
     internal var onRangeMarkers:(List<Coordinate>,FloatArray)->Unit={_,_->}
-    fun rangeMarkers(points:List<Coordinate>){if(points==rangeMarkers)return;rangeMarkers=points;requestFrame()}
+    /** A and B as pictures fixed to the map (PlannerUi). */
+    internal var onRangeSprites:(List<Coordinate>)->Unit={}
+    fun rangeMarkers(points:List<Coordinate>){if(points==rangeMarkers)return;rangeMarkers=points;onRangeSprites(points);requestFrame()}
     /** Points shown as views over the map (waypoint pins, a dropped pin, ruler points and
      * labels), projected each frame the camera moves, as the range markers. */
     @Volatile private var pinPoints:List<Coordinate> = emptyList()

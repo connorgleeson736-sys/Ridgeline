@@ -128,6 +128,9 @@ internal class AvalancheNotice(private val activity:Activity){
     private fun dp(v:Int)=NativeUi.dp(activity,v)
     val view=NativeUi.column(activity).apply{setPadding(dp(12),dp(10),dp(12),dp(10));visibility=View.GONE}
     private var line:List<Coordinate> = emptyList();private var highest:Double?=null
+    /** Whether a warning is showing; [onChange] when that or its text changes. */
+    var shown=false;private set
+    var onChange:()->Unit={}
     init{AvalancheFeed.listen{show()}}
     fun update(points:List<Coordinate>,high:Double?){
         line=points;highest=high
@@ -139,7 +142,7 @@ internal class AvalancheNotice(private val activity:Activity){
         val step=maxOf(1,line.size/400)
         val hits=if(data==null)emptyList()else line.filterIndexed{i,_->i%step==0||i==line.lastIndex}.mapNotNull{data.regionAt(it)}.distinctBy{it.id}
         val rated=hits.mapNotNull{r->data!!.forecast(r)?.takeIf{it.current()&&it.rating>0}?.let{r to it}}.maxByOrNull{it.second.rating}
-        if(rated==null){view.visibility=View.GONE;return}
+        if(rated==null){view.visibility=View.GONE;if(shown){shown=false;onChange()};return}
         val (region,f)=rated
         view.removeAllViews()
         val tint=Avalanche.colour(f.rating)
@@ -157,6 +160,6 @@ internal class AvalancheNotice(private val activity:Activity){
         f.dangers.firstOrNull()?.let{d->view.addView(NativeUi.text(activity,d.lineSequence().first(),12.5f).apply{setTextColor(NativeUi.muted);maxLines=2;ellipsize=TextUtils.TruncateAt.END;setPadding(0,dp(3),0,0)})}
         view.addView(TextView(activity).apply{text="${AvalancheFeed.issued(f)} · Full advisory ›";textSize=12.5f;setTextColor(NativeUi.link);setPadding(0,dp(6),0,0)
             isClickable=true;setOnClickListener{AvalancheFeed.open(activity,region.page)}})
-        view.visibility=View.VISIBLE
+        view.visibility=View.VISIBLE;shown=true;onChange()
     }
 }

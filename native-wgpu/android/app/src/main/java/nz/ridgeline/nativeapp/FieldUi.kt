@@ -41,7 +41,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     }
     private val close=TextView(activity).apply{text="×";contentDescription="Close";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);isClickable=true;background=NativeUi.pressable(activity,null)}
     private val content=NativeUi.column(activity).apply{setPadding(dp(16),0,dp(16),dp(12))}
-    private enum class Mode{NONE,POINT,WAYPOINT,EDIT,MEASURE,RECORD}
+    private enum class Mode{NONE,POINT,WAYPOINT,EDIT,MEASURE,RECORD,PLACE}
     private var mode=Mode.NONE
     /** After a waypoint added while recording, the recording bar comes back. */
     private var returnToRecording=false
@@ -86,16 +86,27 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:ColorFilter?){}
         @Deprecated("Drawable API") override fun getOpacity()=PixelFormat.TRANSLUCENT
     }
-    /** A new waypoint at the current GPS position, else at the centre of the visible map. */
+    /** A new waypoint where the map is next tapped: a note at the top says so (tap it to cancel). */
     private fun waypointHere(){
-        here()?.let{editWaypoint(null,it,null);return}
-        terrain.pick(terrain.width/2.0,(terrain.height-terrain.bottomInset).coerceAtLeast(terrain.height/3)/2.0){hit->if(hit!=null)editWaypoint(null,Coordinate(hit[0],hit[1]),null)}
+        hide();mode=Mode.PLACE
+        placeHint?.let{(it.parent as? ViewGroup)?.removeView(it)}
+        val view=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(9),dp(16),dp(9));elevation=dp(6).toFloat()
+            background=NativeUi.background(activity,NativeUi.ink,16)
+            addView(TextView(activity).apply{text="Tap the map to place a waypoint";textSize=13.5f;setTypeface(null,Typeface.BOLD);setTextColor(NativeUi.onInk)})
+            addView(TextView(activity).apply{text="Cancel";textSize=13.5f;setTextColor(NativeUi.onInk);alpha=.7f;setPadding(dp(14),0,0,0)})
+            isClickable=true;contentDescription="Tap the map to place a waypoint. Cancel";setOnClickListener{endPlace()}}
+        placeHint=view;Popups.add(activity,view)
     }
+    private var placeHint:View?=null
+    private fun endPlace(){placeHint?.let{(it.parent as? ViewGroup)?.removeView(it)};placeHint=null;if(mode==Mode.PLACE)mode=Mode.NONE}
 
     // ---- Pins over the map ----
-    private val pinLayer=FrameLayout(activity).apply{clipChildren=false}
-    private class Pin(val at:Coordinate,val view:View,val ax:Float,val ay:Float)
-    private var pins=emptyList<Pin>()
+    /** The map's pictures changed (MainActivity hands them to MapLayers). */
+    var onSprites:(List<MapSprite>)->Unit={};set(v){field=v;rebuildPins()}
+    private var pins=emptyList<Waypoint>()
+    private var pinPositions=FloatArray(0)
+    private val pinBitmaps=HashMap<Int,Bitmap>()
+    private val dots=HashMap<Pair<Int,Int>,Bitmap>()
     private var dropped:Coordinate?=null
     var showWaypoints=true;set(v){field=v;rebuildPins()}
 
@@ -121,7 +132,6 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
                 v.translationY=-max(0,ime-bars).toFloat()}
             insets}
         panel.addOnLayoutChangeListener{_,_,top2,_,bottom,_,oldTop,_,oldBottom->if(panel.visibility==View.VISIBLE&&bottom-top2!=oldBottom-oldTop)reportCover()}
-        mapHost.addView(pinLayer,1,FrameLayout.LayoutParams(-1,-1))
         terrain.onPins={points,positions->place(points,positions)}
         terrain.onLongPress={x,y->terrain.pick(x,y){hit->if(hit!=null)longPress(Coordinate(hit[0],hit[1]))}}
         planner.interceptTap={x,y->tapped(x,y)}
@@ -142,12 +152,14 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     }
     /** Closes the bar (a recording carries on; the ruler is cleared). */
     fun hide(){
+        endPlace()
         if(mode==Mode.NONE&&panel.visibility!=View.VISIBLE)return
         if(mode==Mode.MEASURE)endMeasure()
         if(mode==Mode.EDIT)hideKeyboard()
         mode=Mode.NONE;returnToRecording=false;dropped=null;panel.visibility=View.GONE;content.removeAllViews();rebuildPins();reportCover()
     }
-    fun back():Boolean{if(panel.visibility!=View.VISIBLE)return false
+    fun back():Boolean{if(mode==Mode.PLACE){endPlace();return true}
+        if(panel.visibility!=View.VISIBLE)return false
         if(mode==Mode.EDIT&&returnToRecording){showRecording();return true}
         hide();return true}
     private fun hideKeyboard(){(activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(root.windowToken,0)}
@@ -307,7 +319,10 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     /** Map taps: the ruler takes them while measuring; a tap elsewhere closes a point card. */
     private fun tapped(x:Double,y:Double):Boolean{
         if(mode==Mode.MEASURE){terrain.pick(x,y){hit->if(hit!=null&&mode==Mode.MEASURE)addRulerPoint(Coordinate(hit[0],hit[1]))};return true}
+        if(mode==Mode.PLACE){endPlace();terrain.pick(x,y){hit->if(hit!=null)editWaypoint(null,Coordinate(hit[0],hit[1]),null)};return true}
         if(mode==Mode.POINT){hide();return true}
+        // A waypoint pin (drawn by the renderer): its picture stands on its point.
+        val hit=waypointAt(x.toFloat(),y.toFloat());if(hit!=null){showWaypoint(hit);return true}
         return false
     }
     private fun measureHeights(){
@@ -443,45 +458,48 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         if(ruler.size>=2)paths.add(Triple(ruler.toList(),RULER_LINE,-1))
         planner.overlayPaths(paths)
     }
+    /** The pictures fixed to the map (waypoint pins, the recording dot, ruler points and their
+     * legs, a held point), drawn by the renderer with the map's names so they stay on the ground. */
     private fun rebuildPins(){
-        val out=ArrayList<Pin>()
-        if(showWaypoints)for(w in waypoints.all){
-            val v=ImageView(activity).apply{setImageDrawable(WaypointIcon(w.kind,true));contentDescription="Waypoint ${w.name.ifBlank{Waypoint.KINDS[w.kind]}}";isClickable=true
-                background=null;setOnClickListener{showWaypoint(w)}}
-            out.add(Pin(w.point,v.apply{layoutParams=FrameLayout.LayoutParams(dp(28),dp(38))},.5f,1f))
-        }
-        Recorder.fixes.lastOrNull()?.takeIf{Recorder.state!=Recorder.State.IDLE}?.let{f->
-            out.add(Pin(f.point,View(activity).apply{background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(RECORD_LINE);setStroke(dp(2),Color.WHITE)};layoutParams=FrameLayout.LayoutParams(dp(14),dp(14))},.5f,.5f))}
+        val out=ArrayList<MapSprite>()
+        val shown=if(showWaypoints)waypoints.all.toList() else emptyList()
+        for(w in shown)out.add(MapSprite(w.point,pinBitmap(w.kind),bottom=true,minZoom=MapLayers.FAR_TRACKS_ZOOM))
+        Recorder.fixes.lastOrNull()?.takeIf{Recorder.state!=Recorder.State.IDLE}?.let{f->out.add(MapSprite(f.point,dot(RECORD_LINE,Color.WHITE)))}
         for((i,p) in ruler.withIndex()){
             val colour=when(i){0->0xff2e7d46.toInt();ruler.lastIndex->0xffd8342b.toInt();else->Color.WHITE}
-            out.add(Pin(p,View(activity).apply{background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(colour);setStroke(dp(2),if(colour==Color.WHITE)RULER_LINE else Color.WHITE)};layoutParams=FrameLayout.LayoutParams(dp(14),dp(14))},.5f,.5f))
+            out.add(MapSprite(p,dot(colour,if(colour==Color.WHITE)RULER_LINE else Color.WHITE)))
         }
         for(i in 1 until ruler.size){val a=ruler[i-1];val b=ruler[i]
             val mid=Coordinate((a.longitude+b.longitude)/2,(a.latitude+b.latitude)/2)
             val label=TextView(activity).apply{text="${FieldGeo.distance(FieldGeo.meters(a,b))} · ${FieldGeo.degrees(FieldGeo.bearing(a,b))}";textSize=11f;setTextColor(NativeUi.ink)
-                setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));setPadding(dp(8),dp(3),dp(8),dp(3));background=NativeUi.background(activity,NativeUi.glass,10);elevation=dp(2).toFloat()
-                layoutParams=FrameLayout.LayoutParams(-2,-2);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
-            out.add(Pin(mid,label,.5f,.5f))
+                setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));setPadding(dp(8),dp(3),dp(8),dp(3));background=NativeUi.background(activity,NativeUi.glass,10)}
+            out.add(MapSprite(mid,MapSprites.of(label)))
         }
-        dropped?.let{p->out.add(Pin(p,TargetView().apply{layoutParams=FrameLayout.LayoutParams(dp(34),dp(34));importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},.5f,.5f))}
-        pinLayer.removeAllViews()
-        for(p in out){p.view.visibility=View.INVISIBLE;pinLayer.addView(p.view)}
-        pins=out
-        terrain.pins(out.map{it.at})
+        dropped?.let{p->out.add(MapSprite(p,target))}
+        pins=shown
+        onSprites(out)
+        // Where the pins stand on screen, for taps on them.
+        terrain.pins(shown.map{it.point})
     }
-    private fun move(v:View,x:Float,y:Float){val rx=Math.round(x).toFloat();val ry=Math.round(y).toFloat();if(v.translationX!=rx)v.translationX=rx;if(v.translationY!=ry)v.translationY=ry}
-    private fun place(points:List<Coordinate>,positions:FloatArray){
-        val list=pins;if(list.size!=points.size)return
-        for((i,p) in list.withIndex()){
-            val visible=i*3+2<positions.size&&positions[i*3+2]>0f
-            if(!visible){if(p.view.visibility!=View.INVISIBLE)p.view.visibility=View.INVISIBLE;continue}
-            val w=if(p.view.width>0)p.view.width else p.view.layoutParams.width.coerceAtLeast(0)
-            val h=if(p.view.height>0)p.view.height else p.view.layoutParams.height.coerceAtLeast(0)
-            // Whole pixels, set only on a change: each move is an accessibility event.
-            move(p.view,positions[i*3]-w*p.ax,positions[i*3+1]-h*p.ay)
-            if(p.view.visibility!=View.VISIBLE)p.view.visibility=View.VISIBLE
-            if(p.view.width==0)p.view.post{move(p.view,positions[i*3]-p.view.width*p.ax,positions[i*3+1]-p.view.height*p.ay)}
+    private fun place(points:List<Coordinate>,positions:FloatArray){if(points.size==pins.size)pinPositions=positions}
+    private fun waypointAt(x:Float,y:Float):Waypoint?{
+        if(terrain.planningPose.zoom<MapLayers.FAR_TRACKS_ZOOM)return null
+        val list=pins;val at=pinPositions;var best:Waypoint?=null;var bestD=Float.MAX_VALUE
+        for((i,w) in list.withIndex()){
+            if(i*3+2>=at.size||at[i*3+2]<=0f)continue
+            val px=at[i*3];val py=at[i*3+1]
+            if(x<px-dp(18)||x>px+dp(18)||y<py-dp(42)||y>py+dp(6))continue
+            val d=abs(x-px)+abs(y-(py-dp(22)));if(d<bestD){bestD=d;best=w}
         }
+        return best
+    }
+    private fun pinBitmap(kind:Int)=pinBitmaps.getOrPut(kind){drawn(WaypointIcon(kind,true),dp(28),dp(38))}
+    private fun dot(fill:Int,stroke:Int)=dots.getOrPut(fill to stroke){drawn(GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(fill);setStroke(dp(2),stroke)},dp(14),dp(14))}
+    private val target by lazy{MapSprites.of(TargetView(),dp(34),dp(34))}
+    private fun drawn(d:Drawable,w:Int,h:Int):Bitmap{
+        val f=MapSprites.SCALE/activity.resources.displayMetrics.density
+        val b=Bitmap.createBitmap(ceil(w*f).toInt(),ceil(h*f).toInt(),Bitmap.Config.ARGB_8888)
+        val c=Canvas(b);c.scale(f,f);d.setBounds(0,0,w,h);d.draw(c);return b
     }
 
     // ---- Drawn icons ----

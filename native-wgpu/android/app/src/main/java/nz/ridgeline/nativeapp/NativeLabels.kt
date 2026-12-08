@@ -46,7 +46,7 @@ internal object NativeLabels {
     private const val SCALE=2f
     private const val WIDTH=2048
     private data class Packed(val label:TopographyStyle.Label,val text:List<String>,val x:Int,val y:Int,val width:Int,val height:Int)
-    private data class SpriteKey(val text:String,val size:Float,val color:Int,val bold:Boolean,val circle:Boolean,val font:String,val halo:Int)
+    private data class SpriteKey(val text:String,val size:Float,val color:Int,val bold:Boolean,val circle:Boolean,val font:String,val halo:Int,val sprite:Bitmap?)
     /** Asset fonts by path (the Te Araroa name's lettering). */
     private val fonts=HashMap<String,Typeface?>()
     private var assetManager:android.content.res.AssetManager?=null
@@ -84,13 +84,14 @@ internal object NativeLabels {
         val paint=Paint(Paint.ANTI_ALIAS_FLAG);val packed=ArrayList<Pair<TopographyStyle.Label,Packed>>();var dirty=false
         var grew=false;var top=Int.MAX_VALUE;var bottom=0
         for(label in input.take(512)){
-            val key=SpriteKey(label.text,label.size,label.color,label.bold,label.circle,label.font,label.halo)
+            val key=SpriteKey(label.text,label.size,label.color,label.bold,label.circle,label.font,label.halo,label.sprite)
             var slot=sprites[key]
             if(slot==null){
                 paint.textSize=label.size*SCALE;paint.typeface=face(label);paint.letterSpacing=if(label.font.isEmpty()||label.path.isNotEmpty())0f else .16f
-                val lines=if(label.circle)emptyList()else wrap(label.text,paint,label.size*SCALE*9)
-                val w=if(label.circle)ceil(label.size*2*SCALE+8).toInt()else ceil((lines.maxOfOrNull{paint.measureText(it)}?:1f)+8*SCALE).toInt()
-                val h=if(label.circle)w else ceil(lines.size*label.size*SCALE*1.25+8*SCALE).toInt()
+                val image=label.sprite
+                val lines=if(label.circle||image!=null)emptyList()else wrap(label.text,paint,label.size*SCALE*9)
+                val w=if(image!=null)image.width else if(label.circle)ceil(label.size*2*SCALE+8).toInt()else ceil((lines.maxOfOrNull{paint.measureText(it)}?:1f)+8*SCALE).toInt()
+                val h=if(image!=null)image.height else if(label.circle)w else ceil(lines.size*label.size*SCALE*1.25+8*SCALE).toInt()
                 if(w>WIDTH-4||h>512)continue
                 if(nextX+w>WIDTH){nextX=2;nextY+=rowHeight+2;rowHeight=0}
                 if(nextY+h>2048){
@@ -106,7 +107,8 @@ internal object NativeLabels {
                 slot=Packed(label,lines,nextX,nextY,w,h);sprites[key]=slot;nextX+=w+2;rowHeight=max(rowHeight,h);dirty=true
                 top=min(top,slot.y);bottom=max(bottom,slot.y+h)
                 val canvas=Canvas(bitmap!!);val p=slot
-                if(label.circle){paint.style=Paint.Style.FILL;paint.color=if(label.halo!=0)label.halo else 0xff233d34.toInt();canvas.drawCircle(p.x+p.width/2f,p.y+p.height/2f,label.size*SCALE+1.5f*SCALE,paint);paint.color=label.color;canvas.drawCircle(p.x+p.width/2f,p.y+p.height/2f,label.size*SCALE,paint)}
+                if(image!=null)canvas.drawBitmap(image,p.x.toFloat(),p.y.toFloat(),null)
+                else if(label.circle){paint.style=Paint.Style.FILL;paint.color=if(label.halo!=0)label.halo else 0xff233d34.toInt();canvas.drawCircle(p.x+p.width/2f,p.y+p.height/2f,label.size*SCALE+1.5f*SCALE,paint);paint.color=label.color;canvas.drawCircle(p.x+p.width/2f,p.y+p.height/2f,label.size*SCALE,paint)}
                 else for((i,text)in p.text.withIndex()){
                     val tx=p.x+(p.width-paint.measureText(text))/2;val ty=p.y+4*SCALE-paint.fontMetrics.top+i*label.size*SCALE*1.25f
                     paint.strokeJoin=Paint.Join.ROUND;paint.style=Paint.Style.STROKE;paint.strokeWidth=2.8f*SCALE;paint.color=if(label.halo!=0)label.halo else 0xe0122023.toInt();canvas.drawText(text,tx,ty,paint)
@@ -173,6 +175,8 @@ internal object NativeLabels {
             if(row.label.path.isNotEmpty())continue
             if(i*3+2>=projected.size||projected[i*3+2]==0f)continue
             val px=projected[i*3];val py=projected[i*3+1];if(px<0||py<0||px>width||py>height)continue
+            // Pictures fixed to the map: always shown, taking no space from names.
+            if(row.label.sprite!=null){selected.add(Placed(i,-row.width/2,if(row.label.anchor=="bottom")-row.height else -row.height/2));continue}
             if(row.label.circle){selected.add(Placed(i,-row.width/2,-row.height/2));remember(row.label,"circle");continue}
             val spacing=row.label.spacing*scale
             if(spacing>0f&&named[row.label.text]?.let{p->(p.indices step 2).any{k->val dx=p[k]-px;val dy=p[k+1]-py;dx*dx+dy*dy<spacing*spacing}}==true)continue

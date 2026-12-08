@@ -190,7 +190,6 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         statsRow=LinearLayout(activity).apply{isBaselineAligned=false;for((i,v) in stats.withIndex())addView(v.apply{minHeight=dp(40);maxLines=2},LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(8)})}
         // The figures scroll with the page; only the name and photo stay at the top.
         body.addView(statsRow,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
-        body.addView(avalanche.view,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
         body.addView(taTop,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
         body.addView(optionScroll,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
         fromChip.setOnClickListener{pickOption(it,true)};toChip.setOnClickListener{pickOption(it,false)}
@@ -288,7 +287,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         chart.data(emptyList());chart.markers=emptyList();chart.message="";chart.visibility=if(hut)View.GONE else View.VISIBLE
         trackTitle=title;walkTitle.visibility=View.GONE;sections.removeAllViews();sections.visibility=View.GONE
         intro.visibility=View.GONE;intro.text="";factsScroll.visibility=View.GONE;facts.removeAllViews();huts.removeAllViews();huts.visibility=View.GONE;page.visibility=View.GONE;page.text="DOC page"
-        aside.removeAllViews();taTop.removeAllViews();taTop.visibility=View.GONE;taBelow.removeAllViews();taBelow.visibility=View.GONE;docAlerts.removeAllViews();docAlerts.visibility=View.GONE
+        aside.removeAllViews();taTop.removeAllViews();taTop.visibility=View.GONE;taBelow.removeAllViews();taBelow.visibility=View.GONE;docAlerts.removeAllViews();docAlerts.visibility=View.GONE;lastAlerts=null
         taLink.removeAllViews();taLink.visibility=View.GONE;saveButton.visibility=View.GONE;offlineButton.visibility=View.GONE;offlineStatus.visibility=View.GONE;fine.visibility=View.GONE;statsRow.visibility=View.VISIBLE;chart.markers=emptyList()
         onLine(null,null);onPoint(null);onRange(emptyList());loader.cancelTrackProfile();chart.showAll();lineNow=emptyList();avalanche.update(emptyList(),null)
         if(panel.visibility!=View.VISIBLE){panel.visibility=View.VISIBLE;panel.translationY=full().toFloat()}
@@ -1261,15 +1260,23 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     }
     /** An alerts box: closures first, each folded (one alone opened); nothing when none. */
     /** [saved]: the alerts are the copy saved then (offline), not live. */
-    private fun alerts(box:LinearLayout,list:List<TeAraroa.Alert>?,noun:String,failed:String,page:String,d:TeAraroa?,saved:Long?=null){
-        box.removeAllViews()
-        if(list!=null&&list.isEmpty()&&saved==null){box.visibility=View.GONE;return}
+    /** The last alerts shown, to show again with or without the avalanche warning. */
+    private var lastAlerts:(()->Unit)?=null
+    init{avalanche.onChange={warningsChanged()}}
+    /** The avalanche warning joins the alerts box (one fold: "2 DOC and avalanche warnings"). */
+    private fun warningsChanged(){lastAlerts?.invoke()?:alerts(docAlerts,emptyList(),"DOC alert","","",null,remember=false)}
+    private fun alerts(box:LinearLayout,list:List<TeAraroa.Alert>?,noun:String,failed:String,page:String,d:TeAraroa?,saved:Long?=null,remember:Boolean=true){
+        if(remember)lastAlerts={alerts(box,list,noun,failed,page,d,saved,false)}
+        box.removeAllViews();(avalanche.view.parent as? ViewGroup)?.removeView(avalanche.view)
+        val snow=avalanche.shown
+        fun addSnow(to:LinearLayout){if(snow)to.addView(avalanche.view,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6);bottomMargin=dp(4)})}
+        if(list!=null&&list.isEmpty()&&saved==null&&!snow){box.visibility=View.GONE;return}
         box.background=NativeUi.background(activity,if(NativeUi.dark)Color.rgb(70,44,30)else Color.rgb(253,236,224),12);box.setPadding(dp(12),dp(10),dp(12),dp(10))
         val ink=if(NativeUi.dark)Color.rgb(255,214,190)else Color.rgb(110,48,16)
-        if(list==null){box.addView(links("⚠  $failed  ","Check them ↗" to {open(page)}).apply{setTextColor(ink)});box.visibility=View.VISIBLE;return}
+        if(list==null){box.addView(links("⚠  $failed  ","Check them ↗" to {open(page)}).apply{setTextColor(ink)});addSnow(box);box.visibility=View.VISIBLE;return}
         if(saved!=null){val date=java.text.SimpleDateFormat("d MMM, h:mm a",java.util.Locale.getDefault()).format(java.util.Date(saved))
             box.addView(label("Offline · ${noun.lowercase()}s as saved $date",12f,ink).apply{alpha=.85f})
-            if(list.isEmpty()){box.addView(label("None then.",13f,ink));box.visibility=View.VISIBLE;return}}
+            if(list.isEmpty()){box.addView(label("None then.",13f,ink));addSnow(box);box.visibility=View.VISIBLE;return}}
         // Collapsed to one line (the count); tapping it shows the alerts.
         val items=NativeUi.column(activity).apply{visibility=View.GONE}
         val chevron=label("▸",14f,ink,true)
@@ -1277,9 +1284,14 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
             contentDescription="Show ${noun.lowercase()}s"
             setOnClickListener{val open=items.visibility!=View.VISIBLE;items.visibility=if(open)View.VISIBLE else View.GONE
                 chevron.text=if(open)"▾" else "▸";contentDescription=(if(open)"Hide " else "Show ")+"${noun.lowercase()}s"}}
-        heading.addView(label("⚠  "+if(list.size==1)noun else "${list.size} ${noun}s",14f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
+        val count=list.size+(if(snow)1 else 0)
+        val title=when{!snow->if(list.size==1)noun else "${list.size} ${noun}s"
+            list.isEmpty()->"Avalanche warning"
+            else->"$count ${noun.substringBefore(" alert")} and avalanche warnings"}
+        heading.addView(label("⚠  $title",14f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
         heading.addView(chevron)
         box.addView(heading,LinearLayout.LayoutParams(-1,dp(30)));box.addView(items)
+        addSnow(items)
         for(a in list){
             val where=if(a.from!=null&&d!=null)"km ${km(a.from)}${if(a.to!=null&&a.to!=a.from)"–${km(a.to)}" else ""} SOBO" else ""
             val text=label(a.text,13f,ink).apply{visibility=if(list.size==1)View.VISIBLE else View.GONE}

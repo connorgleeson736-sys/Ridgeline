@@ -64,9 +64,12 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         saveLabel.setTextColor(color);saveLabel.setTypeface(null,if(color==SAVED_GREEN)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
         val v=if(text.isEmpty())View.GONE else View.VISIBLE;if(saveLabel.visibility!=v)saveLabel.visibility=v
     }
+    /** The map's pictures for A and B changed (MainActivity hands them to MapLayers). */
+    var onSprites:(List<MapSprite>)->Unit={}
+    private val rangeBitmaps by lazy{rangeBadges.map{MapSprites.of(it,dp(22),dp(22))}}
     /** Capacitor's section ends on the map: green A, orange B. */
     private val rangeBadges=listOf("A" to ElevationProfileView.START,"B" to ElevationProfileView.END).map{(label,color)->TextView(activity).apply{
-        text=label;textSize=10f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(Color.WHITE);gravity=Gravity.CENTER;visibility=View.GONE;elevation=dp(3).toFloat()
+        text=label;textSize=10f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(Color.WHITE);gravity=Gravity.CENTER
         background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(color);setStroke(dp(2),Color.WHITE)}
         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }}
@@ -219,14 +222,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         sheet.onClose={controller.unload()}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
         sheet.onSnap={expanded->if(expanded)avalanche.update(avalancheLine,avalancheHigh)else avalanche.view.visibility=View.GONE;chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;heading.visibility=if(expanded)View.VISIBLE else View.GONE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded)chart.clearInspection()}
-        for(badge in rangeBadges)mapHost.addView(badge,1,android.widget.FrameLayout.LayoutParams(dp(22),dp(22)))
-        terrain.onRangeMarkers={points,positions->
-            for((i,badge) in rangeBadges.withIndex()){
-                val visible=i<points.size&&i*3+2<positions.size&&positions[i*3+2]>0f
-                badge.visibility=if(visible)View.VISIBLE else View.GONE
-                if(visible){badge.translationX=positions[i*3]-dp(11);badge.translationY=positions[i*3+1]-dp(11)}
-            }
-        }
+        // A and B are drawn by the renderer with the map's names, so they stay on the ground.
+        terrain.onRangeSprites={points->onSprites(points.take(2).mapIndexed{i,p->MapSprite(p,rangeBitmaps[i])})}
         title.addTextChangedListener(object:TextWatcher{
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){if(!changingTitle)controller.name(s.toString())}

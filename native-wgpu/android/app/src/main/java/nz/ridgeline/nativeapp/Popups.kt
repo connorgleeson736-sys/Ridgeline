@@ -24,8 +24,16 @@ internal object Popups {
     fun menu(anchor:View,items:List<Item>,alignStart:Boolean=false){
         val a=anchor.context as? Activity?:return
         val card=NativeUi.column(a).apply{setPadding(0,dp(a,6),0,dp(a,6));background=NativeUi.background(a,NativeUi.surface,13);elevation=dp(a,12).toFloat()}
+        var picked=false
         val popup=PopupWindow(card,ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT,true).apply{
-            isOutsideTouchable=true;elevation=dp(a,12).toFloat();setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))}
+            isOutsideTouchable=true;elevation=dp(a,12).toFloat();setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            inputMethodMode=PopupWindow.INPUT_METHOD_NOT_NEEDED
+            // Focus returning to the window lands on the search field and opens the keyboard: clear it.
+            setOnDismissListener{
+                if(picked)return@setOnDismissListener
+                fun calm(){val f=a.currentFocus as? android.widget.EditText?:return;f.clearFocus()
+                    a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(f.windowToken,0)}
+                calm();a.window.decorView.post{calm()};a.window.decorView.postDelayed({calm()},150)}}
         var lined=false
         for(item in items){
             // A note at the top (Download failed at 62%): small, not a choice, a line under it.
@@ -37,7 +45,7 @@ internal object Popups {
                 item.description?.let{contentDescription=it}
                 item.icon?.let{it.setBounds(0,0,dp(a,22),dp(a,22));setCompoundDrawablesRelative(it,null,null,null);compoundDrawablePadding=dp(a,12)}
                 setTextColor(if(item.danger)NativeUi.orange else NativeUi.ink);setPadding(dp(a,18),0,dp(a,22),0)
-                isClickable=true;background=NativeUi.pressable(a,null);setOnClickListener{popup.dismiss();item.action()}},LinearLayout.LayoutParams(-1,dp(a,46)))
+                isClickable=true;background=NativeUi.pressable(a,null);setOnClickListener{picked=true;popup.dismiss();item.action()}},LinearLayout.LayoutParams(-1,dp(a,46)))
         }
         card.measure(View.MeasureSpec.UNSPECIFIED,View.MeasureSpec.UNSPECIFIED)
         // Below the button, or above it when there is no room below; its right edge on the button's.

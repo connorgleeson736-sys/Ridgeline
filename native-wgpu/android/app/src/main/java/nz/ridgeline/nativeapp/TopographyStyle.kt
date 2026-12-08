@@ -23,7 +23,9 @@ internal class TopographyStyle(json:String){
          * [path] are its curve's points ([vertex], no sprite of their own, projected to
          * find the curve on screen) and its letters ([glyph], in reading order, all
          * anchored at one point), placed and turned letter by letter (NativeLabels). */
-        val path:String="",val vertex:Int=-1,val glyph:Int=-1)
+        val path:String="",val vertex:Int=-1,val glyph:Int=-1,
+        /** A picture in place of text (MapSprite: waypoint pins, ruler points, A and B). */
+        val sprite:android.graphics.Bitmap?=null)
     data class Output(val lines:List<Line>,val labels:List<Label>)
     private val specs=JSONArray(json).let{rows->List(rows.length()){rows.getJSONObject(it)}}.onEach{spec->
         // Performance: river names start later than in Capacitor (1.5 zooms for
