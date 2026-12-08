@@ -65,7 +65,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         val v=if(text.isEmpty())View.GONE else View.VISIBLE;if(saveLabel.visibility!=v)saveLabel.visibility=v
     }
     /** The map's pictures for A and B changed (MainActivity hands them to MapLayers). */
-    var onSprites:(List<MapSprite>)->Unit={}
+    internal var onSprites:(List<MapSprite>)->Unit={}
     private val rangeBitmaps by lazy{rangeBadges.map{MapSprites.of(it,dp(22),dp(22))}}
     /** Capacitor's section ends on the map: green A, orange B. */
     private val rangeBadges=listOf("A" to ElevationProfileView.START,"B" to ElevationProfileView.END).map{(label,color)->TextView(activity).apply{
