@@ -106,11 +106,13 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     var onCover:(Int)->Unit={}
     var onInset:(Int)->Unit={}
     private var tick:Runnable?=null
+    /** A saved region's detail key, on the map above its bar. */
+    private var mapKey:View?=null
     private fun closeBar(endEdit:Boolean=true){
         if(endEdit)endEditing()
         // A closed page forgets its name: the next download starts without one.
         if(endEdit){regionName="";paintName=null}
-        stopPainting();removeFrame();root.removeCallbacks(hideHint);hintView?.let{detach(it)};hintView=null
+        stopPainting();removeFrame();root.removeCallbacks(hideHint);hintView?.let{detach(it)};hintView=null;mapKey?.let{detach(it)};mapKey=null
         if(bar!=null){onCover(0);onInset(0)}
         bar?.let{root.removeView(it)};bar=null;footers.clear()
         tick?.let{root.removeCallbacks(it)};tick=null
@@ -283,18 +285,45 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val x0=(b.west+180)/360;val x1=(b.east+180)/360;val y0=CameraMath.mercatorY(b.north);val y1=CameraMath.mercatorY(b.south)
         val cx=(x0+x1)/2;val cy=(y0+y1)/2;val half=max(x1-x0,y1-y0)/2*1.02
         val content=NativeUi.column(activity)
-        val details=(cells?.values?.toSortedSet()?:sortedSetOf(whole)).toList()
-        val key=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
-        for(d in details){
-            key.addView(View(activity).apply{background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(PaintedArea.COLORS[d])}},LinearLayout.LayoutParams(dp(12),dp(12)).apply{marginEnd=dp(5)})
-            key.addView(NativeUi.text(activity,"${PaintedArea.NAMES[d]} · zoom ${PaintedArea.DETAILS[d]}",12.5f),LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(14)})
+        // Name on its own line (room above it), then what was saved and when.
+        content.addView(NativeUi.text(activity,region.name,18f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;setPadding(0,dp(6),0,0)})
+        fun mapName(name:String)=when(runCatching{MapSettings.Base.valueOf(name)}.getOrNull()){MapSettings.Base.SATELLITE->"Satellite";MapSettings.Base.TOPO->"NZ Topo";else->"Aerial"}
+        val maps=(listOf(mapName(meta.basemap))+meta.also.map(::mapName)+(if(meta.basemap!="TOPO"&&(meta.topo?:meta.overlays))listOf("NZ Topo")else emptyList())).distinct()
+        content.addView(NativeUi.text(activity,(listOf(maps.joinToString(" + "))+listOfNotNull(meta.saved?.let{"saved ${NativeUi.ago(it)}"})).joinToString(" · "),12.5f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(2),0,0)})
+        // Size, area, best detail and status between rules, as the route and track bars' stats.
+        val counts=cells?.values?.groupingBy{it}?.eachCount()?:mapOf(whole to 1)
+        val km2=if(cells!=null){val side=40075.017*cos(Math.toRadians((b.south+b.north)/2))/PaintedArea.GRID;cells.size*side*side}else extentKm(b).let{it.first*it.second}
+        val stats=LinearLayout(activity).apply{setPadding(0,dp(8),0,dp(8))}
+        for((k,v) in listOf("Size" to String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0),"Area" to "${km(km2)} km²","Best detail" to "Zoom ${PaintedArea.DETAILS[counts.keys.max()]}","Status" to region.status.substringBefore(" ·").ifBlank{"Saved"})){
+            val cell=NativeUi.column(activity)
+            cell.addView(NativeUi.text(activity,k,11.5f).apply{setTextColor(NativeUi.muted)})
+            cell.addView(NativeUi.text(activity,v,15f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+            stats.addView(cell,LinearLayout.LayoutParams(0,-2,1f))
         }
-        content.addView(HorizontalScrollView(activity).apply{isHorizontalScrollBarEnabled=false;addView(key)})
-        val kind=listOf(region.status.substringBefore(" ·"),String.format(java.util.Locale.ROOT,"%.1f MB",region.bytes/1048576.0)).filter{it.isNotBlank()}.joinToString(" · ")
-        content.addView(NativeUi.text(activity,kind,12f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(4),0,0)})
-        content.addView(NativeUi.button(activity,"Edit area"){editRegion(region,meta)}.apply{minimumHeight=0;minHeight=0;contentDescription="Edit ${region.name}"},LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(8)})
-        val heading=NativeUi.text(activity,region.name,16f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
-        val panel=bottomPanel(heading,"Close ${region.name}",.3f,{closeBar()},content)
+        fun rule()=View(activity).apply{setBackgroundColor(NativeUi.line)}
+        content.addView(rule(),LinearLayout.LayoutParams(-1,1).apply{topMargin=dp(12)});content.addView(stats);content.addView(rule(),LinearLayout.LayoutParams(-1,1))
+        val buttons=row(
+            NativeUi.button(activity,"Edit area",primary=true){editRegion(region,meta)}.apply{contentDescription="Edit ${region.name}"},
+            NativeUi.button(activity,"Rename"){Popups.input(activity,"Rename region",region.name,60){name->loader.renameRegion(region.id,name){refreshRegions()};closeBar();viewRegion(region.copy(name=name),meta)}},
+            NativeUi.button(activity,"Delete"){Popups.confirm(activity,"Delete ${region.name} from this device?","Delete",danger=true){
+                closeBar();loader.removeRegion(region.id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}}}.apply{setTextColor(NativeUi.link)})
+        for(i in 0 until buttons.childCount)buttons.getChildAt(i).minimumHeight=0
+        content.addView(buttons,LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(12)})
+        val panel=bottomPanel(null,"Close ${region.name}",.4f,{closeBar()},content)
+        // The detail key sits on the map, above the bar's top left: each detail and its share of the area.
+        val total=counts.values.sum().coerceAtLeast(1)
+        val key=NativeUi.column(activity).apply{setPadding(dp(11),dp(6),dp(11),dp(6));elevation=dp(3).toFloat()
+            background=NativeUi.background(activity,(NativeUi.paper and 0xFFFFFF) or (240 shl 24),12)}
+        for(d in counts.keys.sortedDescending()){
+            val line=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(2),0,dp(2))}
+            line.addView(View(activity).apply{background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(PaintedArea.COLORS[d])}},LinearLayout.LayoutParams(dp(11),dp(11)).apply{marginEnd=dp(7)})
+            line.addView(NativeUi.text(activity,PaintedArea.NAMES[d],12.5f))
+            line.addView(NativeUi.text(activity," · ${(counts[d]!!*100.0/total).roundToInt().coerceAtLeast(1)}%",12.5f).apply{setTextColor(NativeUi.muted)})
+            key.addView(line)
+        }
+        val keyParams=FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply{marginStart=dp(12)}
+        root.addView(key,keyParams);mapKey=key
+        panel.addOnLayoutChangeListener{_,_,top,_,bottom,_,_,_,_->val m=bottom-top+dp(12)-panel.translationY.toInt();if(keyParams.bottomMargin!=m){keyParams.bottomMargin=m;key.layoutParams=keyParams}}
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel
         loader.coverageOverride=true
         terrain.coverage(null,null)

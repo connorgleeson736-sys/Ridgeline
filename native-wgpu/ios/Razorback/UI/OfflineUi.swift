@@ -101,6 +101,8 @@ final class OfflineUi: NSObject {
 
     // ---- The bar ----
     private var bar: UIView?
+    /// A saved region's detail key, on the map above its bar.
+    private var mapKey: UIView?
     private var tick: Timer?
     private var paintPane: UIStackView?
     private var topoPane: UIStackView?
@@ -124,7 +126,7 @@ final class OfflineUi: NSObject {
         if endEdit { endEditing() }
         // A closed page forgets its name: the next download starts without one.
         if endEdit { regionName = ""; nameField = nil }
-        stopPainting(); removeFrame(); hintView?.removeFromSuperview(); hintView = nil
+        stopPainting(); removeFrame(); hintView?.removeFromSuperview(); hintView = nil; mapKey?.removeFromSuperview(); mapKey = nil
         if bar != nil { onCover(0); onInset(0) }
         bar?.removeFromSuperview(); bar = nil; footers.removeAll()
         tintSource = nil; tintTimer?.invalidate(); tintTimer = nil
@@ -891,24 +893,78 @@ final class OfflineUi: NSObject {
         let x0 = (b.west + 180) / 360, x1 = (b.east + 180) / 360, y0 = CameraMath.mercatorY(b.north), y1 = CameraMath.mercatorY(b.south)
         let cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, half = max(x1 - x0, y1 - y0) / 2 * 1.02
         let content = NativeUi.column()
-        let key = NativeUi.row(spacing: 5)
-        for d in cells.map({ Array(Set($0.values)).sorted() }) ?? [whole] {
-            let dot = UIView(); dot.backgroundColor = OfflineUi.color(PaintedArea.COLORS[d]); dot.layer.cornerRadius = 6
-            dot.widthAnchor.constraint(equalToConstant: 12).isActive = true; dot.heightAnchor.constraint(equalToConstant: 12).isActive = true
-            key.addArrangedSubview(dot); key.addArrangedSubview(NativeUi.text("\(PaintedArea.NAMES[d]) · zoom \(PaintedArea.DETAILS[d])", 12.5))
-            key.setCustomSpacing(14, after: key.arrangedSubviews.last!)
+        func padded(_ v: UIView, top: CGFloat) -> UIView { let w = UIView(); w.pin(v, top: top, leading: 0, bottom: 0, trailing: 0); return w }
+        // Name on its own line (room above it), then what was saved and when.
+        let name = NativeUi.text(region.name, 18, bold: true); name.numberOfLines = 2
+        content.addArrangedSubview(padded(name, top: 6))
+        func mapName(_ n: String) -> String { n == "SATELLITE" ? "Satellite" : n == "TOPO" ? "NZ Topo" : "Aerial" }
+        var maps = [mapName(meta.basemap)] + meta.also.map(mapName)
+        if meta.basemap != "TOPO" && (meta.topo ?? meta.overlays) { maps.append("NZ Topo") }
+        var seen = Set<String>(); maps = maps.filter { seen.insert($0).inserted }
+        let sub = ([maps.joined(separator: " + ")] + (meta.saved.map { ["saved \(NativeUi.ago($0))"] } ?? [])).joined(separator: " · ")
+        content.addArrangedSubview(padded(NativeUi.text(sub, 12.5, color: NativeUi.muted), top: 2))
+        // Size, area, best detail and status between rules, as the route and track bars' stats.
+        var counts: [Int: Int] = [:]
+        if let cells = cells { for d in cells.values { counts[d, default: 0] += 1 } } else { counts[whole] = 1 }
+        let km2: Double
+        if let cells = cells { let side = 40075.017 * cos((b.south + b.north) / 2 * .pi / 180) / Double(PaintedArea.GRID); km2 = Double(cells.count) * side * side }
+        else { let e = extentKm(b); km2 = e.0 * e.1 }
+        let status = (region.status.components(separatedBy: " ·").first ?? region.status).trimmingCharacters(in: .whitespaces)
+        let stats = NativeUi.row(spacing: 0); stats.distribution = .fillEqually
+        for (k, v) in [("Size", String(format: "%.0f MB", Double(region.bytes) / 1048576)), ("Area", "\(km(km2)) km²"),
+                       ("Best detail", "Zoom \(PaintedArea.DETAILS[counts.keys.max() ?? whole])"), ("Status", status.isEmpty ? "Saved" : status)] {
+            let cell = NativeUi.column(spacing: 1)
+            cell.addArrangedSubview(NativeUi.text(k, 11.5, color: NativeUi.muted))
+            let value = NativeUi.text(v, 15, bold: true); value.numberOfLines = 1; value.adjustsFontSizeToFitWidth = true; value.minimumScaleFactor = 0.8
+            cell.addArrangedSubview(value)
+            stats.addArrangedSubview(cell)
         }
-        key.addArrangedSubview(UIView())
-        content.addArrangedSubview(key)
-        let status = region.status.components(separatedBy: " ·").first ?? region.status
-        let line = [status, String(format: "%.1f MB", Double(region.bytes) / 1048576)].filter { !$0.isBlank }.joined(separator: " · ")
-        let info = NativeUi.text(line, 12, color: NativeUi.muted)
-        let infoWrap = UIView(); infoWrap.pin(info, top: 4, leading: 0, bottom: 0, trailing: 0); content.addArrangedSubview(infoWrap)
-        let editButton = smallButton("Edit area", height: 40) { [weak self] in self?.editRegion(region, meta) }
-        editButton.accessibilityLabel = "Edit \(region.name)"
-        let editWrap = UIView(); editWrap.pin(editButton, top: 8, leading: 0, bottom: 0, trailing: 0); content.addArrangedSubview(editWrap)
-        let heading = NativeUi.text(region.name, 16, bold: true); heading.numberOfLines = 1; heading.lineBreakMode = .byTruncatingTail
-        let panel = bottomPanel(heading, "Close \(region.name)", 0.3, { [weak self] in self?.closeBar() }, content)
+        func rule() -> UIView { let v = UIView(); v.backgroundColor = NativeUi.line; v.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale).isActive = true; return v }
+        content.addArrangedSubview(padded(rule(), top: 12)); content.addArrangedSubview(padded(stats, top: 8)); content.addArrangedSubview(padded(rule(), top: 8))
+        let edit = smallButton("Edit area", primary: true, height: 40) { [weak self] in self?.editRegion(region, meta) }
+        edit.accessibilityLabel = "Edit \(region.name)"
+        let rename = smallButton("Rename", height: 40) { [weak self] in
+            Popups.input("Rename region", region.name, max: 60) { [weak self] n in
+                guard let self = self else { return }
+                self.loader.renameRegion(region.id, n) { [weak self] in self?.refreshRegions() }
+                self.viewRegion(OfflineStore.Region(id: region.id, name: n, status: region.status, bytes: region.bytes, resources: region.resources, metadata: region.metadata), meta)
+            }
+        }
+        let delete = smallButton("Delete", height: 40) { [weak self] in
+            self?.confirm("Delete \(region.name) from this device?", "Delete", destructive: true) {
+                guard let self = self else { return }
+                self.closeBar(); self.thumbCache[region.id] = nil
+                self.loader.removeRegion(region.id) { [weak self] in
+                    self?.refreshRegions()
+                    self?.loader.storedCoverage { c in self?.stored = c; self?.refreshOverlay(true) }
+                }
+            }
+        }
+        delete.setTitleColor(NativeUi.link, for: .normal)
+        let buttons = NativeUi.row(spacing: 8); buttons.distribution = .fillEqually
+        for v in [edit, rename, delete] { buttons.addArrangedSubview(v) }
+        content.addArrangedSubview(padded(buttons, top: 12))
+        let panel = bottomPanel(nil, "Close \(region.name)", 0.4, { [weak self] in self?.closeBar() }, content)
+        // The detail key sits on the map, above the bar's top left: each detail and its share of the area.
+        let total = max(1, counts.values.reduce(0, +))
+        let key = NativeUi.column(spacing: 4)
+        for d in counts.keys.sorted(by: >) {
+            let line = NativeUi.row(spacing: 7); line.alignment = .center
+            let dot = UIView(); dot.backgroundColor = OfflineUi.color(PaintedArea.COLORS[d]); dot.layer.cornerRadius = 5.5
+            dot.widthAnchor.constraint(equalToConstant: 11).isActive = true; dot.heightAnchor.constraint(equalToConstant: 11).isActive = true
+            let text = NSMutableAttributedString(string: PaintedArea.NAMES[d], attributes: [.font: UIFont.systemFont(ofSize: 12.5), .foregroundColor: NativeUi.ink])
+            text.append(NSAttributedString(string: " · \(max(1, Int((Double(counts[d]!) * 100 / Double(total)).rounded())))%", attributes: [.font: UIFont.systemFont(ofSize: 12.5), .foregroundColor: NativeUi.muted]))
+            let label = UILabel(); label.attributedText = text
+            line.addArrangedSubview(dot); line.addArrangedSubview(label)
+            key.addArrangedSubview(line)
+        }
+        let card = UIView(); card.backgroundColor = NativeUi.paper.withAlphaComponent(0.94); card.layer.cornerRadius = 12
+        card.layer.shadowColor = UIColor.black.cgColor; card.layer.shadowOpacity = 0.25; card.layer.shadowRadius = 3; card.layer.shadowOffset = CGSize(width: 0, height: 1)
+        card.pin(key, top: 7, leading: 11, bottom: 7, trailing: 11)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        root.insertSubview(card, belowSubview: panel)
+        NSLayoutConstraint.activate([card.leadingAnchor.constraint(equalTo: root.safeAreaLayoutGuide.leadingAnchor, constant: 12), card.bottomAnchor.constraint(equalTo: panel.topAnchor, constant: -12)])
+        mapKey = card
         bar = panel
         loader.coverageOverride = true
         terrain.coverage(nil, nil)
