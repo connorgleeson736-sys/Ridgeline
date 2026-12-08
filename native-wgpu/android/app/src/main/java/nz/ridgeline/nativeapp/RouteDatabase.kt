@@ -60,7 +60,7 @@ class RouteDatabase(context:Context,name:String="routes-v1.sqlite"):SQLiteOpenHe
     override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){error("Explicit route schema migration required")}
     private val summaryColumns=arrayOf("id","name","point_count","length_m","updated")
     private fun summary(cursor:android.database.Cursor)=RouteSummary(cursor.getString(0),cursor.getString(1),cursor.getInt(2),cursor.getDouble(3),cursor.getLong(4))
-    override fun summaries():List<RouteSummary> = readableDatabase.query("routes",summaryColumns,null,null,null,null,"seq DESC").use { c ->buildList{while(c.moveToNext())add(summary(c))} }
+    override fun summaries():List<RouteSummary> = readableDatabase.query("routes",summaryColumns,null,null,null,null,"updated DESC, seq DESC").use { c ->buildList{while(c.moveToNext())add(summary(c))} }
     override fun load(id:String):SavedRoute? = readableDatabase.query("routes",summaryColumns+"coords","id=?",arrayOf(id),null,null,null).use { c ->
         if(!c.moveToFirst())null else {val metadata=summary(c);val (points,shape)=RouteBlob.decodeAll(c.getBlob(5));check(metadata.pointCount==points.size);SavedRoute(metadata,points,shape)}
     }
