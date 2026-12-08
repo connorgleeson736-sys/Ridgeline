@@ -137,7 +137,6 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
             insets}
         panel.addOnLayoutChangeListener{_,_,top2,_,bottom,_,oldTop,_,oldBottom->if(panel.visibility==View.VISIBLE&&bottom-top2!=oldBottom-oldTop)reportCover()}
         terrain.onPins={points,positions->place(points,positions)}
-        terrain.onLongPress={x,y->terrain.pick(x,y){hit->if(hit!=null)longPress(Coordinate(hit[0],hit[1]))}}
         planner.interceptTap={x,y->tapped(x,y)}
         waypoints.onChange={rebuildPins()}
         Recorder.listen(recorderChanged)
@@ -193,11 +192,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         loader.trackProfile(listOf(p,Coordinate(p.longitude+.00002,p.latitude))){values,fine->if(fine||values.firstOrNull()?.height!=null)done(values.firstOrNull()?.height)}
     }
 
-    // ---- Point card (press and hold the map) ----
-    private fun longPress(p:Coordinate){
-        if(mode==Mode.MEASURE){addRulerPoint(p);return}
-        showPoint(p)
-    }
+    // ---- Point card (no longer opened by press and hold: waypoints are placed from Create new) ----
     fun showPoint(p:Coordinate){
         open(Mode.POINT);dropped=p;rebuildPins()
         content.removeAllViews()
@@ -372,7 +367,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         content.addView(head)
         val detail=when{
             ruler.isEmpty()->"Tap the map where to measure from."
-            ruler.size==1->"Tap the map to measure to (press and hold works too)."
+            ruler.size==1->"Tap the map to measure to."
             else->listOfNotNull(if(ruler.size>2)"${ruler.size-1} legs · bearing of the last" else null,
                 rulerHeights?.let{"${FieldGeo.height(it.first)} up · ${FieldGeo.height(it.second)} down"}).joinToString(" · ").ifEmpty{"Tap to add more points."}
         }

@@ -253,7 +253,8 @@ enum Popups {
         if let s = host.viewWithTag(stackTag) as? UIStackView { host.bringSubviewToFront(s); return s }
         let s = UIStackView(); s.axis = .vertical; s.alignment = .center; s.spacing = 8; s.tag = stackTag
         s.isUserInteractionEnabled = true
-        host.pin(s, leading: 24, trailing: 24, guide: nil)
+        // Clear of the buttons in the top corners (kea and Locate at the left, Layers at the right).
+        host.pin(s, leading: 62, trailing: 52, guide: nil)
         s.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor, constant: 62).isActive = true  // Android: 62 dp
         return s
     }
@@ -268,9 +269,9 @@ enum Popups {
         guard let s = stack() else { return }
         let shown = s.arrangedSubviews.filter { $0.tag == toastTag }
         if shown.count >= 3 { shown.first?.removeFromSuperview() }
-        let label = PaddedLabel(); label.text = text; label.font = NativeUi.font(13.5); label.textColor = NativeUi.onInk
+        let label = PaddedLabel(); label.insets = UIEdgeInsets(top: 7, left: 13, bottom: 7, right: 13); label.text = text; label.font = NativeUi.font(12.5); label.textColor = NativeUi.onInk
         label.textAlignment = .center; label.numberOfLines = 4
-        label.backgroundColor = NativeUi.ink; label.layer.cornerRadius = 18; label.clipsToBounds = true
+        label.backgroundColor = NativeUi.ink; label.layer.cornerRadius = 15; label.clipsToBounds = true
         label.tag = toastTag; label.alpha = 0; label.isUserInteractionEnabled = false
         s.addArrangedSubview(label)
         UIView.animate(withDuration: 0.18) { label.alpha = 1 }

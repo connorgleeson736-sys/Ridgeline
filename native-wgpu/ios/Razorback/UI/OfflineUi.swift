@@ -18,7 +18,12 @@ final class OfflineUi: NSObject {
     private var regionName = ""
     /// A saved region open for editing on the Paint tab: Save changes downloads the new area as
     /// that region (what is already on the phone is reused) and then replaces it.
-    private struct Editing { let id: String; let name: String; let base: MapSettings.Base; let overlays: Bool; let draft: [Int: Int] }
+    private struct Editing {
+        let id: String; let name: String; let base: MapSettings.Base; let overlays: Bool; let draft: [Int: Int]
+        /// A rectangular region: it opens on the Region tab with its own bounds, maps, detail
+        /// and labels (the Region tab's own choices come back when the edit ends).
+        var rect: GeoBounds? = nil; var maps: [MapSettings.Base] = []; var zoomBefore = 0; var labelsBefore = true
+    }
     private var editing: Editing?
     private var topoTab = false
     /// The map's 2D/3D before the Region tab turned it 2D; restored after.
@@ -150,8 +155,8 @@ final class OfflineUi: NSObject {
         paintPane = paint; topoPane = topo
         // The download bar at the foot of each tab, under Download.
         content.addArrangedSubview(paint); content.addArrangedSubview(topo); showProgress()
-        if editing != nil { topoTab = false }
-        let tabs: UIView? = editing != nil ? nil : segmented(["Paint", "Region", "Te Araroa"], { [weak self] in self?.topoTab == true ? 1 : 0 }) { [weak self] i in
+        // The same tabs while a saved region is edited: it can be redone as a painting or a frame.
+        let tabs: UIView? = segmented(["Paint", "Region", "Te Araroa"], { [weak self] in self?.topoTab == true ? 1 : 0 }) { [weak self] i in
             guard let self = self else { return }
             switch i {
             case 0: if self.topoTab { self.select(false) }
@@ -1007,10 +1012,19 @@ final class OfflineUi: NSObject {
     private func editRegion(_ region: OfflineStore.Region, _ meta: OfflineStore.Metadata) {
         if downloading { toast("Wait for the current download to finish.", long: false); return }
         let cells = meta.cells.flatMap { PaintedArea.decode($0) } ?? rectangleCells(meta)
-        if cells.isEmpty { toast("This region cannot be edited.", long: false); return }
+        if cells.isEmpty && meta.cells != nil { toast("This region cannot be edited.", long: false); return }
         closeBar()
         editing = Editing(id: region.id, name: region.name, base: MapSettings.Base(rawValue: meta.basemap) ?? .LINZ, overlays: meta.overlays, draft: area.snapshot())
         area.replace(cells); forgetLines(); topoTab = false
+        // A rectangle opens on the Region tab (Paint and Te Araroa a tab away), as it was made.
+        if meta.cells == nil, var e = editing {
+            let base = e.base
+            e.rect = meta.bounds; e.zoomBefore = zoomChoice; e.labelsBefore = regionOverlays
+            e.maps = base == .TOPO ? [.TOPO] : regionBases.filter { $0 == base || meta.also.contains($0.rawValue) || ($0 == .TOPO && (meta.topo ?? meta.overlays)) }
+            editing = e
+            zoomChoice = zooms.firstIndex { $0 >= meta.zoom } ?? zooms.count - 1; regionOverlays = meta.overlays
+            topoTab = true
+        }
         // Painted along a track or route: opens in Line mode, its cards recolouring the line.
         if let line = meta.line.flatMap({ PaintedArea.decode($0) })?.keys.filter({ cells[$0] != nil }), !line.isEmpty {
             lineCells.formUnion(line); lineMode = true; erasing = false
@@ -1035,6 +1049,7 @@ final class OfflineUi: NSObject {
     private func endEditing() {
         guard let e = editing else { return }
         editing = nil
+        if e.rect != nil { zoomChoice = e.zoomBefore; regionOverlays = e.labelsBefore }
         area.replace(e.draft); forgetLines(); undoButton?.isEnabled = area.canUndo(); undoButton?.alpha = area.canUndo() ? 1 : 0.45
         scheduleEstimate(); refreshOverlay(true)
     }
@@ -1511,6 +1526,7 @@ final class OfflineUi: NSObject {
     private var pdfHigh: Bool { prefs.object(forKey: "pdfHigh") as? Bool ?? true }
     /// The maps a region download saves (in the order aerial, satellite, Topo); the map's own layer at first.
     private func regionMaps() -> [MapSettings.Base] {
+        if let e = editing, e.rect != nil { return e.maps }
         let saved = (prefs.string(forKey: "regionMaps") ?? "").components(separatedBy: ",").compactMap { MapSettings.Base(rawValue: $0) }
         let maps = regionBases.filter { saved.contains($0) }
         return maps.isEmpty ? [loader.settings.base] : maps
@@ -1575,10 +1591,11 @@ final class OfflineUi: NSObject {
             guard let self = self else { return "" }
             return self.pageSize == OfflineUi.CUSTOM ? "Custom (drag the corners)" : "\(self.pageSize) · \(self.landscape ? "landscape" : "portrait")"
         }
+        var pagePicked: () -> Void = {}
         let applyPage: () -> Void = { [weak self, weak overlay] in
             guard let self = self, let overlay = overlay else { return }
             if self.pageSize == OfflineUi.CUSTOM { overlay.custom() } else { overlay.page(self.pageSize, self.landscape) }
-            pageValue.text = pageText()
+            pageValue.text = pageText(); pagePicked()
         }
         let topoOnly: () -> Void = { [weak self] in
             guard let self = self else { return }
@@ -1596,7 +1613,7 @@ final class OfflineUi: NSObject {
                 guard let self = self else { return }
                 let chosen = self.regionBases.enumerated().filter { ticked[$0.offset] }.map { $0.element }
                 if chosen.isEmpty { return }
-                self.prefs.set(chosen.map { $0.rawValue }.joined(separator: ","), forKey: "regionMaps")
+                if self.editing?.rect != nil { self.editing?.maps = chosen } else { self.prefs.set(chosen.map { $0.rawValue }.joined(separator: ","), forKey: "regionMaps") }
                 if !chosen.contains(self.loader.settings.base) { self.loader.mapSettings.change { var s = $0; s.base = chosen[0]; return s } }
                 topoOnly(); self.refreshTopoInfo()
             }
@@ -1614,9 +1631,9 @@ final class OfflineUi: NSObject {
         }
         detailRow = row("Detail", detailValue) { [weak self] in
             guard let self = self, !self.regionMaps().allSatisfy({ $0 == .TOPO }) else { return }
-            pick("Detail", self.zoomNames, self.zoomChoice) { [weak self] i in self?.zoomChoice = i; self?.prefs.set(i, forKey: "regionZoom"); topoOnly(); self?.refreshTopoInfo() }
+            pick("Detail", self.zoomNames, self.zoomChoice) { [weak self] i in self?.zoomChoice = i; if self?.editing?.rect == nil { self?.prefs.set(i, forKey: "regionZoom") }; topoOnly(); self?.refreshTopoInfo() }
         }
-        includeRow = switchRow("Labels, tracks & huts", regionOverlays, note: "Names, tracks and huts over the aerial") { [weak self] c in self?.regionOverlays = c; self?.prefs.set(c, forKey: "regionOverlays"); self?.refreshTopoInfo() }
+        includeRow = switchRow("Labels, tracks & huts", regionOverlays, note: "Names, tracks and huts over the aerial") { [weak self] c in self?.regionOverlays = c; if self?.editing?.rect == nil { self?.prefs.set(c, forKey: "regionOverlays") }; self?.refreshTopoInfo() }
         _ = switchRow("Magnetic grid on PDF", prefs.bool(forKey: "magneticGrid")) { [weak self] c in self?.prefs.set(c, forKey: "magneticGrid") }
         // PDF quality: High keeps every line exact (NZ Topo lossless, no resizing) in a larger file.
         let qualityValue = value(); qualityValue.text = pdfHigh ? "High" : "Standard"
@@ -1626,7 +1643,7 @@ final class OfflineUi: NSObject {
                 self?.prefs.set(i == 1, forKey: "pdfHigh"); qualityValue.text = i == 1 ? "High" : "Standard"
             }
         }
-        let name = field("Region name", regionName)
+        let name = field("Region name", editing?.name ?? regionName)
         name.subviews.filter { $0.backgroundColor == NativeUi.line }.forEach { $0.isHidden = true }
         name.textAlignment = .left; name.font = NativeUi.font(14.5)
         name.constraints.filter { $0.firstAttribute == .height }.forEach { $0.constant = 30 }
@@ -1646,6 +1663,17 @@ final class OfflineUi: NSObject {
         _ = row("Exact coordinates", coordsValue) { grid.isHidden.toggle() }
         list.addArrangedSubview(grid)
         pane.addArrangedSubview(list)
+        // An edited rectangle keeps its exact bounds until the frame or the page is changed.
+        let editRect = editing?.rect
+        if let r = editRect {
+            showCoords(r); coordsEdited = true; grid.isHidden = false; coordsValue.text = "This region's"
+            if let first = regionMaps().first, !regionMaps().contains(loader.settings.base) { loader.mapSettings.change { var s = $0; s.base = first; return s } }
+        }
+        let useFrame: () -> Void = { [weak self] in
+            if editRect != nil && coordsEdited { coordsEdited = false; grid.isHidden = true; coordsValue.text = "Optional" }
+            self?.refreshTopoInfo()
+        }
+        overlay.onDrag = useFrame; pagePicked = useFrame
         topoOnly()
         let line = NativeUi.text("", 12.5); line.numberOfLines = 3
         onTap(line) { [weak self, weak line] in
@@ -1689,23 +1717,28 @@ final class OfflineUi: NSObject {
             do { try self.savePdf(try bounds(), self.regionName.isBlank ? "Razorback map" : self.regionName) } catch { self.toast("\(error)") }
         }
         pdf.accessibilityLabel = "Export PDF"; pdf.titleLabel?.font = NativeUi.buttonFont(13)
-        let download = smallButton("Download", primary: true, height: 46) { [weak self] in
+        let download = smallButton(editing != nil ? "Save changes" : "Download", primary: true, height: 46) { [weak self] in
             guard let self = self else { return }
             self.root.endEditing(true)
             if self.downloading { self.loader.cancelDownload(); return }
             do {
                 let b = try bounds()
-                self.regionName = name.text ?? ""
+                let edit = self.editing, typed = name.text ?? ""
+                if edit == nil { self.regionName = typed }
                 let f = DateFormatter(); f.dateFormat = "d MMM HH:mm"
-                let title = self.regionName.isBlank ? "Region " + f.string(from: Date()) : self.regionName
+                let title = !typed.isBlank ? typed : edit?.name ?? "Region " + f.string(from: Date())
                 self.downloading = true; self.downloadTitle = title; self.progressText = "Preparing…"; self.showProgress()
                 let maps = self.regionMaps(), imagery = maps.filter { $0 != .TOPO }
                 let progress: (String) -> Void = { [weak self] p in self?.progressText = p; self?.showProgress() }
                 if imagery.isEmpty {
-                    try self.loader.downloadRegion(title, b, zoom(), base: .TOPO, includeTopo: false, progress: progress) { [weak self] in self?.downloadDone() }
+                    try self.loader.downloadRegion(title, b, zoom(), base: .TOPO, includeTopo: false, replaces: edit?.id, progress: progress) { [weak self] in self?.downloadDone() }
                 } else {
-                    try self.loader.downloadRegion(title, b, zoom(), base: imagery[0], includeTopo: maps.contains(.TOPO), also: Array(imagery.dropFirst()), labels: self.regionOverlays,
+                    try self.loader.downloadRegion(title, b, zoom(), base: imagery[0], includeTopo: maps.contains(.TOPO), replaces: edit?.id, also: Array(imagery.dropFirst()), labels: self.regionOverlays,
                                                    progress: progress) { [weak self] in self?.downloadDone() }
+                }
+                if let edit = edit {
+                    self.endEditing(); if self.bar != nil { self.startRegion() }
+                    self.toast("Saving changes to \(edit.name)", long: false)
                 }
             } catch { self.downloading = false; self.showProgress(); line.textColor = NativeUi.orange; self.plain(line, "\(error)") }
         }
@@ -1847,6 +1880,8 @@ final class RegionFrameView: UIView {
     private(set) var box: [Double] = [0.15, 0.16, 0.85, 0.82]
     private var aspect = 0.0
     var onChange: () -> Void = {}
+    /// A corner was taken hold of (the frame is being reshaped by hand).
+    var onDrag: () -> Void = {}
     /// Height at the bottom covered by the panel (the frame stays above it).
     var bottomInset: CGFloat = 0 { didSet { setNeedsDisplay() } }
     private var dragging = -1
@@ -1908,7 +1943,7 @@ final class RegionFrameView: UIView {
     private func handleAt(_ p: CGPoint) -> Int { handles().firstIndex { hypot($0.0 - p.x, $0.1 - p.y) < 28 } ?? -1 }
     /// Only the handles take touches; the map moves under the rest.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { dragging >= 0 || handleAt(point) >= 0 }
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { if let t = touches.first { dragging = handleAt(t.location(in: self)) } }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { if let t = touches.first { dragging = handleAt(t.location(in: self)); if dragging >= 0 { onDrag() } } }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard dragging >= 0, let t = touches.first else { return }
         let p = t.location(in: self); resize(dragging, Double(p.x), Double(p.y))

@@ -28,6 +28,8 @@ internal class RegionFrame(context:Context):View(context){
     private var aspect=0.0
     /** Called after the frame changes size or shape. */
     var onChange:()->Unit={}
+    /** A corner was taken hold of (the frame is being reshaped by hand). */
+    var onDrag:()->Unit={}
     /** Height at the bottom covered by the panel (the frame stays above it). */
     var bottomInset=0;set(value){field=value;invalidate()}
     private val shade=Paint().apply{color=Color.argb(70,16,40,35)}
@@ -61,7 +63,7 @@ internal class RegionFrame(context:Context):View(context){
     override fun onTouchEvent(event:MotionEvent):Boolean{
         val c=corners();val points=listOf(c[0] to c[3],c[2] to c[3],c[2] to c[1],c[0] to c[1])
         when(event.actionMasked){
-            MotionEvent.ACTION_DOWN->{dragging=points.indexOfFirst{(x,y)->hypot(x-event.x,y-event.y)<28*dp};if(dragging<0)return false;parent?.requestDisallowInterceptTouchEvent(true);return true}
+            MotionEvent.ACTION_DOWN->{dragging=points.indexOfFirst{(x,y)->hypot(x-event.x,y-event.y)<28*dp};if(dragging<0)return false;onDrag();parent?.requestDisallowInterceptTouchEvent(true);return true}
             MotionEvent.ACTION_MOVE->if(dragging>=0){resize(dragging,event.x.toDouble(),event.y.toDouble());return true}
             MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->if(dragging>=0){dragging=-1;return true}
         }

@@ -143,8 +143,8 @@ internal object Popups {
 
     /** A short message: a small dark pill near the foot of the screen, gone after a moment. */
     fun toast(a:Activity,text:CharSequence,long:Boolean=false){
-        val pill=TextView(a).apply{this.text=text;textSize=13.5f;setTextColor(NativeUi.onInk);gravity=Gravity.CENTER;maxLines=4
-            setPadding(dp(a,16),dp(a,10),dp(a,16),dp(a,10));background=NativeUi.background(a,NativeUi.ink,18);elevation=dp(a,10).toFloat();alpha=0f
+        val pill=TextView(a).apply{this.text=text;textSize=12.5f;setTextColor(NativeUi.onInk);gravity=Gravity.CENTER;maxLines=4
+            setPadding(dp(a,13),dp(a,7),dp(a,13),dp(a,7));background=NativeUi.background(a,NativeUi.ink,15);elevation=dp(a,10).toFloat();alpha=0f
             accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE;tag=TOAST}
         val stack=stack(a)?:return
         // At most three messages at once: the oldest goes.
@@ -162,7 +162,7 @@ internal object Popups {
         val host=a.findViewById<FrameLayout>(android.R.id.content)?:return null
         host.findViewWithTag<LinearLayout>(STACK)?.let{host.bringChildToFront(it);return it}
         val column=LinearLayout(a).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL;tag=STACK;elevation=dp(a,40).toFloat();clipChildren=false;clipToPadding=false}
-        host.addView(column,FrameLayout.LayoutParams(-1,-2,Gravity.TOP).apply{topMargin=dp(a,62);leftMargin=dp(a,24);rightMargin=dp(a,24)})
+        host.addView(column,FrameLayout.LayoutParams(-1,-2,Gravity.TOP).apply{topMargin=dp(a,62);leftMargin=dp(a,62);rightMargin=dp(a,52)})
         return column
     }
     /** Adds [view] to the top column; [first]: above what is there (the download chip). */

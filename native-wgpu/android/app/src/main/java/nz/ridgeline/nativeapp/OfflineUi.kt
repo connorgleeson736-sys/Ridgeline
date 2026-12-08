@@ -71,7 +71,12 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private var regionName=""
     /** A saved region open for editing on the Paint tab: Save changes downloads the new area
      * as that region (what is already on the phone is reused) and then replaces it. */
-    private class Editing(val id:String,val name:String,val base:MapSettings.Base,val overlays:Boolean,val draft:Map<Int,Int>)
+    private class Editing(val id:String,val name:String,val base:MapSettings.Base,val overlays:Boolean,val draft:Map<Int,Int>){
+        /** A rectangular region: it opens on the Region tab with its own bounds, maps, detail
+         * and labels (the Region tab's own choices come back when the edit ends). */
+        var rect:TileLoader.Bounds?=null;var maps:List<MapSettings.Base> = emptyList()
+        var zoomBefore=0;var labelsBefore=true
+    }
     private var editing:Editing?=null
     private var topoTab=false
     /** Map style before the Topo tab switched to NZ Topo in 2D; restored after. */
@@ -262,10 +267,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             if(topo){stopPainting();openTopo(topoPane)}else{removeFrame();restoreStyle();topoPane.removeAllViews();startPainting()}
         }
         val e=editing
-        val tabs=if(e!=null)null else segmented(listOf("Paint","Region","Te Araroa"),{if(topoTab)1 else 0}){i->
+        // The same tabs while a saved region is edited: it can be redone as a painting or a frame.
+        val tabs=segmented(listOf("Paint","Region","Te Araroa"),{if(topoTab)1 else 0}){i->
             when(i){0->if(topoTab)select(false);1->if(!topoTab)select(true);else->root.post{openTeAraroa(null,"Offline maps"){startRegion()}}}}
         val heading=if(e!=null)NativeUi.text(activity,"Editing ${e.name}",13.5f) else null
-        if(e!=null)topoTab=false
         val panel=bottomPanel(heading,"Close offline maps",.5f,{closeBar();discardDraft()},content,under=tabs)
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel
         loader.coverageOverride=true
@@ -345,17 +350,24 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             root.post{if(bar===panel)terrain.coverage(out,doubleArrayOf(cx-half,cy-half,cx+half,cy+half))}
         }}
     }
-    /** Opens [region] on the Paint tab, its area painted at the detail it was saved at, to
-     * paint more, erase or change detail; Save changes replaces it. A rectangular region
-     * opens as its painted cells. */
+    /** Opens [region] for editing with the offline pages' own tabs: a painted region on the
+     * Paint tab (its area painted at the detail it was saved at), a rectangular one on the
+     * Region tab (its bounds, maps and detail; on Paint as its painted cells). Save changes
+     * replaces it. */
     private fun editRegion(region:OfflineStore.Region,meta:OfflineStore.Metadata){
         if(downloading){Popups.toast(activity,"Wait for the current download to finish.",false);return}
         val cells=meta.cells?.let{PaintedArea.decode(it)}?:rectangleCells(meta)
-        if(cells.isEmpty()){Popups.toast(activity,"This region cannot be edited.",false);return}
+        if(cells.isEmpty()&&meta.cells!=null){Popups.toast(activity,"This region cannot be edited.",false);return}
         closeBar()
         val base=runCatching{MapSettings.Base.valueOf(meta.basemap)}.getOrDefault(MapSettings.Base.LINZ)
         editing=Editing(region.id,region.name,base,meta.overlays,area.snapshot())
         area.replace(cells);forgetLines();topoTab=false
+        // A rectangle opens on the Region tab (Paint and Te Araroa a tab away), as it was made.
+        if(meta.cells==null)editing?.let{e->
+            e.rect=meta.bounds;e.zoomBefore=zoomChoice;e.labelsBefore=regionOverlays
+            e.maps=if(base==MapSettings.Base.TOPO)listOf(MapSettings.Base.TOPO) else regionBases.filter{it==base||it.name in meta.also||(it==MapSettings.Base.TOPO&&(meta.topo?:meta.overlays))}
+            zoomChoice=zooms.indexOfFirst{it>=meta.zoom}.let{if(it<0)zooms.lastIndex else it};regionOverlays=meta.overlays
+            topoTab=true}
         // Painted along a track or route: opens in Line mode, its cards recolouring the line.
         meta.line?.let{PaintedArea.decode(it)}?.keys?.filter{it in cells}?.takeIf{it.isNotEmpty()}?.let{line->
             lineCells+=line;lineMode=true;erasing=false
@@ -377,6 +389,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Ends an edit without saving (or after Save changes started): the user's own painting returns. */
     private fun endEditing(){
         val e=editing?:return;editing=null
+        if(e.rect!=null){zoomChoice=e.zoomBefore;regionOverlays=e.labelsBefore}
         area.replace(e.draft);forgetLines();undoButton?.let{it.isEnabled=area.canUndo();it.alpha=if(it.isEnabled)1f else .45f};scheduleEstimate();refreshOverlay(true)
     }
     /** After an edit is saved the bar stays open on an ordinary Paint tab. */
@@ -1090,6 +1103,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private var zoomChoice=prefs.getInt("regionZoom",2).coerceIn(0,4);private var regionOverlays=prefs.getBoolean("regionOverlays",true)
     /** The maps a region download saves (in the order aerial, satellite, Topo); the map's own layer at first. */
     private fun regionMaps():List<MapSettings.Base>{
+        editing?.takeIf{it.rect!=null}?.let{return it.maps}
         val saved=prefs.getString("regionMaps",null)?.split(",")?.mapNotNull{runCatching{MapSettings.Base.valueOf(it)}.getOrNull()}.orEmpty()
         return regionBases.filter{it in saved}.ifEmpty{listOf(loader.mapSettings.state.base)}
     }
@@ -1136,7 +1150,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         lateinit var mapValue:TextView;lateinit var pageValue:TextView;lateinit var detailValue:TextView
         lateinit var detailRow:View;lateinit var includeRow:View
         fun pageText()=if(pageSize==CUSTOM)"Custom (drag the corners)" else "$pageSize · ${if(landscape)"landscape" else "portrait"}"
-        fun applyPage(){if(pageSize==CUSTOM)overlay.custom()else overlay.page(pageSize,landscape);pageValue.text=pageText()}
+        var pagePicked:()->Unit={}
+        fun applyPage(){if(pageSize==CUSTOM)overlay.custom()else overlay.page(pageSize,landscape);pageValue.text=pageText();pagePicked()}
         fun topoOnly(){
             val maps=regionMaps();val topo=maps.all{it==MapSettings.Base.TOPO}
             mapValue.text=maps.joinToString(", "){baseNames[regionBases.indexOf(it)]}
@@ -1149,23 +1164,23 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         mapValue=setting("Maps"){
             val ticked=BooleanArray(regionBases.size){regionBases[it] in regionMaps()}
             Popups.tick(activity,"Maps to download",baseNames,baseNotes,ticked){on->val chosen=regionBases.filterIndexed{i,_->on[i]}
-                if(chosen.isNotEmpty()){prefs.edit().putString("regionMaps",chosen.joinToString(","){it.name}).apply();showOnMap();topoOnly();refreshTopoInfo()}}}
+                if(chosen.isNotEmpty()){val e=editing;if(e?.rect!=null)e.maps=chosen else prefs.edit().putString("regionMaps",chosen.joinToString(","){it.name}).apply();showOnMap();topoOnly();refreshTopoInfo()}}}
         val pageItems=pageNames.flatMap{n->if(n==CUSTOM)listOf(n) else listOf("$n portrait","$n landscape")}
         pageValue=setting("Page"){
             val now=if(pageSize==CUSTOM)CUSTOM else "$pageSize ${if(landscape)"landscape" else "portrait"}"
             pick("Page",pageItems,pageItems.indexOf(now)){i->val item=pageItems[i]
                 if(item==CUSTOM)pageSize=CUSTOM else{pageSize=item.substringBefore(' ');landscape=item.endsWith("landscape")}
                 applyPage()}}
-        detailValue=setting("Detail"){if(!regionMaps().all{it==MapSettings.Base.TOPO})pick("Detail",zoomNames,zoomChoice){zoomChoice=it;prefs.edit().putInt("regionZoom",it).apply();topoOnly();refreshTopoInfo()}}
+        detailValue=setting("Detail"){if(!regionMaps().all{it==MapSettings.Base.TOPO})pick("Detail",zoomNames,zoomChoice){zoomChoice=it;if(editing?.rect==null)prefs.edit().putInt("regionZoom",it).apply();topoOnly();refreshTopoInfo()}}
         detailRow=detailValue.parent as View
-        includeRow=switch("Labels, tracks & huts",regionOverlays,"Names, tracks and huts over the aerial"){c->regionOverlays=c;prefs.edit().putBoolean("regionOverlays",c).apply();refreshTopoInfo()}
+        includeRow=switch("Labels, tracks & huts",regionOverlays,"Names, tracks and huts over the aerial"){c->regionOverlays=c;if(editing?.rect==null)prefs.edit().putBoolean("regionOverlays",c).apply();refreshTopoInfo()}
         switch("Magnetic grid on PDF",prefs.getBoolean("magneticGrid",false)){c->prefs.edit().putBoolean("magneticGrid",c).apply()}
         // PDF quality: High keeps every line exact (NZ Topo lossless, no resizing) in a larger file.
         val qualityNames=listOf("Standard · smaller file","High · sharpest, larger file")
         lateinit var qualityValue:TextView
         qualityValue=setting("PDF quality"){pick("PDF quality",qualityNames,if(prefs.getBoolean("pdfHigh",true))1 else 0){i->prefs.edit().putBoolean("pdfHigh",i==1).apply();qualityValue.text=if(i==1)"High" else "Standard"}}
         qualityValue.text=if(prefs.getBoolean("pdfHigh",true))"High" else "Standard"
-        val name=EditText(activity).apply{setSingleLine();hint="Region name";setText(regionName);textSize=14.5f;background=null;setPadding(0,0,0,0);setTextColor(NativeUi.ink);setHintTextColor(NativeUi.hint)
+        val name=EditText(activity).apply{setSingleLine();hint="Region name";setText(editing?.name?:regionName);textSize=14.5f;background=null;setPadding(0,0,0,0);setTextColor(NativeUi.ink);setHintTextColor(NativeUi.hint)
             filters=arrayOf(android.text.InputFilter.LengthFilter(60))}
         divider();list.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(44)
             addView(TextView(activity).apply{text="Name";textSize=14.5f;setTextColor(NativeUi.ink)},LinearLayout.LayoutParams(-2,-2))
@@ -1180,6 +1195,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val coordsValue=setting("Exact coordinates"){grid.visibility=if(grid.visibility==View.GONE)View.VISIBLE else View.GONE}
         coordsValue.text="Optional"
         list.addView(grid,LinearLayout.LayoutParams(-1,-2))
+        // An edited rectangle keeps its exact bounds until the frame or the numbers are changed.
+        val editRect=editing?.rect
+        if(editRect!=null){showCoords(editRect);coordsEdited=true;grid.visibility=View.VISIBLE;coordsValue.text="This region's";showOnMap()}
+        fun useFrame(){if(editRect!=null&&coordsEdited){coordsEdited=false;grid.visibility=View.GONE;coordsValue.text="Optional"}}
+        overlay.onDrag={useFrame();refreshTopoInfo()};pagePicked={useFrame();refreshTopoInfo()}
         pane.addView(list,LinearLayout.LayoutParams(-1,-2))
         topoOnly()
         val line=NativeUi.text(activity,"",12.5f);topoInfo=line
@@ -1210,15 +1230,18 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             regionName=name.text.toString()
             try{savePdf(bounds(),regionName.ifBlank{"Razorback map"})}catch(e:Exception){Popups.toast(activity,e.message?:"Could not save the PDF.",true)}
         }
-        val download=NativeUi.button(activity,"Download",true){
+        val download=NativeUi.button(activity,if(editing!=null)"Save changes" else "Download",true){
             if(downloading){loader.cancelDownload();return@button}
             try{
                 val b=bounds();val maps=regionMaps();loader.regionEstimate(b,zoom(),maps,regionOverlays)
                 val imagery=maps.filter{it!=MapSettings.Base.TOPO}
-                regionName=name.text.toString();val title=regionName.ifBlank{"Region "+java.text.SimpleDateFormat("d MMM HH:mm",java.util.Locale.getDefault()).format(java.util.Date())}
+                val edit=editing
+                val typed=name.text.toString();if(edit==null)regionName=typed
+                val title=typed.ifBlank{edit?.name?:("Region "+java.text.SimpleDateFormat("d MMM HH:mm",java.util.Locale.getDefault()).format(java.util.Date()))}
                 downloading=true;downloadTitle=title;progressText="Preparing…";showProgress()
-                if(imagery.isEmpty())loader.downloadRegion(title,b,zoom(),MapSettings.Base.TOPO,false,progress={progressText=it;showProgress()}){downloadDone()}
-                else loader.downloadRegion(title,b,zoom(),imagery[0],MapSettings.Base.TOPO in maps,also=imagery.drop(1),labels=regionOverlays,progress={progressText=it;showProgress()}){downloadDone()}
+                if(imagery.isEmpty())loader.downloadRegion(title,b,zoom(),MapSettings.Base.TOPO,false,replaces=edit?.id,progress={progressText=it;showProgress()}){downloadDone()}
+                else loader.downloadRegion(title,b,zoom(),imagery[0],MapSettings.Base.TOPO in maps,replaces=edit?.id,also=imagery.drop(1),labels=regionOverlays,progress={progressText=it;showProgress()}){downloadDone()}
+                if(edit!=null){endEditing();tabsAfterEdit();Popups.toast(activity,"Saving changes to ${edit.name}",false)}
             }catch(e:Exception){downloading=false;showProgress();line.setTextColor(NativeUi.orange);line.text=e.message?:"Region could not be started."}
         }
         // Footer: the size on the left, PDF and Download on the right.
