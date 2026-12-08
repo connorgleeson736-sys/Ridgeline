@@ -43,7 +43,9 @@ final class TrackSheet: NSObject {
     var stats: [StatLabel] = ["Distance", "Ascent", "Descent", "Highest"].map { StatLabel($0) }
     let statsRow = UIStackView()
     /// Today's avalanche danger where the line enters a rated region (AvalancheNotice).
-    private let avalanche = AvalancheNotice(top: 10, bottom: 0)
+    let avalanche = AvalancheNotice(top: 6, bottom: 4)
+    /// The last alerts shown, to show again with or without the avalanche warning.
+    var lastAlerts: (() -> Void)?
     let body = NativeUi.column()
     let bodyScroll = UIScrollView()
     let chart = ElevationProfileView()
@@ -107,6 +109,7 @@ final class TrackSheet: NSObject {
         self.root = root; self.loader = loader
         nobo = (UserDefaults(suiteName: "te-araroa") ?? .standard).bool(forKey: "nobo")
         super.init()
+        avalanche.onChange = { [weak self] in self?.warningsChanged() }
         panel.backgroundColor = NativeUi.paper; panel.layer.cornerRadius = 20; panel.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         panel.elevate(12); panel.isHidden = true
         skirt.backgroundColor = NativeUi.paper
@@ -170,7 +173,7 @@ final class TrackSheet: NSObject {
         saveButton.setTitle("Save as route", for: .normal); TrackSheet.outlined(saveButton, NativeUi.ink, NativeUi.line)
         offlineButton.setTitle("Download for offline", for: .normal); TrackSheet.outlined(offlineButton, NativeUi.ink, NativeUi.line)
         intro.isHidden = true
-        spaced(statsRow, 0); body.addArrangedSubview(avalanche.view); spaced(taTop, 10); spaced(optionScroll, 8); spaced(chart, 8, 230); spaced(partScroll, 10); spaced(partText, 4)
+        spaced(statsRow, 0); spaced(taTop, 10); spaced(optionScroll, 8); spaced(chart, 8, 230); spaced(partScroll, 10); spaced(partText, 4)
         spaced(walkTitle, 12); spaced(intro, 12); spaced(docAlerts, 12); spaced(taBelow, 12); spaced(factsScroll, 12); spaced(huts, 10)
         spaced(sections, 8); spaced(page, 16, 44); spaced(saveButton, 10, 44); spaced(offlineButton, 10, 44); spaced(offlineStatus, 6); spaced(taLink, 16); spaced(fine, 14)
         for v in [taTop, optionScroll, partScroll, partText, walkTitle, intro, docAlerts, taBelow, factsScroll, huts, sections, page, saveButton, offlineButton, offlineStatus, taLink, fine] as [UIView] { show(v, false) }
@@ -292,7 +295,7 @@ final class TrackSheet: NSObject {
         chart.data([]); chart.markers = []; chart.message = ""; show(chart, !hut)
         trackTitle = title; show(walkTitle, false); clear(sections)
         show(intro, false); intro.text = ""; show(factsScroll, false); facts.arrangedSubviews.forEach { $0.removeFromSuperview() }; clear(huts); show(page, false); page.setTitle("DOC page", for: .normal)
-        aside.subviews.forEach { $0.removeFromSuperview() }; clear(taTop); clear(taBelow); clear(docAlerts); clear(taLink)
+        aside.subviews.forEach { $0.removeFromSuperview() }; clear(taTop); clear(taBelow); clear(docAlerts); lastAlerts = nil; clear(taLink)
         show(saveButton, false); show(offlineButton, false); show(offlineStatus, false); show(fine, false); show(statsRow, true)
         onLine(nil, nil); onPoint(nil); onRange([]); loader.cancelTrackProfile(); chart.showAll(); lineNow = []; avalanche.update([], nil)
         if panel.isHidden { panel.isHidden = false; root.layoutIfNeeded(); panel.transform = CGAffineTransform(translationX: 0, y: full()) }

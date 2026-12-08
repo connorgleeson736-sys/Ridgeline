@@ -10,7 +10,7 @@ final class LabelRaster {
     private static let SCALE: CGFloat = 2
     private static let WIDTH = 2048
     private struct Packed { let label: TopographyStyle.Label; let text: [String]; let x: Int; let y: Int; let width: Int; let height: Int }
-    private struct SpriteKey: Hashable { let text: String; let size: Float; let color: Int32; let bold: Bool; let circle: Bool; let font: String; let halo: Int32 }
+    private struct SpriteKey: Hashable { let text: String; let size: Float; let color: Int32; let bold: Bool; let circle: Bool; let font: String; let halo: Int32; let image: MapSpriteImage? }
     private let assets: AssetSource
     private var sprites: [SpriteKey: Packed] = [:]
     private var store: PixelStore?
@@ -114,16 +114,18 @@ final class LabelRaster {
         var dirty = false, grew = false, top = Int.max, bottom = 0
         var drawn: [(Packed, [UInt8])] = []
         for label in input.prefix(512) {
-            let key = SpriteKey(text: label.text, size: label.size, color: label.color, bold: label.bold, circle: label.circle, font: label.font, halo: label.halo)
+            let key = SpriteKey(text: label.text, size: label.size, color: label.color, bold: label.bold, circle: label.circle, font: label.font, halo: label.halo, image: label.sprite)
             var slot = sprites[key]
             if slot == nil {
                 let size = CGFloat(label.size) * S
-                guard let font = face(label, size) else { continue }
-                let paint = Paint(font: font, kern: label.font.isEmpty || !label.path.isEmpty ? 0 : 0.16 * size)
-                let lines = label.circle ? [] : wrap(label.text, paint, size * 9)
-                let widest = lines.map { paint.measure($0) }.max() ?? 1
-                let w = label.circle ? Int(ceil(size * 2 + 8)) : Int(ceil(widest + 8 * S))
-                let h = label.circle ? w : Int(ceil(Double(lines.count) * Double(size) * 1.25 + 8 * Double(S)))
+                let image = label.sprite
+                let font: CTFont? = image != nil ? nil : face(label, size)
+                if image == nil && font == nil { continue }
+                let paint = font.map { Paint(font: $0, kern: label.font.isEmpty || !label.path.isEmpty ? 0 : 0.16 * size) }
+                let lines = label.circle || paint == nil ? [] : wrap(label.text, paint!, size * 9)
+                let widest = lines.map { paint!.measure($0) }.max() ?? 1
+                let w = image?.width ?? (label.circle ? Int(ceil(size * 2 + 8)) : Int(ceil(widest + 8 * S)))
+                let h = image?.height ?? (label.circle ? w : Int(ceil(Double(lines.count) * Double(size) * 1.25 + 8 * Double(S))))
                 if w > W - 4 || h > 512 { continue }
                 if nextX + w > W { nextX = 2; nextY += rowHeight + 2; rowHeight = 0 }
                 if nextY + h > 2048 {
@@ -141,7 +143,7 @@ final class LabelRaster {
                 let p = Packed(label: label, text: lines, x: nextX, y: nextY, width: w, height: h)
                 slot = p; sprites[key] = p; nextX += w + 2; rowHeight = max(rowHeight, h); dirty = true
                 top = min(top, p.y); bottom = max(bottom, p.y + h)
-                drawn.append((p, sprite(p, paint, size)))
+                drawn.append((p, image?.pixels ?? sprite(p, paint!, size)))
             }
             packed.append((label, slot!))
         }

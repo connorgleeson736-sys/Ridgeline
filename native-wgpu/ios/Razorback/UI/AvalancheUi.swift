@@ -184,6 +184,10 @@ final class AvalancheNotice {
     private let box = UIView()
     private let column = NativeUi.column()
     private var line: [Coordinate] = [], highest: Double?
+    /// Whether a warning is showing; [onChange] when that or its text changes.
+    private(set) var shown = false
+    var onChange: () -> Void = {}
+    private func hideNotice() { view.isHidden = true; if shown { shown = false; onChange() } }
     init(top: CGFloat = 6, bottom: CGFloat = 0) {
         box.layer.cornerRadius = 12; view.isHidden = true
         view.pin(box, top: top, leading: 0, bottom: bottom, trailing: 0)
@@ -196,12 +200,12 @@ final class AvalancheNotice {
         show()
     }
     private func show() {
-        guard let data = AvalancheFeed.shared.data, !line.isEmpty else { view.isHidden = true; return }
+        guard let data = AvalancheFeed.shared.data, !line.isEmpty else { hideNotice(); return }
         let step = max(1, line.count / 400)
         var seen = Set<Int>(), hits: [Avalanche.Region] = []
         for (i, p) in line.enumerated() where i % step == 0 || i == line.count - 1 { if let r = data.regionAt(p), seen.insert(r.id).inserted { hits.append(r) } }
         let rated = hits.compactMap { r -> (Avalanche.Region, Avalanche.Forecast)? in data.forecast(r).flatMap { $0.current() && $0.rating > 0 ? (r, $0) : nil } }.max { $0.1.rating < $1.1.rating }
-        guard let pair = rated else { view.isHidden = true; return }
+        guard let pair = rated else { hideNotice(); return }
         let (region, f) = pair
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let tint = NativeUi.argb(Avalanche.colour(f.rating))
@@ -223,6 +227,6 @@ final class AvalancheNotice {
         }
         let link = AvalancheFeed.link("\(AvalancheFeed.issued(f)) · Full advisory ›", region.page)
         let wrap = UIView(); wrap.pin(link, top: 4, leading: 0, bottom: 0, trailing: 0); column.addArrangedSubview(wrap)
-        view.isHidden = false
+        view.isHidden = false; shown = true; onChange()
     }
 }

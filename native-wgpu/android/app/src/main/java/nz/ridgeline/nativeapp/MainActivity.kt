@@ -213,6 +213,8 @@ class MainActivity:Activity(){
                         else->orElse()
                     }}
                     fun hunting(){if(loader.mapSettings.state.hunting)mapLayers.huntingAt(hit[0],hit[1]){areas->HuntingDetails.show(this,areas)}}
+                    // The painted "Te Araroa" along the trail: the trail's page.
+                    if(mapLayers.teAraroaNameAt(hit[0],hit[1])){trackSheet.showTeAraroa();return@pick}
                     if(trackSheet.inTeAraroa)mapLayers.teAraroaAt(hit[0],hit[1],zoom){slug->if(slug!=null)trackSheet.showTaSection(slug)else tracks(::hunting)}
                     else tracks{mapLayers.teAraroaAt(hit[0],hit[1],zoom){slug->if(slug!=null)trackSheet.showTaSection(slug)else hunting()}}}
             }

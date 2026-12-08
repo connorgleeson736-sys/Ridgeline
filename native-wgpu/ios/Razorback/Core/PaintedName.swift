@@ -52,6 +52,28 @@ enum PaintedName {
         guard let was = was else { return right < 0 }
         return was ? right < 0.2 : right < -0.2
     }
+    /// Whether [p] (Mercator) falls on the name as [lines] paints it: within about its
+    /// height of the letters' middles, along the span the letters take.
+    static func covers(_ font: Font, _ curve: [VectorTile.Point], _ height: Double, _ above: Double, _ p: VectorTile.Point) -> Bool {
+        if curve.count < 2 || font.height <= 0 { return false }
+        let c = Curve(curve)
+        if c.length <= 0 { return false }
+        let total = font.width * height / font.height, mid = c.length / 2, d = max(total * 0.02, 1e-12)
+        var s = mid - total / 2
+        while s <= mid + total / 2 {
+            let a = c.at(s - d), b = c.at(s + d)
+            var tx = b.0 - a.0, ty = b.1 - a.1; let l = hypot(tx, ty)
+            if l > 0 {
+                tx /= l; ty /= l
+                var nx = -ty, ny = tx
+                if ny > 0 { nx = -nx; ny = -ny }
+                let o = c.at(s)
+                if hypot(p.x - (o.0 + nx * above), p.y - (o.1 + ny * above)) < height * 0.9 { return true }
+            }
+            s += total / 60
+        }
+        return false
+    }
     /// The lines painting [font]'s text [height] tall (Mercator units: the ink's height)
     /// centred on [curve]'s middle, letter by letter along it, each letter turned to the
     /// curve there; [above]: how far its middle sits north of the curve (Mercator).

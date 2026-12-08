@@ -48,6 +48,9 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private let heading = UIView()
     private let spacer = UIView()
     private let rangeBadges: [UILabel]
+    /// The map's pictures for A and B changed (MapViewController hands them to MapLayers).
+    var onSprites: ([MapSprite]) -> Void = { _ in }
+    private lazy var rangeImages = rangeBadges.map { MapSprites.of($0) }
     // Wiring (MainActivity).
     var onIdleTap: (Double, Double) -> Void = { _, _ in }
     /// Taps before onIdleTap (the ruler, a point card): true when taken.
@@ -101,7 +104,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         rangeBadges = [("A", ElevationProfileView.START), ("B", ElevationProfileView.END)].map { label, color in
             let b = UILabel(); b.text = label; b.font = NativeUi.font(10, bold: true); b.textColor = .white; b.textAlignment = .center
             b.backgroundColor = color; b.layer.cornerRadius = 11; b.layer.borderWidth = 2; b.layer.borderColor = UIColor.white.cgColor; b.clipsToBounds = true
-            b.isHidden = true; b.frame = CGRect(x: 0, y: 0, width: 22, height: 22)
+            b.frame = CGRect(x: 0, y: 0, width: 22, height: 22)
             return b
         }
         super.init()
@@ -151,15 +154,10 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             self.summary.isHidden = !(expanded && self.controller.state.drawing && !(self.summary.text ?? "").isEmpty)
             if !expanded { self.chart.clearInspection() }
         }
-        for b in rangeBadges { mapHost.addSubview(b) }
-        terrain.onRangeMarkers = { [weak self] points, positions in
+        // A and B are drawn by the renderer with the map's names, so they stay on the ground.
+        terrain.onRangeSprites = { [weak self] points in
             guard let self = self else { return }
-            let scale = CGFloat(self.terrain.pixelScaleValue)
-            for (i, badge) in self.rangeBadges.enumerated() {
-                let shown = i < points.count && i * 3 + 2 < positions.count && positions[i * 3 + 2] > 0
-                badge.isHidden = !shown
-                if shown { badge.center = CGPoint(x: CGFloat(positions[i * 3]) / scale, y: CGFloat(positions[i * 3 + 1]) / scale) }
-            }
+            self.onSprites(points.prefix(2).enumerated().map { MapSprite(point: $0.element, image: self.rangeImages[$0.offset]) })
         }
         // The chart draws its own readout; the map shows one cursor, or A and B.
         chart.onInspect = { [weak self] p, _ in if self?.chart.rangeEnds() == nil { self?.onProfilePoint(p.point) } }

@@ -100,6 +100,21 @@ internal object PaintedName {
         }
         return halos+fills
     }
+    /** Whether [p] (Mercator) falls on the name as [lines] paints it: within about its
+     * height of the letters' middles, along the span the letters take. */
+    fun covers(font:Font,curve:List<VectorTile.Point>,height:Double,above:Double,p:VectorTile.Point):Boolean{
+        if(curve.size<2||font.height<=0)return false
+        val c=Curve(curve);if(c.length<=0)return false
+        val total=font.width*height/font.height;val mid=c.length/2;val d=max(total*.02,1e-12)
+        var s=mid-total/2
+        while(s<=mid+total/2){
+            val a=c.at(s-d);val b=c.at(s+d);var tx=b[0]-a[0];var ty=b[1]-a[1];val l=hypot(tx,ty)
+            if(l>0){tx/=l;ty/=l;var nx=-ty;var ny=tx;if(ny>0){nx=-nx;ny=-ny}
+                val o=c.at(s);if(hypot(p.x-(o[0]+nx*above),p.y-(o[1]+ny*above))<height*.9)return true}
+            s+=total/60
+        }
+        return false
+    }
     /** The inside of [contours] along the row [y] (non-zero winding, as fonts are filled). */
     internal fun spans(contours:List<List<DoubleArray>>,y:Double):List<Pair<Double,Double>>{
         val hits=ArrayList<Pair<Double,Int>>()

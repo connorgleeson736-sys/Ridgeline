@@ -726,15 +726,24 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         val height=NAME_PX/(512.0*2.0.pow(band+.5))
         // The website's curve for these zooms: farther out, longer and smoother.
         val curveBand=when{band<7->0;band<9->1;else->2}
+        val hits=ArrayList<Triple<List<VectorTile.Point>,Double,Double>>()
         return taNameCurves(t).mapIndexedNotNull{index,(island,curves)->
             val curve=curves.getOrNull(curveBand)?.takeIf{it.size>=2}?.map{VectorTile.Point((it.longitude+180)/360,CameraMath.mercatorY(it.latitude))}?:return@mapIndexedNotNull null
             val reversed=PaintedName.reversed(PaintedName.chord(font,curve,height),pose.bearing.toDouble(),nameReversed[island]).also{nameReversed[island]=it}
             // The North Island's sits on its curve (moved east of the trail); the South
             // Island's above it, as on the website.
             val above=if(island=="north")0.0 else height*1.2
+            hits.add(Triple(curve,height,above))
             nameGroups.getOrPut("$island:$band:$reversed"){
                 group(400,index,band*2+(if(reversed)1 else 0),doubleArrayOf(0.0,0.0,1.0,1.0),PaintedName.lines(font,curve,height,reversed,above,0xFFB8152F.toInt(),0xD9FAF3E4.toInt(),TA_ORDER+3))}
-        }
+        }.also{nameHits=hits}
+    }
+    /** Where the painted names lie now (curve, height, offset north), for taps on them. */
+    @Volatile private var nameHits=emptyList<Triple<List<VectorTile.Point>,Double,Double>>()
+    /** Whether a tap at this ground point lands on the painted "Te Araroa" name. */
+    fun teAraroaNameAt(longitude:Double,latitude:Double):Boolean{
+        val font=nameFont?:return false;val p=VectorTile.Point((longitude+180)/360,CameraMath.mercatorY(latitude))
+        return nameHits.any{(curve,height,above)->PaintedName.covers(font,curve,height,above,p)}
     }
     private fun taWidths(z:Int)=when{z<=5->2.6f to 1.3f;z<=8->3.2f to 1.7f;z<=11->4f to 2.2f;else->4.8f to 2.7f}
     private fun taPaths(t:TeAraroa,z:Int)=taCache.getOrPut(z){
@@ -811,6 +820,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         val state=loader.mapSettings.state;val pose=view.planningPose;val zoom=floor(pose.zoom*4)/4
         val ordered=current.sortedWith(compareBy<GpuUploadQueue.Id>{it.z}.thenBy{it.x}.thenBy{it.y})
         val painted=if(state.teAraroa)teAraroa?.let{paintedNames(it,pose)}else null
+        if(painted==null)nameHits=emptyList()
         val key=listOf(state,ordered,tiles.mapValues{it.value.body.stamp?.fingerprint?:it.value.body.bytes.hashCode()},zoom,huntingRevision,huntingWanted,docRevision,taWanted,taRevision,painted,avWanted,avRevision,spriteRevision)
         if(key==lastKey)return;lastKey=key
         // Like MapLibre's buckets: each source tile is decoded, styled, clipped and

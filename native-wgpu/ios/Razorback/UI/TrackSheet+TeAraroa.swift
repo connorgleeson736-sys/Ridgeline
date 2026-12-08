@@ -376,20 +376,28 @@ extension TrackSheet {
     }
     /// An alerts box: collapsed to its count, each alert folded (one alone opened);
     /// nothing when none. [saved]: the alerts are the copy saved then (offline).
-    func alerts(_ box: UIStackView, _ list: [TeAraroa.Alert]?, _ noun: String, _ failed: String, _ page: String, _ d: TeAraroa?, _ saved: Date? = nil) {
+    /// The avalanche warning joins the alerts box (one fold: "2 DOC and avalanche warnings").
+    func warningsChanged() {
+        if let again = lastAlerts { again() } else { alerts(docAlerts, [], "DOC alert", "", "", nil, remember: false) }
+    }
+    func alerts(_ box: UIStackView, _ list: [TeAraroa.Alert]?, _ noun: String, _ failed: String, _ page: String, _ d: TeAraroa?, _ saved: Date? = nil, remember: Bool = true) {
+        if remember { lastAlerts = { [weak self, weak box] in if let self = self, let box = box { self.alerts(box, list, noun, failed, page, d, saved, remember: false) } } }
         box.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if let l = list, l.isEmpty, saved == nil { show(box, false); return }
+        avalanche.view.removeFromSuperview()
+        let snow = avalanche.shown
+        func addSnow(_ to: UIStackView) { if snow { to.addArrangedSubview(avalanche.view) } }
+        if let l = list, l.isEmpty, saved == nil, !snow { show(box, false); return }
         let dark = box.traitCollection.userInterfaceStyle == .dark
         box.backgroundColor = dark ? NativeUi.rgb(70, 44, 30) : NativeUi.rgb(253, 236, 224); box.layer.cornerRadius = 12
         box.isLayoutMarginsRelativeArrangement = true; box.layoutMargins = UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
         let ink = dark ? NativeUi.rgb(255, 214, 190) : NativeUi.rgb(110, 48, 16)
         guard let list = list else {
-            box.addArrangedSubview(links(["⚠  \(failed)  ", ("Check them ↗", { [weak self] in self?.open(page) } as () -> Void)], color: ink)); show(box, true); return
+            box.addArrangedSubview(links(["⚠  \(failed)  ", ("Check them ↗", { [weak self] in self?.open(page) } as () -> Void)], color: ink)); addSnow(box); show(box, true); return
         }
         if let s = saved {
             let f = DateFormatter(); f.dateFormat = "d MMM, h:mm a"
             let l = label("Offline · \(noun.lowercased())s as saved \(f.string(from: s))", 12, ink); l.alpha = 0.85; box.addArrangedSubview(l)
-            if list.isEmpty { box.addArrangedSubview(label("None then.", 13, ink)); show(box, true); return }
+            if list.isEmpty { box.addArrangedSubview(label("None then.", 13, ink)); addSnow(box); show(box, true); return }
         }
         let items = NativeUi.column(); items.isHidden = true
         let chevron = label("▸", 14, ink, bold: true)
@@ -400,10 +408,14 @@ extension TrackSheet {
         }
         heading.accessibilityLabel = "Show \(noun.lowercased())s"; heading.isAccessibilityElement = true
         let headLine = NativeUi.row()
-        let headText = label("⚠  " + (list.count == 1 ? noun : "\(list.count) \(noun)s"), 14, ink, bold: true); headText.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let count = list.count + (snow ? 1 : 0)
+        let titleText = !snow ? (list.count == 1 ? noun : "\(list.count) \(noun)s")
+            : list.isEmpty ? "Avalanche warning" : "\(count) \(noun.replacingOccurrences(of: " alert", with: "")) and avalanche warnings"
+        let headText = label("⚠  " + titleText, 14, ink, bold: true); headText.setContentHuggingPriority(.defaultLow, for: .horizontal)
         headLine.addArrangedSubview(headText); headLine.addArrangedSubview(chevron)
         heading.pin(headLine, top: 0, leading: 0, bottom: 0, trailing: 0); heading.heightAnchor.constraint(equalToConstant: 30).isActive = true
         box.addArrangedSubview(heading); box.addArrangedSubview(items)
+        addSnow(items)
         for a in list {
             let whereText = a.from != nil && d != nil ? "km \(km(a.from!))" + (a.to != nil && a.to != a.from ? "–\(km(a.to!))" : "") + " SOBO" : ""
             let text = label(a.text, 13, ink); text.isHidden = list.count != 1

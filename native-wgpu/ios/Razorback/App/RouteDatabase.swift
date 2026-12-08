@@ -44,7 +44,7 @@ final class RouteDatabase: RouteStorage {
     }
     func summaries() throws -> [RouteSummary] {
         lock.lock(); defer { lock.unlock() }
-        let s = try prepare("SELECT id, name, point_count, length_m, updated FROM routes ORDER BY seq DESC")
+        let s = try prepare("SELECT id, name, point_count, length_m, updated FROM routes ORDER BY updated DESC, seq DESC")
         defer { sqlite3_finalize(s) }
         var out: [RouteSummary] = []
         while sqlite3_step(s) == SQLITE_ROW { out.append(summary(s)) }

@@ -215,6 +215,8 @@ final class LabelPlacement {
             if i * 3 + 2 >= projected.count || projected[i * 3 + 2] == 0 { continue }
             let px = projected[i * 3], py = projected[i * 3 + 1]
             if px < 0 || py < 0 || px > w || py > h { continue }
+            // Pictures fixed to the map: always shown, taking no space from names.
+            if row.label.sprite != nil { selected.append(Placed(index: i, x: -row.width / 2, y: row.label.anchor == "bottom" ? -row.height : -row.height / 2)); continue }
             if row.label.circle { selected.append(Placed(index: i, x: -row.width / 2, y: -row.height / 2)); remember(row.label, "circle"); continue }
             let spacing = row.label.spacing * scale
             if spacing > 0, let p = named[row.label.text] {

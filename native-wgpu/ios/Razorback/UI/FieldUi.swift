@@ -36,10 +36,18 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     private weak var recordChipDrawn: DrawnView?
     private let recordChipLabel = UILabel()
 
-    // ---- Pins over the map ----
-    private let pinLayer = PassThroughView()
-    private struct Pin { let at: Coordinate; let view: UIView; let ax: CGFloat; let ay: CGFloat }
-    private var pins: [Pin] = []
+    // ---- Pictures fixed to the map (drawn by the renderer with the names) ----
+    /// The map's pictures changed (MapViewController hands them to MapLayers).
+    var onSprites: ([MapSprite]) -> Void = { _ in } { didSet { rebuildPins() } }
+    /// The waypoints shown, and where they stand on screen (pixels), for taps on them.
+    private var pins: [Waypoint] = []
+    private var pinPositions: [Float] = []
+    private var pinImages: [Int: MapSpriteImage] = [:]
+    private var dotImages: [String: MapSpriteImage] = [:]
+    private lazy var targetImage = MapSprites.drawn(CGSize(width: 34, height: 34)) { c, b in FieldUi.drawTarget(c, b) }
+    /// While a new waypoint waits for its place: where a map tap puts it.
+    private var onPlace: ((Coordinate) -> Void)?
+    private weak var placeHint: UIView?
     private var dropped: Coordinate?
     var showWaypoints = true { didSet { if oldValue != showWaypoints { rebuildPins() } } }
 
@@ -81,9 +89,6 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         panel.topAnchor.constraint(greaterThanOrEqualTo: root.safeAreaLayoutGuide.topAnchor).isActive = true
         panel.onHeight = { [weak self] in self?.reportCover() }
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
-        // Pins ride just above the map.
-        mapHost.insertSubview(pinLayer, aboveSubview: terrain)
-        mapHost.pin(pinLayer, top: 0, leading: 0, bottom: 0, trailing: 0)
         terrain.onPins = { [weak self] points, positions in self?.place(points, positions) }
         terrain.onLongPress = { [weak self] x, y in
             guard let self = self, let hit = self.terrain.pick(x, y), let p = Coordinate.valid(hit.0, hit.1) else { return }
@@ -120,7 +125,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     private func open(_ next: Mode) {
         let wasOpen = !panel.isHidden
         if next != .measure && mode == .measure { endMeasure() }
-        mode = next; panel.isHidden = false
+        mode = next; panel.isHidden = false; onPlace = nil
         root.bringSubviewToFront(panel)
         for v in root.subviews where v is PassThroughView { root.bringSubviewToFront(v) }
         if !wasOpen { onShown() }
@@ -129,6 +134,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     private func clear() { content.arrangedSubviews.forEach { $0.removeFromSuperview() }; recordViews = nil }
     /// Closes the bar (a recording carries on; the ruler is cleared).
     func hide() {
+        endPlace(); onPlace = nil
         if mode == .none && panel.isHidden { return }
         if mode == .measure { endMeasure() }
         root.endEditing(true)
@@ -252,9 +258,10 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
             button("Measure") { [weak self] in self?.startMeasure(w.point) },
             delete]), top: 10))
     }
-    private func editWaypoint(_ existing: Waypoint?, _ at: Coordinate, _ knownHeight: Double?) {
+    private func editWaypoint(_ existing: Waypoint?, _ place: Coordinate?, _ knownHeight: Double?) {
         let fromRecording = returnToRecording
-        open(.edit); returnToRecording = fromRecording; dropped = at; rebuildPins(); clear()
+        open(.edit); returnToRecording = fromRecording; dropped = place; rebuildPins(); clear()
+        var at = place
         var kind = existing?.kind ?? 0, height = knownHeight
         content.addArrangedSubview(padded(title(existing == nil ? "New waypoint" : "Edit waypoint", 16), bottom: 8))
         func field(_ hint: String, _ value: String, _ max: Int) -> LimitedField {
@@ -289,9 +296,15 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         styleKinds()
         content.addArrangedSubview(padded(kinds, top: 8))
         let whereLabel = muted("", 12)
-        func describe() { whereLabel.text = [NzGrid.topo50(at), height.map(FieldGeo.height)].compactMap { $0 }.joined(separator: " · ") }
-        describe()
-        if height == nil { heightAt(at) { [weak self] h in guard let self = self, self.mode == .edit, self.dropped == at else { return }; height = h; describe() } }
+        func describe() {
+            guard let p = at else { whereLabel.text = "Tap the map to place it"; return }
+            whereLabel.text = [NzGrid.topo50(p), height.map(FieldGeo.height)].compactMap { $0 }.joined(separator: " · ")
+        }
+        func measure() {
+            guard let p = at, height == nil else { return }
+            heightAt(p) { [weak self] h in guard let self = self, self.mode == .edit, self.dropped == p else { return }; height = h; describe() }
+        }
+        describe(); measure()
         content.addArrangedSubview(padded(whereLabel, top: 6, bottom: 6))
         let note = field("Note (optional)", existing?.note ?? "", 500); note.autocapitalizationType = .sentences; note.accessibilityLabel = "Waypoint note"
         content.addArrangedSubview(note)
@@ -303,7 +316,8 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
             },
             button("Save", primary: true) { [weak self] in
                 guard let self = self else { return }
-                self.root.endEditing(true)
+                guard let at = at else { Toast.show(self.terrain, "Tap the map to place the waypoint first", long: false); return }
+                self.root.endEditing(true); self.endPlace()
                 let w = Waypoint(id: existing?.id ?? UUID().uuidString, name: (name.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines), kind: kind,
                                  note: (note.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines), point: at, height: height,
                                  created: existing?.created ?? Recorder.now())
@@ -311,6 +325,12 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
                 Toast.show(self.terrain, "Waypoint saved", long: false)
                 if self.returnToRecording { self.showRecording() } else { self.showWaypoint(w) }
             }]), top: 10))
+        if place == nil {
+            onPlace = { [weak self] p in
+                guard let self = self else { return }
+                at = p; height = nil; self.dropped = p; self.rebuildPins(); self.endPlace(); describe(); measure()
+            }
+        }
     }
     /// The Routes tab of the kea menu: saved waypoints under the routes, with Export GPX.
     func fillWaypoints(_ box: UIStackView, _ close: @escaping () -> Void) {
@@ -371,7 +391,13 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
             if let hit = terrain.pick(x, y), let p = Coordinate.valid(hit.0, hit.1) { addRulerPoint(p) }
             return true
         }
+        if mode == .edit, let place = onPlace {
+            if let hit = terrain.pick(x, y), let p = Coordinate.valid(hit.0, hit.1) { place(p) }
+            return true
+        }
         if mode == .point { hide(); return true }
+        // A waypoint pin (drawn by the renderer): its picture stands on its point.
+        if let w = waypointAt(x, y) { showWaypoint(w); return true }
         return false
     }
     private func measureHeights() {
@@ -560,13 +586,22 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         }
         c.restoreGState()
     }
-    /// A new waypoint at the current GPS position, else at the centre of the visible map.
+    /// A new waypoint: its bar opens at once, and it goes where the map is tapped (a note at
+    /// the top says so; tap it to cancel). Another tap moves it.
     private func waypointHere() {
-        if let p = here() { editWaypoint(nil, p, nil); return }
-        let s = terrain.pixelScaleValue, w = Double(terrain.bounds.width) * s, h = Double(terrain.bounds.height) * s
-        let visible = max(h / 3, h - Double(terrain.bottomInset))
-        if let hit = terrain.pick(w / 2, visible / 2), let p = Coordinate.valid(hit.0, hit.1) { editWaypoint(nil, p, nil) }
+        hide(); editWaypoint(nil, nil, nil)
+        placeHint?.removeFromSuperview()
+        let view = TapRow { [weak self] in self?.hide() }
+        view.backgroundColor = NativeUi.ink; view.layer.cornerRadius = 16; view.elevate(6)
+        let row = NativeUi.row(spacing: 14); row.isUserInteractionEnabled = false; row.alignment = .center
+        row.addArrangedSubview(NativeUi.text("Tap the map to place a waypoint", 13.5, color: NativeUi.onInk, bold: true))
+        let cancel = NativeUi.text("Cancel", 13.5, color: NativeUi.onInk); cancel.alpha = 0.7
+        row.addArrangedSubview(cancel)
+        view.pin(row, top: 9, leading: 16, bottom: 9, trailing: 16)
+        view.isAccessibilityElement = true; view.accessibilityLabel = "Tap the map to place a waypoint. Cancel"
+        Popups.add(view); placeHint = view
     }
+    private func endPlace() { placeHint?.removeFromSuperview(); placeHint = nil }
 
     // ---- Lines and pins on the map ----
     private func overlays() {
@@ -575,28 +610,30 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         if ruler.count >= 2 { paths.append((ruler, FieldUi.RULER_LINE, -1)) }
         planner.overlayPaths(paths)
     }
-    private func dotView(_ fill: UIColor, _ ring: UIColor, _ size: CGFloat = 14) -> UIView {
-        let v = UIView(frame: CGRect(x: 0, y: 0, width: size, height: size))
-        v.backgroundColor = fill; v.layer.cornerRadius = size / 2; v.layer.borderWidth = 2; v.layer.borderColor = ring.cgColor
-        v.isUserInteractionEnabled = false
-        return v
-    }
-    private func rebuildPins() {
-        var out: [Pin] = []
-        if showWaypoints {
-            for w in waypoints.all {
-                let v = ActionButton(type: .custom); v.frame = CGRect(x: 0, y: 0, width: 28, height: 38)
-                let art = DrawnView { c, b in FieldUi.drawWaypoint(c, b, w.kind, pin: true) }; art.frame = v.bounds; art.isUserInteractionEnabled = false
-                v.addSubview(art)
-                v.accessibilityLabel = "Waypoint \(w.title)"
-                v.action = { [weak self] in self?.showWaypoint(w) }
-                out.append(Pin(at: w.point, view: v, ax: 0.5, ay: 1))
-            }
+    private func dot(_ fill: UIColor, _ ring: UIColor) -> MapSpriteImage {
+        let key = "\(fill.description)|\(ring.description)"
+        if let d = dotImages[key] { return d }
+        let d = MapSprites.drawn(CGSize(width: 14, height: 14)) { c, b in
+            c.setFillColor(fill.cgColor); c.fillEllipse(in: b.insetBy(dx: 1, dy: 1))
+            c.setStrokeColor(ring.cgColor); c.setLineWidth(2); c.strokeEllipse(in: b.insetBy(dx: 1, dy: 1))
         }
-        if recorder.state != .IDLE, let f = recorder.fixes.last { out.append(Pin(at: f.point, view: dotView(NativeUi.argb(FieldUi.RECORD_LINE), .white), ax: 0.5, ay: 0.5)) }
+        dotImages[key] = d; return d
+    }
+    private func pinImage(_ kind: Int) -> MapSpriteImage {
+        if let p = pinImages[kind] { return p }
+        let p = MapSprites.drawn(CGSize(width: 28, height: 38)) { c, b in FieldUi.drawWaypoint(c, b, kind, pin: true) }
+        pinImages[kind] = p; return p
+    }
+    /// The pictures fixed to the map (waypoint pins, the recording dot, ruler points and their
+    /// legs, a held point), drawn by the renderer with the map's names so they stay on the ground.
+    private func rebuildPins() {
+        var out: [MapSprite] = []
+        let shown = showWaypoints ? waypoints.all : []
+        for w in shown { out.append(MapSprite(point: w.point, image: pinImage(w.kind), bottom: true, minZoom: MapLayerRules.FAR_TRACKS_ZOOM)) }
+        if recorder.state != .IDLE, let f = recorder.fixes.last { out.append(MapSprite(point: f.point, image: dot(NativeUi.argb(FieldUi.RECORD_LINE), .white))) }
         for (i, p) in ruler.enumerated() {
             let fill: UIColor = i == 0 ? NativeUi.rgb(46, 125, 70) : i == ruler.count - 1 ? NativeUi.rgb(216, 52, 43) : .white
-            out.append(Pin(at: p, view: dotView(fill, fill == .white ? NativeUi.argb(FieldUi.RULER_LINE) : .white), ax: 0.5, ay: 0.5))
+            out.append(MapSprite(point: p, image: dot(fill, fill == .white ? NativeUi.argb(FieldUi.RULER_LINE) : .white)))
         }
         if ruler.count >= 2 {
             for i in 1..<ruler.count {
@@ -605,31 +642,31 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
                 let label = PaddedLabel(); label.insets = UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
                 label.text = "\(FieldGeo.distance(FieldGeo.meters(a, b))) · \(FieldGeo.degrees(FieldGeo.bearing(a, b)))"
                 label.font = NativeUi.buttonFont(11); label.textColor = NativeUi.ink; label.backgroundColor = NativeUi.glass
-                label.layer.cornerRadius = 10; label.clipsToBounds = true; label.isAccessibilityElement = false; label.isUserInteractionEnabled = false
+                label.layer.cornerRadius = 10; label.clipsToBounds = true
                 label.sizeToFit()
-                out.append(Pin(at: mid, view: label, ax: 0.5, ay: 0.5))
+                out.append(MapSprite(point: mid, image: MapSprites.of(label)))
             }
         }
-        if let p = dropped {
-            let t = DrawnView { c, b in FieldUi.drawTarget(c, b) }; t.frame = CGRect(x: 0, y: 0, width: 34, height: 34); t.isUserInteractionEnabled = false; t.isAccessibilityElement = false
-            out.append(Pin(at: p, view: t, ax: 0.5, ay: 0.5))
-        }
-        pinLayer.subviews.forEach { $0.removeFromSuperview() }
-        for p in out { p.view.isHidden = true; pinLayer.addSubview(p.view) }
-        pins = out
-        terrain.pins(out.map { $0.at })
+        if let p = dropped { out.append(MapSprite(point: p, image: targetImage)) }
+        pins = shown
+        onSprites(out)
+        // Where the pins stand on screen, for taps on them.
+        terrain.pins(shown.map { $0.point })
     }
-    private func place(_ points: [Coordinate], _ positions: [Float]) {
-        let list = pins
-        if list.count != points.count { return }
-        let scale = CGFloat(terrain.pixelScaleValue)
-        for (i, p) in list.enumerated() {
-            let visible = i * 3 + 2 < positions.count && positions[i * 3 + 2] > 0
-            p.view.isHidden = !visible
-            if !visible { continue }
-            let size = p.view.bounds.size
-            p.view.frame.origin = CGPoint(x: CGFloat(positions[i * 3]) / scale - size.width * p.ax, y: CGFloat(positions[i * 3 + 1]) / scale - size.height * p.ay)
+    private func place(_ points: [Coordinate], _ positions: [Float]) { if points.count == pins.count { pinPositions = positions } }
+    /// The waypoint whose pin is under a tap (pixels), if any.
+    private func waypointAt(_ x: Double, _ y: Double) -> Waypoint? {
+        if terrain.pose.zoom < MapLayerRules.FAR_TRACKS_ZOOM { return nil }
+        let s = Float(terrain.pixelScaleValue), fx = Float(x), fy = Float(y)
+        var best: Waypoint?, bestD = Float.greatestFiniteMagnitude
+        for (i, w) in pins.enumerated() {
+            if i * 3 + 2 >= pinPositions.count || pinPositions[i * 3 + 2] <= 0 { continue }
+            let px = pinPositions[i * 3], py = pinPositions[i * 3 + 1]
+            if fx < px - 18 * s || fx > px + 18 * s || fy < py - 42 * s || fy > py + 6 * s { continue }
+            let d = abs(fx - px) + abs(fy - (py - 22 * s))
+            if d < bestD { bestD = d; best = w }
         }
+        return best
     }
 
     // ---- Drawn icons ----
@@ -714,6 +751,29 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         }
         c.strokePath()
         c.restoreGState()
+    }
+}
+
+/// Pictures for the map's label atlas (2 px per point, premultiplied RGBA rows top first).
+enum MapSprites {
+    static let SCALE: CGFloat = 2
+    /// A picture drawn in a [size] (points) box.
+    static func drawn(_ size: CGSize, _ draw: (CGContext, CGRect) -> Void) -> MapSpriteImage {
+        let w = max(1, Int(ceil(size.width * SCALE))), h = max(1, Int(ceil(size.height * SCALE)))
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        pixels.withUnsafeMutableBytes { b in
+            guard let c = CGContext(data: b.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return }
+            // UIKit's way up: y down from the top.
+            c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: SCALE, y: -SCALE)
+            UIGraphicsPushContext(c); draw(c, CGRect(origin: .zero, size: size)); UIGraphicsPopContext()
+        }
+        return MapSpriteImage(pixels, w, h)
+    }
+    /// [view] as laid out (its bounds) drawn into a picture.
+    static func of(_ view: UIView) -> MapSpriteImage {
+        view.layoutIfNeeded()
+        return drawn(view.bounds.size) { c, _ in view.layer.render(in: c) }
     }
 }
 

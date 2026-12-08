@@ -769,7 +769,8 @@ final class MapLayers {
         let height = R.NAME_PX / (512.0 * pow(2.0, Double(band) + 0.5))
         let curveBand = band < 7 ? 0 : band < 9 ? 1 : 2
         if taNameCache == nil { taNameCache = t.nameCurves() }
-        var out: [LineGroup] = []
+        var out: [LineGroup] = [], hits: [([VectorTile.Point], Double, Double)] = []
+        defer { nameHitsLock.lock(); nameHits = hits; nameHitsLock.unlock() }
         for (index, (island, curves)) in taNameCache!.enumerated() {
             guard let raw = curves.getOrNull(curveBand), raw.count >= 2 else { continue }
             let curve = raw.map(R.mercator)
@@ -777,12 +778,33 @@ final class MapLayers {
             nameReversed[island] = reversed
             // The North Island's sits on its curve; the South Island's above it, as on the website.
             let above = island == "north" ? 0.0 : height * 1.2
+            hits.append((curve, height, above))
             let key = "\(island):\(band):\(reversed)"
             if nameGroups[key] == nil, let g = group(400, index, band * 2 + (reversed ? 1 : 0), [0, 0, 1, 1],
                     PaintedName.lines(font, curve, height, reversed, above, Int32(bitPattern: 0xFFB8152F), Int32(bitPattern: 0xD9FAF3E4), R.TA_ORDER + 3)) { nameGroups[key] = g }
             if let g = nameGroups[key] { out.append(g) }
         }
         return out
+    }
+    /// Where the painted names lie now (curve, height, offset north), for taps on them.
+    private var nameHits: [([VectorTile.Point], Double, Double)] = []
+    private let nameHitsLock = NSLock()
+    /// Whether a tap at this ground point lands on the painted "Te Araroa" name.
+    func teAraroaNameAt(_ longitude: Double, _ latitude: Double) -> Bool {
+        nameHitsLock.lock(); let hits = nameHits; let font = nameFont; nameHitsLock.unlock()
+        guard let f = font else { return false }
+        let p = VectorTile.Point(x: (longitude + 180) / 360, y: CameraMath.mercatorY(latitude))
+        return hits.contains { PaintedName.covers(f, $0.0, $0.1, $0.2, p) }
+    }
+    // ---- Pictures fixed to the map (MapSprite), by owner: drawn with the names ----
+    private var spriteSets: [String: [MapSprite]] = [:], spriteRevision: Int64 = 0
+    /// Replaces [owner]'s pictures on the map (empty: removes them).
+    func sprites(_ owner: String, _ list: [MapSprite]) {
+        worker.async { [self] in
+            if list.isEmpty && spriteSets[owner] == nil { return }
+            if list.isEmpty { spriteSets[owner] = nil } else { spriteSets[owner] = list }
+            spriteRevision += 1; lastKey = nil; schedulePublication(0)
+        }
     }
     private func taPaths(_ t: TeAraroa, _ z: Int) -> [(Bool, [VectorTile.Point])] {
         if let c = taCache[z] { return c }
@@ -869,7 +891,7 @@ final class MapLayers {
     private struct PublishKey: Equatable {
         let state: MapSettings.State; let ordered: [TileId]; let stamps: [TileId: Int]; let zoom: Double
         let huntingRevision: Int64; let huntingWanted: [TileId]; let docRevision: Int64; let taWanted: [TileId]; let taRevision: Int64; let painted: [Int64]?
-        let avWanted: [TileId]; let avRevision: Int64
+        let avWanted: [TileId]; let avRevision: Int64; let spriteRevision: Int64
     }
     /// For tests: publishes now (worker queue).
     func publishNow() { worker.sync { lastKey = nil; publish() } }
@@ -883,11 +905,12 @@ final class MapLayers {
         let state = deps.settings(), pose = v.pose, zoom = floor(pose.zoom * 4) / 4
         let ordered = current.sorted { ($0.z, $0.x, $0.y) < ($1.z, $1.x, $1.y) }
         let painted = state.teAraroa ? teAraroaValue.flatMap { paintedNames($0, pose) } : nil
+        if painted == nil { nameHitsLock.lock(); nameHits = []; nameHitsLock.unlock() }
         var stampMap: [TileId: Int] = [:]
         for (id, t) in tiles { stampMap[id] = t.stamp }
         let key = PublishKey(state: state, ordered: ordered, stamps: stampMap, zoom: zoom, huntingRevision: huntingRevision, huntingWanted: huntingWanted,
                              docRevision: docRevision, taWanted: taWanted, taRevision: taRevision, painted: painted?.map { $0.id },
-                             avWanted: avWanted, avRevision: avRevision)
+                             avWanted: avWanted, avRevision: avRevision, spriteRevision: spriteRevision)
         if key == lastKey { return }
         lastKey = key
         var groups: [LineGroup] = [], labels: [TopographyStyle.Label] = []
@@ -1065,6 +1088,11 @@ final class MapLayers {
         } else { taGroups.removeAll() }
         // Fixed priority/key order keeps atlas slots stable; screen placement still follows the camera.
         // Nearest the camera first when there are more than the renderer takes (TopographyStyle.candidates).
+        for (owner, list) in spriteSets { for (i, s) in list.enumerated() where pose.zoom >= s.minZoom {
+            var l = TopographyStyle.Label(point: VectorTile.Point(x: (s.point.longitude + 180) / 360, y: CameraMath.mercatorY(s.point.latitude)), text: "", size: 0, color: 0, priority: -100)
+            l.key = "sprite:\(owner):\(i)"; l.anchor = s.bottom ? "bottom" : "center"; l.sprite = s.image
+            labels.append(l)
+        } }
         let chosen = TopographyStyle.candidates(labels, pose, v.width, v.height, v.scale)
         if groups.count != lastGroups.count || zip(groups, lastGroups).contains(where: { $0 !== $1 }) { lastGroups = groups }
         if chosen != lastLabels { atlas = deps.atlas(chosen); lastLabels = chosen }

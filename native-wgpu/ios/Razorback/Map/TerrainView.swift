@@ -217,9 +217,11 @@ final class TerrainView: UIView {
     /// Whether A and B were last reported as shown, so clearing them reports once.
     private var markersShown = false
     var onRangeMarkers: ([Coordinate], [Float]) -> Void = { _, _ in }
+    /// A and B as pictures fixed to the map (PlannerUi).
+    var onRangeSprites: ([Coordinate]) -> Void = { _ in }
     func rangeMarkers(_ points: [Coordinate]) {
         if points == rangeMarkerPoints { return }
-        rangeMarkerPoints = points; markerPose = nil
+        rangeMarkerPoints = points; markerPose = nil; onRangeSprites(points)
         // Cleared: hidden at once, without waiting for a frame to be drawn.
         if points.isEmpty { if markersShown { markersShown = false; onRangeMarkers([], []) } } else { requestFrame() }
     }
