@@ -109,7 +109,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** A saved region's detail key, on the map above its bar. */
     private var mapKey:View?=null
     private fun closeBar(endEdit:Boolean=true){
-        if(endEdit)endEditing()
+        if(endEdit){endEditing();discardDraft()}
         // A closed page forgets its name: the next download starts without one.
         if(endEdit){regionName="";paintName=null}
         stopPainting();removeFrame();root.removeCallbacks(hideHint);hintView?.let{detach(it)};hintView=null;mapKey?.let{detach(it)};mapKey=null
@@ -274,6 +274,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val poll=object:Runnable{override fun run(){if(bar!==panel)return;if(topoTab)refreshTopoInfo()else refreshOverlay(false);root.postDelayed(this,300)}}
         tick=poll;root.postDelayed(poll,300)
         loader.storedCoverage{stored=it;refreshOverlay(true)}
+        // The saved regions tune the size estimate to what downloads really come to.
+        loader.regions{if(bar===panel&&!area.isEmpty())scheduleEstimate()}
     }
     /** A saved region on the map: framed, its area shaded in the detail colours it
      * was saved at (as on the Paint tab), with its name and a key. ✕ or Back closes. */
@@ -285,16 +287,16 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val x0=(b.west+180)/360;val x1=(b.east+180)/360;val y0=CameraMath.mercatorY(b.north);val y1=CameraMath.mercatorY(b.south)
         val cx=(x0+x1)/2;val cy=(y0+y1)/2;val half=max(x1-x0,y1-y0)/2*1.02
         val content=NativeUi.column(activity)
-        // Name on its own line (room above it), then what was saved and when.
-        content.addView(NativeUi.text(activity,region.name,18f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;setPadding(0,dp(6),0,0)})
+        // The name up beside the close button (over the grip row), then what was saved and when.
+        val title=NativeUi.text(activity,region.name,18f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES}
         fun mapName(name:String)=when(runCatching{MapSettings.Base.valueOf(name)}.getOrNull()){MapSettings.Base.SATELLITE->"Satellite";MapSettings.Base.TOPO->"NZ Topo";else->"Aerial"}
         val maps=(listOf(mapName(meta.basemap))+meta.also.map(::mapName)+(if(meta.basemap!="TOPO"&&(meta.topo?:meta.overlays))listOf("NZ Topo")else emptyList())).distinct()
-        content.addView(NativeUi.text(activity,(listOf(maps.joinToString(" + "))+listOfNotNull(meta.saved?.let{"saved ${NativeUi.ago(it)}"})).joinToString(" · "),12.5f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(2),0,0)})
+        content.addView(NativeUi.text(activity,(listOf(maps.joinToString(" + "))+listOfNotNull(meta.saved?.let{"saved ${NativeUi.ago(it)}"})).joinToString(" · "),12.5f).apply{setTextColor(NativeUi.muted)})
         // Size, area, best detail and status between rules, as the route and track bars' stats.
         val counts=cells?.values?.groupingBy{it}?.eachCount()?:mapOf(whole to 1)
         val km2=if(cells!=null){val side=40075.017*cos(Math.toRadians((b.south+b.north)/2))/PaintedArea.GRID;cells.size*side*side}else extentKm(b).let{it.first*it.second}
         val stats=LinearLayout(activity).apply{setPadding(0,dp(8),0,dp(8))}
-        for((k,v) in listOf("Size" to String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0),"Area" to "${km(km2)} km²","Best detail" to "Zoom ${PaintedArea.DETAILS[counts.keys.max()]}","Status" to region.status.substringBefore(" ·").ifBlank{"Saved"})){
+        for((k,v) in listOf("Size" to String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0),"Area" to "${km(km2)} km²","Best detail" to "Zoom ${PaintedArea.DETAILS[counts.keys.max()]}","Status" to if(unfinished(region))(percentOf(region)?.let{"$it% done"}?:"Partial") else region.status.substringBefore(" ·").ifBlank{"Saved"})){
             val cell=NativeUi.column(activity)
             cell.addView(NativeUi.text(activity,k,11.5f).apply{setTextColor(NativeUi.muted)})
             cell.addView(NativeUi.text(activity,v,15f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
@@ -309,7 +311,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                 closeBar();loader.removeRegion(region.id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}}}.apply{setTextColor(NativeUi.link)})
         for(i in 0 until buttons.childCount)buttons.getChildAt(i).minimumHeight=0
         content.addView(buttons,LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(12)})
-        val panel=bottomPanel(null,"Close ${region.name}",.4f,{closeBar()},content)
+        val panel=bottomPanel(null,"Close ${region.name}",.4f,{closeBar()},content,under=title)
+        (title.layoutParams as LinearLayout.LayoutParams).apply{topMargin=-dp(14);bottomMargin=dp(2);marginEnd=dp(46)}
         // The detail key sits on the map, above the bar's top left: each detail and its share of the area.
         val total=counts.values.sum().coerceAtLeast(1)
         val key=NativeUi.column(activity).apply{setPadding(dp(11),dp(6),dp(11),dp(6));elevation=dp(3).toFloat()
@@ -353,6 +356,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val base=runCatching{MapSettings.Base.valueOf(meta.basemap)}.getOrDefault(MapSettings.Base.LINZ)
         editing=Editing(region.id,region.name,base,meta.overlays,area.snapshot())
         area.replace(cells);forgetLines();topoTab=false
+        // Painted along a track or route: opens in Line mode, its cards recolouring the line.
+        meta.line?.let{PaintedArea.decode(it)}?.keys?.filter{it in cells}?.takeIf{it.isNotEmpty()}?.let{line->
+            lineCells+=line;lineMode=true;erasing=false
+            lineDetail=line.groupingBy{cells[it]!!}.eachCount().maxByOrNull{it.value}!!.key}
         startRegion();scheduleEstimate()
         terrain.focus(listOf(Coordinate(meta.bounds.west,meta.bounds.south),Coordinate(meta.bounds.east,meta.bounds.north)),17.0)
     }
@@ -396,6 +403,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Stopped, interrupted or failed part way (not the one downloading now). */
     private fun unfinished(region:OfflineStore.Region)=region.status.startsWith("Partial")||region.status.startsWith("Downloading")&&!downloading
     /** Why and where an unfinished download stopped: "Download failed at 62%". */
+    /** How far an unfinished download got (the store keeps "… · 41%"). */
+    private fun percentOf(region:OfflineStore.Region)=Regex("(\\d+)%").find(region.status)?.groupValues?.get(1)?.toIntOrNull()
     private fun stoppedNote(region:OfflineStore.Region):String{
         val percent=Regex("(\\d+)%").find(region.status)?.groupValues?.get(1)
         val what=when{region.status.contains("cancelled")->"Download stopped";region.status.contains("interrupted")||region.status.startsWith("Downloading")->"Download interrupted";else->"Download failed"}
@@ -416,7 +425,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val details=NativeUi.column(activity)
         details.addView(NativeUi.text(activity,region.name,13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
         val size=String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0)
-        details.addView(NativeUi.text(activity,meta?.saved?.let{"$size · saved ${NativeUi.ago(it)}"}?:size,11.5f).apply{setTextColor(NativeUi.detail)})
+        val sub=if(unfinished(region))"$size · ${percentOf(region)?.let{"$it% downloaded"}?:"part downloaded"}" else meta?.saved?.let{"$size · saved ${NativeUi.ago(it)}"}?:size
+        details.addView(NativeUi.text(activity,sub,11.5f).apply{setTextColor(if(unfinished(region))NativeUi.orange else NativeUi.detail)})
         row.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(10)})
         val active=downloading&&region.status.startsWith("Downloading")
         when{
@@ -791,19 +801,23 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
 
     // ---- Paint tab ----
-    private val area=PaintedArea().also{a->prefs.getString("cells",null)?.let{PaintedArea.decode(it)}?.let{a.replace(it)}}
+    /** What is painted lives only while the Paint page is open: leaving it in any way drops it,
+     * so it never comes back unasked (an older app version's saved draft is dropped too). */
+    private val area=PaintedArea().also{prefs.edit().remove("cells").apply()}
     private var brush=prefs.getInt("brush",2).coerceIn(0,3)
     private var erasing=false
     /** Cells painted along tracks and routes, which the cards recolour in Line mode; a
      * brush stroke over one makes it the brush's, so the line keeps what was added. */
     private val lineCells=HashSet<Int>()
     private var lineMode=false
-    private var lineDetail=prefs.getInt("lineDetail",prefs.getInt("brush",2)).coerceIn(0,3)
+    private var lineDetail=1
     private var detailHeading:TextView?=null;private var lineToggle:LinearLayout?=null
     private fun forgetLines(){lineCells.clear();lineMode=false}
     /** Paints along [points] at the line detail (or erases along it) and starts Line mode. */
     private fun addLine(points:List<Coordinate>,erase:Boolean){
         val keys=PaintedArea.corridorKeys(points,ROUTE_HALF_WIDTH)
+        // A new line starts at Standard detail (its cards then recolour it).
+        if(!erase&&lineCells.isEmpty())lineDetail=1
         area.corridor(points,ROUTE_HALF_WIDTH,if(erase)-1 else lineDetail)
         if(erase)lineCells-=keys else{lineCells+=keys;lineMode=true;erasing=false}
         showBrush();areaChanged(true)
@@ -832,7 +846,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         controls.addView(heading)
         val cards=LinearLayout(activity).apply{isBaselineAligned=false}
         swatches=PaintedArea.NAMES.indices.map{i->detailCard(i).also{v->v.setOnClickListener{
-            if(lineMode&&lineCells.isNotEmpty()){lineDetail=i;prefs.edit().putInt("lineDetail",i).apply()
+            if(lineMode&&lineCells.isNotEmpty()){lineDetail=i
                 area.recolor(lineCells.filter{area.detailAt(it)>=0},i);areaChanged(true);showBrush()}
             else{brush=i;erasing=false;prefs.edit().putInt("brush",i).apply();showBrush()}}}}
         for((i,v)in swatches.withIndex())cards.addView(v,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(6)})
@@ -924,10 +938,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(settled){scheduleEstimate();saveDraft()}
     }
     private val draftWriter=java.util.concurrent.Executors.newSingleThreadExecutor()
-    private fun saveDraft(){if(editing!=null)return // a saved region being edited is not the draft
-val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draftRun,800);draftRevision=revision}
-    private var draftRevision=-1L
-    private val draftRun=Runnable{val cells=area.snapshot();runCatching{draftWriter.execute{prefs.edit().putString("cells",if(cells.isEmpty())null else PaintedArea.encode(cells)).apply()}}}
+    /** The painting is not kept between visits (see [area]). */
+    private fun saveDraft(){}
+    private val draftRun=Runnable{}
     // Live estimate, off the UI thread.
     private val estimator=java.util.concurrent.Executors.newSingleThreadExecutor()
     private var estimate:TileLoader.RegionEstimate?=null;private var estimateTiles=0;private var estimateRevision=-1L
@@ -961,7 +974,7 @@ val revision=area.revision;root.removeCallbacks(draftRun);root.postDelayed(draft
         val title=name.ifBlank{edit?.name?:("Painted area "+java.text.SimpleDateFormat("d MMM",java.util.Locale.getDefault()).format(java.util.Date()))}
         try{
             downloading=true;downloadTitle=title;progressText="Preparing…";showProgress()
-            loader.downloadRegion(title,bounds,cells.values.maxOf{PaintedArea.DETAILS[it]},edit?.base?:paintBase,edit?.overlays?:true,painted=cells,replaces=edit?.id,progress={progressText=it;showProgress()}){downloadDone()}
+            loader.downloadRegion(title,bounds,cells.values.maxOf{PaintedArea.DETAILS[it]},edit?.base?:paintBase,edit?.overlays?:true,painted=cells,replaces=edit?.id,line=lineCells.filter{it in cells}.toSet(),progress={progressText=it;showProgress()}){downloadDone()}
             if(edit!=null){
                 // The edit is saving: back to the painting the user had before it.
                 endEditing();tabsAfterEdit()

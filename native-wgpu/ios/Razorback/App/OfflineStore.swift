@@ -14,7 +14,9 @@ final class OfflineStore {
         /// NZ Topo saved with an aerial or satellite map (nil: as [overlays], older regions).
         var topo: Bool? = nil
         /// When it was saved (or its edit made), ms since 1970; nil for regions saved before dates were kept.
-        var saved: Int64? = nil }
+        var saved: Int64? = nil
+        /// The cells painted along a track or route (PaintedArea.encode), so an edit opens in Line mode.
+        var line: String? = nil }
     struct Region { let id: String; let name: String; let status: String; let bytes: Int64; let resources: Int; let metadata: Metadata? }
     private var db: OpaquePointer?
     private let lock = NSLock()
@@ -69,6 +71,7 @@ final class OfflineStore {
         if !m.also.isEmpty { o["also"] = m.also }
         if let t = m.topo { o["topo"] = t }
         if let d = m.saved { o["saved"] = d }
+        if let l = m.line { o["line"] = l }
         return (try? JSONSerialization.data(withJSONObject: o)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
     private func decode(_ text: String?) -> Metadata? {
@@ -80,7 +83,8 @@ final class OfflineStore {
         guard b.inNewZealand else { return nil }
         let cells = (o["cells"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return Metadata(bounds: b, zoom: z.coerceIn(8, 19), basemap: o["basemap"] as? String ?? "LINZ", overlays: (o["overlays"] as? NSNumber)?.boolValue ?? true, cells: cells,
-                        also: o["also"] as? [String] ?? [], topo: (o["topo"] as? NSNumber)?.boolValue, saved: (o["saved"] as? NSNumber)?.int64Value)
+                        also: o["also"] as? [String] ?? [], topo: (o["topo"] as? NSNumber)?.boolValue, saved: (o["saved"] as? NSNumber)?.int64Value,
+                        line: (o["line"] as? String).flatMap { $0.isEmpty ? nil : $0 })
     }
     private func hasResources() -> Bool {
         if resourceState >= 0 { return resourceState == 1 }

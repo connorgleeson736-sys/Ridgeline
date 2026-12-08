@@ -37,10 +37,11 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private val panel=object:LinearLayout(activity){override fun performClick():Boolean{super.performClick();return true}}.apply{
         orientation=LinearLayout.VERTICAL;visibility=View.GONE;isClickable=true
         background=GradientDrawable().apply{setColor(NativeUi.paper);val r=dpf(20f);cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)}
-        clipToOutline=true;elevation=dpf(12f)
+        clipToOutline=true;elevation=dpf(12f);clipChildren=false
     }
     private val close=TextView(activity).apply{text="×";contentDescription="Close";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);isClickable=true;background=NativeUi.pressable(activity,null)}
-    private val content=NativeUi.column(activity).apply{setPadding(dp(16),0,dp(16),dp(12))}
+    // Not clipped: a waypoint's name rises into the grip row above it.
+    private val content=NativeUi.column(activity).apply{setPadding(dp(16),0,dp(16),dp(12));clipChildren=false;clipToPadding=false}
     private enum class Mode{NONE,POINT,WAYPOINT,EDIT,MEASURE,RECORD}
     private var mode=Mode.NONE
     /** After a waypoint added while recording, the recording bar comes back. */

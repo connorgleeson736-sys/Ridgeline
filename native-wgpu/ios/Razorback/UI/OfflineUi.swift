@@ -27,7 +27,9 @@ final class OfflineUi: NSObject {
     init(_ root: UIView, _ mapHost: UIView, _ terrain: TerrainView) {
         self.root = root; self.mapHost = mapHost; self.terrain = terrain
         super.init()
-        if let text = prefs.string(forKey: "cells"), let cells = PaintedArea.decode(text) { area.replace(cells) }
+        // What is painted lives only while the Paint page is open: leaving it in any way drops it,
+        // so it never comes back unasked (an older version's saved draft is dropped too).
+        prefs.removeObject(forKey: "cells")
         brush = (prefs.object(forKey: "brush") as? Int ?? 2).coerceIn(0, 3)
         zoomChoice = (prefs.object(forKey: "regionZoom") as? Int ?? 2).coerceIn(0, 4)
         regionOverlays = prefs.object(forKey: "regionOverlays") as? Bool ?? true
@@ -123,7 +125,7 @@ final class OfflineUi: NSObject {
     var onInset: (CGFloat) -> Void = { _ in }
     var isOpen: Bool { bar != nil }
     private func closeBar(endEdit: Bool = true) {
-        if endEdit { endEditing() }
+        if endEdit { endEditing(); discardDraft() }
         // A closed page forgets its name: the next download starts without one.
         if endEdit { regionName = ""; nameField = nil }
         stopPainting(); removeFrame(); hintView?.removeFromSuperview(); hintView = nil; mapKey?.removeFromSuperview(); mapKey = nil
@@ -167,6 +169,8 @@ final class OfflineUi: NSObject {
             if self.topoTab { self.refreshTopoInfo() } else { self.refreshOverlay(false) }
         }
         loader.storedCoverage { [weak self] c in self?.stored = c; self?.refreshOverlay(true) }
+        // The saved regions tune the size estimate to what downloads really come to.
+        loader.regions { [weak self] _ in if let self = self, !self.area.isEmpty() { self.scheduleEstimate() } }
     }
     private func select(_ topo: Bool) {
         topoTab = topo
@@ -809,6 +813,8 @@ final class OfflineUi: NSObject {
     /// Stopped, interrupted or failed part way (not the one downloading now).
     private func unfinished(_ region: OfflineStore.Region) -> Bool { region.status.hasPrefix("Partial") || region.status.hasPrefix("Downloading") && !downloading }
     /// Why and where an unfinished download stopped: "Download failed at 62%".
+    /// How far an unfinished download got (the store keeps "… · 41%").
+    private func percentOf(_ region: OfflineStore.Region) -> Int? { region.status.range(of: "\\d+(?=%)", options: .regularExpression).flatMap { Int(region.status[$0]) } }
     private func stoppedNote(_ region: OfflineStore.Region) -> String {
         let percent = region.status.range(of: "\\d+(?=%)", options: .regularExpression).map { String(region.status[$0]) }
         let what = region.status.contains("cancelled") ? "Download stopped"
@@ -839,7 +845,9 @@ final class OfflineUi: NSObject {
         let details = NativeUi.column()
         let name = NativeUi.text(region.name, 13.5, bold: true); name.numberOfLines = 1; name.lineBreakMode = .byTruncatingTail
         details.addArrangedSubview(name)
-        details.addArrangedSubview(NativeUi.text(meta?.saved.map { "\(size) · saved \(NativeUi.ago($0))" } ?? size, 11.5, color: NativeUi.detail))
+        let partial = unfinished(region)
+        let sub = partial ? "\(size) · " + (percentOf(region).map { "\($0)% downloaded" } ?? "part downloaded") : meta?.saved.map { "\(size) · saved \(NativeUi.ago($0))" } ?? size
+        details.addArrangedSubview(NativeUi.text(sub, 11.5, color: partial ? NativeUi.orange : NativeUi.detail))
         details.setContentHuggingPriority(.defaultLow, for: .horizontal); details.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         line.addArrangedSubview(details)
         let active = downloading && region.status.hasPrefix("Downloading")
@@ -896,13 +904,14 @@ final class OfflineUi: NSObject {
         func padded(_ v: UIView, top: CGFloat) -> UIView { let w = UIView(); w.pin(v, top: top, leading: 0, bottom: 0, trailing: 0); return w }
         // Name on its own line (room above it), then what was saved and when.
         let name = NativeUi.text(region.name, 18, bold: true); name.numberOfLines = 2
-        content.addArrangedSubview(padded(name, top: 6))
+        // The name up beside the close button (over the grip row).
+        let nameRow = UIView(); nameRow.pin(name, top: -14, leading: 0, bottom: 2, trailing: 30)
         func mapName(_ n: String) -> String { n == "SATELLITE" ? "Satellite" : n == "TOPO" ? "NZ Topo" : "Aerial" }
         var maps = [mapName(meta.basemap)] + meta.also.map(mapName)
         if meta.basemap != "TOPO" && (meta.topo ?? meta.overlays) { maps.append("NZ Topo") }
         var seen = Set<String>(); maps = maps.filter { seen.insert($0).inserted }
         let sub = ([maps.joined(separator: " + ")] + (meta.saved.map { ["saved \(NativeUi.ago($0))"] } ?? [])).joined(separator: " · ")
-        content.addArrangedSubview(padded(NativeUi.text(sub, 12.5, color: NativeUi.muted), top: 2))
+        content.addArrangedSubview(NativeUi.text(sub, 12.5, color: NativeUi.muted))
         // Size, area, best detail and status between rules, as the route and track bars' stats.
         var counts: [Int: Int] = [:]
         if let cells = cells { for d in cells.values { counts[d, default: 0] += 1 } } else { counts[whole] = 1 }
@@ -912,7 +921,7 @@ final class OfflineUi: NSObject {
         let status = (region.status.components(separatedBy: " ·").first ?? region.status).trimmingCharacters(in: .whitespaces)
         let stats = NativeUi.row(spacing: 0); stats.distribution = .fillEqually
         for (k, v) in [("Size", String(format: "%.0f MB", Double(region.bytes) / 1048576)), ("Area", "\(km(km2)) km²"),
-                       ("Best detail", "Zoom \(PaintedArea.DETAILS[counts.keys.max() ?? whole])"), ("Status", status.isEmpty ? "Saved" : status)] {
+                       ("Best detail", "Zoom \(PaintedArea.DETAILS[counts.keys.max() ?? whole])"), ("Status", unfinished(region) ? (percentOf(region).map { "\($0)% done" } ?? "Partial") : status.isEmpty ? "Saved" : status)] {
             let cell = NativeUi.column(spacing: 1)
             cell.addArrangedSubview(NativeUi.text(k, 11.5, color: NativeUi.muted))
             let value = NativeUi.text(v, 15, bold: true); value.numberOfLines = 1; value.adjustsFontSizeToFitWidth = true; value.minimumScaleFactor = 0.8
@@ -944,7 +953,7 @@ final class OfflineUi: NSObject {
         let buttons = NativeUi.row(spacing: 8); buttons.distribution = .fillEqually
         for v in [edit, rename, delete] { buttons.addArrangedSubview(v) }
         content.addArrangedSubview(padded(buttons, top: 12))
-        let panel = bottomPanel(nil, "Close \(region.name)", 0.4, { [weak self] in self?.closeBar() }, content)
+        let panel = bottomPanel(nil, "Close \(region.name)", 0.4, { [weak self] in self?.closeBar() }, content, under: nameRow)
         // The detail key sits on the map, above the bar's top left: each detail and its share of the area.
         let total = max(1, counts.values.reduce(0, +))
         let key = NativeUi.column(spacing: 4)
@@ -1002,6 +1011,12 @@ final class OfflineUi: NSObject {
         closeBar()
         editing = Editing(id: region.id, name: region.name, base: MapSettings.Base(rawValue: meta.basemap) ?? .LINZ, overlays: meta.overlays, draft: area.snapshot())
         area.replace(cells); forgetLines(); topoTab = false
+        // Painted along a track or route: opens in Line mode, its cards recolouring the line.
+        if let line = meta.line.flatMap({ PaintedArea.decode($0) })?.keys.filter({ cells[$0] != nil }), !line.isEmpty {
+            lineCells.formUnion(line); lineMode = true; erasing = false
+            var tally: [Int: Int] = [:]; for k in line { tally[cells[k]!, default: 0] += 1 }
+            lineDetail = tally.max { $0.value < $1.value }!.key
+        }
         startRegion(); scheduleEstimate()
         terrain.focus([Coordinate(meta.bounds.west, meta.bounds.south), Coordinate(meta.bounds.east, meta.bounds.north)], maximumZoom: 17)
     }
@@ -1115,13 +1130,15 @@ final class OfflineUi: NSObject {
     /// brush stroke over one makes it the brush's, so the line keeps what was added.
     private var lineCells = Set<Int>()
     private var lineMode = false
-    private lazy var lineDetail: Int = (prefs.object(forKey: "lineDetail") as? Int ?? brush).coerceIn(0, 3)
+    private var lineDetail = 1
     private weak var detailHeading: UILabel?
     private weak var lineToggle: SegmentBox?
     private func forgetLines() { lineCells.removeAll(); lineMode = false }
     /// Paints along [points] at the line detail (or erases along it) and starts Line mode.
     private func addLine(_ points: [Coordinate], _ erase: Bool) {
         let keys = PaintedArea.corridorKeys(points, OfflineUi.ROUTE_HALF_WIDTH)
+        // A new line starts at Standard detail (its cards then recolour it).
+        if !erase && lineCells.isEmpty { lineDetail = 1 }
         area.corridor(points, OfflineUi.ROUTE_HALF_WIDTH, erase ? -1 : lineDetail)
         if erase { lineCells.subtract(keys) } else { lineCells.formUnion(keys); lineMode = true; erasing = false }
         showBrush(); areaChanged(true)
@@ -1149,7 +1166,7 @@ final class OfflineUi: NSObject {
             detailCard(i) { [weak self] in
                 guard let self = self else { return }
                 if self.lineMode && !self.lineCells.isEmpty {
-                    self.lineDetail = i; self.prefs.set(i, forKey: "lineDetail")
+                    self.lineDetail = i
                     self.area.recolor(self.lineCells.filter { self.area.detailAt($0) >= 0 }, i); self.areaChanged(true); self.showBrush()
                 } else { self.brush = i; self.erasing = false; self.prefs.set(i, forKey: "brush"); self.showBrush() }
             }
@@ -1282,19 +1299,8 @@ final class OfflineUi: NSObject {
         if settled { scheduleEstimate(); saveDraft() }
     }
     private var draftWork: DispatchWorkItem?
-    private func saveDraft() {
-        draftWork?.cancel()
-        if editing != nil { return } // a saved region being edited is not the draft
-        let w = DispatchWorkItem { [weak self] in
-            guard let self = self else { return }
-            let cells = self.area.snapshot()
-            DispatchQueue.global(qos: .utility).async { [prefs = self.prefs] in
-                if cells.isEmpty { prefs.removeObject(forKey: "cells") } else { prefs.set(PaintedArea.encode(cells), forKey: "cells") }
-            }
-        }
-        draftWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: w)
-    }
+    /// The painting is not kept between visits (see init).
+    private func saveDraft() {}
     // Live estimate, off the main thread.
     private let estimator = DispatchQueue(label: "RazorbackPaintEstimate", qos: .userInitiated)
     private var estimate: TileLoader.RegionEstimate?
@@ -1337,7 +1343,7 @@ final class OfflineUi: NSObject {
         do {
             downloading = true; downloadTitle = title; progressText = "Preparing…"; showProgress()
             try loader.downloadRegion(title, bounds, PaintedArea.DETAILS[top], base: edit?.base ?? loader.settings.base, includeTopo: edit?.overlays ?? true, painted: cells,
-                                      replaces: edit?.id,
+                                      replaces: edit?.id, line: lineCells.filter { cells[$0] != nil },
                                       progress: { [weak self] p in self?.progressText = p; self?.showProgress() }) { [weak self] in self?.downloadDone() }
             if let edit = edit {
                 // The edit is saving: back to the painting the user had before it.

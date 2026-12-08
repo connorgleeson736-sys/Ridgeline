@@ -72,24 +72,54 @@ extension TileLoader {
         let tiles = try regionTiles(b, maxZoom)
         let vectors = labels ? tiles.filter { $0.z >= 7 && $0.z <= 15 }.count : 0
         let topo = bases.contains(.TOPO) ? tiles.filter { $0.z <= TOPO_MAX_ZOOM }.count : 0
-        let dem = Set(tiles.map { t -> TileId in let dz = min(t.z, 18); return TileId(dz, t.x >> (t.z - dz), t.y >> (t.z - dz)) }).count * 3 / 2
+        let dem = TileLoader.demCount(tiles)
         let kb = imagery.reduce(0.0) { $0 + ($1 == .SATELLITE ? 28 : 34) }
         return RegionEstimate(images: tiles.count * imagery.count, files: tiles.count * imagery.count + vectors + topo + dem,
-                              mib: (Double(tiles.count) * kb + Double(vectors) * 18 + Double(topo) * 22 + Double(dem) * 40) / 1024)
+                              mib: (Double(tiles.count) * kb + Double(vectors) * 18 + Double(topo) * 22 + Double(dem) * 40) / 1024 * TileLoader.sizeFactor)
     }
     /// The estimate for an explicit tile list (a painted area).
     func estimate(_ tiles: [TileId], _ base: MapSettings.Base, _ includeTopo: Bool) -> RegionEstimate {
+        let e = rawEstimate(tiles, base, includeTopo)
+        return RegionEstimate(images: e.images, files: e.files, mib: e.mib * TileLoader.sizeFactor)
+    }
+    /// Elevation as the download takes it: the 3 × 3 tiles around each map tile, each once.
+    static func demCount(_ tiles: [TileId]) -> Int {
+        var seen = Set<TileId>()
+        for t in tiles {
+            let dz = min(t.z, 18), f = 1 << (t.z - dz), n = 1 << dz
+            for dy in -1...1 { for dx in -1...1 { seen.insert(TileId(dz, ((t.x / f + dx) % n + n) % n, min(max(t.y / f + dy, 0), n - 1))) } }
+        }
+        return seen.count
+    }
+    /// Real downloads against the typical sizes: the user's finished regions (one map each) over
+    /// what [rawEstimate] says for them, so estimates match what downloads come to.
+    static var sizeFactor = 1.0
+    private func calibrate(_ rows: [OfflineStore.Region]) {
+        var estimated = 0.0, actual = 0.0
+        for r in rows.filter({ $0.status == "Ready" && $0.bytes > 0 }).prefix(12) {
+            guard let m = r.metadata, m.also.isEmpty, (m.cells?.count ?? 0) <= 400_000 else { continue }
+            let base = MapSettings.Base(rawValue: m.basemap) ?? .LINZ
+            let tiles: [TileId]
+            if let c = m.cells.flatMap({ PaintedArea.decode($0) }) { tiles = PaintedArea.tilesOf(c) }
+            else { guard let t = try? regionTiles(m.bounds, base == .TOPO ? min(m.zoom, TOPO_MAX_ZOOM) : m.zoom) else { continue }; tiles = t }
+            if tiles.isEmpty || tiles.count > TileLoader.MAX_PAINTED_TILES { continue }
+            estimated += rawEstimate(tiles, base, m.topo ?? m.overlays).mib; actual += Double(r.bytes) / 1048576
+        }
+        if estimated >= 5 { let f = min(max(actual / estimated, 0.5), 8.0); DispatchQueue.main.async { TileLoader.sizeFactor = f } }
+    }
+    /// The size from typical file sizes, before [sizeFactor].
+    private func rawEstimate(_ tiles: [TileId], _ base: MapSettings.Base, _ includeTopo: Bool) -> RegionEstimate {
         let overlays = base != .TOPO && includeTopo
         let vectors = overlays ? tiles.filter { $0.z >= 7 && $0.z <= 15 }.count : 0
         let topo = overlays ? tiles.filter { $0.z <= TOPO_MAX_ZOOM }.count : 0
-        let dem = base != .TOPO ? Set(tiles.map { t -> TileId in let dz = min(t.z, 18); return TileId(dz, t.x >> (t.z - dz), t.y >> (t.z - dz)) }).count * 3 / 2 : 0
+        let dem = base != .TOPO ? TileLoader.demCount(tiles) : 0
         let imageKb = base == .LINZ ? 34.0 : base == .SATELLITE ? 28.0 : 22.0
         return RegionEstimate(images: tiles.count, files: tiles.count + vectors + topo + dem, mib: (Double(tiles.count) * imageKb + Double(vectors) * 18 + Double(topo) * 22 + Double(dem) * 40) / 1024)
     }
 
     // ---- Saved regions (callbacks on the main thread) ----
     func regions(_ callback: @escaping ([OfflineStore.Region]) -> Void) {
-        offlineQueries.async { let rows = self.offline.regions(); DispatchQueue.main.async { callback(rows) } }
+        offlineQueries.async { let rows = self.offline.regions(); self.calibrate(rows); DispatchQueue.main.async { callback(rows) } }
     }
     func renameRegion(_ id: String, _ name: String, _ callback: @escaping () -> Void) {
         offlineQueries.async { self.offline.rename(id, name); DispatchQueue.main.async { callback() } }
@@ -107,7 +137,7 @@ extension TileLoader {
     func downloadRegion(_ name: String, _ bounds: GeoBounds, _ maxZoom: Int, base: MapSettings.Base, includeTopo: Bool = true, resume: String? = nil,
                         painted: [Int: Int]? = nil, extra: (((String) -> Data?) -> Void)? = nil, profiles: [[Coordinate]] = [],
                         replaces: String? = nil,
-                        also: [MapSettings.Base] = [], labels: Bool? = nil,
+                        also: [MapSettings.Base] = [], labels: Bool? = nil, line: Set<Int>? = nil,
                         progress: @escaping (String) -> Void, done: @escaping () -> Void) throws {
         var display = settings; display.base = base
         let detail = base == .TOPO ? min(maxZoom, TOPO_MAX_ZOOM) : maxZoom
@@ -140,7 +170,8 @@ extension TileLoader {
         downloadQueue.async { [weak self] in
             guard let self = self else { return }
             let region = resume.map { self.offline.reopen($0) } ?? self.offline.begin(name, OfflineStore.Metadata(bounds: bounds, zoom: detail, basemap: base.rawValue, overlays: labels != nil ? overlays : includeTopo, cells: encoded,
-                                                                                                                                   also: alsoBases.map { $0.rawValue }, topo: labels != nil ? topoRaster : nil, saved: TileLoader.millis()))
+                                                                                                                                   also: alsoBases.map { $0.rawValue }, topo: labels != nil ? topoRaster : nil, saved: TileLoader.millis(),
+                                                                                                                                   line: line.flatMap { l in l.isEmpty ? nil : PaintedArea.encode(Dictionary(uniqueKeysWithValues: l.map { ($0, 0) })) }))
             let batch = RegionBatch(region, self.offline)
             Thread.current.threadDictionary[TileLoader.REGION] = batch
             var demDone = Set<TileId>()
@@ -241,7 +272,7 @@ extension TileLoader {
                         if index % 5 == 0 || index == tiles.count - 1 { stage("Map", index + 1, tiles.count) }
                         // How far it got, kept with the region (a stopped or interrupted download shows it).
                         let percent = (index + 1) * 100 / tiles.count
-                        if percent >= savedPercent + 2 && percent < 100 { savedPercent = percent; self.offline.status(region, "Downloading · \(percent)%") }
+                        if percent > savedPercent && percent < 100 { savedPercent = percent; self.offline.status(region, "Downloading · \(percent)%") }
                         index += 1; waits = 0
                     } catch let e as HttpError where e.status == 429 && waits < 6 {
                         // The map server says too many requests: wait and retry this tile.

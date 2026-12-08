@@ -890,20 +890,42 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         val tiles=regionTiles(bounds,maxZoom)
         val vectors=if(labels)tiles.count{it.z in 7..15}else 0
         val topoTiles=if(topo)tiles.count{it.z<=TOPO_MAX_ZOOM}else 0
-        val dem=tiles.map{val dz=min(it.z,18);Id(dz,it.x shr(it.z-dz),it.y shr(it.z-dz))}.toSet().size*3/2
+        val dem=demCount(tiles)
         val kb=imagery.sumOf{if(it==MapSettings.Base.SATELLITE)28.0 else 34.0}
-        return RegionEstimate(tiles.size*imagery.size,tiles.size*imagery.size+vectors+topoTiles+dem,(tiles.size*kb+vectors*18.0+topoTiles*22.0+dem*40.0)/1024)
+        return RegionEstimate(tiles.size*imagery.size,tiles.size*imagery.size+vectors+topoTiles+dem,(tiles.size*kb+vectors*18.0+topoTiles*22.0+dem*40.0)/1024*sizeFactor)
     }
     /** Estimate for an explicit tile list (a painted area). */
     internal fun estimateTiles(tiles:List<GpuUploadQueue.Id>,base:MapSettings.Base,includeTopo:Boolean)=estimateIds(tiles.map{Id(it.z,it.x,it.y)},base,includeTopo)
-    private fun estimateIds(tiles:List<Id>,base:MapSettings.Base,includeTopo:Boolean):RegionEstimate{
+    private fun estimateIds(tiles:List<Id>,base:MapSettings.Base,includeTopo:Boolean)=rawEstimate(tiles,base,includeTopo).let{RegionEstimate(it.images,it.files,it.mib*sizeFactor)}
+    /** The size from typical file sizes, before [sizeFactor]. Elevation as the download takes
+     * it: the 3 × 3 tiles around each map tile, each once. */
+    private fun rawEstimate(tiles:List<Id>,base:MapSettings.Base,includeTopo:Boolean):RegionEstimate{
         val vectors=if(base!=MapSettings.Base.TOPO&&includeTopo)tiles.count{it.z in 7..15}else 0
         val topo=if(base!=MapSettings.Base.TOPO&&includeTopo)tiles.filter{it.z<=TOPO_MAX_ZOOM}.size else 0
-        val dem=if(base!=MapSettings.Base.TOPO)tiles.map{val dz=min(it.z,18);Id(dz,it.x shr(it.z-dz),it.y shr(it.z-dz))}.toSet().size*3/2 else 0
+        val dem=if(base!=MapSettings.Base.TOPO)demCount(tiles)else 0
         val imageKb=when(base){MapSettings.Base.LINZ->34.0;MapSettings.Base.SATELLITE->28.0;MapSettings.Base.TOPO->22.0}
         return RegionEstimate(tiles.size,tiles.size+vectors+topo+dem,(tiles.size*imageKb+vectors*18.0+topo*22.0+dem*40.0)/1024)
     }
-    fun regions(callback:(List<OfflineStore.Region>)->Unit){offlineQueries.execute{val rows=offline.regions();view.post{if(!dead)callback(rows)}}}
+    private fun demCount(tiles:List<Id>):Int{val seen=HashSet<Long>()
+        for(t in tiles){val dz=min(t.z,18);val f=1 shl(t.z-dz);val n=1 shl dz
+            for(dy in -1..1)for(dx in -1..1){val x=Math.floorMod(t.x/f+dx,n);val y=(t.y/f+dy).coerceIn(0,n-1);seen+=(dz.toLong() shl 58) or (x.toLong() shl 29) or y.toLong()}}
+        return seen.size}
+    /** Real downloads against the typical sizes: the user's finished regions (one map each)
+     * over what [rawEstimate] says for them, so estimates match what downloads come to. */
+    @Volatile private var sizeFactor=1.0
+    private fun calibrate(rows:List<OfflineStore.Region>){
+        var estimated=0.0;var actual=0.0
+        for(r in rows.filter{it.status=="Ready"&&it.bytes>0}.take(12)){
+            val m=r.metadata?:continue;if(m.also.isNotEmpty()||(m.cells?.length?:0)>400_000)continue
+            val base=runCatching{MapSettings.Base.valueOf(m.basemap)}.getOrDefault(MapSettings.Base.LINZ)
+            val tiles=m.cells?.let{PaintedArea.decode(it)}?.let{c->PaintedArea.tilesOf(c).map{Id(it.z,it.x,it.y)}}
+                ?:regionTiles(m.bounds,if(base==MapSettings.Base.TOPO)minOf(m.zoom,TOPO_MAX_ZOOM)else m.zoom)
+            if(tiles.isEmpty()||tiles.size>MAX_PAINTED_TILES)continue
+            estimated+=rawEstimate(tiles,base,m.topo?:m.overlays).mib;actual+=r.bytes/1048576.0
+        }
+        if(estimated>=5)sizeFactor=(actual/estimated).coerceIn(.5,8.0)
+    }
+    fun regions(callback:(List<OfflineStore.Region>)->Unit){offlineQueries.execute{val rows=offline.regions();runCatching{calibrate(rows)};view.post{if(!dead)callback(rows)}}}
     fun renameRegion(id:String,name:String,callback:()->Unit){offlineQueries.execute{offline.rename(id,name);view.post{if(!dead)callback()}}}
     fun removeRegion(id:String,callback:()->Unit){downloadJobs.execute{offline.delete(id);view.post{if(!dead)callback()}}}
     fun cancelDownload(){downloadCancel.set(true);regionPrefetch?.close();downloadLease?.release(true)}
@@ -927,6 +949,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                                 also:List<MapSettings.Base> = emptyList(),
                                 /** Names, tracks and huts (vector overlays) on their own; null: with NZ Topo, as [includeTopo]. */
                                 labels:Boolean?=null,
+                                /** Cells painted along a track or route (kept with the region for editing). */
+                                line:Set<Int>?=null,
                                 progress:(String)->Unit,done:()->Unit){
         val display=mapSettings.state.copy(base=base);val detail=if(display.base==MapSettings.Base.TOPO)minOf(maxZoom,TOPO_MAX_ZOOM)else maxZoom
         // A painted area downloads exactly its painted cells, each to its own detail.
@@ -940,7 +964,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         fun topoUrl(id:Id)=linz(TopoLayers.layer(id.z,display.topoSwitch,context.resources.displayMetrics.density.toDouble()),id,"webp")
         val downloadImagery=NativeImagery(context,::fetch,{z,x,y->linz("aerial",Id(z,x,y),"webp")},overviews,::checkPreparation,::localImage,{display},{file,offset->OverviewStream.tileUrl(overviewBase,file,offset)},::hostedFile,{file,offset->OverviewStream.correctedUrl(overviewBase,file,offset)})
         downloadJobs.execute{
-            val region=resume?.let{offline.reopen(it)}?:offline.begin(name,OfflineStore.Metadata(bounds,detail,display.base.name,if(labels!=null)overlays else includeTopo,encoded,also.filter{it!=display.base&&it!=MapSettings.Base.TOPO}.map{it.name},if(labels!=null)topoRaster else null,System.currentTimeMillis()));regionContext.set(region);regionBatch.set(ArrayList());regionJoin.set(ArrayList());val demDone=HashSet<Id>()
+            val region=resume?.let{offline.reopen(it)}?:offline.begin(name,OfflineStore.Metadata(bounds,detail,display.base.name,if(labels!=null)overlays else includeTopo,encoded,also.filter{it!=display.base&&it!=MapSettings.Base.TOPO}.map{it.name},if(labels!=null)topoRaster else null,System.currentTimeMillis(),line?.takeIf{it.isNotEmpty()}?.let{l->PaintedArea.encode(l.associateWith{0})}));regionContext.set(region);regionBatch.set(ArrayList());regionJoin.set(ArrayList());val demDone=HashSet<Id>()
             // Pacing: network starts in the last minute (all of the app's requests).
             val starts=java.util.ArrayDeque<Pair<Long,Long>>()
             fun pace(){
@@ -1011,7 +1035,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 fun say(i:Int){
                     if(i%5==0||i==tiles.lastIndex)stage("Map",i+1,tiles.size)
                     // How far it got, kept with the region (a stopped or interrupted download shows it).
-                    val percent=(i+1)*100/tiles.size;if(percent>=savedPercent+2&&percent<100){savedPercent=percent;offline.status(region,"Downloading · $percent%")}
+                    val percent=(i+1)*100/tiles.size;if(percent>savedPercent&&percent<100){savedPercent=percent;offline.status(region,"Downloading · $percent%")}
                 }
                 while(index<tiles.size){val id=tiles[index]
                     checkActive()
