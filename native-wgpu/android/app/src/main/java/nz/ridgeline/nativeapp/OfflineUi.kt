@@ -509,7 +509,12 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private var completeUntil=0L;private var completeTitle=""
     private fun downloadDone(){
         if(loader.lastDownloadOutcome=="Ready"){completeTitle=downloadTitle.ifBlank{"Map"};completeUntil=android.os.SystemClock.uptimeMillis()+4000
-            Popups.toast(activity,"$completeTitle downloaded",false);root.postDelayed({showProgress()},4100)}
+            Popups.toast(activity,"$completeTitle downloaded",false);root.postDelayed({showProgress()},4100)
+            // A second later, the new region's own page (while the offline pages are still open
+            // and no further part has started).
+            val title=downloadTitle
+            root.postDelayed({if(!downloading&&bar!=null)loader.regions{rows->
+                if(!downloading&&bar!=null)rows.filter{it.name==title&&it.status=="Ready"&&it.metadata!=null}.maxByOrNull{it.metadata?.saved?:0L}?.let{viewRegion(it,it.metadata!!)}}},1000)}
         downloading=false;progressText="";showProgress();updatePaintInfo();loader.cameraChanged();refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}
     /** Overview imagery ZIPs: attached packs (detach) and Add (Layers > Advanced). */
     fun imageryPacks(){

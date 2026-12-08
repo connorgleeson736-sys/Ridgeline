@@ -1117,6 +1117,16 @@ final class OfflineUi: NSObject {
             completeTitle = downloadTitle.isBlank ? "Map" : downloadTitle; completeUntil = Date().addingTimeInterval(4)
             toast("\(completeTitle) downloaded", long: false)
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.1) { [weak self] in self?.showProgress() }
+            // A second later, the new region's own page (while the offline pages are still open
+            // and no further part has started).
+            let title = downloadTitle
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self = self, !self.downloading, self.bar != nil else { return }
+                self.loader.regions { [weak self] rows in
+                    guard let self = self, !self.downloading, self.bar != nil else { return }
+                    if let r = rows.filter({ $0.name == title && $0.status == "Ready" && $0.metadata != nil }).max(by: { ($0.metadata?.saved ?? 0) < ($1.metadata?.saved ?? 0) }), let m = r.metadata { self.viewRegion(r, m) }
+                }
+            }
         }
         downloading = false; progressText = ""; showProgress(); updatePaintInfo(); refreshRegions()
         loader.storedCoverage { [weak self] c in self?.stored = c; self?.refreshOverlay(true) }
