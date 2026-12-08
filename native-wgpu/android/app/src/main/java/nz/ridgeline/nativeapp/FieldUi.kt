@@ -242,8 +242,8 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         val head=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
         head.addView(ImageView(activity).apply{setImageDrawable(WaypointIcon(w.kind,false))},LinearLayout.LayoutParams(dp(22),dp(22)).apply{marginEnd=dp(8)})
         head.addView(title(w.name.ifBlank{Waypoint.KINDS[w.kind]}),LinearLayout.LayoutParams(0,-2,1f))
-        head.addView(muted(Waypoint.KINDS[w.kind],12f),LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
-        content.addView(head)
+        // Raised into the grip's strip (clear of the close button) so the bar is shorter.
+        content.addView(head,LinearLayout.LayoutParams(-1,-2).apply{topMargin=-dp(8);marginEnd=dp(30)})
         val away=here()?.let{FieldGeo.distance(FieldGeo.meters(it,w.point))+" away"}
         listOfNotNull(w.height?.let(FieldGeo::height),away).joinToString(" · ").takeIf{it.isNotEmpty()}?.let{content.addView(muted(it,12f).apply{setPadding(0,dp(3),0,0)})}
         content.addView(coordRows(w.point),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})

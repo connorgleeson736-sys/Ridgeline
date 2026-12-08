@@ -48,9 +48,6 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private let heading = UIView()
     private let spacer = UIView()
     private let rangeBadges: [UILabel]
-    /// The map's pictures for A and B changed (MapViewController hands them to MapLayers).
-    var onSprites: ([MapSprite]) -> Void = { _ in }
-    private lazy var rangeImages = rangeBadges.map { MapSprites.of($0) }
     // Wiring (MainActivity).
     var onIdleTap: (Double, Double) -> Void = { _, _ in }
     /// Taps before onIdleTap (the ruler, a point card): true when taken.
@@ -65,9 +62,6 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     var savedWaypoints: (UIStackView, @escaping () -> Void) -> Void = { _, _ in }
     /// Create new: the list of things to make (route, track, waypoint, offline map, import, measure).
     lazy var onCreateNew: (UIView) -> Void = { [weak self] _ in self?.newRoute() }
-    /// Today's avalanche danger on the route (shown when the sheet is raised).
-    let avalanche = AvalancheNotice()
-    private var avalancheLine: [Coordinate] = [], avalancheHigh: Double?
     /// A search result chosen: true if it opened its own summary (tracks, huts).
     var onPlace: (PlaceSearch.Place) -> Bool = { _ in false }
     /// Results ahead of the place names (Te Araroa and its sections).
@@ -104,7 +98,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         rangeBadges = [("A", ElevationProfileView.START), ("B", ElevationProfileView.END)].map { label, color in
             let b = UILabel(); b.text = label; b.font = NativeUi.font(10, bold: true); b.textColor = .white; b.textAlignment = .center
             b.backgroundColor = color; b.layer.cornerRadius = 11; b.layer.borderWidth = 2; b.layer.borderColor = UIColor.white.cgColor; b.clipsToBounds = true
-            b.frame = CGRect(x: 0, y: 0, width: 22, height: 22)
+            b.isHidden = true; b.frame = CGRect(x: 0, y: 0, width: 22, height: 22)
             return b
         }
         super.init()
@@ -123,7 +117,6 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         sheet.content.addArrangedSubview(statRow)
         let chartWrap = UIView(); chartWrap.pin(chart, top: 4, leading: 0, bottom: 0, trailing: 0)
         chartWrap.setContentHuggingPriority(.defaultLow, for: .vertical); chart.heightAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
-        sheet.content.addArrangedSubview(avalanche.view)
         sheet.content.addArrangedSubview(chartWrap)
         spacer.setContentHuggingPriority(.defaultLow, for: .vertical)
         sheet.content.addArrangedSubview(spacer)
@@ -149,15 +142,19 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         sheet.onInset = { [weak self] in self?.onMapInset($0) }
         sheet.onSnap = { [weak self] expanded in
             guard let self = self else { return }
-            if expanded { self.avalanche.update(self.avalancheLine, self.avalancheHigh) } else { self.avalanche.view.isHidden = true }
             chartWrap.isHidden = !expanded; self.spacer.isHidden = expanded; self.heading.isHidden = !expanded
             self.summary.isHidden = !(expanded && self.controller.state.drawing && !(self.summary.text ?? "").isEmpty)
             if !expanded { self.chart.clearInspection() }
         }
-        // A and B are drawn by the renderer with the map's names, so they stay on the ground.
-        terrain.onRangeSprites = { [weak self] points in
+        for b in rangeBadges { mapHost.addSubview(b) }
+        terrain.onRangeMarkers = { [weak self] points, positions in
             guard let self = self else { return }
-            self.onSprites(points.prefix(2).enumerated().map { MapSprite(point: $0.element, image: self.rangeImages[$0.offset]) })
+            let scale = CGFloat(self.terrain.pixelScaleValue)
+            for (i, badge) in self.rangeBadges.enumerated() {
+                let shown = i < points.count && i * 3 + 2 < positions.count && positions[i * 3 + 2] > 0
+                badge.isHidden = !shown
+                if shown { badge.center = CGPoint(x: CGFloat(positions[i * 3]) / scale, y: CGFloat(positions[i * 3 + 1]) / scale) }
+            }
         }
         // The chart draws its own readout; the map shows one cursor, or A and B.
         chart.onInspect = { [weak self] p, _ in if self?.chart.rangeEnds() == nil { self?.onProfilePoint(p.point) } }
@@ -254,8 +251,6 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             self.stats[1].value(measured && totals.complete ? TrackSheet.metres(totals.ascent) : nil)
             self.stats[2].value(measured && totals.complete ? TrackSheet.metres(totals.descent) : nil)
             self.stats[3].value(totals.high.map(TrackSheet.metres))
-            self.avalancheLine = points; self.avalancheHigh = totals.high
-            if self.sheet.expanded() { self.avalanche.update(points, totals.high) }
             if !measured { self.chart.message = "Elevation unavailable" }
             self.chart.refreshInspection()
             // Huts on the route (at its ends, or passed on the way): marked on the profile.

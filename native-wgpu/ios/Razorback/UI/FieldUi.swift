@@ -261,9 +261,9 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         head.addArrangedSubview(icon)
         let name = title(w.title); name.setContentHuggingPriority(.defaultLow, for: .horizontal); name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         head.addArrangedSubview(name)
-        let kind = muted(Waypoint.KINDS[w.kind], 12); kind.setContentHuggingPriority(.required, for: .horizontal)
-        head.addArrangedSubview(kind)
-        content.addArrangedSubview(head)
+        // Raised into the grip's strip (clear of the close button) so the bar is shorter.
+        let raised = UIView(); raised.pin(head, top: -8, leading: 0, bottom: 0, trailing: 30)
+        content.addArrangedSubview(raised)
         let away = here().map { FieldGeo.distance(FieldGeo.meters($0, w.point)) + " away" }
         let detail = [w.height.map(FieldGeo.height), away].compactMap { $0 }.joined(separator: " · ")
         if !detail.isEmpty { content.addArrangedSubview(padded(muted(detail, 12), top: 3)) }

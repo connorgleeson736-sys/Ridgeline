@@ -23,8 +23,6 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private val passive=linkedMapOf<String,List<Coordinate>>()
     private val loading=hashSetOf<String>()
     private var lastPaths=emptyList<Triple<List<Coordinate>,Int,Int>>()
-    private val avalanche=AvalancheNotice(activity)
-    private var avalancheLine=emptyList<Coordinate>();private var avalancheHigh:Double?=null
     /** Lines drawn with the routes (the ruler, a recording): see [overlayPaths]. */
     private var extraPaths=emptyList<Triple<List<Coordinate>,Int,Int>>()
     fun overlayPaths(paths:List<Triple<List<Coordinate>,Int,Int>>){if(paths==extraPaths)return;extraPaths=paths;syncRoutes()}
@@ -64,12 +62,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         saveLabel.setTextColor(color);saveLabel.setTypeface(null,if(color==SAVED_GREEN)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
         val v=if(text.isEmpty())View.GONE else View.VISIBLE;if(saveLabel.visibility!=v)saveLabel.visibility=v
     }
-    /** The map's pictures for A and B changed (MainActivity hands them to MapLayers). */
-    internal var onSprites:(List<MapSprite>)->Unit={}
-    private val rangeBitmaps by lazy{rangeBadges.map{MapSprites.of(it,dp(22),dp(22))}}
     /** Capacitor's section ends on the map: green A, orange B. */
     private val rangeBadges=listOf("A" to ElevationProfileView.START,"B" to ElevationProfileView.END).map{(label,color)->TextView(activity).apply{
-        text=label;textSize=10f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(Color.WHITE);gravity=Gravity.CENTER
+        text=label;textSize=10f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(Color.WHITE);gravity=Gravity.CENTER;visibility=View.GONE;elevation=dp(3).toFloat()
         background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(color);setStroke(dp(2),Color.WHITE)}
         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }}
@@ -200,8 +195,6 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         // Stats size to their text (two lines, larger phone fonts too) and line up by their tops.
         val statRow=LinearLayout(activity)
         panel.addView(statRow.apply{isBaselineAligned=false;for((i,v) in stats.withIndex())addView(v.apply{gravity=Gravity.CENTER;minHeight=dp(40);maxLines=2},LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(8)})})
-        // Today's avalanche danger on the route (shown when the sheet is raised).
-        panel.addView(avalanche.view,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
         panel.addView(chart,LinearLayout.LayoutParams(-1,0,1f).apply{topMargin=dp(4)})
         val export=button("Export GPX"){exportGpx()}.apply{setOnLongClickListener{shareGpx();true};contentDescription="Export GPX. Long press to share."}
         delete.setTextColor(android.content.res.ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(Color.argb(110,186,99,53),Color.rgb(186,99,53))))
@@ -221,9 +214,15 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         statRow.addOnLayoutChangeListener(resize);tools.addOnLayoutChangeListener(resize)
         sheet.onClose={controller.unload()}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
-        sheet.onSnap={expanded->if(expanded)avalanche.update(avalancheLine,avalancheHigh)else avalanche.view.visibility=View.GONE;chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;heading.visibility=if(expanded)View.VISIBLE else View.GONE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded)chart.clearInspection()}
-        // A and B are drawn by the renderer with the map's names, so they stay on the ground.
-        terrain.onRangeSprites={points->onSprites(points.take(2).mapIndexed{i,p->MapSprite(p,rangeBitmaps[i])})}
+        sheet.onSnap={expanded->chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;heading.visibility=if(expanded)View.VISIBLE else View.GONE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded)chart.clearInspection()}
+        for(badge in rangeBadges)mapHost.addView(badge,1,android.widget.FrameLayout.LayoutParams(dp(22),dp(22)))
+        terrain.onRangeMarkers={points,positions->
+            for((i,badge) in rangeBadges.withIndex()){
+                val visible=i<points.size&&i*3+2<positions.size&&positions[i*3+2]>0f
+                badge.visibility=if(visible)View.VISIBLE else View.GONE
+                if(visible){badge.translationX=positions[i*3]-dp(11);badge.translationY=positions[i*3+1]-dp(11)}
+            }
+        }
         title.addTextChangedListener(object:TextWatcher{
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){if(!changingTitle)controller.name(s.toString())}
@@ -299,7 +298,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             if(closed||profilePoints!=points)return@profile
             profileValues=values;chart.data(values);val totals=NativeGeo.totals(values.map{it.height})
             val measured=values.count{it.height!=null}>=2
-            stats[1].text="Ascent\n"+if(measured&&totals.complete)metres(totals.ascent)else"—";stats[2].text="Descent\n"+if(measured&&totals.complete)metres(totals.descent)else"—";stats[3].text="Highest\n${totals.high?.let(::metres)?:"—"}";avalancheLine=points;avalancheHigh=totals.high;if(sheet.expanded())avalanche.update(points,totals.high)
+            stats[1].text="Ascent\n"+if(measured&&totals.complete)metres(totals.ascent)else"—";stats[2].text="Descent\n"+if(measured&&totals.complete)metres(totals.descent)else"—";stats[3].text="Highest\n${totals.high?.let(::metres)?:"—"}"
             if(values.count{it.height!=null}<2)chart.message="Elevation unavailable";chart.refreshInspection()
             // Huts on the route (at its start or end, or passed on the way): marked on the profile.
             files.execute{
