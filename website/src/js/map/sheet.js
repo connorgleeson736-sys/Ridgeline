@@ -113,8 +113,9 @@ export class Sheet {
     document.body.classList.remove('sheet-open');
     this.onClose();
   }
-  size(s) { this.root.dataset.size = s; this.onSize?.(s); }
-  toggle() { this.size({ compact: 'expanded', expanded: 'full' }[this.root.dataset.size] || 'compact'); }
+  /** compact, expanded, full, or fit (its content's height: the field tools' bars). */
+  size(s) { this.root.dataset.size = s; this.applyCard?.(); this.onSize?.(s); }
+  toggle() { this.size({ compact: 'expanded', expanded: 'full', fit: 'full' }[this.root.dataset.size] || 'compact'); }
   /** On computers: a floating card moved by its top bar and resized from its
    * edges and corners, kept where it was left (position and size remembered). */
   card() {
@@ -130,7 +131,9 @@ export class Sheet {
     const apply = () => {
       if (!wide.matches || !box) { for (const k of ['left', 'top', 'width', 'height', 'bottom', 'maxHeight']) root.style[k] = ''; return; }
       box = clamp(box);
-      Object.assign(root.style, { left: `${box.x}px`, top: `${box.y}px`, bottom: 'auto', width: `${box.w}px`, height: box.h == null ? '' : `${box.h}px`, maxHeight: box.h == null ? `${innerHeight - box.y - 12}px` : '' });
+      // A bar sized to its content (a waypoint, the ruler) keeps the card's place, not its height.
+      const h = root.dataset.size === 'fit' ? null : box.h;
+      Object.assign(root.style, { left: `${box.x}px`, top: `${box.y}px`, bottom: 'auto', width: `${box.w}px`, height: h == null ? '' : `${h}px`, maxHeight: h == null ? `${innerHeight - box.y - 12}px` : '' });
     };
     this.applyCard = apply;
     addEventListener('resize', apply);

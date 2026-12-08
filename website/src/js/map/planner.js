@@ -370,10 +370,10 @@ export function attach(ctx) {
     // Create new, above the tabs: a small menu of what can be made (the app's).
     const create = el('button', { class: 'btn block create-new', type: 'button', 'aria-haspopup': 'menu' }, '＋  Create new');
     create.addEventListener('click', () => menu(create, [
-      { label: 'Route', icon: 'route', action: () => { ctx.closeDrawer(); newRoute(); } },
-      { label: 'Waypoint', icon: 'pin', action: () => ctx.field?.newWaypoint() },
-      { label: 'Import GPX', icon: 'upload', action: () => file.click() },
-      { label: 'Measure', icon: 'ruler', divider: true, action: () => ctx.field?.measure() },
+      { label: 'Route', icon: ctx.field?.icon('route'), action: () => { ctx.closeDrawer(); newRoute(); } },
+      { label: 'Waypoint', icon: ctx.field?.icon('waypoint'), action: () => ctx.field?.newWaypoint() },
+      { label: 'Import GPX', icon: ctx.field?.icon('import'), action: () => file.click() },
+      { label: 'Measure', icon: ctx.field?.icon('measure'), divider: true, action: () => ctx.field?.measure() },
     ], { alignStart: true }));
     container.replaceChildren(...[
       create, file,

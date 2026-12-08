@@ -152,10 +152,10 @@ export function menu(anchor, items, { alignStart = false } = {}) {
   const cover = el('div', { class: 'popup-cover menu-cover' });
   const done = () => { if (popupClose !== done) return; popupClose = null; cover.remove(); removeEventListener('keydown', key, true); anchor.focus?.(); };
   const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(); } };
-  // Items: {label, action, danger?, icon? (an icon name), divider? (a line above it)}.
+  // Items: {label, action, danger?, icon? (an icon name or a node), divider? (a line above it)}.
   const list = el('div', { class: 'popup-menu', role: 'menu' }, ...items.flatMap((it) => [
     it.divider ? el('hr', { class: 'menu-line', 'aria-hidden': 'true' }) : null,
-    el('button', { type: 'button', role: 'menuitem', class: [it.danger ? 'danger' : '', it.icon ? 'with-icon' : ''].join(' ').trim() || null, onclick: () => { done(); it.action(); } }, it.icon ? icon(it.icon, 20) : null, it.label)]).filter(Boolean));
+    el('button', { type: 'button', role: 'menuitem', class: [it.danger ? 'danger' : '', it.icon ? 'with-icon' : ''].join(' ').trim() || null, onclick: () => { done(); it.action(); } }, it.icon ? (typeof it.icon === 'string' ? icon(it.icon, 20) : it.icon) : null, it.label)]).filter(Boolean));
   cover.append(list);
   cover.addEventListener('pointerdown', (e) => { if (e.target === cover) done(); });
   document.body.append(cover);
