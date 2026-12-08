@@ -220,6 +220,21 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         Popups.toast(activity,"Copied $text")
     }
 
+    /** A place's coordinates as labelled rows between rules: Topo50 (inside the series), NZTM, lat/long. */
+    private fun coordRows(p:Coordinate):View{
+        val g=NzGrid.nztm(p)
+        val box=NativeUi.column(activity)
+        fun rule()=box.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
+        rule()
+        val grid=android.widget.GridLayout(activity).apply{columnCount=2;setPadding(0,dp(6),0,dp(6))}
+        for((k,v) in listOf("Topo50" to NzGrid.topo50(g),"NZTM" to NzGrid.nztmText(g),"Lat, long" to NzGrid.latLonText(p)))if(v!=null){
+            grid.addView(muted(k,13f),android.widget.GridLayout.LayoutParams().apply{rightMargin=dp(14);topMargin=dp(2);bottomMargin=dp(2)})
+            grid.addView(TextView(activity).apply{text=v;textSize=13f;setTextColor(NativeUi.ink);typeface=android.graphics.Typeface.DEFAULT_BOLD;setTextIsSelectable(true)},android.widget.GridLayout.LayoutParams().apply{topMargin=dp(2);bottomMargin=dp(2)})
+        }
+        box.addView(grid,LinearLayout.LayoutParams(-1,-2));rule()
+        return box
+    }
+
     // ---- Waypoints ----
     private fun showWaypoint(w:Waypoint){
         open(Mode.WAYPOINT);dropped=null;rebuildPins()
@@ -230,8 +245,9 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         head.addView(muted(Waypoint.KINDS[w.kind],12f),LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
         content.addView(head)
         val away=here()?.let{FieldGeo.distance(FieldGeo.meters(it,w.point))+" away"}
-        content.addView(muted(listOfNotNull(NzGrid.topo50(w.point),w.height?.let(FieldGeo::height),away).joinToString(" · "),12f).apply{setPadding(0,dp(3),0,0);setTextIsSelectable(true)})
-        if(w.note.isNotBlank())content.addView(NativeUi.text(activity,w.note,13.5f).apply{setPadding(0,dp(6),0,0)})
+        listOfNotNull(w.height?.let(FieldGeo::height),away).joinToString(" · ").takeIf{it.isNotEmpty()}?.let{content.addView(muted(it,12f).apply{setPadding(0,dp(3),0,0)})}
+        content.addView(coordRows(w.point),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        if(w.note.isNotBlank())content.addView(NativeUi.text(activity,w.note,13.5f).apply{setPadding(0,dp(8),0,0)})
         content.addView(View(activity),LinearLayout.LayoutParams(1,dp(10)))
         content.addView(buttons(
             button("Edit"){editWaypoint(w,w.point,w.height)},

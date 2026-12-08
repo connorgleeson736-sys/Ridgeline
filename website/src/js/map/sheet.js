@@ -115,7 +115,7 @@ export class Sheet {
   }
   /** compact, expanded, full, or fit (its content's height: the field tools' bars). */
   size(s) { this.root.dataset.size = s; this.applyCard?.(); this.onSize?.(s); }
-  toggle() { this.size({ compact: 'expanded', expanded: 'full', fit: 'full' }[this.root.dataset.size] || 'compact'); }
+  toggle() { if (this.root.dataset.size === 'fit') return; this.size({ compact: 'expanded', expanded: 'full' }[this.root.dataset.size] || 'compact'); }
   /** On computers: a floating card moved by its top bar and resized from its
    * edges and corners, kept where it was left (position and size remembered). */
   card() {
@@ -180,7 +180,8 @@ export class Sheet {
     let start = null;
     const STOPS = ['compact', 'expanded', 'full'];
     const down = (e) => {
-      if (e.target.closest('button, a, input, select, textarea, [role=switch], .switch') || matchMedia('(min-width: 800px)').matches) return;
+      // A sheet sized to its content (a waypoint's) stays put.
+      if (this.root.dataset.size === 'fit' || e.target.closest('button, a, input, select, textarea, [role=switch], .switch') || matchMedia('(min-width: 800px)').matches) return;
       start = { y: e.clientY, h: this.root.getBoundingClientRect().height, at: STOPS.indexOf(this.root.dataset.size) };
       e.currentTarget.setPointerCapture(e.pointerId);
       this.root.classList.add('dragging');

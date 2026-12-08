@@ -235,6 +235,24 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     }
 
     // ---- Waypoints ----
+    /// A place's coordinates as labelled rows between rules: Topo50 (inside the series), NZTM, lat/long.
+    private func coordRows(_ p: Coordinate) -> UIView {
+        let g = NzGrid.nztm(p)
+        let box = NativeUi.column(spacing: 4)
+        func rule() -> UIView { let v = UIView(); v.backgroundColor = NativeUi.line; v.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale).isActive = true; return v }
+        box.addArrangedSubview(rule()); box.setCustomSpacing(6, after: box.arrangedSubviews.last!)
+        for (k, v) in [("Topo50", NzGrid.topo50(g)), ("NZTM", NzGrid.nztmText(g)), ("Lat, long", NzGrid.latLonText(p))] {
+            guard let v = v else { continue }
+            let row = NativeUi.row(spacing: 14)
+            let key = muted(k, 13); key.widthAnchor.constraint(equalToConstant: 64).isActive = true
+            let value = UILabel(); value.text = v; value.font = .systemFont(ofSize: 13, weight: .semibold); value.textColor = NativeUi.ink
+            value.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            row.addArrangedSubview(key); row.addArrangedSubview(value)
+            box.addArrangedSubview(row)
+        }
+        box.setCustomSpacing(6, after: box.arrangedSubviews.last!); box.addArrangedSubview(rule())
+        return box
+    }
     private func showWaypoint(_ w: Waypoint) {
         open(.waypoint); dropped = nil; rebuildPins(); clear()
         let icon = DrawnView { c, b in FieldUi.drawWaypoint(c, b, w.kind, pin: false) }
@@ -247,8 +265,10 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         head.addArrangedSubview(kind)
         content.addArrangedSubview(head)
         let away = here().map { FieldGeo.distance(FieldGeo.meters($0, w.point)) + " away" }
-        content.addArrangedSubview(padded(muted([NzGrid.topo50(w.point), w.height.map(FieldGeo.height), away].compactMap { $0 }.joined(separator: " · "), 12), top: 3))
-        if !w.note.trimmingCharacters(in: .whitespaces).isEmpty { content.addArrangedSubview(padded(NativeUi.text(w.note, 13.5), top: 6)) }
+        let detail = [w.height.map(FieldGeo.height), away].compactMap { $0 }.joined(separator: " · ")
+        if !detail.isEmpty { content.addArrangedSubview(padded(muted(detail, 12), top: 3)) }
+        content.addArrangedSubview(padded(coordRows(w.point), top: 8))
+        if !w.note.trimmingCharacters(in: .whitespaces).isEmpty { content.addArrangedSubview(padded(NativeUi.text(w.note, 13.5), top: 8)) }
         let delete = button("Delete") { [weak self] in
             Popups.confirm("Delete \(w.title)?", "Delete", danger: true) { self?.waypoints.delete(w.id); self?.hide() }
         }

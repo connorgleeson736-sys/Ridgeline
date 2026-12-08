@@ -2,6 +2,7 @@
 // browser) and a ruler with distances and bearings. Both show in the bottom sheet.
 import { el, store, toast, distance, ago, confirmPopup } from './ui.js';
 import { meters } from '../core/geo.js';
+import { topo50, nztmText, latLonText } from './grid.js';
 
 /** The kinds of waypoint and their colours (the app's Waypoint.KINDS and COLOURS). */
 export const KINDS = ['Camp', 'Water', 'Hazard', 'Photo', 'Flag'];
@@ -66,6 +67,11 @@ function canvas(w, h, draw, scale = devicePixelRatio || 1) {
   c.style.width = `${w}px`; c.style.height = `${h}px`;
   const g = c.getContext('2d'); g.scale(scale, scale); draw(g);
   return c;
+}
+/** A place's coordinates as labelled rows: Topo50 (inside the series), NZTM, lat/long. */
+function coordRows(p) {
+  const rows = [['Topo50', topo50(p)], ['NZTM', nztmText(p)], ['Lat, long', latLonText(p)]].filter(([, v]) => v);
+  return el('dl', { class: 'coord-rows' }, ...rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
 }
 /** A waypoint's round badge (lists, the kind picker, the Create new menu). */
 export const badge = (kind, size = 20) => { const c = canvas(size, size, (g) => drawWaypoint(g, 0, 0, size, size, kind, false)); c.className = 'field-badge'; c.setAttribute('aria-hidden', 'true'); return c; };
@@ -145,7 +151,8 @@ export function attach(ctx) {
       kind: 'waypoint', title: w.name || KINDS[w.kind], subtitle: KINDS[w.kind], size: 'fit',
       render(body) {
         body.append(
-          el('p', { class: 'fine' }, latLon(w.point), w.created ? ` · added ${ago(w.created)}` : ''),
+          ...(w.created ? [el('p', { class: 'fine' }, `Added ${ago(w.created)}`)] : []),
+          coordRows(w.point),
           ...(w.note ? [el('p', {}, w.note)] : []),
           el('div', { class: 'button-row field-actions' },
             el('button', { class: 'btn', type: 'button', onclick: () => edit(w) }, 'Edit'),

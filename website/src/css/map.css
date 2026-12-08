@@ -134,6 +134,8 @@ body.loading .progress { opacity: 1; }
 .sheet.dragging { transition: none; }
 .sheet[data-size="compact"] { height: calc(var(--compact, 116px) + env(safe-area-inset-bottom)); }
 .sheet[data-size="fit"] { height: auto; max-height: calc(88vh - var(--top)); max-height: calc(88dvh - var(--top)); }
+.sheet[data-size="fit"] .grip { cursor: default; }
+.sheet[data-size="fit"] .grip::before { display: none; }
 .sheet[data-size="full"] { height: calc(100vh - var(--top) - 56px); height: calc(100dvh - var(--top) - 56px); }
 /* On computers: a floating card at the lower left, as tall as its content (up to most
    of the window), so the map stays in view around it. Phones keep the app's sheet. */
@@ -527,6 +529,9 @@ body.promo .app-cta { display: none !important; }
 .field-row .text { display: grid; }
 .field-row small { color: var(--muted); font-size: 11.5px; }
 .field-actions { display: flex; gap: 8px; margin-top: 10px; }
+.coord-rows { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 8px 0; padding: 6px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 13px; user-select: text; }
+.coord-rows dt { color: var(--muted); }
+.coord-rows dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .field-actions .btn { flex: 1; }
 .popup-menu .menu-icon { flex: none; width: 22px; height: 22px; color: var(--ink); }
 .popup-menu .menu-icon svg { stroke: none; }
