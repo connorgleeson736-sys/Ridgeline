@@ -116,7 +116,12 @@ enum Popups {
         let below = at.maxY + size.height + 12 < w.bounds.height - w.safeAreaInsets.bottom
         let x = max(8, min(alignStart ? at.minX : at.maxX - size.width, w.bounds.width - size.width - 8))
         let y = below ? at.maxY : max(w.safeAreaInsets.top + 8, at.minY - size.height)
-        card.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+        // Placed by constraints and sized by its content (a fixed frame from the estimate can be
+        // taller than the rows, and the divider row then stretches into a grey band).
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: x).isActive = true
+        if below { card.topAnchor.constraint(equalTo: c.topAnchor, constant: y).isActive = true }
+        else { card.bottomAnchor.constraint(equalTo: c.topAnchor, constant: at.minY).isActive = true }
         c.alpha = 0; UIView.animate(withDuration: 0.12) { c.alpha = 1 }
         UIAccessibility.post(notification: .screenChanged, argument: card.arrangedSubviews.first)
     }
