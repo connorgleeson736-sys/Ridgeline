@@ -8,6 +8,7 @@ on:
     paths:
       - 'native-wgpu/android/app/src/**'
       - 'native-wgpu/ios/**'
+      - 'native-wgpu/renderer/**'
       - 'native-wgpu/tools/android-screens.sh'
       - '.github/workflows/android-screens.yml'
   workflow_dispatch:
