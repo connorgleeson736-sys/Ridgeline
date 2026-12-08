@@ -15,7 +15,7 @@ export async function avalanche(what) {
   if (hit) return hit;
   let r;
   try {
-    r = await fetch(`https://www.avalanche.net.nz/api/${what}`, { headers: { Accept: 'application/json' } });
+    r = await fetch(`https://www.avalanche.net.nz/api/${what}`, { headers: { Accept: 'application/json', 'User-Agent': 'RazorbackMaps/1.0 (+https://razorbackmaps.co.nz)' } });
   } catch {
     return new Response(JSON.stringify({ error: 'The advisory did not answer' }), { status: 502, headers: { 'Content-Type': 'application/json' } });
   }
