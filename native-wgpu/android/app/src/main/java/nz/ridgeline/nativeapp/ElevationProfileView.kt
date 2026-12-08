@@ -76,8 +76,17 @@ class ElevationProfileView(context:Context):View(context){
     var message="Elevation will appear here";set(value){if(field!=value){field=value;dirty=true;invalidate()}}
     /** Huts along the line (distance, name), drawn as small hut marks on the
      * profile; tap one for its name. */
-    var markers:List<Pair<Double,String>> = emptyList();set(value){if(field!=value){field=value;picked=-1;dirty=true;invalidate()}}
+    var markers:List<Pair<Double,String>> = emptyList();set(value){if(field!=value){field=value;marks=value.map{Mark(it.first,it.second,-1)}+pins.map{Mark(it.first,it.second,it.third)};picked=-1;dirty=true;invalidate()}}
+    /** Saved waypoints near the line (distance, name, kind), drawn as their badges beside the huts. */
+    var pins:List<Triple<Double,String,Int>> = emptyList();set(value){if(field!=value){field=value;marks=markers.map{Mark(it.first,it.second,-1)}+value.map{Mark(it.first,it.second,it.third)};picked=-1;dirty=true;invalidate()}}
+    /** A waypoint kind's round badge. */
+    var pinIcon:(Int)->android.graphics.drawable.Drawable? ={null}
+    /** While a point is inspected: "+ Waypoint here" adds a waypoint there (null hides it). */
+    var onAddHere:((Coordinate)->Unit)?=null;set(value){field=value;invalidate()}
+    private class Mark(val d:Double,val name:String,val kind:Int)
+    private var marks=emptyList<Mark>()
     private var picked=-1
+    private val addBox=RectF();private var addDown=false
     /** Zoomed distance window [v0, v1] (pinch, two-finger pan; double-tap resets); v1 <= v0 is the whole line. */
     private var v0=0.0;private var v1=0.0
     private var pinching=false;private var anchorA=0.0;private var anchorB=0.0
@@ -162,18 +171,20 @@ class ElevationProfileView(context:Context):View(context){
     /** Where hut mark [i] is drawn (above the profile), or null if outside the window. */
     private val at=PointF()
     private fun markerAt(i:Int):PointF?{
-        val d=markers.getOrNull(i)?.first?:return null;if(d<lo||d>hi)return null
+        val m=marks.getOrNull(i)?:return null;val d=m.d;if(d<lo||d>hi)return null
         val h=NativeGeo.profileAt(samples,d)?.height?:return null
-        at.set(x(d),y(h)-7*density);return at
+        at.set(x(d),y(h)-(if(m.kind>=0)10 else 7)*density);return at
     }
     private val hut=Path()
     private fun drawMarkers(canvas:Canvas){
         val r=4.5f*density
-        for(i in markers.indices){val at=markerAt(i)?:continue;val mx=at.x;val my=at.y;val s=if(i==picked)1.35f else 1f
+        for(i in marks.indices){val at=markerAt(i)?:continue;val mx=at.x;val my=at.y;val s=if(i==picked)1.35f else 1f
+            val kind=marks[i].kind
+            if(kind>=0){val icon=pinIcon(kind);if(icon!=null){val half=(if(i==picked)9 else 7)*density;icon.setBounds((mx-half).toInt(),(my-half).toInt(),(mx+half).toInt(),(my+half).toInt());icon.draw(canvas)};continue}
             hut.reset();hut.moveTo(mx-r*s,my);hut.lineTo(mx,my-r*s);hut.lineTo(mx+r*s,my);hut.lineTo(mx+r*.75f*s,my);hut.lineTo(mx+r*.75f*s,my+r*s);hut.lineTo(mx-r*.75f*s,my+r*s);hut.lineTo(mx-r*.75f*s,my);hut.close()
             paint.style=Paint.Style.FILL;paint.color=if(i==picked)END else NativeUi.ink;canvas.drawPath(hut,paint)
             paint.style=Paint.Style.STROKE;paint.strokeWidth=density;paint.color=NativeUi.paper;canvas.drawPath(hut,paint)}
-        val at=markerAt(picked)?:return;val name=markers[picked].second
+        val at=markerAt(picked)?:return;val name=marks[picked].name
         text.textSize=11.5f*scaled;text.textAlign=Paint.Align.CENTER;text.isFakeBoldText=true
         val w=text.measureText(name)+16*density;val h=21*density
         val bx=(at.x-w/2).coerceIn(left,max(left,right-w));val by=max(2*density,at.y-r*1.4f-6*density-h)
@@ -183,7 +194,7 @@ class ElevationProfileView(context:Context):View(context){
     /** The hut mark under a tap, nearest first, or -1. */
     private fun markerHit(px:Float,py:Float):Int{
         var best=-1;var bestD=Float.MAX_VALUE
-        for(i in markers.indices){val at=markerAt(i)?:continue;val dx=abs(px-at.x);val dy=abs(py-at.y)
+        for(i in marks.indices){val at=markerAt(i)?:continue;val dx=abs(px-at.x);val dy=abs(py-at.y)
             if(dx<18*density&&dy<26*density&&dx+dy<bestD){bestD=dx+dy;best=i}}
         return best
     }
@@ -211,6 +222,15 @@ class ElevationProfileView(context:Context):View(context){
             p.height?.let{h->paint.style=Paint.Style.FILL;paint.color=END;canvas.drawCircle(x(p.distance),y(h),4*density,paint)}
         }
         tooltip(canvas,p,selected)
+        addButton(canvas,if(selected==null)p else null)
+    }
+    /** "+ Waypoint here" at the chart's lower right while a point is inspected. */
+    private fun addButton(canvas:Canvas,p:NativeGeo.ProfilePoint?){
+        if(p==null||onAddHere==null){addBox.setEmpty();return}
+        val label="+ Waypoint here";text.textSize=12*scaled;text.isFakeBoldText=true;text.textAlign=Paint.Align.CENTER
+        val w=text.measureText(label)+22*density;val h=28*density;val bx=right-w;val by=bottom-h-6*density
+        addBox.set(bx,by,bx+w,by+h);paint.style=Paint.Style.FILL;paint.color=NativeUi.ink;canvas.drawRoundRect(addBox,h/2,h/2,paint)
+        text.color=NativeUi.onInk;canvas.drawText(label,addBox.centerX(),addBox.centerY()+4.2f*scaled,text);text.isFakeBoldText=false
     }
     /** Capacitor tooltip: elevation, distance and grade at the cursor, or the
      * section's distance, ascent and descent while dragging. */
@@ -242,6 +262,8 @@ class ElevationProfileView(context:Context):View(context){
         if(samples.size<2||width==0||!measured)return false
         when(e.actionMasked){
             MotionEvent.ACTION_DOWN->{parent.requestDisallowInterceptTouchEvent(true);pinching=false;grabEnd=-1
+                // "+ Waypoint here": a tap on it adds a waypoint at the inspected point.
+                addDown=!addBox.isEmpty&&addBox.contains(e.x,e.y)&&cursor!=null;if(addDown)return true
                 // Near A or B of the chosen section: that end moves with the finger.
                 range?.let{r->val da=abs(x(r.first)-e.x);val db=abs(x(r.second)-e.x);val tol=22*density
                     if(min(da,db)<=tol){grabEnd=if(da<=db)0 else 1;grabOther=if(grabEnd==0)r.second else r.first;start=null;return true}}
@@ -254,6 +276,7 @@ class ElevationProfileView(context:Context):View(context){
                 anchorA=distanceAt(e.getX(0));anchorB=distanceAt(e.getX(1));invalidate();return true
             }
             MotionEvent.ACTION_MOVE->{
+                if(addDown)return true
                 if(pinching){
                     if(e.pointerCount<2)return true
                     val xa=e.getX(0);val xb=e.getX(1);if(abs(xb-xa)<8*density||anchorA==anchorB)return true
@@ -267,6 +290,7 @@ class ElevationProfileView(context:Context):View(context){
                 val from=start?:return false;val d=distanceAt(e.x);moved=moved||abs(e.x-downX)>=4*density;if(moved)select(from,d)else inspect(d);return true}
             MotionEvent.ACTION_UP->{
                 parent.requestDisallowInterceptTouchEvent(false)
+                if(addDown){addDown=false;val c=cursor;if(c!=null&&addBox.contains(e.x,e.y)){performClick();onAddHere?.invoke(c.point)};return true}
                 if(pinching){pinching=false;return true}
                 if(grabEnd>=0){grabEnd=-1;picked=-1;return true}
                 val from=start?:return false;start=null;val d=distanceAt(e.x)
@@ -276,9 +300,9 @@ class ElevationProfileView(context:Context):View(context){
                 if(zoomed&&now-lastTapAt<300&&abs(e.x-lastTapX)<30*density){lastTapAt=0;resetZoom();cursor=null;picked=-1;onLeave();invalidate();return true}
                 lastTapAt=now;lastTapX=e.x
                 val hit=markerHit(e.x,e.y)
-                if(hit>=0){picked=hit;cursor=null;range=null;section=null;onRange(null);NativeGeo.profileAt(samples,markers[hit].first)?.let{onInspect(it,false)};invalidate();performClick();return true}
+                if(hit>=0){picked=hit;cursor=null;range=null;section=null;onRange(null);NativeGeo.profileAt(samples,marks[hit].d)?.let{onInspect(it,false)};invalidate();performClick();return true}
                 picked=-1;range=null;section=null;onRange(null);inspect(d);performClick();return true}
-            MotionEvent.ACTION_CANCEL->{if(grabEnd>=0){grabEnd=-1;parent.requestDisallowInterceptTouchEvent(false);return true}
+            MotionEvent.ACTION_CANCEL->{addDown=false;if(grabEnd>=0){grabEnd=-1;parent.requestDisallowInterceptTouchEvent(false);return true}
                 start=null;pinching=false;cursor=null;range=null;section=null;onRange(null);onLeave();parent.requestDisallowInterceptTouchEvent(false);invalidate();return true}
         };return true
     }

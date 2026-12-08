@@ -224,7 +224,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val legsScroll=ScrollView(activity).apply{addView(list)}
         content.addView(legsScroll,LinearLayout.LayoutParams(-1,dp(230)))
         download.setOnClickListener{
-            if(downloading){loader.cancelDownload();return@setOnClickListener}
+            if(downloading){stopDownload();return@setOnClickListener}
             val pick=chosen();if(pick.isEmpty())return@setOnClickListener
             val detail=taDetail
             download.isEnabled=false;twoLines(estimate,"Preparing…","")
@@ -315,6 +315,17 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             NativeUi.button(activity,"Delete"){Popups.confirm(activity,"Delete ${region.name} from this device?","Delete",danger=true){
                 closeBar();loader.removeRegion(region.id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}}}.apply{setTextColor(NativeUi.link)})
         for(i in 0 until buttons.childCount)buttons.getChildAt(i).minimumHeight=0
+        // Unfinished, or downloading now: how far it got and Resume (Stop while it runs), as the
+        // other offline pages' footers.
+        if(activeRegion()==region.id||unfinished(region)){
+            val percent=percentOf(region)
+            val info=NativeUi.column(activity)
+            info.addView(NativeUi.text(activity,stoppedNote(region),13f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.orange);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+            info.addView(downloadBar(dp(6)).apply{isIndeterminate=false;progress=(percent?:0)*10},LinearLayout.LayoutParams(-1,dp(6)).apply{topMargin=dp(5);bottomMargin=dp(4)})
+            info.addView(NativeUi.text(activity,if(downloading)"Resume when ${downloadTitle.ifBlank{"the current download"}} is done" else "${percent?.let{"$it%"}?:"Part"} downloaded · Resume carries on from there",11.5f).apply{setTextColor(NativeUi.muted);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+            val go=NativeUi.button(activity,"Resume",true){if(downloading){if(activeRegion()==region.id)stopDownload()}else resume(region,meta)}.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD);contentDescription="Resume downloading ${region.name}"}
+            content.addView(footer(info,go,region=region.id),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+        }
         content.addView(buttons,LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(12)})
         val panel=bottomPanel(null,"Close ${region.name}",.4f,{closeBar()},content,under=title)
         (title.layoutParams as LinearLayout.LayoutParams).apply{topMargin=-dp(14);bottomMargin=dp(2);marginEnd=dp(46)}
@@ -332,7 +343,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val keyParams=FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply{marginStart=dp(12)}
         root.addView(key,keyParams);mapKey=key
         panel.addOnLayoutChangeListener{_,_,top,_,bottom,_,_,_,_->val m=bottom-top+dp(12)-panel.translationY.toInt();if(keyParams.bottomMargin!=m){keyParams.bottomMargin=m;key.layoutParams=keyParams}}
-        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel
+        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;showProgress()
         loader.coverageOverride=true
         terrain.coverage(null,null)
         terrain.focus(listOf(Coordinate(b.west,b.south),Coordinate(b.east,b.north)),17.0)
@@ -355,7 +366,6 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
      * Region tab (its bounds, maps and detail; on Paint as its painted cells). Save changes
      * replaces it. */
     private fun editRegion(region:OfflineStore.Region,meta:OfflineStore.Metadata){
-        if(downloading){Popups.toast(activity,"Wait for the current download to finish.",false);return}
         val cells=meta.cells?.let{PaintedArea.decode(it)}?:rectangleCells(meta)
         if(cells.isEmpty()&&meta.cells!=null){Popups.toast(activity,"This region cannot be edited.",false);return}
         closeBar()
@@ -498,11 +508,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val base=runCatching{MapSettings.Base.valueOf(meta.basemap)}.getOrDefault(MapSettings.Base.LINZ)
         val cells=meta.cells?.let{PaintedArea.decode(it)}
         if(meta.cells!=null&&cells==null){Popups.toast(activity,"This region can't be resumed.",true);return}
-        downloading=true;downloadTitle=region.name;progressText="Resuming…";showProgress()
+        downloading=true;downloadTitle=region.name;progressText="Resuming…";currentReplaces=meta.replaces;showProgress()
         // The region's own choices, not the panel's current ones.
         val also=meta.also.mapNotNull{runCatching{MapSettings.Base.valueOf(it)}.getOrNull()}
-        runCatching{loader.downloadRegion(region.name,meta.bounds,meta.zoom,base,meta.topo?:meta.overlays,resume=region.id,painted=cells,also=also,labels=if(meta.topo!=null)meta.overlays else null,progress={progressText=it;showProgress()}){downloadDone()}}
-            .onFailure{downloading=false;showProgress();Popups.toast(activity,it.message?:"Could not resume.",true)}
+        runCatching{loader.downloadRegion(region.name,meta.bounds,meta.zoom,base,meta.topo?:meta.overlays,resume=region.id,painted=cells,also=also,labels=if(meta.topo!=null)meta.overlays else null,replaces=meta.replaces,progress={progressText=it;showProgress()}){downloadDone()}}
+            .onFailure{downloading=false;currentReplaces=null;showProgress();Popups.toast(activity,it.message?:"Could not resume.",true)}
         refreshRegions()
         Popups.toast(activity,"Resuming ${region.name}",false)
     }
@@ -521,14 +531,48 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** A download just finished: "Download complete" in the footer for a few seconds (and a message). */
     private var completeUntil=0L;private var completeTitle=""
     private fun downloadDone(){
-        if(loader.lastDownloadOutcome=="Ready"){completeTitle=downloadTitle.ifBlank{"Map"};completeUntil=android.os.SystemClock.uptimeMillis()+4000
+        val outcome=loader.lastDownloadOutcome;val id=loader.downloadRegionId;val original=currentReplaces
+        val next=afterStop;afterStop=null;val discard=discardStopped;discardStopped=false;currentReplaces=null
+        if(outcome!="Ready"&&next==null){
+            // Stopped or failed: its own page (percent and Resume), not the page it was started from.
+            // A discarded edit goes, and the region it was an edit of shows (unchanged).
+            fun show(target:String?){if(target!=null&&bar!=null&&!taBarOpen&&editing==null)loader.regions{rows->
+                if(!downloading&&bar!=null&&!taBarOpen&&editing==null)rows.firstOrNull{it.id==target&&it.metadata!=null}?.let{viewRegion(it,it.metadata!!)}}}
+            if(discard&&id!=null)loader.removeRegion(id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)};show(original);Popups.toast(activity,"Changes discarded",false)}
+            else show(id)
+        }
+        if(outcome=="Ready"){completeTitle=downloadTitle.ifBlank{"Map"};completeUntil=android.os.SystemClock.uptimeMillis()+4000
             Popups.toast(activity,"$completeTitle downloaded",false);root.postDelayed({showProgress()},4100)
             // A second later, the new region's own page (while the offline pages are still open
             // and no further part has started).
             val title=downloadTitle
-            root.postDelayed({if(!downloading&&bar!=null)loader.regions{rows->
-                if(!downloading&&bar!=null)rows.filter{it.name==title&&it.status=="Ready"&&it.metadata!=null}.maxByOrNull{it.metadata?.saved?:0L}?.let{viewRegion(it,it.metadata!!)}}},1000)}
-        downloading=false;progressText="";showProgress();updatePaintInfo();loader.cameraChanged();refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}
+            root.postDelayed({if(!downloading&&bar!=null&&editing==null)loader.regions{rows->
+                if(!downloading&&bar!=null&&editing==null)(rows.firstOrNull{it.id==id&&it.status=="Ready"&&it.metadata!=null}?:rows.filter{it.name==title&&it.status=="Ready"&&it.metadata!=null}.maxByOrNull{it.metadata?.saved?:0L})?.let{viewRegion(it,it.metadata!!)}}},1000)}
+        downloading=false;progressText="";showProgress();updatePaintInfo();loader.cameraChanged();refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}
+        // Save changes was waiting for that download to stop: the edit starts now.
+        if(next!=null&&editing!=null)next()}
+    /** The region the running download replaces when complete (an edit), or null. */
+    private var currentReplaces:String?=null
+    /** Runs once the running download has stopped (an edit's Save changes waiting for it). */
+    private var afterStop:(()->Unit)?=null
+    /** The stopped edit's copy is to be deleted (Discard). */
+    private var discardStopped=false
+    /** Stop: an edit's download asks whether to keep what it has (to resume later) or discard it. */
+    private fun stopDownload(){
+        if(!downloading)return
+        if(currentReplaces==null){loader.cancelDownload();return}
+        val name=downloadTitle.removeSuffix(TileLoader.UNSAVED)
+        Popups.dialog(activity,"Stop saving changes?","$name stays as it was before the edit. Keep the changes downloaded so far to resume later, or discard them.",buttons=listOf(
+            Popups.Button("Continue"),
+            Popups.Button("Discard",Popups.Kind.DANGER){if(downloading){discardStopped=true;loader.cancelDownload()}},
+            Popups.Button("Keep",Popups.Kind.PRIMARY){if(downloading)loader.cancelDownload()}))
+    }
+    /** Save changes while another download runs: that one stops (kept to resume), then [save] runs. */
+    private fun saveAfterStop(save:()->Unit){
+        Popups.dialog(activity,"Stop the current download?","${downloadTitle.ifBlank{"The download"}} stops and is kept to resume later. Then the changes to ${editing?.name.orEmpty()} download.",buttons=listOf(
+            Popups.Button("Cancel"),
+            Popups.Button("Stop and save",Popups.Kind.PRIMARY){if(downloading){afterStop=save;loader.cancelDownload()}else save()}))
+    }
     /** Overview imagery ZIPs: attached packs (detach) and Add (Layers > Advanced). */
     fun imageryPacks(){
         val packs=loader.overviews.list()
@@ -576,21 +620,26 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun addOverMap(view:View){root.addView(view,bar?.let{root.indexOfChild(it)}?.takeIf{it>=0}?:root.childCount,FrameLayout.LayoutParams(-1,-1))}
     /** Each page's footer: its size line or, while downloading, the download bar in its place, and
      * its Download button, which becomes Stop. */
-    private class Footer(val info:View,val progress:View,val title:TextView,val bar:ProgressBar,val count:TextView,val button:TextView,val label:CharSequence)
+    private class Footer(val info:View,val progress:View,val title:TextView,val bar:ProgressBar,val count:TextView,val button:TextView,val label:CharSequence,val region:String?=null)
+    /** The saved region being downloaded now (null when none, or not yet begun). */
+    private fun activeRegion()=if(downloading)loader.downloadRegionId else null
     private val footers=ArrayList<Footer>()
     private fun showProgress(){
         val complete=!downloading&&android.os.SystemClock.uptimeMillis()<completeUntil
-        for(f in footers){
-            f.progress.visibility=if(downloading||complete)View.VISIBLE else View.GONE;f.info.visibility=if(downloading||complete)View.GONE else View.VISIBLE
-            f.title.text=if(complete)completeTitle else downloadTitle.ifBlank{"Map"};f.count.text=if(downloading)withPercent(progressText) else if(complete)"✓ Download complete" else ""
+        // While a saved region is edited its footer keeps its size and Save changes (which stops
+        // the running download first); a region's page shows the bar only for its own download.
+        for(f in footers){val busy=downloading&&editing==null&&(f.region==null||f.region==activeRegion())
+            f.progress.visibility=if(busy||complete&&f.region==null)View.VISIBLE else View.GONE;f.info.visibility=if(busy||complete&&f.region==null)View.GONE else View.VISIBLE
+            f.title.text=if(complete)completeTitle else downloadTitle.ifBlank{"Map"};f.count.text=if(busy)withPercent(progressText) else if(complete)"✓ Download complete" else ""
             if(complete){f.bar.isIndeterminate=false;f.bar.progress=1000}else showFraction(f.bar)
-            f.button.text=if(downloading)"Stop" else f.label;f.button.contentDescription=if(downloading)"Stop the download" else null
-            if(downloading){f.button.isEnabled=true;f.button.alpha=1f}
+            f.button.text=if(busy)"Stop" else f.label;f.button.contentDescription=if(busy)"Stop the download" else null
+            if(busy){f.button.isEnabled=true;f.button.alpha=1f}
+            else if(f.region!=null){val ok=!downloading;f.button.isEnabled=ok;f.button.alpha=if(ok)1f else .45f}
         }
         sidebarRing?.let{r->if(downloading)r.fraction=(fraction(progressText)?:0.0).toFloat()};showStatusChip()}
     /** A footer: [info] (the size) with the download bar beside it in its place, then [extra]
      * buttons and [download] (Stop while a download runs). */
-    private fun footer(info:View,download:TextView,vararg extra:Pair<View,Int>):LinearLayout{
+    private fun footer(info:View,download:TextView,vararg extra:Pair<View,Int>,region:String?=null):LinearLayout{
         val slot=FrameLayout(activity)
         slot.addView(info,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER_VERTICAL))
         val progress=NativeUi.column(activity).apply{visibility=View.GONE}
@@ -598,7 +647,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val bar=downloadBar(dp(6));val count=NativeUi.text(activity,"",11.5f).apply{setTextColor(NativeUi.muted);maxLines=1}
         progress.addView(title);progress.addView(bar,LinearLayout.LayoutParams(-1,dp(6)).apply{topMargin=dp(5);bottomMargin=dp(4)});progress.addView(count)
         slot.addView(progress,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER_VERTICAL))
-        footers+=Footer(info,progress,title,bar,count,download,download.text)
+        footers+=Footer(info,progress,title,bar,count,download,download.text,region)
         return LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
             addView(slot,LinearLayout.LayoutParams(0,-2,1f))
             for((v,w)in extra)addView(v,LinearLayout.LayoutParams(dp(w),dp(46)).apply{marginStart=dp(8)})
@@ -624,6 +673,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val done=m.groupValues[1].replace(",","").toDoubleOrNull()?:return text;val total=m.groupValues[2].replace(",","").toDoubleOrNull()?:return text
         return if(total>0)"$text (${(done*100/total).toInt().coerceIn(0,100)}%)" else text
     }
+    /** The running download's own page (the offline pages when it has not begun yet). */
+    private fun openActive(){
+        val id=loader.downloadRegionId?:run{startRegion();return}
+        loader.regions{rows->val r=rows.firstOrNull{it.id==id&&it.metadata!=null};if(r!=null)viewRegion(r,r.metadata!!)else startRegion()}
+    }
     /** Download status on the map, wherever you are, while the Offline maps panel (which
      * shows its own progress row) is closed; tap it to open the panel. */
     private var statusChip:LinearLayout?=null;private var statusText:TextView?=null;private var statusBar:ProgressBar?=null
@@ -631,8 +685,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(!downloading||bar!=null){statusChip?.let{detach(it)};statusChip=null;statusText=null;statusBar=null;return}
         val chip=statusChip?:LinearLayout(activity).apply{
             orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(7),dp(12),dp(8));elevation=dp(4).toFloat()
-            background=NativeUi.background(activity,NativeUi.glass,14);isClickable=true;setOnClickListener{startRegion()}
-            contentDescription="Download status. Opens Offline maps."
+            background=NativeUi.background(activity,NativeUi.glass,14);isClickable=true;setOnClickListener{openActive()}
+            contentDescription="Download status. Opens the region."
             val t=TextView(activity).apply{textSize=12f;setTextColor(NativeUi.ink);maxLines=2};statusText=t;addView(t)
             val b=downloadBar(dp(4));statusBar=b;addView(b,LinearLayout.LayoutParams(-1,dp(4)).apply{topMargin=dp(5)})
             Popups.add(activity,this,first=true)
@@ -984,14 +1038,15 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         paintDownload?.let{val ok=downloading||!area.isEmpty()&&estimateTiles<=TileLoader.MAX_PAINTED_TILES;it.isEnabled=ok;it.alpha=if(ok)1f else .45f}
     }
     private fun downloadPainted(name:String){
-        if(downloading){loader.cancelDownload();return}
+        // Editing while another download runs: Save changes stops that one first (it is kept to resume).
+        if(downloading){if(editing!=null)saveAfterStop{downloadPainted(name)}else stopDownload();return}
         val cells=area.snapshot();val bounds=PaintedArea.boundsOf(cells)
         if(bounds==null){Popups.toast(activity,"Paint the area you want first.",false);return}
         val edit=editing
         if(edit==null)regionName=name
         val title=name.ifBlank{edit?.name?:("Painted area "+java.text.SimpleDateFormat("d MMM",java.util.Locale.getDefault()).format(java.util.Date()))}
         try{
-            downloading=true;downloadTitle=title;progressText="Preparing…";showProgress()
+            downloading=true;downloadTitle=title;progressText="Preparing…";currentReplaces=edit?.id;showProgress()
             loader.downloadRegion(title,bounds,cells.values.maxOf{PaintedArea.DETAILS[it]},edit?.base?:paintBase,edit?.overlays?:true,painted=cells,replaces=edit?.id,line=lineCells.filter{it in cells}.toSet(),progress={progressText=it;showProgress()}){downloadDone()}
             if(edit!=null){
                 // The edit is saving: back to the painting the user had before it.
@@ -1001,7 +1056,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                 // The painting is now a saved region: clear it (Undo brings it back).
                 area.clear();forgetLines();showBrush();areaChanged(true)
             }
-        }catch(e:Exception){downloading=false;showProgress();info?.let{it.setTextColor(NativeUi.orange);it.text=e.message?:"Could not start the download."}}
+        }catch(e:Exception){downloading=false;currentReplaces=null;showProgress();info?.let{it.setTextColor(NativeUi.orange);it.text=e.message?:"Could not start the download."}}
     }
     /** The offline page's Paint tab, painted along a track at the brush's detail and named after it. */
     fun paintTrack(line:List<Coordinate>,title:String){
@@ -1230,20 +1285,22 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             regionName=name.text.toString()
             try{savePdf(bounds(),regionName.ifBlank{"Razorback map"})}catch(e:Exception){Popups.toast(activity,e.message?:"Could not save the PDF.",true)}
         }
+        val self=arrayOfNulls<TextView>(1)
         val download=NativeUi.button(activity,if(editing!=null)"Save changes" else "Download",true){
-            if(downloading){loader.cancelDownload();return@button}
+            if(downloading){if(editing!=null)saveAfterStop{self[0]?.performClick()}else stopDownload();return@button}
             try{
                 val b=bounds();val maps=regionMaps();loader.regionEstimate(b,zoom(),maps,regionOverlays)
                 val imagery=maps.filter{it!=MapSettings.Base.TOPO}
                 val edit=editing
                 val typed=name.text.toString();if(edit==null)regionName=typed
                 val title=typed.ifBlank{edit?.name?:("Region "+java.text.SimpleDateFormat("d MMM HH:mm",java.util.Locale.getDefault()).format(java.util.Date()))}
-                downloading=true;downloadTitle=title;progressText="Preparing…";showProgress()
+                downloading=true;downloadTitle=title;progressText="Preparing…";currentReplaces=edit?.id;showProgress()
                 if(imagery.isEmpty())loader.downloadRegion(title,b,zoom(),MapSettings.Base.TOPO,false,replaces=edit?.id,progress={progressText=it;showProgress()}){downloadDone()}
                 else loader.downloadRegion(title,b,zoom(),imagery[0],MapSettings.Base.TOPO in maps,replaces=edit?.id,also=imagery.drop(1),labels=regionOverlays,progress={progressText=it;showProgress()}){downloadDone()}
                 if(edit!=null){endEditing();tabsAfterEdit();Popups.toast(activity,"Saving changes to ${edit.name}",false)}
-            }catch(e:Exception){downloading=false;showProgress();line.setTextColor(NativeUi.orange);line.text=e.message?:"Region could not be started."}
+            }catch(e:Exception){downloading=false;currentReplaces=null;showProgress();line.setTextColor(NativeUi.orange);line.text=e.message?:"Region could not be started."}
         }
+        self[0]=download
         // Footer: the size on the left, PDF and Download on the right.
         pane.addView(footer(line,download.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD)},pdf.apply{textSize=13f} to 98),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)});showProgress()
         overlay.post{bar?.height?.takeIf{it>0}?.let{overlay.bottomInset=it};if(pageSize==CUSTOM){overlay.page("A4",landscape);overlay.custom()}else overlay.page(pageSize,landscape);pageValue.text=pageText();refreshTopoInfo()}

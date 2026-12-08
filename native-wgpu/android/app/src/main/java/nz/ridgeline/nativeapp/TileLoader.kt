@@ -285,6 +285,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     // Provisional terrain interiors currently staged, one owner task per tile.
     private val interiorOwners=ConcurrentHashMap<Source,Task>()
     companion object{
+        /** Added to an edit's copy whose download stopped (the original is left as it was). */
+        const val UNSAVED=" · unsaved changes"
         /** Share of the Java heap limit in use at which the RAM caches are dropped. */
         const val HEAP_HIGH=.8
         /** Image tiles in one painted download (about 1 GB of aerial imagery). */
@@ -932,6 +934,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     /** How the last region download ended: "Ready", "cancelled" (Stop) or "failed". Read in
      * its done callback (a download in parts goes on only after "Ready"). */
     @Volatile var lastDownloadOutcome="Ready";private set
+    /** The saved region the latest download writes to (set once it has begun). */
+    @Volatile var downloadRegionId:String?=null;private set
     /** [base]: imagery to download; [includeTopo]: also NZ Topo and the mapped
      * overlays (Capacitor's option); [resume]: continue that region in place. */
     internal fun downloadRegion(name:String,bounds:Bounds,maxZoom:Int,base:MapSettings.Base=mapSettings.state.base,includeTopo:Boolean=true,resume:String?=null,
@@ -955,7 +959,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         val display=mapSettings.state.copy(base=base);val detail=if(display.base==MapSettings.Base.TOPO)minOf(maxZoom,TOPO_MAX_ZOOM)else maxZoom
         // A painted area downloads exactly its painted cells, each to its own detail.
         val tiles=if(painted!=null)PaintedArea.tilesOf(painted).map{Id(it.z,it.x,it.y)}.also{require(it.size<=MAX_PAINTED_TILES){"Too large: paint a smaller area or lower the detail."}}else regionTiles(bounds,detail)
-        val encoded=painted?.let{PaintedArea.encode(it)};downloadCancel.set(false)
+        val encoded=painted?.let{PaintedArea.encode(it)};downloadCancel.set(false);downloadRegionId=resume
         val overlays=display.base!=MapSettings.Base.TOPO&&(labels?:includeTopo)
         val topoRaster=display.base!=MapSettings.Base.TOPO&&includeTopo
         val extras=also.filter{it!=display.base&&it!=MapSettings.Base.TOPO}.map{b->val shown=display.copy(base=b)
@@ -964,7 +968,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         fun topoUrl(id:Id)=linz(TopoLayers.layer(id.z,display.topoSwitch,context.resources.displayMetrics.density.toDouble()),id,"webp")
         val downloadImagery=NativeImagery(context,::fetch,{z,x,y->linz("aerial",Id(z,x,y),"webp")},overviews,::checkPreparation,::localImage,{display},{file,offset->OverviewStream.tileUrl(overviewBase,file,offset)},::hostedFile,{file,offset->OverviewStream.correctedUrl(overviewBase,file,offset)})
         downloadJobs.execute{
-            val region=resume?.let{offline.reopen(it)}?:offline.begin(name,OfflineStore.Metadata(bounds,detail,display.base.name,if(labels!=null)overlays else includeTopo,encoded,also.filter{it!=display.base&&it!=MapSettings.Base.TOPO}.map{it.name},if(labels!=null)topoRaster else null,System.currentTimeMillis(),line?.takeIf{it.isNotEmpty()}?.let{l->PaintedArea.encode(l.associateWith{0})}));regionContext.set(region);regionBatch.set(ArrayList());regionJoin.set(ArrayList());val demDone=HashSet<Id>()
+            val region=resume?.let{offline.reopen(it)}?:offline.begin(name,OfflineStore.Metadata(bounds,detail,display.base.name,if(labels!=null)overlays else includeTopo,encoded,also.filter{it!=display.base&&it!=MapSettings.Base.TOPO}.map{it.name},if(labels!=null)topoRaster else null,System.currentTimeMillis(),line?.takeIf{it.isNotEmpty()}?.let{l->PaintedArea.encode(l.associateWith{0})},replaces));downloadRegionId=region;regionContext.set(region);regionBatch.set(ArrayList());regionJoin.set(ArrayList());val demDone=HashSet<Id>()
             // Pacing: network starts in the last minute (all of the app's requests).
             val starts=java.util.ArrayDeque<Pair<Long,Long>>()
             fun pace(){
@@ -1070,14 +1074,16 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 }
                 flushBatch(region)
                 offline.status(region,"Ready")
-                if(replaces!=null&&replaces!=region)offline.replace(replaces,region)
+                // An edit, complete: it takes the original's place, under the original's name.
+                // (An edit of a stopped edit's copy replaces the copy and the region it was of.)
+                if(replaces!=null&&replaces!=region){val older=offline.metadataOf(replaces)?.replaces;offline.replace(replaces,region);if(older!=null&&older!=region)offline.replace(older,region);runCatching{offline.rename(region,name.removeSuffix(UNSAVED));offline.updateMetadata(region){it.copy(replaces=null)}}}
                 lastDownloadOutcome="Ready"
             }catch(e:Exception){runCatching{flushBatch(region)};val stopped=downloadCancel.get()||dead;lastDownloadOutcome=if(stopped)"cancelled" else "failed"
                 val at=if(savedPercent>=0)" · $savedPercent%" else ""
                 offline.status(region,(if(stopped)"Partial · cancelled" else "Partial · source unavailable")+at)
                 // An edit that did not finish: the region it was to replace stays as it was; this
                 // copy says what it is (Resume finishes it).
-                if(replaces!=null&&replaces!=region)runCatching{offline.rename(region,"$name · unsaved changes")}}
+                if(replaces!=null&&replaces!=region)runCatching{offline.rename(region,name.removeSuffix(UNSAVED)+UNSAVED)}}
             finally{regionBatch.remove();regionJoin.remove();regionSources.remove();prefetch.close();if(regionPrefetch===prefetch)regionPrefetch=null;regionContext.remove();view.post{if(!dead)done()}}
         }
     }

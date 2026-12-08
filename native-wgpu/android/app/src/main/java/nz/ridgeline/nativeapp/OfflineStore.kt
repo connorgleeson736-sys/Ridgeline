@@ -22,11 +22,14 @@ class OfflineStore(context:Context,name:String="offline-v1.sqlite"):SQLiteOpenHe
         /** When it was saved (or its edit made), ms since 1970; null for regions saved before dates were kept. */
         val saved:Long?=null,
         /** The cells painted along a track or route ([PaintedArea.encode]), so an edit opens in Line mode. */
-        val line:String?=null)
+        val line:String?=null,
+        /** The saved region this one is an edit of: it takes that one's place once complete
+         * (kept so a stopped edit, resumed later, still replaces it). */
+        val replaces:String?=null)
     data class Region(val id:String,val name:String,val status:String,val bytes:Long,val resources:Int,val metadata:Metadata?=null)
-    private fun encode(meta:Metadata)=org.json.JSONObject().put("west",meta.bounds.west).put("south",meta.bounds.south).put("east",meta.bounds.east).put("north",meta.bounds.north).put("zoom",meta.zoom).put("basemap",meta.basemap).put("overlays",meta.overlays).apply{if(meta.cells!=null)put("cells",meta.cells);if(meta.also.isNotEmpty())put("also",org.json.JSONArray(meta.also));if(meta.topo!=null)put("topo",meta.topo);if(meta.saved!=null)put("saved",meta.saved);if(meta.line!=null)put("line",meta.line)}.toString()
+    private fun encode(meta:Metadata)=org.json.JSONObject().put("west",meta.bounds.west).put("south",meta.bounds.south).put("east",meta.bounds.east).put("north",meta.bounds.north).put("zoom",meta.zoom).put("basemap",meta.basemap).put("overlays",meta.overlays).apply{if(meta.cells!=null)put("cells",meta.cells);if(meta.also.isNotEmpty())put("also",org.json.JSONArray(meta.also));if(meta.topo!=null)put("topo",meta.topo);if(meta.saved!=null)put("saved",meta.saved);if(meta.line!=null)put("line",meta.line);if(meta.replaces!=null)put("replaces",meta.replaces)}.toString()
     private fun decode(text:String?):Metadata?=runCatching{val j=org.json.JSONObject(text?:return null);val bounds=TileLoader.Bounds(j.getDouble("west"),j.getDouble("south"),j.getDouble("east"),j.getDouble("north"));require(bounds.west>=165&&bounds.east<=180&&bounds.south>=-49&&bounds.north<=-33&&bounds.west<bounds.east&&bounds.south<bounds.north);Metadata(bounds,j.getInt("zoom").coerceIn(8,19),j.optString("basemap","LINZ"),j.optBoolean("overlays",true),j.optString("cells","").ifEmpty{null},
-        j.optJSONArray("also")?.let{a->(0 until a.length()).map{a.getString(it)}}.orEmpty(),if(j.has("topo"))j.getBoolean("topo")else null,if(j.has("saved"))j.getLong("saved")else null,j.optString("line","").ifEmpty{null})}.getOrNull()
+        j.optJSONArray("also")?.let{a->(0 until a.length()).map{a.getString(it)}}.orEmpty(),if(j.has("topo"))j.getBoolean("topo")else null,if(j.has("saved"))j.getLong("saved")else null,j.optString("line","").ifEmpty{null},j.optString("replaces","").ifEmpty{null})}.getOrNull()
     private val resourceState=AtomicInteger(-1)
     private val readHandle=PublishedReadHandle(this,{readableDatabase},{!it.isReadOnly})
     init{setWriteAheadLoggingEnabled(true)}
@@ -104,7 +107,13 @@ class OfflineStore(context:Context,name:String="offline-v1.sqlite"):SQLiteOpenHe
     @Synchronized fun rename(id:String,name:String){writableDatabase.update("regions",ContentValues().apply{put("name",name)},"id=?",arrayOf(id))}
     /** Continue an existing region in place (its stored files are reused). */
     @Synchronized fun reopen(id:String):String{status(id,"Downloading");return id}
+    /** The region's metadata, changed by [edit]. */
+    @Synchronized fun updateMetadata(id:String,edit:(Metadata)->Metadata){
+        val meta=metadataOf(id)?:return
+        writableDatabase.update("regions",ContentValues().apply{put("metadata",encode(edit(meta)))},"id=?",arrayOf(id))
+    }
     @Synchronized fun status(id:String,status:String){writableDatabase.update("regions",ContentValues().apply{put("status",status)},"id=?",arrayOf(id))}
+    fun metadataOf(id:String):Metadata? = decode(readHandle.get().rawQuery("SELECT metadata FROM regions WHERE id=?",arrayOf(id)).use{if(it.moveToFirst())it.getString(0)else null})
     /** Saved regions' metadata only (no size sums over every stored tile). */
     fun metadata():List<Metadata> = readHandle.get().rawQuery("SELECT metadata FROM regions",null).use{c->buildList{while(c.moveToNext())decode(c.getString(0))?.let{add(it)}}}
     fun regions():List<Region> = readHandle.get().rawQuery("SELECT r.id,r.name,r.status,COALESCE(SUM(length(b.body)),0),COUNT(m.key),r.metadata FROM regions r LEFT JOIN membership m ON m.region=r.id LEFT JOIN resources b ON b.key=m.key GROUP BY r.id ORDER BY r.rowid DESC",null).use{c->buildList{while(c.moveToNext())add(Region(c.getString(0),c.getString(1),c.getString(2),c.getLong(3),c.getInt(4),decode(c.getString(5))))}}

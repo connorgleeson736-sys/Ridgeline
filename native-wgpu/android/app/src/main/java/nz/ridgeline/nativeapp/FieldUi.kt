@@ -91,14 +91,39 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
      * the top says so; tap it to cancel). Another tap moves it. */
     private fun waypointHere(){
         hide();editWaypoint(null,null,null)
+        showHint("Tap the map to place a waypoint"){hide()}
+    }
+    private fun showHint(words:String,cancel:()->Unit){
         placeHint?.let{(it.parent as? ViewGroup)?.removeView(it)}
         val view=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(9),dp(16),dp(9));elevation=dp(6).toFloat()
             background=NativeUi.background(activity,NativeUi.ink,16)
-            addView(TextView(activity).apply{text="Tap the map to place a waypoint";textSize=13.5f;setTypeface(null,Typeface.BOLD);setTextColor(NativeUi.onInk)})
+            addView(TextView(activity).apply{text=words;textSize=13.5f;setTypeface(null,Typeface.BOLD);setTextColor(NativeUi.onInk)})
             addView(TextView(activity).apply{text="Cancel";textSize=13.5f;setTextColor(NativeUi.onInk);alpha=.7f;setPadding(dp(14),0,0,0)})
-            isClickable=true;contentDescription="Tap the map to place a waypoint. Cancel";setOnClickListener{hide()}}
+            isClickable=true;contentDescription="$words. Cancel";setOnClickListener{cancel()}}
         placeHint=view;Popups.add(activity,view)
     }
+    // ---- Waypoints along a track ----
+    /** Saved waypoints within [max] metres of [line]: (distance along, name, kind) for its profile. */
+    fun near(line:List<Coordinate>,max:Double=50.0):List<Triple<Double,String,Int>> =
+        if(line.size<2)emptyList() else waypoints.all.filter{DocTracks.distanceTo(line,it.point)<=max}.map{Triple(DocTracks.along(line,it.point),it.name.ifBlank{Waypoint.KINDS[it.kind]},it.kind)}
+    /** The waypoints changed (a track's profile redraws its pins). */
+    var onWaypoints:()->Unit={}
+    /** Where Save or Cancel goes after a waypoint added from a track (back to it). */
+    private var afterTrack:(()->Unit)?=null
+    /** A new waypoint at [p] on a track; Save and Cancel go back with [back]. */
+    fun addAt(p:Coordinate,back:()->Unit){snapLine=null;endPlace();editWaypoint(null,p,null);afterTrack=back}
+    /** Stops waiting for a tap on a track. */
+    fun cancelPlace(){if(snapLine!=null){snapLine=null;endPlace()}}
+    /** The line the next map tap is moved onto, for a new waypoint on a track. */
+    private var snapLine:List<Coordinate>?=null;private var snapBack:()->Unit={}
+    fun placeOn(line:List<Coordinate>,back:()->Unit){
+        if(line.size<2)return
+        snapLine=line;snapBack=back
+        showHint("Tap the track to place a waypoint"){snapLine=null;endPlace()}
+    }
+    private fun badge(kind:Int):Drawable=WaypointIcon(kind,false)
+    /** A kind's round badge, for the track profile. */
+    fun badgeIcon(kind:Int):Drawable=badge(kind)
     private var placeHint:View?=null
     private fun endPlace(){placeHint?.let{(it.parent as? ViewGroup)?.removeView(it)};placeHint=null}
     /** While a new waypoint waits for its place: where a map tap puts it. */
@@ -138,7 +163,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         panel.addOnLayoutChangeListener{_,_,top2,_,bottom,_,oldTop,_,oldBottom->if(panel.visibility==View.VISIBLE&&bottom-top2!=oldBottom-oldTop)reportCover()}
         terrain.onPins={points,positions->place(points,positions)}
         planner.interceptTap={x,y->tapped(x,y)}
-        waypoints.onChange={rebuildPins()}
+        waypoints.onChange={rebuildPins();onWaypoints()}
         Recorder.listen(recorderChanged)
         Recorder.restore(activity)
         if(Recorder.state!=Recorder.State.IDLE)RecordingService.start(activity)
@@ -155,15 +180,16 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     }
     /** Closes the bar (a recording carries on; the ruler is cleared). */
     fun hide(){
-        endPlace();onPlace=null
+        endPlace();onPlace=null;snapLine=null
         if(mode==Mode.NONE&&panel.visibility!=View.VISIBLE)return
         if(mode==Mode.MEASURE)endMeasure()
         if(mode==Mode.EDIT)hideKeyboard()
-        mode=Mode.NONE;returnToRecording=false;dropped=null;panel.visibility=View.GONE;content.removeAllViews();rebuildPins();reportCover()
+        mode=Mode.NONE;returnToRecording=false;afterTrack=null;dropped=null;panel.visibility=View.GONE;content.removeAllViews();rebuildPins();reportCover()
     }
     fun back():Boolean{
         if(panel.visibility!=View.VISIBLE)return false
         if(mode==Mode.EDIT&&returnToRecording){showRecording();return true}
+        if(mode==Mode.EDIT&&afterTrack!=null){val back=afterTrack!!;hideKeyboard();hide();back();return true}
         hide();return true}
     private fun hideKeyboard(){(activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(root.windowToken,0)}
 
@@ -282,14 +308,14 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         content.addView(note,LinearLayout.LayoutParams(-1,-2))
         content.addView(View(activity),LinearLayout.LayoutParams(1,dp(10)))
         content.addView(buttons(
-            button("Cancel"){hideKeyboard();if(returnToRecording)showRecording()else if(existing!=null)showWaypoint(existing)else hide()},
+            button("Cancel"){hideKeyboard();val back=afterTrack;if(back!=null){hide();back()}else if(returnToRecording)showRecording()else if(existing!=null)showWaypoint(existing)else hide()},
             button("Save",true){
                 val p=at?:run{Popups.toast(activity,"Tap the map to place the waypoint first");return@button}
                 hideKeyboard();endPlace()
                 val w=Waypoint(existing?.id?:java.util.UUID.randomUUID().toString(),name.text.toString().trim(),kind,note.text.toString().trim(),p,height,existing?.created?:System.currentTimeMillis())
                 waypoints.save(w)
                 Popups.toast(activity,"Waypoint saved")
-                if(returnToRecording)showRecording()else showWaypoint(w)
+                val back=afterTrack;if(back!=null){hide();back()}else if(returnToRecording)showRecording()else showWaypoint(w)
             }))
         if(place==null)onPlace={p->at=p;height=null;dropped=p;rebuildPins();endPlace();describe();measure()}
     }
@@ -336,6 +362,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private fun addRulerPoint(p:Coordinate){ruler.add(p);rulerHeights=null;fillMeasure();drawRuler();measureHeights()}
     /** Map taps: the ruler takes them while measuring; a tap elsewhere closes a point card. */
     private fun tapped(x:Double,y:Double):Boolean{
+        snapLine?.let{line->terrain.pick(x,y){hit->if(hit!=null&&snapLine===line){val p=Coordinate(hit[0],hit[1]);addAt(DocTracks.pointAt(line,DocTracks.along(line,p)),snapBack)}};return true}
         if(mode==Mode.MEASURE){terrain.pick(x,y){hit->if(hit!=null&&mode==Mode.MEASURE)addRulerPoint(Coordinate(hit[0],hit[1]))};return true}
         if(mode==Mode.EDIT&&onPlace!=null){terrain.pick(x,y){hit->if(hit!=null&&mode==Mode.EDIT)onPlace?.invoke(Coordinate(hit[0],hit[1]))};return true}
         if(mode==Mode.POINT){hide();return true}
