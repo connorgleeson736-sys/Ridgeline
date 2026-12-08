@@ -10,6 +10,7 @@ import { length, bounds, chain, nearestOn } from '../core/geo.js';
 import { legs } from '../core/docpages.js';
 import * as doc from './doc.js';
 import * as teAraroa from './te-araroa.js';
+import * as avalanche from './avalanche.js';
 import { data as worker, search } from './workers.js';
 import { dataUrl } from './data-url.js';
 
@@ -18,6 +19,8 @@ const walkFacts = () => facts || (facts = fetch(dataUrl('/data/walks.json')).the
 
 const DOC_NOTE = 'Track information from the Department of Conservation. Check conditions with DOC before you go.';
 /** DOC writes bunks as "8 each", "20", "4 (bunks)"… */
+/** The app's hut symbol (TrackSheet's HutIcon): a hut on a round chip. */
+const hutIcon = () => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 30 30'); s.setAttribute('class', 'hut-icon'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = '<circle cx="15" cy="15" r="15"/><path d="M6.7 14 15 6.5l8.3 7.5h-2.5v8.2H9.2V14Z"/>'; return s; };
 const bunks = (b) => { const n = /^\d+/.exec(b || '')?.[0]; return n ? `${n} bunks` : ''; };
 const statBox = (label, value) => el('div', { class: 'stat' }, el('span', {}, label), el('b', {}, value));
 
@@ -56,23 +59,35 @@ function safeHtml(html) {
 function alertsFold(head) {
   return el('details', { class: 'doc-alerts-fold' }, el('summary', { class: 'doc-alerts-head' }, head));
 }
-function alertsBox(guid, page) {
-  const box = el('section', { class: 'doc-alerts', hidden: true, 'aria-label': 'DOC alerts' });
-  if (!guid) return box;
-  doc.alerts(guid).then((list) => {
-    if (list && !list.length) return;
+/** An alerts box, folded to its count. The avalanche warning for the line in view
+ * (box.snow(line, high)) joins it, as in the app: "2 DOC and avalanche warnings". */
+function warningsBox(aria, noun, plural, load, failedNode, itemOf) {
+  const box = el('section', { class: 'doc-alerts', hidden: true, 'aria-label': aria });
+  let list = [], snow = null, line = null, high = null;
+  const render = () => {
+    box.replaceChildren();
+    if (list && !list.length && !snow) { box.hidden = true; return; }
     box.hidden = false;
-    if (!list) { box.append(el('p', { class: 'doc-alerts-head' }, 'Couldn’t load DOC’s current alerts. ', docLink(page || 'https://www.doc.govt.nz/parks-and-recreation/know-before-you-go/alerts/', 'Check them on DOC ↗'))); return; }
-    const fold = alertsFold(list.length === 1 ? 'DOC alert' : `${list.length} DOC alerts`);
-    list.forEach((a, i) => {
-      const item = el('details', { class: 'doc-alert' }, el('summary', {}, a.summary || 'Alert'),
-        el('div', { class: 'doc-alert-body' }, safeHtml(a.description), (a.note || a.date) ? el('p', { class: 'muted' }, a.note || `Published ${a.date}.`) : null));
-      if (i === 0 && list.length === 1) item.open = true;
-      fold.append(item);
-    });
+    if (!list) { box.append(failedNode()); if (snow) box.append(snow); return; }
+    const n = list.length;
+    const head = !snow ? (n === 1 ? noun : `${n} ${plural}`) : !n ? 'Avalanche warning' : `${n + 1} ${noun.replace(/ alert$/i, '')} and avalanche warnings`;
+    const fold = alertsFold(head);
+    if (snow) fold.append(snow);
+    list.forEach((a, i) => { const item = itemOf(a); if (i === 0 && n === 1) item.open = true; fold.append(item); });
     box.append(fold);
-  });
+  };
+  // Once its sheet is gone the feed no longer updates it.
+  let stop = null;
+  const again = () => { if (!box.isConnected) { stop?.(); stop = null; return; } if (line) { snow = avalanche.notice(avalanche.feed(), line, high); render(); } };
+  box.snow = (l, h) => { line = l; high = h; stop ??= avalanche.listen(again); avalanche.want(); again(); };
+  load?.then((l) => { list = l; render(); });
   return box;
+}
+function alertsBox(guid, page) {
+  return warningsBox('DOC alerts', 'DOC alert', 'DOC alerts', guid ? doc.alerts(guid) : null,
+    () => el('p', { class: 'doc-alerts-head' }, 'Couldn’t load DOC’s current alerts. ', docLink(page || 'https://www.doc.govt.nz/parks-and-recreation/know-before-you-go/alerts/', 'Check them on DOC ↗')),
+    (a) => el('details', { class: 'doc-alert' }, el('summary', {}, a.summary || 'Alert'),
+      el('div', { class: 'doc-alert-body' }, safeHtml(a.description), (a.note || a.date) ? el('p', { class: 'muted' }, a.note || `Published ${a.date}.`) : null)));
 }
 
 /** Stats and the app's elevation chart for a line, filled in as heights arrive.
@@ -181,14 +196,15 @@ export function openWalk(ctx, guid, { push = false } = {}) {
         const partText = el('div', { class: 'part-text', hidden: true });
         const intro = (o.intro || info?.introduction) ? el('p', { class: 'intro' }, o.intro || info.introduction) : null;
         let profile = null;
+        const alerts = alertsBox(guid, info?.page || ctx.overlays.infos()[guid]?.page);
         if (line.length >= 2) {
-          profile = profileBlock(ctx, line, alive);
+          profile = profileBlock(ctx, line, alive, { onReady: (_, st) => alerts.snow(line, st.high) });
           // Sections below the profile: the distance and other figures show at the lowest stop.
           body.append(profile, partRow, partText);
         } else body.append(failed('DOC has no line for this walk.'));
         if (intro) body.append(intro);
         // DOC's current alerts: after the profile and summary, before the huts and DOC's sections.
-        body.append(alertsBox(guid, info?.page || ctx.overlays.infos()[guid]?.page));
+        body.append(alerts);
         const hutsBox = el('div', { class: 'huts' });
         const sectionsBox = el('div', { class: 'doc-sections' });
         body.append(hutsBox, sectionsBox);
@@ -213,7 +229,7 @@ export function openWalk(ctx, guid, { push = false } = {}) {
           const along = walkHuts({ line, pieces: paths, huts, page });
           if (!along.length) return;
           profile.chart.setMarkers(along.map((h) => [h.along, h.hut.name]));
-          hutsBox.append(el('h3', {}, 'Huts along the way'), el('ul', { class: 'hut-list' }, along.map((h) => el('li', {}, el('button', { type: 'button', onclick: () => openHut(ctx, h.hut.name, h.hut.point, { push: true }) }, el('span', { class: 'hut-dot' }), el('span', { class: 'hut-name' }, h.hut.name, el('small', {}, [h.hut.category, bunks(h.hut.bunks)].filter(Boolean).join(' · '))), el('span', { class: 'hut-km' }, distance(h.along)))))));
+          hutsBox.append(el('h3', {}, 'Huts along the way'), el('ul', { class: 'hut-list' }, along.map((h) => el('li', {}, el('button', { type: 'button', onclick: () => openHut(ctx, h.hut.name, h.hut.point, { push: true }) }, hutIcon(), el('span', { class: 'hut-name' }, h.hut.name, el('small', {}, [h.hut.category, bunks(h.hut.bunks)].filter(Boolean).join(' · '))), el('span', { class: 'hut-km' }, distance(h.along)))))));
         }).catch(() => {});
         // DOC's legs ("A to B"), placed on the line by their ends' names.
         const docLegs = legs(page?.s || []);
@@ -261,9 +277,11 @@ export function openTrack(ctx, name, tapped, pieces, { push = false } = {}) {
       const controller = new AbortController();
       const line = chain(pieces, tapped);
       if (line.length >= 2) ctx.select([line]);
-      body.append(line.length >= 2 ? profileBlock(ctx, line, alive) : busy());
+      // Today's avalanche danger where the line enters a rated region.
+      const alerts = alertsBox(null);
+      body.append(line.length >= 2 ? profileBlock(ctx, line, alive, { onReady: (_, st) => alerts.snow(line, st.high) }) : busy());
       const extra = el('div');
-      body.append(extra);
+      body.append(alerts, extra);
       if (name) doc.tracksNamed(name, tapped[0], tapped[1], controller.signal).then((tracks) => {
         if (!alive() || !tracks.length) return;
         const t = tracks[0];
@@ -297,23 +315,13 @@ function directionSwitch(onChange) {
 
 /** The Trust's current alerts for a section (live), closures first; nothing when none. */
 function taAlertsBox(slug) {
-  const box = el('section', { class: 'doc-alerts', hidden: true, 'aria-label': 'Te Araroa alerts' });
-  teAraroa.alerts(slug).then((list) => {
-    if (list && !list.length) return;
-    box.hidden = false;
-    if (!list) { box.append(el('p', { class: 'doc-alerts-head' }, 'Couldn’t load Te Araroa’s current alerts. ', docLink(teAraroa.ALERTS, 'Check them ↗'))); return; }
-    const rank = (a) => (/closure/i.test(a.status) ? 0 : /warning/i.test(a.status) ? 1 : 2);
-    list.sort((a, b) => rank(a) - rank(b));
-    const fold = alertsFold(list.length === 1 ? 'Trail alert' : `${list.length} trail alerts`);
-    list.forEach((a, i) => {
+  const rank = (a) => (/closure/i.test(a.status) ? 0 : /warning/i.test(a.status) ? 1 : 2);
+  return warningsBox('Te Araroa alerts', 'Trail alert', 'trail alerts', teAraroa.alerts(slug).then((l) => l && l.sort((a, b) => rank(a) - rank(b))),
+    () => el('p', { class: 'doc-alerts-head' }, 'Couldn’t load Te Araroa’s current alerts. ', docLink(teAraroa.ALERTS, 'Check them ↗')),
+    (a) => {
       const where = a.from != null ? `km ${km(a.from)}${a.to != null && a.to !== a.from ? `–${km(a.to)}` : ''} SOBO` : '';
-      const item = el('details', { class: 'doc-alert' }, el('summary', {}, a.title || 'Alert', el('small', { class: 'alert-meta' }, [a.status, where].filter(Boolean).join(' · '))), el('div', { class: 'doc-alert-body' }, safeHtml(a.description)));
-      if (i === 0 && list.length === 1) item.open = true;
-      fold.append(item);
+      return el('details', { class: 'doc-alert' }, el('summary', {}, a.title || 'Alert', el('small', { class: 'alert-meta' }, [a.status, where].filter(Boolean).join(' · '))), el('div', { class: 'doc-alert-body' }, safeHtml(a.description)));
     });
-    box.append(fold);
-  });
-  return box;
 }
 
 /** In a notes tab, an "On map" button after each entry that names a place the map
@@ -353,7 +361,8 @@ function sectionPanel(ctx, d, s, { at = null, walk = null, fromList = false } = 
         host.setAside(fromList ? null : directionSwitch(draw));
         body.append(sectionSteps(ctx, d, s, host, { fromList }));
         if (s.alternative) body.append(el('p', { class: 'ta-why' }, teAraroa.optionKind(s).why));
-        const profile = line.length >= 2 ? profileBlock(ctx, line, alive) : null;
+        const alerts = taAlertsBox(s.slug);
+        const profile = line.length >= 2 ? profileBlock(ctx, line, alive, { onReady: (_, st) => alerts.snow(line, st.high) }) : null;
         const intro = el('div', { class: 'intro ta-intro' });
         if (profile) {
           body.append(profile);
@@ -364,7 +373,7 @@ function sectionPanel(ctx, d, s, { at = null, walk = null, fromList = false } = 
           }
         }
         // The Trust's alerts where a walk shows DOC's: after the profile and summary.
-        body.append(intro, taAlertsBox(s.slug));
+        body.append(intro, alerts);
         // Food: the next place to buy it, from the start of the section (or where the
         // walk it was opened from joins it; a town just before the start counts, as
         // Hamilton for Hamilton City), and towns a hitch away before it.

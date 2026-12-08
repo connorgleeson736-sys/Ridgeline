@@ -6,6 +6,7 @@
 // R2 directly). Deployed by tools/deploy-prod.mjs.
 import { docAlerts } from './doc-alerts.js';
 import { teAraroa } from './te-araroa.js';
+import { avalanche } from './avalanche.js';
 import { notify } from './notify.js';
 
 const TILE = /^\/(tiles\/[0-9a-f]{64}\/\d+|ctiles(-q95)?\/[0-9a-f]{64}\/\d+|shade\/v1\/\d{1,2}\/\d{1,5}\/\d{1,5})\.webp$/;
@@ -22,6 +23,9 @@ export default {
     try { path = decodeURIComponent(url.pathname); } catch { return new Response('Bad request', { status: 400 }); }
     const alerts = /^\/api\/doc-alerts\/([^/]+)$/.exec(path);
     if (alerts) return docAlerts(alerts[1]);
+    // The NZ Avalanche Advisory's regions and forecasts (as functions/api/avalanche on Pages).
+    const av = /^\/api\/avalanche\/(region|forecast)$/.exec(path);
+    if (av && request.method === 'GET') return avalanche(av[1]);
     const ta = /^\/api\/te-araroa\/(.+)$/.exec(path);
     if (ta) return teAraroa(ta[1]);
     const tile = TILE.exec(path);

@@ -17,7 +17,9 @@ export class Sheet {
     this.photo = el('img', { class: 'thumb', alt: '', hidden: true, decoding: 'async', referrerpolicy: 'no-referrer', onerror: () => { this.photo.hidden = true; } });
     // Beside the title, on the right: a panel's own control (Te Araroa's direction).
     this.aside = el('div', { class: 'sheet-aside' });
-    this.head = el('header', { class: 'sheet-head' }, this.photo, el('div', { class: 'sheet-heading' }, this.title, this.subtitle), this.aside);
+    // A symbol before the title (a waypoint's, as in the app's waypoint bar).
+    this.icon = el('span', { class: 'title-icon', hidden: true, 'aria-hidden': 'true' });
+    this.head = el('header', { class: 'sheet-head' }, this.icon, this.photo, el('div', { class: 'sheet-heading' }, this.title, this.subtitle), this.aside);
     this.body = el('div', { class: 'sheet-body' });
     root.append(this.grip, this.head, this.body);
     root.setAttribute('role', 'dialog');
@@ -64,6 +66,7 @@ export class Sheet {
     this.subtitle.hidden = !panel.subtitle;
     this.head.hidden = !panel.title;
     this.photo.hidden = true; this.photo.removeAttribute('src');
+    this.icon.replaceChildren(...(panel.icon ? [panel.icon()] : [])); this.icon.hidden = !panel.icon;
     this.aside.replaceChildren();
     this.back.hidden = !this.stack.length;
     const prev = this.stack[this.stack.length - 1];

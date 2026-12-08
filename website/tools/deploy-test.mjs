@@ -59,6 +59,7 @@ form.append('metadata', new Blob([JSON.stringify({ main_module: 'site.js', compa
 form.append('site.js', new Blob([source], { type: 'application/javascript+module' }), 'site.js');
 form.append('doc-alerts.js', new Blob([readFileSync(join(here, 'worker/doc-alerts.js'), 'utf8')], { type: 'application/javascript+module' }), 'doc-alerts.js');
 form.append('te-araroa.js', new Blob([readFileSync(join(here, 'worker/te-araroa.js'), 'utf8')], { type: 'application/javascript+module' }), 'te-araroa.js');
+form.append('avalanche.js', new Blob([readFileSync(join(here, 'worker/avalanche.js'), 'utf8')], { type: 'application/javascript+module' }), 'avalanche.js');
 form.append('notify.js', new Blob([readFileSync(join(here, 'worker/notify.js'), 'utf8')], { type: 'application/javascript+module' }), 'notify.js');
 await call('PUT', `${api}/workers/scripts/${script}`, form);
 await call('POST', `${api}/workers/scripts/${script}/subdomain`, JSON.stringify({ enabled: true, previews_enabled: false }), { 'Content-Type': 'application/json' });

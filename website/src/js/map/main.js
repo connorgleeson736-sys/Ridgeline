@@ -25,6 +25,7 @@ import { openWalk, openTrack, openHut, openHunting, openTeAraroa, openTeAraroaPl
 import * as teAraroa from './te-araroa.js';
 import { attach as attachField } from './field.js';
 import { addFoodImages } from './food.js';
+import * as avalanche from './avalanche.js';
 import { walkFor } from '../core/walks.js';
 import { el, icon, store, toast } from './ui.js';
 import { dataUrl } from './data-url.js';
@@ -54,7 +55,7 @@ const dark = matchMedia('(prefers-color-scheme: dark)');
 /** A finger (touch) or a mouse: tap targets are sized for it. */
 const coarse = matchMedia('(pointer: coarse)').matches;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULTS = { base: 'aerial', natural: true, threeD: true, relief: 1, names: true, peaks: true, roads: true, tracks: true, huts: true, contours: false, hunting: false, teAraroa: true };
+const DEFAULTS = { base: 'aerial', natural: true, threeD: true, relief: 1, names: true, peaks: true, roads: true, tracks: true, huts: true, contours: false, hunting: false, teAraroa: true, avalanche: false };
 const settings = { ...DEFAULTS, ...store.get('settings', {}) };
 // Satellite (Esri) only with Esri's licence (build ESRI_IMAGERY=1).
 if (settings.base === 'satellite' && !config.esri) settings.base = 'aerial';
@@ -139,9 +140,10 @@ async function main() {
   const images = () => {
     if (!map.hasImage('hatch')) { const h = hatch(2); map.addImage('hatch', h.image, { pixelRatio: h.pixelRatio }); }
     addFoodImages(map);
+    avalanche.addImages(map);
   };
   map.on('style.load', images);
-  map.on('styleimagemissing', (e) => { if (e.id === 'hatch' || e.id.startsWith('food-')) images(); });
+  map.on('styleimagemissing', (e) => { if (e.id === 'hatch' || e.id.startsWith('food-') || e.id.startsWith('av-hatch-')) images(); });
   map.addControl(new ScaleControl({ maxWidth: 100, unit: 'metric' }), 'bottom-left');
   map.addControl(new AttributionControl({ compact: true, customAttribution: '<a href="/about/#credits">Data credits</a>' }), 'bottom-right');
 
@@ -283,6 +285,8 @@ async function main() {
   attachVector(map, () => shown('nz-tracks', settings));
   const labels = attachLabels(map, style.metadata.labels);
   ctx.overlays = overlays;
+  const avalancheLayer = avalanche.attach(map, { enabled: () => !!settings.avalanche, host: document.body });
+  ctx.avalanche = avalancheLayer;
   const planner = attachPlanner(ctx);
   ctx.planner = planner;
   const field = attachField(ctx);
@@ -474,7 +478,7 @@ async function main() {
       if (first) { first = false; if (p[0] > 165 && p[0] < 179.5 && p[1] < -33 && p[1] > -48) map.flyTo({ center: p, zoom: Math.max(map.getZoom(), 13), duration: reducedMotion ? 0 : 1500 }); else toast('You’re outside New Zealand.'); }
     }, () => { toast('Couldn’t get your location. Check that location is allowed for this site.'); locate.click(); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 10000 });
   });
-  const layersPanel = layers(map, $('layers-panel'), $('layers-button'), { setThreeD, overlays, labels, resize, closeDrawer });
+  const layersPanel = layers(map, $('layers-panel'), $('layers-button'), { setThreeD, overlays, labels, resize, closeDrawer, avalancheLayer });
 
   dark.addEventListener('change', () => { map.setSky(sky(dark.matches)); map.setPaintProperty('background', 'background-color', dark.matches ? '#16211d' : '#dfe7e1'); });
   document.addEventListener('keydown', (e) => {
@@ -489,7 +493,7 @@ async function main() {
 }
 
 /** The layers card, with the app's wording; only the settings that matter. */
-function layers(map, panel, button, { setThreeD, overlays, labels, resize, closeDrawer }) {
+function layers(map, panel, button, { setThreeD, overlays, labels, resize, closeDrawer, avalancheLayer }) {
   const toggles = [['roads', 'Roads & road names'], ['names', 'Place & water names'], ['tracks', 'Mapped walking tracks', 'tracks'], ['huts', 'Huts & bivouacs', 'huts'], ['contours', 'Contour lines & heights'], ['hunting', 'Hunting permit areas', 'hunting'], ['teAraroa', 'Te Araroa trail', 'te-araroa'], ['peaks', 'Peak labels']];
   const base = (id, label) => el('button', { class: 'base', type: 'button', 'data-base': id, onclick: () => setBase(id) }, el('span', { class: `swatch swatch-${id}` }), label);
   const reliefValue = el('output', {}, `${(+settings.relief).toFixed(1)}×`);
@@ -531,6 +535,10 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     el('h3', {}, 'Topographic overlays'),
     topoNote,
     ...toggles.map(([key, label, keyClass]) => el('label', { class: 'check' }, el('span', {}, keyClass ? el('i', { class: `key ${keyClass}`, 'aria-hidden': 'true' }) : null, label), el('input', { type: 'checkbox', 'data-toggle': key, checked: settings[key], onchange: (e) => setGroup(key, e.target.checked) }))),
+    // The app's "Snow & avalanche" group (its slope shading is the app's alone).
+    el('h3', {}, 'Snow & avalanche'),
+    el('label', { class: 'check' }, el('span', {}, el('i', { class: 'key avalanche', 'aria-hidden': 'true' }), 'Avalanche advisory (today’s danger)'), el('input', { type: 'checkbox', checked: settings.avalanche, onchange: (e) => { settings.avalanche = e.target.checked; saveSettings(); avalancheLayer.refresh(); } })),
+    el('p', { class: 'note' }, 'The advisory is the NZ Avalanche Advisory’s (avalanche.net.nz), in season. It does not replace training and your own judgement.'),
     // The detail sliders, folded away under Advanced as in the app.
     el('details', { class: 'advanced' }, el('summary', {}, 'Advanced'),
       el('label', { class: 'relief' }, el('span', {}, 'Terrain relief'), reliefValue, relief),

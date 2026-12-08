@@ -4,6 +4,7 @@
 // HEADERS and REDIRECTS are filled in by tools/deploy-test.mjs.
 import { docAlerts } from './doc-alerts.js';
 import { teAraroa } from './te-araroa.js';
+import { avalanche } from './avalanche.js';
 import { notify } from './notify.js';
 
 const HEADERS = __HEADERS__;
@@ -38,6 +39,9 @@ export default {
     const alerts = /^\/api\/doc-alerts\/([^/]+)$/.exec(path);
     if (alerts && request.method === 'GET') return docAlerts(alerts[1]);
     // Te Araroa's section status and alerts (as functions/api/te-araroa on Pages).
+    // The NZ Avalanche Advisory's regions and forecasts (as functions/api/avalanche on Pages).
+    const av = /^\/api\/avalanche\/(region|forecast)$/.exec(path);
+    if (av && request.method === 'GET') return avalanche(av[1]);
     const ta = /^\/api\/te-araroa\/(.+)$/.exec(path);
     if (ta && request.method === 'GET') return teAraroa(ta[1]);
     // The app's overview imagery, from its bucket, cached at Cloudflare's edge

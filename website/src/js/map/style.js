@@ -1,3 +1,4 @@
+import { layers as avalancheLayers } from './avalanche.js';
 // The map's style: LINZ aerial photography (with the app's overview imagery
 // for zooms 5–12), LINZ Topo50, LINZ elevation in 3D, and the app's topographic
 // layers over them (LINZ topographic-v2 vector tiles).
@@ -164,6 +165,7 @@ function buildStyle({ topography, settings, dark, fine = false, topoSize = 256, 
       'te-araroa-names': { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 12, buffer: 512, tolerance: 0 },
       'te-araroa-shops': { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 16, attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>' },
       hunting: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0.6, buffer: 16 },
+      avalanche: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0.6, buffer: 16, attribution: '<a href="https://www.avalanche.net.nz" target="_blank" rel="noopener">NZ Avalanche Advisory</a>' },
       route: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0, buffer: 32, maxzoom: 18 },
       waypoints: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0, maxzoom: 18 },
       selection: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0.3, buffer: 32, maxzoom: 18 },
@@ -183,6 +185,8 @@ function buildStyle({ topography, settings, dark, fine = false, topoSize = 256, 
       { id: 'topo', type: 'raster', source: 'topo', maxzoom: topoSwitch, layout: { visibility: visible(settings.base === 'topo') }, paint: { 'raster-fade-duration': 150 } },
       { id: 'topo50', type: 'raster', source: 'topo50', minzoom: topoSwitch, layout: { visibility: visible(settings.base === 'topo') }, paint: { 'raster-fade-duration': 150 } },
       ...lines,
+      // Avalanche advisory regions: hatched in today's danger colour inside a solid outline (avalanche.js).
+      ...avalancheLayers().map((l) => ({ ...l, layout: { ...l.layout, visibility: visible(settings.avalanche) } })),
       // Hunting permit areas: faint blaze-orange hatching inside a dashed outline.
       { id: 'hunting-fill', type: 'fill', source: 'hunting', minzoom: 7, layout: { visibility: visible(settings.hunting) }, paint: { 'fill-pattern': 'hatch', 'fill-opacity': 0.85 } },
       { id: 'hunting-line', type: 'line', source: 'hunting', minzoom: 7, layout: { visibility: visible(settings.hunting), 'line-join': 'round' }, paint: { 'line-color': 'rgba(255,106,19,.94)', 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 1.2, 13, 2.6], 'line-dasharray': [3, 1.5] } },
