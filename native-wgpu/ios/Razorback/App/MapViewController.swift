@@ -127,17 +127,20 @@ final class MapViewController: UIViewController {
         planner?.onOffline = { [weak self, weak offline] in self?.layersUi.dismiss(); offline?.startRegion() }
         planner?.savedRegions = { [weak offline] list, close in offline?.fillSavedRegions(list, close) }
 
-        // Field tools: the point card, waypoints, the ruler and track recording (left column, under locate).
+        // Field tools: the point card, waypoints, the ruler and track recording (kea menu's Tools row).
         if let planner = planner {
             let field = FieldUi(root, mapHost, terrain, planner); self.field = field
             field.onShown = { [weak self, weak offline] in self?.trackSheet.hide(); _ = offline?.back(); self?.planner?.closeRoute(); self?.layersUi.dismiss() }
             field.onCover = { [weak self] cover in self?.mapCover(cover) }
             field.onInset = { [weak self] inset in guard let terrain = self?.terrain else { return }; terrain.bottomInset = Int(Double(inset) * terrain.pixelScaleValue) }
             planner.savedWaypoints = { [weak field] box, close in field?.fillWaypoints(box, close) }
-            mapHost.pin(field.recordButton, top: 114, leading: 10, width: 44, height: 44)
-            mapHost.pin(field.rulerButton, top: 166, leading: 10, width: 44, height: 44)
+            planner.tools = { [weak field] box, close in field?.fillTools(box, close) }
+            // While a track records: a chip under Locate (time and distance) that opens its bar.
+            mapHost.pin(field.recordChip, top: 118, leading: 10, height: 36)
         }
         avalanche = AvalancheUi(mapHost, terrain)
+        field?.onRecordChip = { [weak self] shown in self?.avalanche?.lowered = shown }
+        avalanche?.lowered = field?.recordChip.isHidden == false
         var lastStyle = settings.state
         terrain.onStyle = { [weak self] after in
             guard let self = self else { return }

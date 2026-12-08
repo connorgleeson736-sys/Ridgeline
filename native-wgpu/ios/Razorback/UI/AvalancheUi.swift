@@ -103,6 +103,9 @@ final class AvalancheUi {
     private var shownRatings: [Int]?
     /// While another bar is open the chip stays out of the way.
     var suppressed = false { didSet { refresh() } }
+    /// One row lower while the recording chip is under Locate.
+    var lowered = false { didSet { top?.constant = lowered ? 162 : 112 } }
+    private var top: NSLayoutConstraint?
     init(_ mapHost: UIView, _ terrain: TerrainView) {
         self.terrain = terrain
         chip.backgroundColor = NativeUi.glass; chip.layer.cornerRadius = 16; chip.elevate(3)
@@ -120,6 +123,7 @@ final class AvalancheUi {
         holder.addArrangedSubview(chip); holder.addArrangedSubview(cardBox)
         cardBox.widthAnchor.constraint(equalTo: holder.widthAnchor).isActive = true
         mapHost.pin(holder, top: 112, leading: 64, trailing: 54)
+        top = mapHost.constraints.first { $0.firstItem === holder && $0.firstAttribute == .top }
         AvalancheFeed.shared.listen { [weak self] in self?.refresh() }
         refresh()
     }

@@ -76,6 +76,8 @@ internal class AvalancheUi(private val activity:Activity,private val mapHost:Fra
     private var shownRatings:List<Pair<Int,Int>>?=null
     /** While another bar is open the chip stays out of the way. */
     var suppressed=false;set(v){field=v;refresh()}
+    /** One row lower while the recording chip is under Locate. */
+    var lowered=false;set(v){if(field!=v){field=v;(holder.layoutParams as? FrameLayout.LayoutParams)?.let{it.topMargin=dp(if(v)162 else 112);holder.layoutParams=it}}}
     init{
         mapHost.addView(holder,FrameLayout.LayoutParams(-1,-2,Gravity.TOP).apply{topMargin=dp(112);marginStart=dp(64);marginEnd=dp(54)})
         chip.setOnClickListener{if(card.visibility==View.VISIBLE)card.visibility=View.GONE else{fillCard();card.visibility=View.VISIBLE}}

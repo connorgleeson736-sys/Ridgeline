@@ -17,6 +17,8 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     var onShown: () -> Void = {}
     var onCover: (CGFloat) -> Void = { _ in }
     var onInset: (CGFloat) -> Void = { _ in }
+    /// The recording chip was shown or hidden.
+    var onRecordChip: (Bool) -> Void = { _ in }
     static let RULER_LINE = Int32(bitPattern: 0xff2478d6)
     static let RECORD_LINE = Int32(bitPattern: 0xffe03e2d)
 
@@ -29,10 +31,10 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     /// After a waypoint added while recording, the recording bar comes back.
     private var returnToRecording = false
 
-    // ---- Map controls (left column, under locate) ----
-    private(set) var recordButton: ActionButton!
-    private(set) var rulerButton: ActionButton!
-    private var measuring = false
+    // ---- Recording chip (left column, under locate; only while a track is recording) ----
+    let recordChip = ActionButton(type: .custom)
+    private weak var recordChipDrawn: DrawnView?
+    private let recordChipLabel = UILabel()
 
     // ---- Pins over the map ----
     private let pinLayer = PassThroughView()
@@ -52,11 +54,15 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     init(_ root: UIView, _ mapHost: UIView, _ terrain: TerrainView, _ planner: PlannerUi) {
         self.root = root; self.mapHost = mapHost; self.terrain = terrain; self.planner = planner
         super.init()
-        recordButton = MapControls.iconButton("Record a GPS track", { [weak self] c, b in self?.drawRecordIcon(c, b) }) { [weak self] in self?.recordTapped() }
-        rulerButton = MapControls.iconButton("Measure distance and bearing", { [weak self] c, b in FieldUi.drawRuler(c, b, self?.measuring == true) }) { [weak self] in
-            guard let self = self else { return }
-            if self.mode == .measure { self.hide() } else { self.startMeasure(nil) }
-        }
+        recordChip.backgroundColor = NativeUi.surface; recordChip.layer.cornerRadius = 18; recordChip.elevate(2); recordChip.isHidden = true
+        let chipIcon = DrawnView { [weak self] c, b in self?.drawRecordIcon(c, b) }; chipIcon.isUserInteractionEnabled = false
+        recordChipLabel.font = NativeUi.font(13, bold: true); recordChipLabel.textColor = NativeUi.ink; recordChipLabel.isUserInteractionEnabled = false
+        let chipRow = NativeUi.row(spacing: 6); chipRow.isUserInteractionEnabled = false; chipRow.alignment = .center
+        chipIcon.widthAnchor.constraint(equalToConstant: 20).isActive = true; chipIcon.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        chipRow.addArrangedSubview(chipIcon); chipRow.addArrangedSubview(recordChipLabel)
+        recordChip.pin(chipRow, top: 0, leading: 10, bottom: 0, trailing: 12)
+        recordChip.action = { [weak self] in self?.showRecording() }
+        recordChipDrawn = chipIcon
         // The bar: paper with a rounded top, a 28 pt grip row (notch, ×), then its content.
         panel.backgroundColor = NativeUi.paper; panel.layer.cornerRadius = 20; panel.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         panel.elevate(12); panel.isHidden = true
@@ -354,10 +360,10 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     // ---- Ruler ----
     private func startMeasure(_ from: Coordinate?) {
         ruler = from.map { [$0] } ?? []; rulerHeights = nil
-        open(.measure); dropped = nil; measuring = true; redrawButtons()
+        open(.measure); dropped = nil
         fillMeasure(); drawRuler()
     }
-    private func endMeasure() { ruler = []; rulerHeights = nil; measuring = false; redrawButtons(); drawRuler() }
+    private func endMeasure() { ruler = []; rulerHeights = nil; drawRuler() }
     private func addRulerPoint(_ p: Coordinate) { ruler.append(p); rulerHeights = nil; fillMeasure(); drawRuler(); measureHeights() }
     /// Map taps: the ruler takes them while measuring; a tap elsewhere closes a point card.
     private func tapped(_ x: Double, _ y: Double) -> Bool {
@@ -504,15 +510,48 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         if now - recordingLineAt >= 2 || recorder.state == .IDLE { recordingLineAt = now; overlays(); rebuildPins() }
     }
     private func updateRecordLabel() {
-        switch recorder.state {
-        case .IDLE: recordButton.accessibilityLabel = "Record a GPS track"
-        case .PAUSED: recordButton.accessibilityLabel = "Recording paused. Show recording."
-        case .RECORDING: recordButton.accessibilityLabel = "Recording \(FieldGeo.duration(recorder.elapsed())). Show recording."
-        }
+        let shown = recorder.state != .IDLE
+        if recordChip.isHidden == shown { recordChip.isHidden = !shown; onRecordChip(shown) }
+        guard shown else { return }
+        let time = FieldGeo.duration(recorder.elapsed()), text = "\(time) · \(FieldGeo.distance(recorder.distance))"
+        if recordChipLabel.text != text { recordChipLabel.text = text }
+        recordChip.accessibilityLabel = recorder.state == .PAUSED ? "Recording paused. Show recording." : "Recording \(time). Show recording."
     }
-    private func redrawButtons() {
-        updateRecordLabel()
-        for b in [recordButton, rulerButton] { b?.subviews.forEach { $0.setNeedsDisplay() } }
+    private func redrawButtons() { updateRecordLabel(); recordChipDrawn?.setNeedsDisplay() }
+
+    // ---- Kea menu: Tools ----
+    /// The kea menu's Tools row: Record track, Measure, Add waypoint (here, or the map's centre).
+    func fillTools(_ box: UIStackView, _ close: @escaping () -> Void) {
+        box.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let row = UIStackView(); row.axis = .horizontal; row.distribution = .fillEqually; row.spacing = 6
+        func tool(_ label: String, _ description: String, _ draw: @escaping (CGContext, CGRect) -> Void, _ action: @escaping () -> Void) -> UIView {
+            let b = ActionButton(type: .custom)
+            b.backgroundColor = NativeUi.surface; b.layer.cornerRadius = 10; b.layer.borderWidth = 1; b.layer.borderColor = NativeUi.line.cgColor
+            b.accessibilityLabel = description
+            let icon = DrawnView(draw); icon.isUserInteractionEnabled = false
+            icon.widthAnchor.constraint(equalToConstant: 20).isActive = true; icon.heightAnchor.constraint(equalToConstant: 20).isActive = true
+            let text = NativeUi.text(label, 12.5); text.textAlignment = .center; text.numberOfLines = 1; text.isUserInteractionEnabled = false
+            let stack = NativeUi.column(spacing: 3); stack.alignment = .center; stack.isUserInteractionEnabled = false
+            stack.addArrangedSubview(icon); stack.addArrangedSubview(text)
+            b.pin(stack, top: 8, leading: 4, bottom: 7, trailing: 4)
+            b.action = { close(); action() }
+            return b
+        }
+        let idle = recorder.state == .IDLE
+        row.addArrangedSubview(tool(idle ? "Record" : FieldGeo.duration(recorder.elapsed()), idle ? "Record a GPS track" : "Show recording",
+                                    { [weak self] c, b in self?.drawRecordIcon(c, b) }) { [weak self] in self?.recordTapped() })
+        row.addArrangedSubview(tool("Measure", "Measure distance and bearing", { c, b in FieldUi.drawRuler(c, b, false) }) { [weak self] in self?.startMeasure(nil) })
+        row.addArrangedSubview(tool("Waypoint", "Add a waypoint here", { c, b in
+            let w = b.height * 0.74; FieldUi.drawWaypoint(c, CGRect(x: b.midX - w / 2, y: b.minY, width: w, height: b.height), 0, pin: true) }) { [weak self] in self?.waypointHere() })
+        let wrap = UIView(); wrap.pin(row, top: 0, leading: 0, bottom: 6, trailing: 0)
+        box.addArrangedSubview(wrap)
+    }
+    /// A new waypoint at the current GPS position, else at the centre of the visible map.
+    private func waypointHere() {
+        if let p = here() { editWaypoint(nil, p, nil); return }
+        let s = terrain.pixelScaleValue, w = Double(terrain.bounds.width) * s, h = Double(terrain.bounds.height) * s
+        let visible = max(h / 3, h - Double(terrain.bottomInset))
+        if let hit = terrain.pick(w / 2, visible / 2), let p = Coordinate.valid(hit.0, hit.1) { editWaypoint(nil, p, nil) }
     }
 
     // ---- Lines and pins on the map ----

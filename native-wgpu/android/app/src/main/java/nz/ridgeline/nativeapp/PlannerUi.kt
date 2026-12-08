@@ -123,6 +123,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     var onRouteSheet:()->Unit={}
     /** Fills the kea menu's waypoint list (FieldUi); the function closes the menu. */
     var savedWaypoints:(LinearLayout,()->Unit)->Unit={_,_->}
+    /** Fills the menu's Tools row (record, measure, waypoint); its argument closes the menu. */
+    var tools:(LinearLayout,()->Unit)->Unit={_,_->}
     private var routeSheetOpen=false
     /** Bottom map controls move above the route sheet's overlapping edge. */
     var onMapCover:(Int)->Unit={}
@@ -481,6 +483,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         top.addView(TextView(activity).apply{text="✕";textSize=18f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);contentDescription="Close saved routes";background=NativeUi.pressable(activity,null);isClickable=true;setOnClickListener{hideKeyboard();dismissDrawer()}},LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginStart=dp(4)});sidebar.addView(top)
         // Two tabs: Routes and Offline maps (⚠ on it while a download is unfinished); each starts
         // with its own Create new. The sidebar opens on the tab used last.
+        // Tools: record a track, measure, add a waypoint (off the map's front page).
+        val toolsBox=NativeUi.column(activity);sidebar.addView(toolsBox,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)});tools(toolsBox){dismissDrawer()}
         val tabs=LinearLayout(activity).apply{background=NativeUi.background(activity,NativeUi.chip,11);setPadding(dp(3),dp(3),dp(3),dp(3))}
         val routesTabView=TextView(activity).apply{text="Routes"};val offlineTabView=TextView(activity)
         for(v in listOf(routesTabView,offlineTabView)){v.textSize=13f;v.gravity=Gravity.CENTER;v.isClickable=true;tabs.addView(v,LinearLayout.LayoutParams(0,dp(34),1f))}
@@ -521,7 +525,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         routesTabView.setOnClickListener{preferences.edit().putBoolean("offlineTab",false).apply();applyTab()}
         offlineTabView.setOnClickListener{preferences.edit().putBoolean("offlineTab",true).apply();applyTab()}
         applyTab()
-        routesContent=listOf(tabs,buttons,offlineButtons,list,regions)
+        routesContent=listOf(toolsBox,tabs,buttons,offlineButtons,list,regions)
         loadSearch()
         overlay.addView(sidebar,FrameLayout.LayoutParams(minOf(dp(300),activity.resources.displayMetrics.widthPixels-dp(64)),-1,Gravity.START).apply{setMargins(dp(10),dp(10),0,dp(10))})
         // Above any bottom bar (they are raised 12 dp), as the layers panel: the menu

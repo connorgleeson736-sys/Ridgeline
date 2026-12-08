@@ -229,6 +229,7 @@ class MainActivity:Activity(){
         field.onInset={terrain.bottomInset=it}
         planner.savedWaypoints={box,close->field.fillWaypoints(box,close)}
         avalanche=AvalancheUi(this,mapHost,terrain,loader,mapLayers)
+        field.onRecordChip={avalanche.lowered=it};avalanche.lowered=field.recordChip.visibility==View.VISIBLE
         // While drawing: a small note like the status message; tap it to finish.
         val drawingNote=TextView(this).apply{
             text="Drawing route  ·  Done";textSize=11f;setPadding(dp(10),dp(5),dp(10),dp(5))
@@ -244,8 +245,9 @@ class MainActivity:Activity(){
         val launcher=MapControls.logo(this){layersUi.dismiss();planner.showRoutes()}
         mapHost.addView(launcher,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(10)})
         mapHost.addView(location.button,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(62)})
-        mapHost.addView(field.recordButton,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(114)})
-        mapHost.addView(field.rulerButton,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(166)})
+        planner.tools={box,close->field.fillTools(box,close)}
+        // While a track records: a chip under Locate (time and distance) that opens its bar.
+        mapHost.addView(field.recordChip,FrameLayout.LayoutParams(-2,dp(36),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(118)})
         val perspective=MapControls.Perspective(this){enabled->loader.mapSettings.change{it.copy(threeD=enabled,base=if(enabled&&it.base==MapSettings.Base.TOPO)it.lastPhoto else it.base)}}
         perspective.set(loader.mapSettings.state.threeD)
         mapHost.addView(perspective,FrameLayout.LayoutParams(-2,dp(34),Gravity.TOP or Gravity.END).apply{marginEnd=dp(54);topMargin=dp(10)})

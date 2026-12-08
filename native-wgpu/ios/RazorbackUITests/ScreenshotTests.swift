@@ -200,6 +200,8 @@ final class ScreenshotTests: XCTestCase {
             keep("33-waypoint-card", app)
             if app.buttons["Close"].exists { app.buttons["Close"].tap(); sleep(1) }
         }
+        // Measure and Record are in the kea menu's Tools row.
+        app.buttons["Razorback Maps — open planner"].tap(); sleep(2)
         let ruler = app.buttons["Measure distance and bearing"]
         if ruler.waitForExistence(timeout: 3) {
             ruler.tap(); sleep(1)
@@ -227,12 +229,17 @@ final class ScreenshotTests: XCTestCase {
         keep("37-menu-waypoints", app)
         if app.buttons["Close saved routes"].exists { app.buttons["Close saved routes"].tap(); sleep(1) }
         // A recording: location allowed, the recording bar.
+        kea.tap(); sleep(2)
         let record = app.buttons["Record a GPS track"]
         if record.waitForExistence(timeout: 3) {
             record.tap(); sleep(3)
             app.tap()  // lets the interruption monitor answer the location prompt
             sleep(8)
             keep("38-recording", app)
+            if app.buttons["Close"].exists { app.buttons["Close"].tap(); sleep(2) }
+            keep("38b-recording-chip", app)
+            let chip = element(app, "BEGINSWITH", "Recording")
+            if chip.waitForExistence(timeout: 3) { chip.tap(); sleep(2) }
             let stop = app.buttons["Stop & save"]
             if stop.waitForExistence(timeout: 3) {
                 stop.tap(); sleep(2); keep("39-recording-save", app)

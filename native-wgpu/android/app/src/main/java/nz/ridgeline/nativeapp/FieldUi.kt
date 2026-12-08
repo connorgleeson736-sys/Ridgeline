@@ -30,6 +30,8 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     var onShown:()->Unit={}
     var onCover:(Int)->Unit={}
     var onInset:(Int)->Unit={}
+    /** The recording chip was shown or hidden. */
+    var onRecordChip:(Boolean)->Unit={}
 
     // ---- The bar ----
     private val panel=object:LinearLayout(activity){override fun performClick():Boolean{super.performClick();return true}}.apply{
@@ -44,11 +46,35 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     /** After a waypoint added while recording, the recording bar comes back. */
     private var returnToRecording=false
 
-    // ---- Map controls (left column, under locate) ----
+    // ---- Recording chip (left column, under locate; only while a track is recording) ----
     private val recordIcon=RecordIcon()
-    val recordButton=MapControls.iconButton(activity,recordIcon,"Record a GPS track"){recordTapped()}
-    private val rulerIcon=RulerIcon()
-    val rulerButton=MapControls.iconButton(activity,rulerIcon,"Measure distance and bearing"){if(mode==Mode.MEASURE)hide()else startMeasure(null)}
+    val recordChip=TextView(activity).apply{textSize=13f;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD);gravity=Gravity.CENTER_VERTICAL;maxLines=1
+        setCompoundDrawablesRelative(recordIcon.also{it.setBounds(0,0,dp(20),dp(20))},null,null,null);compoundDrawablePadding=dp(6)
+        setPadding(dp(10),0,dp(12),0);background=NativeUi.pressable(activity,NativeUi.background(activity,NativeUi.surface,18));elevation=dp(2).toFloat()
+        isClickable=true;visibility=View.GONE;setOnClickListener{showRecording()}}
+
+    /** The kea menu's Tools row: Record track, Measure, Add waypoint (here, or the map's centre). */
+    fun fillTools(box:LinearLayout,close:()->Unit){
+        box.removeAllViews()
+        val row=LinearLayout(activity)
+        fun tool(icon:Drawable,label:String,description:String,action:()->Unit)=TextView(activity).apply{
+            text=label;textSize=12.5f;setTextColor(NativeUi.ink);gravity=Gravity.CENTER;maxLines=1;contentDescription=description
+            icon.setBounds(0,0,dp(20),dp(20));setCompoundDrawablesRelative(null,icon,null,null);compoundDrawablePadding=dp(3)
+            setPadding(dp(4),dp(8),dp(4),dp(7));isClickable=true
+            background=NativeUi.pressable(activity,GradientDrawable().apply{setColor(NativeUi.surface);cornerRadius=dpf(10f);setStroke(dp(1),NativeUi.line)})
+            setOnClickListener{close();action()}}
+        val idle=Recorder.state==Recorder.State.IDLE
+        val recordLabel=if(idle)"Record" else FieldGeo.duration(Recorder.elapsed())
+        row.addView(tool(RecordIcon().also{it.state=Recorder.state},recordLabel,if(idle)"Record a GPS track" else "Show recording"){recordTapped()},LinearLayout.LayoutParams(0,-2,1f))
+        row.addView(tool(RulerIcon(),"Measure","Measure distance and bearing"){startMeasure(null)},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
+        row.addView(tool(WaypointIcon(0,true),"Waypoint","Add a waypoint here"){waypointHere()},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
+        box.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
+    }
+    /** A new waypoint at the current GPS position, else at the centre of the visible map. */
+    private fun waypointHere(){
+        here()?.let{editWaypoint(null,it,null);return}
+        terrain.pick(terrain.width/2.0,(terrain.height-terrain.bottomInset).coerceAtLeast(terrain.height/3)/2.0){hit->if(hit!=null)editWaypoint(null,Coordinate(hit[0],hit[1]),null)}
+    }
 
     // ---- Pins over the map ----
     private val pinLayer=FrameLayout(activity).apply{clipChildren=false}
@@ -257,10 +283,10 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     // ---- Ruler ----
     private fun startMeasure(from:Coordinate?){
         ruler.clear();rulerHeights=null;from?.let{ruler.add(it)}
-        open(Mode.MEASURE);dropped=null;rulerIcon.on=true
+        open(Mode.MEASURE);dropped=null
         fillMeasure();drawRuler()
     }
-    private fun endMeasure(){ruler.clear();rulerHeights=null;rulerIcon.on=false;drawRuler()}
+    private fun endMeasure(){ruler.clear();rulerHeights=null;drawRuler()}
     private fun addRulerPoint(p:Coordinate){ruler.add(p);rulerHeights=null;fillMeasure();drawRuler();measureHeights()}
     /** Map taps: the ruler takes them while measuring; a tap elsewhere closes a point card. */
     private fun tapped(x:Double,y:Double):Boolean{
@@ -386,7 +412,12 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private fun updateRecordButton(){
         val state=Recorder.state
         recordIcon.state=state
-        recordButton.contentDescription=when(state){Recorder.State.IDLE->"Record a GPS track";Recorder.State.PAUSED->"Recording paused. Show recording.";else->"Recording ${FieldGeo.duration(Recorder.elapsed())}. Show recording."}
+        val chipShown=state!=Recorder.State.IDLE
+        if((recordChip.visibility==View.VISIBLE)!=chipShown){recordChip.visibility=if(chipShown)View.VISIBLE else View.GONE;onRecordChip(chipShown)}
+        if(state==Recorder.State.IDLE)return
+        val time=FieldGeo.duration(Recorder.elapsed());val text="$time · ${FieldGeo.distance(Recorder.distance)}"
+        if(recordChip.text.toString()!=text)recordChip.text=text
+        recordChip.contentDescription=if(state==Recorder.State.PAUSED)"Recording paused. Show recording." else "Recording $time. Show recording."
     }
 
     // ---- Lines and pins on the map ----
@@ -422,16 +453,18 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         pins=out
         terrain.pins(out.map{it.at})
     }
+    private fun move(v:View,x:Float,y:Float){val rx=Math.round(x).toFloat();val ry=Math.round(y).toFloat();if(v.translationX!=rx)v.translationX=rx;if(v.translationY!=ry)v.translationY=ry}
     private fun place(points:List<Coordinate>,positions:FloatArray){
         val list=pins;if(list.size!=points.size)return
         for((i,p) in list.withIndex()){
             val visible=i*3+2<positions.size&&positions[i*3+2]>0f
-            if(!visible){p.view.visibility=View.INVISIBLE;continue}
+            if(!visible){if(p.view.visibility!=View.INVISIBLE)p.view.visibility=View.INVISIBLE;continue}
             val w=if(p.view.width>0)p.view.width else p.view.layoutParams.width.coerceAtLeast(0)
             val h=if(p.view.height>0)p.view.height else p.view.layoutParams.height.coerceAtLeast(0)
-            p.view.translationX=positions[i*3]-w*p.ax;p.view.translationY=positions[i*3+1]-h*p.ay
-            p.view.visibility=View.VISIBLE
-            if(p.view.width==0)p.view.post{p.view.translationX=positions[i*3]-p.view.width*p.ax;p.view.translationY=positions[i*3+1]-p.view.height*p.ay}
+            // Whole pixels, set only on a change: each move is an accessibility event.
+            move(p.view,positions[i*3]-w*p.ax,positions[i*3+1]-h*p.ay)
+            if(p.view.visibility!=View.VISIBLE)p.view.visibility=View.VISIBLE
+            if(p.view.width==0)p.view.post{move(p.view,positions[i*3]-p.view.width*p.ax,positions[i*3+1]-p.view.height*p.ay)}
         }
     }
 

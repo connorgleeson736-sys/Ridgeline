@@ -117,6 +117,7 @@ if tapon eq "Add waypoint"; then sleep 2
   shot 33-waypoint-card
   tapon eq "×"; sleep 1
 fi
+tapon ends "open planner" && sleep 2
 if tapon eq "Measure distance and bearing"; then sleep 1
   adb shell input tap $(at 30 30); sleep 2; adb shell input tap $(at 60 38); sleep 2; adb shell input tap $(at 55 60); sleep 6
   shot 34-ruler; tapon eq "×"; sleep 1
@@ -128,9 +129,11 @@ if tapon eq "Map layers"; then sleep 2
 fi
 tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; shot 37-menu-waypoints; tapon eq "Close saved routes"; sleep 1; }
 adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null; adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null
+tapon ends "open planner" && sleep 2
 if tapon eq "Record a GPS track"; then sleep 3
   tapon eq "Not now"; sleep 6; shot 38-recording
-  tapon eq "Stop & save" && { sleep 2; shot 39-recording-save; tapon eq "Discard" && { sleep 1; tapon eq "Discard"; sleep 1; }; }
+  tapon eq "Close"; sleep 2; shot 38b-recording-chip; tapon starts "Recording"; sleep 2
+  { tapon eq "Stop & save" || adb shell input tap $(at 81 96); } && { sleep 2; shot 39-recording-save; tapon eq "Discard" && { sleep 1; tapon eq "Discard"; sleep 1; }; }
 fi
 # Dark: Layers > Advanced > Dark (the app restarts in dark).
 tapon eq "Map layers"; sleep 2
