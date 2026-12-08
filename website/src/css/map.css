@@ -562,3 +562,4 @@ body.promo .app-cta { display: none !important; }
 .av-band { display: grid; grid-template-columns: 1fr auto 128px; gap: 6px; align-items: center; padding-top: 5px; }
 .av-band .muted { color: var(--muted); }
 .check .key.avalanche { width: 14px; height: 10px; border: 1.5px solid #f7941e; background: repeating-linear-gradient(-45deg, rgb(247 148 30 / 45%) 0 1.5px, transparent 1.5px 4px); }
+.sheet-body > .add-waypoint { margin-top: 6px; font-weight: 600; flex: none; }

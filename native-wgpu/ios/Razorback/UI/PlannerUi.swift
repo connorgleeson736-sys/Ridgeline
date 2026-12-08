@@ -118,6 +118,13 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         let chartWrap = UIView(); chartWrap.pin(chart, top: 4, leading: 0, bottom: 0, trailing: 0)
         chartWrap.setContentHuggingPriority(.defaultLow, for: .vertical); chart.heightAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
         sheet.content.addArrangedSubview(chartWrap)
+        // Add waypoint, under the graph (expanded, not drawing): the next map tap, moved onto the route.
+        waypointButton.setTitle("+ Add waypoint", for: .normal); waypointButton.titleLabel?.font = NativeUi.font(13.5, bold: true)
+        waypointButton.setTitleColor(NativeUi.ink, for: .normal); waypointButton.backgroundColor = NativeUi.surface
+        waypointButton.layer.cornerRadius = 8; waypointButton.layer.borderWidth = 1; waypointButton.layer.borderColor = NativeUi.line.cgColor
+        waypointButton.action = { [weak self] in self?.addWaypoint() }
+        waypointWrap.pin(waypointButton, top: 6, leading: 0, bottom: 0, trailing: 0, height: 40); waypointWrap.isHidden = true
+        sheet.content.addArrangedSubview(waypointWrap)
         spacer.setContentHuggingPriority(.defaultLow, for: .vertical)
         sheet.content.addArrangedSubview(spacer)
         edit = tool("Edit") { [weak self] in guard let c = self?.controller else { return }; c.drawing(!c.state.drawing) }
@@ -137,7 +144,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             guard let self = self, self.statRow.bounds.height > 0, self.tools.bounds.height > 0 else { return 0 }
             return self.statRow.bounds.height + 6 + self.tools.bounds.height + 10
         }
-        sheet.onClose = { [weak self] in self?.controller.unload() }
+        sheet.onClose = { [weak self] in self?.controller.unload(); self?.onRouteClosed() }
         sheet.onCover = { [weak self] in self?.onMapCover($0) }
         sheet.onInset = { [weak self] in self?.onMapInset($0) }
         sheet.onSnap = { [weak self] expanded in
@@ -145,6 +152,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             chartWrap.isHidden = !expanded; self.spacer.isHidden = expanded; self.heading.isHidden = !expanded
             self.summary.isHidden = !(expanded && self.controller.state.drawing && !(self.summary.text ?? "").isEmpty)
             if !expanded { self.chart.clearInspection() }
+            self.showWaypointButton()
         }
         for b in rangeBadges { mapHost.addSubview(b) }
         terrain.onRangeMarkers = { [weak self] points, positions in
@@ -215,7 +223,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         summary.text = state.error ?? (state.points.isEmpty ? "Tap the map to add points" : "")
         summary.isHidden = !(sheet.expanded() && state.drawing && !(summary.text ?? "").isEmpty)
         if state.id != lastId { lastId = state.id; if let id = state.id { preferences.set(id, forKey: "active") } else { preferences.removeObject(forKey: "active") } }
-        stats[0].value(PlannerUi.formatDistance(routeLength))
+        stats[0].value(PlannerUi.formatDistance(routeLength)); showWaypointButton()
         if let id = state.id { passive[id] = state.points }
         let keep = Set(state.records.map { $0.id }).union(state.opened)
         passive = passive.filter { keep.contains($0.key) }
@@ -226,7 +234,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         }
         if state.dragging { if change == .preview { loader.cancelProfile(); onProfilePoint(nil); profileDirty = true } }
         else if state.points != profilePoints || profileDirty {
-            profileDirty = false; profilePoints = state.points; chart.data([]); chart.markers = []; onProfilePoint(nil); terrain.rangeMarkers([])
+            profileDirty = false; profilePoints = state.points; chart.data([]); chart.markers = []; chart.pins = []; onProfilePoint(nil); terrain.rangeMarkers([])
             for i in 1...3 { stats[i].value(nil) }
             chart.message = state.points.count >= 2 ? "Loading elevation profile…" : "Elevation will appear here"
             loader.cancelProfile()
@@ -245,7 +253,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         profileDetail = detail; profileFocus = focus?.stamp() ?? "overview"
         loader.profile(points, detail, focus, previewFirst) { [weak self] values, _ in
             guard let self = self, !self.closed, self.profilePoints == points else { return }
-            self.chart.data(values)
+            self.chart.data(values); self.chart.pins = self.nearWaypoints(points)
             let totals = NativeGeo.totals(values.map { $0.height })
             let measured = values.filter { $0.height != nil }.count >= 2
             self.stats[1].value(measured && totals.complete ? TrackSheet.metres(totals.ascent) : nil)
@@ -835,6 +843,31 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     var onRouteSheet: () -> Void = {}
     private var routeSheetOpen = false
     /// Closes the route bar (the route stays saved; the routes drawer opens it again).
+    // ---- Waypoints along the route ----
+    private let waypointButton = ActionButton(type: .custom), waypointWrap = UIView()
+    /// Saved waypoints near a line (distance along, name, kind), shown on the profile.
+    var nearWaypoints: ([Coordinate]) -> [(Double, String, Int)] = { _ in [] }
+    /// "Add waypoint": the next map tap on the line places one; the callback reopens the route.
+    var onPlaceWaypoint: ([Coordinate], @escaping () -> Void) -> Void = { _, _ in }
+    /// The route sheet was closed (a waiting Add waypoint stops).
+    var onRouteClosed: () -> Void = {}
+    private func showWaypointButton() {
+        let on = sheet.expanded() && !controller.state.drawing && controller.state.points.count >= 2
+        if waypointWrap.isHidden == on { waypointWrap.isHidden = !on }
+    }
+    private func addWaypoint() {
+        let points = controller.state.points; if points.count < 2 { return }
+        let id = controller.state.id
+        // Lowered so the route shows above it while the place is tapped; Save or Cancel brings the route back.
+        sheet.settle(0)
+        onPlaceWaypoint(points) { [weak self] in
+            guard let self = self, let id = id else { return }
+            self.restoreId = id; self.controller.open(id)
+            DispatchQueue.main.async { [weak self] in self?.sheet.settle(1) }
+        }
+    }
+    /// The waypoints changed: the profile's pins follow.
+    func refreshPins() { if profilePoints.count >= 2 { chart.pins = nearWaypoints(profilePoints) } }
     func closeRoute() {
         if controller.state.drawing { controller.drawing(false) }
         if controller.state.id != nil || !controller.state.points.isEmpty { controller.unload() }

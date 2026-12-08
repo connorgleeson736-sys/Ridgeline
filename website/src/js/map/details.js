@@ -218,7 +218,6 @@ export function openWalk(ctx, guid, { push = false } = {}) {
         }
         const actions = el('div', { class: 'sheet-actions' });
         if (line.length >= 2) actions.append(el('button', { class: 'btn', type: 'button', onclick: () => ctx.planner.fromLine(name, line) }, 'Save as route'),
-          el('button', { class: 'btn add-waypoint', type: 'button', onclick: () => ctx.field?.placeOn(line) }, 'Add waypoint'),
           el('button', { class: 'btn', type: 'button', onclick: () => offlineInApp(name) }, 'Download for offline'));
         const link = docLink(info?.page || ctx.overlays.infos()[guid]?.page, 'DOC page ↗');
         if (link) actions.append(link);
@@ -296,7 +295,6 @@ export function openTrack(ctx, name, tapped, pieces, { push = false } = {}) {
       body.append(el('div', { class: 'sheet-actions' }, ...[
         line.length >= 2 ? el('button', { class: 'btn', type: 'button', onclick: () => ctx.planner.fromLine(name || 'Track', line) }, 'Save as route') : null,
         line.length >= 2 ? el('button', { class: 'btn', type: 'button', onclick: () => offlineInApp(name) }, 'Download for offline') : null,
-        line.length >= 2 ? el('button', { class: 'btn add-waypoint', type: 'button', onclick: () => ctx.field?.placeOn(line) }, 'Add waypoint') : null,
       ].filter(Boolean)), ...[teAraroaLinks(ctx, line)].filter(Boolean));
       return () => { controller.abort(); ctx.select(null); ctx.marker(null); ctx.range(null); };
     },

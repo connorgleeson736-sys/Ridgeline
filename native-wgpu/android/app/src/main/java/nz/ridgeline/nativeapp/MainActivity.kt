@@ -136,7 +136,7 @@ class MainActivity:Activity(){
         planner.onRouteSheet={trackSheet.hide();offlineUi.back();if(::field.isInitialized)field.hide()}
         loader.powerSaving=terrain.powerSaving
         trackSheet.onLine={line,part->planner.highlightTrack(line,part)}
-        trackSheet.onClosed={planner.relayout();if(::field.isInitialized)field.cancelPlace()}
+        trackSheet.onClosed={planner.relayout()}
         trackSheet.onPoint={terrain.inspect(it)}
         trackSheet.onRange={terrain.rangeMarkers(it)}
         trackSheet.mapLine={name,at,callback->mapLayers.trackLine(name,at,callback)}
@@ -230,11 +230,14 @@ class MainActivity:Activity(){
         field.onCover={cover->planner.onMapCover(cover)}
         field.onInset={terrain.bottomInset=it}
         planner.savedWaypoints={box,close->field.fillWaypoints(box,close)}
-        // Waypoints along a track: pins on its profile and Add waypoint (tap the line).
+        // Waypoints near a track or route: pins on its profile. Routes: Add waypoint (tap the line).
         trackSheet.nearWaypoints={line->field.near(line)}
         trackSheet.chartPinIcon={kind->field.badgeIcon(kind)}
-        trackSheet.onPlaceWaypoint={line->field.placeOn(line){trackSheet.reopen()}}
-        field.onWaypoints={trackSheet.refreshPins()}
+        planner.nearWaypoints={line->field.near(line)}
+        planner.chartPinIcon={kind->field.badgeIcon(kind)}
+        planner.onPlaceWaypoint={line,back->field.placeOn(line,back)}
+        planner.onRouteClosed={field.cancelPlace()}
+        field.onWaypoints={trackSheet.refreshPins();planner.refreshPins()}
         avalanche=AvalancheUi(this,mapHost,terrain,loader,mapLayers)
         field.onRecordChip={avalanche.lowered=it};avalanche.lowered=field.recordChip.visibility==View.VISIBLE
         // While drawing: a small note like the status message; tap it to finish.

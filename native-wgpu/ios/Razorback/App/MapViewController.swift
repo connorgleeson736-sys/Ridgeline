@@ -135,10 +135,12 @@ final class MapViewController: UIViewController {
             field.onCover = { [weak self] cover in self?.mapCover(cover) }
             field.onInset = { [weak self] inset in guard let terrain = self?.terrain else { return }; terrain.bottomInset = Int(Double(inset) * terrain.pixelScaleValue) }
             planner.savedWaypoints = { [weak field] box, close in field?.fillWaypoints(box, close) }
-            // Waypoints along a track: pins on its profile and Add waypoint (tap the line).
+            // Waypoints near a track or route: pins on its profile. Routes: Add waypoint (tap the line).
             trackSheet.nearWaypoints = { [weak field] line in field?.near(line) ?? [] }
-            trackSheet.onPlaceWaypoint = { [weak field, weak self] line in field?.placeOn(line) { self?.trackSheet.reopen() } }
-            field.onWaypoints = { [weak self] in self?.trackSheet.refreshPins() }
+            planner.nearWaypoints = { [weak field] line in field?.near(line) ?? [] }
+            planner.onPlaceWaypoint = { [weak field] line, back in field?.placeOn(line, back: back) }
+            planner.onRouteClosed = { [weak field] in field?.cancelPlace() }
+            field.onWaypoints = { [weak self] in self?.trackSheet.refreshPins(); self?.planner?.refreshPins() }
             planner.onCreateNew = { [weak field] anchor in field?.showCreate(anchor) }
             field.onSprites = { [weak self] list in self?.terrain.layers?.sprites("field", list) }
             // While a track records: a chip under Locate (time and distance) that opens its bar.
@@ -166,7 +168,7 @@ final class MapViewController: UIViewController {
         planner.onMapCover = { [weak self] in self?.mapCover($0) }
         planner.onMapInset = { terrain.bottomInset = Int(Double($0) * terrain.pixelScaleValue) }
         sheet.onLine = { line, part in planner.highlightTrack(line, part) }
-        sheet.onClosed = { [weak self] in planner.relayout(); self?.field?.cancelPlace() }
+        sheet.onClosed = { planner.relayout() }
         sheet.saveRoute = { name, line in sheet.hide(); planner.importLine(name, line) }
         if let layers = terrain.layers {
             planner.hutAt = { x, y in layers.hutAt(x, y) }

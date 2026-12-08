@@ -238,6 +238,8 @@ export function attach(ctx) {
     const samples = await worker.call({ type: 'profile', points, max: 700 }).catch(() => null);
     if (token !== profileToken || !samples || !chart) return;
     chart.set(samples);
+    // Saved waypoints within 50 m of the route, on the profile as their badges.
+    chart.setPins(ctx.field?.near(points) || []);
     // Huts on the route (at its start or end, or passed on the way): marked on the profile.
     const line = samples.filter((s) => s.p);
     search.call({ type: 'huts', url: dataUrl('/data/places.tsv'), points: line.map((s) => s.p), along: line.map((s) => s.d), reach: 200 }).then((marks) => {
@@ -267,7 +269,10 @@ export function attach(ctx) {
           el('button', { class: 'btn', type: 'button', onclick: undo, disabled: !drawing || !history.length }, 'Undo'),
           el('button', { class: 'btn', type: 'button', onclick: share, disabled: route.legs.length < 2 }, 'Share'),
           el('button', { class: 'btn danger', type: 'button', onclick: () => deletePoint(selected), disabled: !drawing || selected < 0 }, 'Delete point'));
-        body.append(name, statsBox, el('div', { class: 'chart-wrap grow' }, canvas), tools);
+        // Add waypoint, under the graph: the next map tap, moved onto the route.
+        const addWaypoint = !drawing && route.legs.length >= 2 && ctx.field
+          ? el('button', { class: 'btn block add-waypoint route-extra', type: 'button', onclick: () => { renderPanel({ size: 'compact' }); ctx.field.placeOn(flatten(route.legs).points); } }, '+ Add waypoint') : null;
+        body.append(name, statsBox, el('div', { class: 'chart-wrap grow' }, canvas), ...(addWaypoint ? [addWaypoint] : []), tools);
         if (!drawing) body.append(el('div', { class: 'app-cta route-extra' }, el('p', {}, 'Take your routes offline with the Razorback Maps app.'), el('a', { class: 'btn', href: '/about/#app' }, 'Get the app')));
         updateStats();
         updateProfile();

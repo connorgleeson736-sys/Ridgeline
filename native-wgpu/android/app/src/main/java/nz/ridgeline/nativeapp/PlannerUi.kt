@@ -174,6 +174,28 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private var combiningPending=false
     private fun dp(value:Int)=(value*activity.resources.displayMetrics.density+.5f).toInt()
     private fun button(text:String,action:()->Unit)=NativeUi.button(activity,text,action=action)
+    // ---- Waypoints along the route ----
+    /** Saved waypoints near a line (distance along, name, kind), shown on the profile. */
+    var nearWaypoints:(List<Coordinate>)->List<Triple<Double,String,Int>> ={emptyList()}
+    /** "Add waypoint": the next map tap on the line places one; the callback reopens the route. */
+    var onPlaceWaypoint:(List<Coordinate>,()->Unit)->Unit={_,_->}
+    /** A waypoint kind's badge, drawn on the profile. */
+    var chartPinIcon:(Int)->android.graphics.drawable.Drawable?
+        get()=chart.pinIcon
+        set(v){chart.pinIcon=v}
+    /** Under the graph (expanded, not drawing): a waypoint on the route. */
+    private val waypointButton=NativeUi.button(activity,"+ Add waypoint"){
+        val points=controller.state.points;if(points.size<2)return@button
+        val id=controller.state.id
+        // Lowered so the route shows above it while the place is tapped; Save or Cancel brings the route back.
+        sheet.settle(0)
+        onPlaceWaypoint(points){if(id!=null){restoreId=id;controller.open(id);main.post{sheet.settle(1)}}}
+    }.apply{textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);minimumHeight=0;minHeight=0}
+    private fun showWaypointButton(){val on=sheet.expanded()&&!controller.state.drawing&&controller.state.points.size>=2;(if(on)View.VISIBLE else View.GONE).let{if(waypointButton.visibility!=it)waypointButton.visibility=it}}
+    /** The route sheet was closed (a waiting Add waypoint stops). */
+    var onRouteClosed:()->Unit={}
+    /** The waypoints changed: the profile's pins follow. */
+    fun refreshPins(){if(profilePoints.size>=2)chart.pins=nearWaypoints(profilePoints)}
     /** Capacitor drawer actions: orange text links. */
     private fun link(text:String,action:()->Unit)=TextView(activity).apply{this.text=text;textSize=15f;setTextColor(NativeUi.link);gravity=Gravity.CENTER_VERTICAL;setPadding(0,0,dp(18),0);isClickable=true;isFocusable=true;background=NativeUi.pressable(activity,null);setOnClickListener{action()}}
     /** Set text only when it changes: each set re-lays-out the sheet, and drags
@@ -196,6 +218,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         val statRow=LinearLayout(activity)
         panel.addView(statRow.apply{isBaselineAligned=false;for((i,v) in stats.withIndex())addView(v.apply{gravity=Gravity.CENTER;minHeight=dp(40);maxLines=2},LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(8)})})
         panel.addView(chart,LinearLayout.LayoutParams(-1,0,1f).apply{topMargin=dp(4)})
+        panel.addView(waypointButton.apply{visibility=View.GONE},LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(6)})
         val export=button("Export GPX"){exportGpx()}.apply{setOnLongClickListener{shareGpx();true};contentDescription="Export GPX. Long press to share."}
         delete.setTextColor(android.content.res.ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(Color.argb(110,186,99,53),Color.rgb(186,99,53))))
         // Tools line up by their tops (not their text baselines) and all take the height of the
@@ -212,9 +235,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         sheet.compactContent={if(statRow.height>0&&tools.height>0)statRow.height+dp(6)+tools.height+dp(10)else 0}
         val resize=View.OnLayoutChangeListener{_,_,top,_,bottom,_,oldTop,_,oldBottom->if(bottom-top!=oldBottom-oldTop&&!sheet.expanded())main.post{sheet.refresh()}}
         statRow.addOnLayoutChangeListener(resize);tools.addOnLayoutChangeListener(resize)
-        sheet.onClose={controller.unload()}
+        sheet.onClose={controller.unload();onRouteClosed()}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
-        sheet.onSnap={expanded->chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;heading.visibility=if(expanded)View.VISIBLE else View.GONE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded)chart.clearInspection()}
+        sheet.onSnap={expanded->chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;heading.visibility=if(expanded)View.VISIBLE else View.GONE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded)chart.clearInspection();showWaypointButton()}
         for(badge in rangeBadges)mapHost.addView(badge,1,android.widget.FrameLayout.LayoutParams(dp(22),dp(22)))
         terrain.onRangeMarkers={points,positions->
             for((i,badge) in rangeBadges.withIndex()){
@@ -271,14 +294,14 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             showSaveLabel()
             show(summary,state.error?:if(state.points.isEmpty())"Tap the map to add points" else "");(if(sheet.expanded()&&state.drawing&&summary.text.isNotEmpty())View.VISIBLE else View.GONE).let{if(summary.visibility!=it)summary.visibility=it}
             if(state.id!=lastId){lastId=state.id;preferences.edit().apply{if(state.id==null)remove("active")else putString("active",state.id)}.apply()}
-            show(stats[0],"Distance\n${formatDistance(routeLength)}")
+            show(stats[0],"Distance\n${formatDistance(routeLength)}");showWaypointButton()
             if(state.id!=null)passive[state.id]=state.points
             passive.keys.retainAll(state.records.map{it.id}.toSet()+state.opened)
             syncRoutes()
             if(change==RouteController.Change.OPENED&&state.points.isNotEmpty()){if(state.id!=restoreId){if(fitOpenedPending)fitOpened()else terrain.focus(state.points)};restoreId=null}
             if(state.dragging){if(change==RouteController.Change.PREVIEW){loader.cancelProfile();onProfilePoint(null);profileDirty=true}}
             else if(state.points!=profilePoints||profileDirty){
-                profileDirty=false;profilePoints=state.points;profileValues=emptyList();chart.data(emptyList());chart.markers=emptyList();onProfilePoint(null);terrain.rangeMarkers(emptyList())
+                profileDirty=false;profilePoints=state.points;profileValues=emptyList();chart.data(emptyList());chart.markers=emptyList();chart.pins=emptyList();onProfilePoint(null);terrain.rangeMarkers(emptyList())
                 for(i in 1..3)stats[i].text=listOf("","Ascent","Descent","Highest")[i]+"\n—"
                 chart.message=if(state.points.size>=2)"Loading elevation profile…"else"Elevation will appear here"
                 loader.cancelProfile()
@@ -296,7 +319,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         profileDetail=detail;profileFocus=focus?.stamp()?:"overview"
         loader.profile(points,detail,focus,previewFirst){values,_->
             if(closed||profilePoints!=points)return@profile
-            profileValues=values;chart.data(values);val totals=NativeGeo.totals(values.map{it.height})
+            profileValues=values;chart.data(values);chart.pins=nearWaypoints(points);val totals=NativeGeo.totals(values.map{it.height})
             val measured=values.count{it.height!=null}>=2
             stats[1].text="Ascent\n"+if(measured&&totals.complete)metres(totals.ascent)else"—";stats[2].text="Descent\n"+if(measured&&totals.complete)metres(totals.descent)else"—";stats[3].text="Highest\n${totals.high?.let(::metres)?:"—"}"
             if(values.count{it.height!=null}<2)chart.message="Elevation unavailable";chart.refreshInspection()

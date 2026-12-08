@@ -152,22 +152,14 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private val saveButton=TextView(activity).apply{
         text="Save as route";textSize=14f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD)
         background=NativeUi.pressable(activity,GradientDrawable().apply{setColor(Color.TRANSPARENT);cornerRadius=dpf(12f);setStroke(dp(1),NativeUi.line)});isClickable=true;visibility=View.GONE}
-    /** Tracks and walks: a new waypoint on the line (the next map tap, moved onto it). */
-    private val waypointButton=TextView(activity).apply{
-        text="Add waypoint";textSize=14f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD)
-        background=NativeUi.pressable(activity,GradientDrawable().apply{setColor(Color.TRANSPARENT);cornerRadius=dpf(12f);setStroke(dp(1),NativeUi.line)});isClickable=true;visibility=View.GONE}
     /** Saved waypoints near a line (distance along, name, kind), shown on its profile. */
     var nearWaypoints:(List<Coordinate>)->List<Triple<Double,String,Int>> ={emptyList()}
-    /** "Add waypoint": the next map tap on the line places one. */
-    var onPlaceWaypoint:(List<Coordinate>)->Unit={}
     /** A waypoint kind's badge, drawn on the profile. */
     var chartPinIcon:(Int)->android.graphics.drawable.Drawable?
         get()=chart.pinIcon
         set(v){chart.pinIcon=v}
     /** The waypoints changed: the profile's pins follow. */
     fun refreshPins(){if(visible&&lineNow.size>=2)chart.pins=nearWaypoints(lineNow)}
-    /** Shows the page that was open before the sheet was closed for a moment (a waypoint added from it). */
-    fun reopen(){val again=current?:return;restoring=true;keepView=true;keepStop=true;again()}
     /** Te Araroa pages: download this stretch of trail for offline use. */
     private val offlineButton=TextView(activity).apply{
         text="Download for offline";textSize=14f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD)
@@ -222,7 +214,6 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         body.addView(sections,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         body.addView(page,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(16)})
         body.addView(saveButton,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(10)})
-        body.addView(waypointButton,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(10)})
         body.addView(offlineButton,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(10)})
         body.addView(offlineStatus,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
         body.addView(taLink,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(16)})
@@ -305,7 +296,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         trackTitle=title;walkTitle.visibility=View.GONE;sections.removeAllViews();sections.visibility=View.GONE
         intro.visibility=View.GONE;intro.text="";factsScroll.visibility=View.GONE;facts.removeAllViews();huts.removeAllViews();huts.visibility=View.GONE;page.visibility=View.GONE;page.text="DOC page"
         aside.removeAllViews();taTop.removeAllViews();taTop.visibility=View.GONE;taBelow.removeAllViews();taBelow.visibility=View.GONE;docAlerts.removeAllViews();docAlerts.visibility=View.GONE;lastAlerts=null
-        taLink.removeAllViews();taLink.visibility=View.GONE;saveButton.visibility=View.GONE;waypointButton.visibility=View.GONE;offlineButton.visibility=View.GONE;offlineStatus.visibility=View.GONE;fine.visibility=View.GONE;statsRow.visibility=View.VISIBLE;chart.markers=emptyList();chart.pins=emptyList()
+        taLink.removeAllViews();taLink.visibility=View.GONE;saveButton.visibility=View.GONE;offlineButton.visibility=View.GONE;offlineStatus.visibility=View.GONE;fine.visibility=View.GONE;statsRow.visibility=View.VISIBLE;chart.markers=emptyList();chart.pins=emptyList()
         onLine(null,null);onPoint(null);onRange(emptyList());loader.cancelTrackProfile();chart.showAll();lineNow=emptyList();avalanche.update(emptyList(),null)
         if(panel.visibility!=View.VISIBLE){panel.visibility=View.VISIBLE;panel.translationY=full().toFloat()}
         if(!wasVisible)onShown()
@@ -716,8 +707,6 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         // A track or walk: Download for offline opens the offline page painted along it.
         if(!currentTa&&!currentIsHut){val title=name.text.toString()
             saveButton.visibility=View.VISIBLE;saveButton.setOnClickListener{saveRoute(title,DocTracks.simplify(lineNow,2000))}
-            // Lowered so the line shows above it while the place is tapped.
-            waypointButton.visibility=View.VISIBLE;waypointButton.setOnClickListener{settle(0);onPlaceWaypoint(lineNow)}
             offlineButton.visibility=View.VISIBLE;offlineButton.setOnClickListener{onOpenTrackOffline(lineNow,title)}}
         if(keepView){keepView=false;fitNext=false}else if(fitNext){fitNext=false;onFit(line)}else onFit(line)
         stats[0].value(distance(DocTracks.length(line)));wholeStats[0]=distance(DocTracks.length(line))
