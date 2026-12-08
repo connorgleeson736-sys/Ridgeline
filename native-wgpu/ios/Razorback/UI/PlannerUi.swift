@@ -61,7 +61,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     /// Saved waypoints in the Routes tab (FieldUi fills it).
     var savedWaypoints: (UIStackView, @escaping () -> Void) -> Void = { _, _ in }
     /// Fills the menu's Tools row (record, measure, waypoint); its argument closes the menu.
-    var tools: (UIStackView, @escaping () -> Void) -> Void = { _, _ in }
+    var fieldTools: (UIStackView, @escaping () -> Void) -> Void = { _, _ in }
     /// Today's avalanche danger on the route (shown when the sheet is raised).
     let avalanche = AvalancheNotice()
     private var avalancheLine: [Coordinate] = [], avalancheHigh: Double?
@@ -524,7 +524,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         let topWrap = UIView(); topWrap.pin(top, top: 8, leading: 0, bottom: 2, trailing: 0); column.addArrangedSubview(topWrap)
         // Tools: record a track, measure, add a waypoint (off the map's front page).
         let toolsBox = NativeUi.column(); let toolsWrap = UIView(); toolsWrap.pin(toolsBox, top: 8, leading: 0, bottom: 0, trailing: 0); column.addArrangedSubview(toolsWrap)
-        tools(toolsBox) { [weak self] in self?.dismissDrawer() }
+        fieldTools(toolsBox) { [weak self] in self?.dismissDrawer() }
         // Two tabs: Routes and Offline maps (⚠ on it while a download is unfinished); each starts
         // with its own Create new. The sidebar opens on the tab used last.
         let tabs = UIView(); tabs.backgroundColor = NativeUi.chip; tabs.layer.cornerRadius = 11

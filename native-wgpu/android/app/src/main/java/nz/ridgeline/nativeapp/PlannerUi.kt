@@ -124,7 +124,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Fills the kea menu's waypoint list (FieldUi); the function closes the menu. */
     var savedWaypoints:(LinearLayout,()->Unit)->Unit={_,_->}
     /** Fills the menu's Tools row (record, measure, waypoint); its argument closes the menu. */
-    var tools:(LinearLayout,()->Unit)->Unit={_,_->}
+    var fieldTools:(LinearLayout,()->Unit)->Unit={_,_->}
     private var routeSheetOpen=false
     /** Bottom map controls move above the route sheet's overlapping edge. */
     var onMapCover:(Int)->Unit={}
@@ -484,7 +484,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         // Two tabs: Routes and Offline maps (⚠ on it while a download is unfinished); each starts
         // with its own Create new. The sidebar opens on the tab used last.
         // Tools: record a track, measure, add a waypoint (off the map's front page).
-        val toolsBox=NativeUi.column(activity);sidebar.addView(toolsBox,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)});tools(toolsBox){dismissDrawer()}
+        val toolsBox=NativeUi.column(activity);sidebar.addView(toolsBox,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)});fieldTools(toolsBox){dismissDrawer()}
         val tabs=LinearLayout(activity).apply{background=NativeUi.background(activity,NativeUi.chip,11);setPadding(dp(3),dp(3),dp(3),dp(3))}
         val routesTabView=TextView(activity).apply{text="Routes"};val offlineTabView=TextView(activity)
         for(v in listOf(routesTabView,offlineTabView)){v.textSize=13f;v.gravity=Gravity.CENTER;v.isClickable=true;tabs.addView(v,LinearLayout.LayoutParams(0,dp(34),1f))}
