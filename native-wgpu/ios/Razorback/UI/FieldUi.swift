@@ -519,32 +519,62 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     }
     private func redrawButtons() { updateRecordLabel(); recordChipDrawn?.setNeedsDisplay() }
 
-    // ---- Kea menu: Tools ----
-    /// The kea menu's Tools row: Record track, Measure, Add waypoint (here, or the map's centre).
-    func fillTools(_ box: UIStackView, _ close: @escaping () -> Void) {
-        box.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let row = UIStackView(); row.axis = .horizontal; row.distribution = .fillEqually; row.spacing = 6
-        func tool(_ label: String, _ description: String, _ draw: @escaping (CGContext, CGRect) -> Void, _ action: @escaping () -> Void) -> UIView {
-            let b = ActionButton(type: .custom)
-            b.backgroundColor = NativeUi.surface; b.layer.cornerRadius = 10; b.layer.borderWidth = 1; b.layer.borderColor = NativeUi.line.cgColor
-            b.accessibilityLabel = description
-            let icon = DrawnView(draw); icon.isUserInteractionEnabled = false
-            icon.widthAnchor.constraint(equalToConstant: 20).isActive = true; icon.heightAnchor.constraint(equalToConstant: 20).isActive = true
-            let text = NativeUi.text(label, 12.5); text.textAlignment = .center; text.numberOfLines = 1; text.isUserInteractionEnabled = false
-            let stack = NativeUi.column(spacing: 3); stack.alignment = .center; stack.isUserInteractionEnabled = false
-            stack.addArrangedSubview(icon); stack.addArrangedSubview(text)
-            b.pin(stack, top: 8, leading: 4, bottom: 7, trailing: 4)
-            b.action = { close(); action() }
-            return b
+    // ---- Kea menu: Create new ----
+    /// The kea menu's Create new list: Route, Track, Waypoint, Offline map, Import GPX, then
+    /// Measure under a divider. Each row closes the list and the menu, then acts.
+    func showCreate() {
+        let list = NativeUi.column(spacing: 0)
+        var handle: Popups.Handle?
+        func row(_ name: String, _ detail: String, _ description: String? = nil, _ draw: @escaping (CGContext, CGRect) -> Void, _ action: @escaping () -> Void) {
+            let r = TapRow { [weak self] in handle?.dismiss(); self?.planner.dismissDrawer(); action() }
+            r.isAccessibilityElement = true; r.accessibilityLabel = description ?? name; r.accessibilityTraits = .button
+            let line = NativeUi.row(spacing: 14); line.isUserInteractionEnabled = false; line.alignment = .center
+            let icon = DrawnView(draw)
+            icon.widthAnchor.constraint(equalToConstant: 26).isActive = true; icon.heightAnchor.constraint(equalToConstant: 26).isActive = true
+            let words = NativeUi.column(spacing: 1)
+            words.addArrangedSubview(NativeUi.text(name, 15, bold: true))
+            words.addArrangedSubview(NativeUi.text(detail, 12.5, color: NativeUi.detail))
+            line.addArrangedSubview(icon); line.addArrangedSubview(words)
+            r.pin(line, top: 9, leading: 2, bottom: 9, trailing: 2)
+            list.addArrangedSubview(r)
         }
         let idle = recorder.state == .IDLE
-        row.addArrangedSubview(tool(idle ? "Record" : FieldGeo.duration(recorder.elapsed()), idle ? "Record a GPS track" : "Show recording",
-                                    { [weak self] c, b in self?.drawRecordIcon(c, b) }) { [weak self] in self?.recordTapped() })
-        row.addArrangedSubview(tool("Measure", "Measure distance and bearing", { c, b in FieldUi.drawRuler(c, b, false) }) { [weak self] in self?.startMeasure(nil) })
-        row.addArrangedSubview(tool("Waypoint", "Add a waypoint here", { c, b in
-            let w = b.height * 0.74; FieldUi.drawWaypoint(c, CGRect(x: b.midX - w / 2, y: b.minY, width: w, height: b.height), 0, pin: true) }) { [weak self] in self?.waypointHere() })
-        let wrap = UIView(); wrap.pin(row, top: 0, leading: 0, bottom: 6, trailing: 0)
-        box.addArrangedSubview(wrap)
+        row("Route", "Draw it on the map", nil, { c, b in FieldUi.drawCreate(c, b, 0) }) { [weak self] in self?.planner.newRoute() }
+        row("Track", idle ? "Record with GPS" : "Recording · \(FieldGeo.duration(recorder.elapsed()))", idle ? "Record a GPS track" : "Show recording",
+            { [weak self] c, b in self?.drawRecordIcon(c, b) }) { [weak self] in self?.recordTapped() }
+        row("Waypoint", "Here, or the map's centre", "Add a waypoint here", { c, b in
+            let w = b.height * 0.74; FieldUi.drawWaypoint(c, CGRect(x: b.midX - w / 2, y: b.minY, width: w, height: b.height), 0, pin: true) }) { [weak self] in self?.waypointHere() }
+        row("Offline map", "Paint, region or Te Araroa", "Create a new offline map", { c, b in FieldUi.drawCreate(c, b, 1) }) { [weak self] in self?.planner.onOffline() }
+        row("Import GPX", "Routes and waypoints from a file", nil, { c, b in FieldUi.drawCreate(c, b, 2) }) { [weak self] in self?.planner.importGpx() }
+        let rule = UIView(); rule.backgroundColor = NativeUi.line; rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        let ruleWrap = UIView(); ruleWrap.pin(rule, top: 4, leading: 0, bottom: 4, trailing: 0); list.addArrangedSubview(ruleWrap)
+        row("Measure distance", "Lines with true and magnetic bearings", "Measure distance and bearing", { c, b in FieldUi.drawRuler(c, b, true) }) { [weak self] in self?.startMeasure(nil) }
+        handle = Popups.dialog("Create new", view: list, buttons: [Popups.Button("Cancel")])
+    }
+    /// Line icons for the Create new list (24-unit paths): 0 route, 1 offline map, 2 import.
+    static func drawCreate(_ c: CGContext, _ b: CGRect, _ kind: Int) {
+        let u = b.width / 24
+        c.saveGState(); c.translateBy(x: b.minX, y: b.minY); c.scaleBy(x: u, y: u)
+        c.setLineCap(.round); c.setLineJoin(.round)
+        switch kind {
+        case 0:
+            c.setStrokeColor(NativeUi.argb(FieldUi.RECORD_LINE).cgColor); c.setLineWidth(2.4)
+            c.move(to: CGPoint(x: 4, y: 18)); c.addCurve(to: CGPoint(x: 13, y: 14), control1: CGPoint(x: 7, y: 12), control2: CGPoint(x: 10, y: 20))
+            c.addCurve(to: CGPoint(x: 20, y: 6), control1: CGPoint(x: 16, y: 8), control2: CGPoint(x: 18, y: 8)); c.strokePath()
+            c.setFillColor(NativeUi.rgb(46, 125, 70).cgColor); c.fillEllipse(in: CGRect(x: 1.6, y: 15.6, width: 4.8, height: 4.8))
+            c.setFillColor(NativeUi.rgb(216, 52, 43).cgColor); c.fillEllipse(in: CGRect(x: 17.6, y: 3.6, width: 4.8, height: 4.8))
+        case 1:
+            c.setStrokeColor(NativeUi.ink.cgColor); c.setLineWidth(2.2)
+            c.move(to: CGPoint(x: 12, y: 4)); c.addLine(to: CGPoint(x: 12, y: 15))
+            c.move(to: CGPoint(x: 7, y: 10)); c.addLine(to: CGPoint(x: 12, y: 15)); c.addLine(to: CGPoint(x: 17, y: 10))
+            c.move(to: CGPoint(x: 5, y: 20)); c.addLine(to: CGPoint(x: 19, y: 20)); c.strokePath()
+        default:
+            c.setStrokeColor(NativeUi.ink.cgColor); c.setLineWidth(1.9)
+            c.move(to: CGPoint(x: 6, y: 3)); c.addLine(to: CGPoint(x: 14, y: 3)); c.addLine(to: CGPoint(x: 18, y: 7)); c.addLine(to: CGPoint(x: 18, y: 21)); c.addLine(to: CGPoint(x: 6, y: 21)); c.closePath()
+            c.move(to: CGPoint(x: 12, y: 10)); c.addLine(to: CGPoint(x: 12, y: 17))
+            c.move(to: CGPoint(x: 9, y: 14)); c.addLine(to: CGPoint(x: 12, y: 17)); c.addLine(to: CGPoint(x: 15, y: 14)); c.strokePath()
+        }
+        c.restoreGState()
     }
     /// A new waypoint at the current GPS position, else at the centre of the visible map.
     private func waypointHere() {

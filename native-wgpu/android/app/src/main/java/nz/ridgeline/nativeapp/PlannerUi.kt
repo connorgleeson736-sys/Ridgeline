@@ -123,8 +123,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     var onRouteSheet:()->Unit={}
     /** Fills the kea menu's waypoint list (FieldUi); the function closes the menu. */
     var savedWaypoints:(LinearLayout,()->Unit)->Unit={_,_->}
-    /** Fills the menu's Tools row (record, measure, waypoint); its argument closes the menu. */
-    var fieldTools:(LinearLayout,()->Unit)->Unit={_,_->}
+    /** Create new: the list of things to make (route, track, waypoint, offline map, import, measure). */
+    var onCreateNew:()->Unit={newRoute()}
     private var routeSheetOpen=false
     /** Bottom map controls move above the route sheet's overlapping edge. */
     var onMapCover:(Int)->Unit={}
@@ -483,17 +483,14 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         top.addView(TextView(activity).apply{text="✕";textSize=18f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);contentDescription="Close saved routes";background=NativeUi.pressable(activity,null);isClickable=true;setOnClickListener{hideKeyboard();dismissDrawer()}},LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginStart=dp(4)});sidebar.addView(top)
         // Two tabs: Routes and Offline maps (⚠ on it while a download is unfinished); each starts
         // with its own Create new. The sidebar opens on the tab used last.
-        // Tools: record a track, measure, add a waypoint (off the map's front page).
-        val toolsBox=NativeUi.column(activity);sidebar.addView(toolsBox,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)});fieldTools(toolsBox){dismissDrawer()}
         val tabs=LinearLayout(activity).apply{background=NativeUi.background(activity,NativeUi.chip,11);setPadding(dp(3),dp(3),dp(3),dp(3))}
         val routesTabView=TextView(activity).apply{text="Routes"};val offlineTabView=TextView(activity)
         for(v in listOf(routesTabView,offlineTabView)){v.textSize=13f;v.gravity=Gravity.CENTER;v.isClickable=true;tabs.addView(v,LinearLayout.LayoutParams(0,dp(34),1f))}
         sidebar.addView(tabs,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(6)})
         unfinishedView=offlineTabView
-        // Routes: Import GPX and Create new, side by side.
-        val importButton=button("Import GPX"){dismissDrawer();importGpx()}.apply{textSize=13f}
-        val createButton=button("＋  Create new"){newRoute()}.apply{textSize=13f}
-        val buttons=LinearLayout(activity).apply{addView(importButton,LinearLayout.LayoutParams(0,dp(38),1f));addView(createButton,LinearLayout.LayoutParams(0,dp(38),1f).apply{marginStart=dp(6)})}
+        // Routes: one Create new, listing everything to make (Import GPX is in that list).
+        val createButton=button("＋  Create new"){onCreateNew()}.apply{textSize=13f}
+        val buttons=LinearLayout(activity).apply{addView(createButton,LinearLayout.LayoutParams(0,dp(38),1f))}
         sidebar.addView(buttons,LinearLayout.LayoutParams(-1,-2));routesButtons=buttons
         // Combine with…: a dark strip naming the first route, and Cancel; tap a route below to join it.
         val banner=TextView(activity).apply{textSize=13.5f;setTextColor(NativeUi.onInk);setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2}
@@ -525,7 +522,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         routesTabView.setOnClickListener{preferences.edit().putBoolean("offlineTab",false).apply();applyTab()}
         offlineTabView.setOnClickListener{preferences.edit().putBoolean("offlineTab",true).apply();applyTab()}
         applyTab()
-        routesContent=listOf(toolsBox,tabs,buttons,offlineButtons,list,regions)
+        routesContent=listOf(tabs,buttons,offlineButtons,list,regions)
         loadSearch()
         overlay.addView(sidebar,FrameLayout.LayoutParams(minOf(dp(300),activity.resources.displayMetrics.widthPixels-dp(64)),-1,Gravity.START).apply{setMargins(dp(10),dp(10),0,dp(10))})
         // Above any bottom bar (they are raised 12 dp), as the layers panel: the menu
@@ -608,7 +605,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     private fun renameRoute(route:RouteSummary)=Popups.input(activity,"Rename route",route.name,80){name->try{controller.rename(route.id,name)}catch(e:Exception){toast(e.message?:"Invalid name")}}
     private fun deleteRoute(route:RouteSummary)=Popups.confirm(activity,"Delete ${route.name}?","Delete",danger=true){controller.delete(route.id)}
-    private fun importGpx(){activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/gpx+xml","application/xml","text/xml","application/octet-stream"))},4101)}
+    fun importGpx(){activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/gpx+xml","application/xml","text/xml","application/octet-stream"))},4101)}
     private fun shareGpx(){
         val state=controller.state;if(state.points.size<2){toast("Add at least two waypoints first.");return}
         val name=state.name;val points=state.points.toList()

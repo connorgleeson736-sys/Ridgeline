@@ -84,6 +84,8 @@ final class ScreenshotTests: XCTestCase {
         let create = app.buttons["＋  Create new"]
         if create.waitForExistence(timeout: 5) {
             create.tap(); sleep(2)
+            keep("13b-create-new", app)
+            let route = app.buttons["Route"]; if route.waitForExistence(timeout: 3) { route.tap(); sleep(2) }
             map.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.35)).tap(); sleep(3)
             map.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45)).tap(); sleep(10)
             keep("14-route-drawing", app)
@@ -105,6 +107,7 @@ final class ScreenshotTests: XCTestCase {
         let create = app.buttons["＋  Create new"]
         if create.waitForExistence(timeout: 5) {
             create.tap(); sleep(2)
+            let route = app.buttons["Route"]; if route.waitForExistence(timeout: 3) { route.tap(); sleep(2) }
             map.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.35)).tap(); sleep(3)
             map.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45)).tap(); sleep(10)
             // The route sheet expanded, its elevation chart: a dragged section (A and B on the
@@ -200,8 +203,9 @@ final class ScreenshotTests: XCTestCase {
             keep("33-waypoint-card", app)
             if app.buttons["Close"].exists { app.buttons["Close"].tap(); sleep(1) }
         }
-        // Measure and Record are in the kea menu's Tools row.
+        // Measure and Record are in the kea menu's Create new list.
         app.buttons["Razorback Maps — open planner"].tap(); sleep(2)
+        openCreate(app)
         let ruler = app.buttons["Measure distance and bearing"]
         if ruler.waitForExistence(timeout: 3) {
             ruler.tap(); sleep(1)
@@ -230,6 +234,7 @@ final class ScreenshotTests: XCTestCase {
         if app.buttons["Close saved routes"].exists { app.buttons["Close saved routes"].tap(); sleep(1) }
         // A recording: location allowed, the recording bar.
         kea.tap(); sleep(2)
+        openCreate(app)
         let record = app.buttons["Record a GPS track"]
         if record.waitForExistence(timeout: 3) {
             record.tap(); sleep(3)
@@ -246,6 +251,13 @@ final class ScreenshotTests: XCTestCase {
                 if app.buttons["Discard"].exists { app.buttons["Discard"].tap(); sleep(1); if app.buttons["Discard"].exists { app.buttons["Discard"].tap(); sleep(1) } }
             }
         }
+    }
+    /// The kea menu's Routes tab, then Create new (its list of things to make).
+    private func openCreate(_ app: XCUIApplication) {
+        let routesTab = app.descendants(matching: .any)["Routes"].firstMatch
+        if routesTab.waitForExistence(timeout: 3) { routesTab.tap(); sleep(1) }
+        let create = app.buttons["＋  Create new"]
+        if create.waitForExistence(timeout: 3) { create.tap(); sleep(2) }
     }
     /// The first element whose label matches ([op]: BEGINSWITH, ENDSWITH, ...).
     private func element(_ app: XCUIApplication, _ op: String, _ value: String) -> XCUIElement {

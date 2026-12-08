@@ -53,22 +53,50 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         setPadding(dp(10),0,dp(12),0);background=NativeUi.pressable(activity,NativeUi.background(activity,NativeUi.surface,18));elevation=dp(2).toFloat()
         isClickable=true;visibility=View.GONE;setOnClickListener{showRecording()}}
 
-    /** The kea menu's Tools row: Record track, Measure, Add waypoint (here, or the map's centre). */
-    fun fillTools(box:LinearLayout,close:()->Unit){
-        box.removeAllViews()
-        val row=LinearLayout(activity)
-        fun tool(icon:Drawable,label:String,description:String,action:()->Unit)=TextView(activity).apply{
-            text=label;textSize=12.5f;setTextColor(NativeUi.ink);gravity=Gravity.CENTER;maxLines=1;contentDescription=description
-            icon.setBounds(0,0,dp(20),dp(20));setCompoundDrawablesRelative(null,icon,null,null);compoundDrawablePadding=dp(3)
-            setPadding(dp(4),dp(8),dp(4),dp(7));isClickable=true
-            background=NativeUi.pressable(activity,GradientDrawable().apply{setColor(NativeUi.surface);cornerRadius=dpf(10f);setStroke(dp(1),NativeUi.line)})
-            setOnClickListener{close();action()}}
+    /** The kea menu's Create new list: Route, Track, Waypoint, Offline map, Import GPX, then
+     * Measure under a divider. Each row closes the list and the menu, then acts. */
+    fun showCreate(){
+        val list=NativeUi.column(activity)
+        var handle:Popups.Handle?=null
+        fun row(icon:Drawable,name:String,detail:String,description:String=name,action:()->Unit){
+            val r=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(2),dp(9),dp(2),dp(9));isClickable=true;background=NativeUi.pressable(activity,null);contentDescription=description
+                setOnClickListener{handle?.dismiss();planner.dismissDrawer();action()}}
+            r.addView(ImageView(activity).apply{setImageDrawable(icon)},LinearLayout.LayoutParams(dp(26),dp(26)).apply{marginEnd=dp(14)})
+            val words=NativeUi.column(activity)
+            words.addView(TextView(activity).apply{text=name;textSize=15f;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD)})
+            words.addView(TextView(activity).apply{text=detail;textSize=12.5f;setTextColor(NativeUi.detail)})
+            r.addView(words,LinearLayout.LayoutParams(0,-2,1f))
+            list.addView(r,LinearLayout.LayoutParams(-1,-2))
+        }
         val idle=Recorder.state==Recorder.State.IDLE
-        val recordLabel=if(idle)"Record" else FieldGeo.duration(Recorder.elapsed())
-        row.addView(tool(RecordIcon().also{it.state=Recorder.state},recordLabel,if(idle)"Record a GPS track" else "Show recording"){recordTapped()},LinearLayout.LayoutParams(0,-2,1f))
-        row.addView(tool(RulerIcon(),"Measure","Measure distance and bearing"){startMeasure(null)},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
-        row.addView(tool(WaypointIcon(0,true),"Waypoint","Add a waypoint here"){waypointHere()},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
-        box.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
+        row(PathIcon(ICON_ROUTE),"Route","Draw it on the map"){planner.newRoute()}
+        row(RecordIcon(),"Track",if(idle)"Record with GPS" else "Recording · ${FieldGeo.duration(Recorder.elapsed())}",if(idle)"Record a GPS track" else "Show recording"){recordTapped()}
+        row(WaypointIcon(0,true),"Waypoint","Here, or the map's centre","Add a waypoint here"){waypointHere()}
+        row(PathIcon(ICON_OFFLINE),"Offline map","Paint, region or Te Araroa","Create a new offline map"){planner.onOffline()}
+        row(PathIcon(ICON_IMPORT),"Import GPX","Routes and waypoints from a file"){planner.importGpx()}
+        list.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1).apply{topMargin=dp(4);bottomMargin=dp(4)})
+        row(RulerIcon().also{it.on=true},"Measure distance","Lines with true and magnetic bearings","Measure distance and bearing"){startMeasure(null)}
+        handle=Popups.dialog(activity,"Create new",view=list,buttons=listOf(Popups.Button("Cancel")))
+    }
+    /** Simple line icons for the Create new list (24-unit paths, as the previews). */
+    private inner class PathIcon(private val kind:Int):Drawable(){
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND}
+        override fun draw(canvas:Canvas){val b=bounds;val u=b.width()/24f
+            canvas.save();canvas.translate(b.left.toFloat(),b.top.toFloat());canvas.scale(u,u)
+            when(kind){
+                ICON_ROUTE->{paint.style=Paint.Style.STROKE;paint.color=RECORD_LINE;paint.strokeWidth=2.4f
+                    canvas.drawPath(Path().apply{moveTo(4f,18f);cubicTo(7f,12f,10f,20f,13f,14f);cubicTo(16f,8f,18f,8f,20f,6f)},paint)
+                    paint.style=Paint.Style.FILL;paint.color=0xff2e7d46.toInt();canvas.drawCircle(4f,18f,2.4f,paint);paint.color=0xffd8342b.toInt();canvas.drawCircle(20f,6f,2.4f,paint)}
+                ICON_OFFLINE->{paint.style=Paint.Style.STROKE;paint.color=NativeUi.ink;paint.strokeWidth=2.2f
+                    canvas.drawPath(Path().apply{moveTo(12f,4f);lineTo(12f,15f);moveTo(7f,10f);lineTo(12f,15f);lineTo(17f,10f);moveTo(5f,20f);lineTo(19f,20f)},paint)}
+                else->{paint.style=Paint.Style.STROKE;paint.color=NativeUi.ink;paint.strokeWidth=1.9f
+                    canvas.drawPath(Path().apply{moveTo(6f,3f);lineTo(14f,3f);lineTo(18f,7f);lineTo(18f,21f);lineTo(6f,21f);close()},paint)
+                    canvas.drawPath(Path().apply{moveTo(12f,10f);lineTo(12f,17f);moveTo(9f,14f);lineTo(12f,17f);lineTo(15f,14f)},paint)}
+            }
+            canvas.restore()}
+        override fun getIntrinsicWidth()=dp(24);override fun getIntrinsicHeight()=dp(24)
+        override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:ColorFilter?){}
+        @Deprecated("Drawable API") override fun getOpacity()=PixelFormat.TRANSLUCENT
     }
     /** A new waypoint at the current GPS position, else at the centre of the visible map. */
     private fun waypointHere(){
@@ -543,6 +571,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     companion object{
         const val PERMISSIONS=4202
         const val EXPORT_WAYPOINTS=4301
+        const val ICON_ROUTE=0;const val ICON_OFFLINE=1;const val ICON_IMPORT=2
         val RULER_LINE=0xff2478d6.toInt()
         val RECORD_LINE=0xffe03e2d.toInt()
     }

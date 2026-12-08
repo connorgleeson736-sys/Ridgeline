@@ -63,7 +63,7 @@ fi
 tapon ends "open planner"; sleep 2
 tapon eq "Clear search"; adb shell input keyevent 111; sleep 1
 tapon eq "Routes"; sleep 1
-if tapon contains "Create new"; then sleep 2
+if tapon contains "Create new"; then sleep 2; shot 13b-create-new; tapon eq "Route"; sleep 2
   adb shell input tap $(at 35 35); sleep 3; adb shell input tap $(at 60 45); sleep 10; shot 14-route-drawing
 fi
 
@@ -76,7 +76,7 @@ adb shell am force-stop "$PKG"; sleep 2
 adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 20
 tapon ends "open planner"; sleep 2
 tapon eq "Routes"; sleep 1
-if tapon contains "Create new"; then sleep 2
+if tapon contains "Create new"; then sleep 2; tapon eq "Route"; sleep 2
   adb shell input tap $(at 35 35); sleep 3; adb shell input tap $(at 60 45); sleep 10
   tapon starts "Resize route panel" && { sleep 3; shot 15-route-expanded; }
   read x1 y1 x2 y2 <<<"$(find starts "Route elevation profile" box)"
@@ -118,7 +118,7 @@ if tapon eq "Add waypoint"; then sleep 2
   shot 33-waypoint-card
   tapon eq "×"; sleep 1
 fi
-tapon ends "open planner" && sleep 2
+tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
 if tapon eq "Measure distance and bearing"; then sleep 1
   adb shell input tap $(at 30 30); sleep 2; adb shell input tap $(at 60 38); sleep 2; adb shell input tap $(at 55 60); sleep 6
   shot 34-ruler; tapon eq "×"; sleep 1
@@ -130,7 +130,7 @@ if tapon eq "Map layers"; then sleep 2
 fi
 tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; shot 37-menu-waypoints; tapon eq "Close saved routes"; sleep 1; }
 adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null; adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null
-tapon ends "open planner" && sleep 2
+tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
 if tapon eq "Record a GPS track"; then sleep 3
   tapon eq "Not now"; sleep 6; shot 38-recording
   tapon eq "Close"; sleep 2; shot 38b-recording-chip; tapon starts "Recording"; sleep 2

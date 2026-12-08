@@ -60,8 +60,8 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     }
     /// Saved waypoints in the Routes tab (FieldUi fills it).
     var savedWaypoints: (UIStackView, @escaping () -> Void) -> Void = { _, _ in }
-    /// Fills the menu's Tools row (record, measure, waypoint); its argument closes the menu.
-    var fieldTools: (UIStackView, @escaping () -> Void) -> Void = { _, _ in }
+    /// Create new: the list of things to make (route, track, waypoint, offline map, import, measure).
+    lazy var onCreateNew: () -> Void = { [weak self] in self?.newRoute() }
     /// Today's avalanche danger on the route (shown when the sheet is raised).
     let avalanche = AvalancheNotice()
     private var avalancheLine: [Coordinate] = [], avalancheHigh: Double?
@@ -522,9 +522,6 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         close.widthAnchor.constraint(equalToConstant: 40).isActive = true; close.heightAnchor.constraint(equalToConstant: 40).isActive = true
         top.addArrangedSubview(close)
         let topWrap = UIView(); topWrap.pin(top, top: 8, leading: 0, bottom: 2, trailing: 0); column.addArrangedSubview(topWrap)
-        // Tools: record a track, measure, add a waypoint (off the map's front page).
-        let toolsBox = NativeUi.column(); let toolsWrap = UIView(); toolsWrap.pin(toolsBox, top: 8, leading: 0, bottom: 0, trailing: 0); column.addArrangedSubview(toolsWrap)
-        fieldTools(toolsBox) { [weak self] in self?.dismissDrawer() }
         // Two tabs: Routes and Offline maps (⚠ on it while a download is unfinished); each starts
         // with its own Create new. The sidebar opens on the tab used last.
         let tabs = UIView(); tabs.backgroundColor = NativeUi.chip; tabs.layer.cornerRadius = 11
@@ -540,11 +537,10 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         }
         let tabsWrap = UIView(); tabsWrap.pin(tabs, top: 8, leading: 0, bottom: 6, trailing: 0); column.addArrangedSubview(tabsWrap)
         unfinishedView = offlineTab
-        // Routes: Import GPX and Create new, side by side.
-        let importButton = NativeUi.button("Import GPX") { [weak self] in self?.dismissDrawer(); self?.importGpx() }; importButton.titleLabel?.font = NativeUi.buttonFont(13)
-        let createButton = NativeUi.button("＋  Create new") { [weak self] in self?.newRoute() }; createButton.titleLabel?.font = NativeUi.buttonFont(13)
+        // Routes: one Create new, listing everything to make (Import GPX is in that list).
+        let createButton = NativeUi.button("＋  Create new") { [weak self] in self?.onCreateNew() }; createButton.titleLabel?.font = NativeUi.buttonFont(13)
         let buttons = NativeUi.row(spacing: 6); buttons.alignment = .fill; buttons.distribution = .fillEqually
-        buttons.addArrangedSubview(importButton); buttons.addArrangedSubview(createButton)
+        buttons.addArrangedSubview(createButton)
         buttons.heightAnchor.constraint(equalToConstant: 38).isActive = true
         column.addArrangedSubview(buttons); routesButtons = buttons
         // Combine with…: a dark strip naming the first route, and Cancel; tap a route below to join it.
@@ -586,7 +582,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             self.showUnfinished()
         }
         applyTab()
-        routesContent = [toolsWrap, tabsWrap, buttons, offlineButton, list, waypointBox, regions]
+        routesContent = [tabsWrap, buttons, offlineButton, list, waypointBox, regions]
         loadSearch()
         let width = min(300, root.bounds.width - 64)
         overlay.pin(sidebar, top: 10, leading: 10, bottom: 10, width: width, guide: overlay.safeAreaLayoutGuide)
@@ -795,7 +791,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
 
     // ---- GPX ----
     private var exporting = false
-    private func importGpx() {
+    func importGpx() {
         guard let host = root.window?.rootViewController else { return }
         let types: [UTType] = [UTType(filenameExtension: "gpx") ?? .xml, .xml, .data]
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
