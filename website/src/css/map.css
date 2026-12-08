@@ -136,6 +136,8 @@ body.loading .progress { opacity: 1; }
 .sheet[data-size="fit"] { height: auto; max-height: calc(88vh - var(--top)); max-height: calc(88dvh - var(--top)); }
 .sheet[data-size="fit"] .grip { cursor: default; }
 .sheet[data-size="fit"] .grip::before { display: none; }
+/* A waypoint's name sits higher, beside the close button, so its bar is shorter. */
+.sheet[data-kind="waypoint"] .sheet-head { margin-top: -14px; padding-right: 48px; }
 .sheet[data-size="full"] { height: calc(100vh - var(--top) - 56px); height: calc(100dvh - var(--top) - 56px); }
 /* On computers: a floating card at the lower left, as tall as its content (up to most
    of the window), so the map stays in view around it. Phones keep the app's sheet. */

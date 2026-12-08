@@ -148,7 +148,7 @@ export function attach(ctx) {
   /** A waypoint's card; [fresh]: in place of the panel there (no Back to it). */
   function show(w, fresh = false) {
     const panel = {
-      kind: 'waypoint', title: w.name || KINDS[w.kind], subtitle: KINDS[w.kind], size: 'fit',
+      kind: 'waypoint', title: w.name || KINDS[w.kind], size: 'fit',
       render(body) {
         body.append(
           ...(w.created ? [el('p', { class: 'fine' }, `Added ${ago(w.created)}`)] : []),
