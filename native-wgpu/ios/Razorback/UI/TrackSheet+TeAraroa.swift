@@ -22,11 +22,12 @@ extension TrackSheet {
         return v
     }
     /// A list row: optional dot, title and detail, a value on the right.
-    private func row(_ title: String, _ detail: String = "", _ right: String = "", colour: Int32? = nil, edge: UIColor = .white, number: String = "", _ action: @escaping () -> Void) -> UIView {
+    private func row(_ title: String, _ detail: String = "", _ right: String = "", colour: Int32? = nil, edge: UIColor = .white, number: String = "", food: String? = nil, _ action: @escaping () -> Void) -> UIView {
         let r = TapRow(action); r.accessibilityLabel = title; r.isAccessibilityElement = true
         let line = NativeUi.row(spacing: 0)
         if !number.isEmpty { let n = label(number, 12.5, NativeUi.muted); n.textAlignment = .right; n.widthAnchor.constraint(equalToConstant: 26).isActive = true; line.addArrangedSubview(n); line.setCustomSpacing(10, after: n) }
-        if let c = colour { let d = dot(c, edge); line.addArrangedSubview(d); line.setCustomSpacing(12, after: d) }
+        if let f = food { let d = FoodIcons.view(f, 20); line.addArrangedSubview(d); line.setCustomSpacing(10, after: d) }
+        else if let c = colour { let d = dot(c, edge); line.addArrangedSubview(d); line.setCustomSpacing(12, after: d) }
         let text = NativeUi.column()
         let t = label(title, 14, bold: true); t.numberOfLines = 2; text.addArrangedSubview(t)
         if !detail.isEmpty { let d = label(detail, 12, NativeUi.muted); d.numberOfLines = 2; text.addArrangedSubview(d) }
@@ -106,7 +107,7 @@ extension TrackSheet {
                     let to = d.stops.firstIndex { $0 === c.to } ?? -1
                     let hitch = c.hitch.isEmpty ? "" : "hitch: " + c.hitch.map { $0.name }.joined(separator: ", ")
                     let detail = ["\(km(c.km)) km", TeAraroa.daysText(c.days), hitch].filter { !$0.isEmpty }.joined(separator: " · ")
-                    let r = row("\(c.from.name)  →  \(c.to.name)", detail, colour: MapLayerRules.foodColour(c.to.kind), edge: c.to.kind == "box" ? NativeUi.argb(MapLayerRules.TA_LINE) : NativeUi.line) { [weak self] in self?.showTaStop(to, push: true) }
+                    let r = row("\(c.from.name)  →  \(c.to.name)", detail, food: c.to.kind) { [weak self] in self?.showTaStop(to, push: true) }
                     if c.km >= 100 { r.backgroundColor = NativeUi.rgb(239, 59, 93, 28) }
                     list.addArrangedSubview(r); list.addArrangedSubview(rule())
                 }
@@ -174,7 +175,7 @@ extension TrackSheet {
         // Food: the next place to buy it, and towns a hitch away before it.
         let (stop, gap, hitch) = d.nextFood(s, nobo)
         let food = NativeUi.row(spacing: 10); food.alignment = .top
-        let foodDot = dot(MapLayerRules.foodColour("supermarket")); let dotWrap = UIView(); dotWrap.pin(foodDot, top: 5, leading: 0, bottom: 0, trailing: 0)
+        let foodDot = FoodIcons.view("supermarket", 18); let dotWrap = UIView(); dotWrap.pin(foodDot, top: 1, leading: 0, bottom: 0, trailing: 0)
         food.addArrangedSubview(dotWrap)
         let foodText = NativeUi.column()
         if let stop = stop {
@@ -268,7 +269,7 @@ extension TrackSheet {
             let k = d.stops.firstIndex { $0 === x } ?? -1
             let detail = TrackSheet.lookup(TeAraroa.KINDS, x.kind) ?? TrackSheet.lookup(TeAraroa.LEVELS, x.level) ?? ""
             let right = "\(km(abs(x.km - r.km))) km · \(TeAraroa.daysText(d.days(min(r.km, x.km), max(r.km, x.km))))"
-            taBelow.addArrangedSubview(row(title + x.name, detail, right, colour: MapLayerRules.foodColour(x.kind), edge: x.kind == "box" ? NativeUi.argb(MapLayerRules.TA_LINE) : NativeUi.line) { [weak self] in self?.showTaStop(k, push: true) })
+            taBelow.addArrangedSubview(row(title + x.name, detail, right, food: x.kind) { [weak self] in self?.showTaStop(k, push: true) })
         }
         let order = ["supermarket": 0, "store": 1, "cafe": 2]
         var here: [(Int, TeAraroa.Shop)] = []
@@ -278,7 +279,7 @@ extension TrackSheet {
             add(taBelow, label("Shops and cafés", 14.5, bold: true), top: 14)
             for (k, x) in here {
                 let detail = [TrackSheet.lookup(TeAraroa.KINDS, x.kind) ?? "", x.address].filter { !$0.isBlank }.joined(separator: " · ")
-                taBelow.addArrangedSubview(row(x.name, detail, colour: MapLayerRules.foodColour(x.kind), edge: NativeUi.line) { [weak self] in self?.showTaShop(k, push: true) })
+                taBelow.addArrangedSubview(row(x.name, detail, food: x.kind) { [weak self] in self?.showTaShop(k, push: true) })
             }
         }
         if !r.shops.isEmpty { taFolds([("Shops in Te Araroa’s notes", r.shops.map { "<li>\($0.replacingOccurrences(of: "<", with: "&lt;"))</li>" }.joined())], [:]) }

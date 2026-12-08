@@ -25,6 +25,7 @@ final class MapViewController: UIViewController {
     private var settleScale: DispatchWorkItem?
 
     override func loadView() {
+        FoodIcons.install()
         let root = RootView()
         root.backgroundColor = NativeUi.paper
         view = root

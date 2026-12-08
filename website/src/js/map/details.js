@@ -3,6 +3,7 @@
 // (DocRoute), its elevation profile and the huts along it.
 import { el, icon, distance, height, escape, offlineInApp } from './ui.js';
 import { Chart, stats } from './chart.js';
+import { foodBadge } from './food.js';
 import { route as docRoute, stated } from '../core/docroute.js';
 import { matchHut, guidOf, walkHuts } from '../core/walks.js';
 import { length, bounds, chain, nearestOn } from '../core/geo.js';
@@ -374,7 +375,7 @@ function sectionPanel(ctx, d, s, { at = null, walk = null, fromList = false } = 
           const gap = next ? Math.abs(next.km - start) : 0;
           const lo = next ? Math.min(start, next.km) : 0, hi = next ? Math.max(start, next.km) : 0;
           const hitch = next ? teAraroa.walking(d.resupply.filter((r) => !teAraroa.onTrail(r) && r.km > lo && r.km < hi)) : [];
-          body.append(el('div', { class: 'ta-food-line' }, el('span', { class: 'food-dot supermarket', 'aria-hidden': 'true' }),
+          body.append(el('div', { class: 'ta-food-line' }, foodBadge('supermarket', 16),
             el('span', {}, next ? ['Next food: ', stop(next), (nobo ? start - next.km : next.km - start) < 0.5 ? ' (at the start)' : ` in ${km(gap)} km`] : 'No more food stops this way.',
               hitch.length ? el('small', {}, 'Or hitch to: ', ...hitch.flatMap((r, i) => [i ? ', ' : '', stop(r), ` (${km(r.off / 1000)} km off)`])) : null)));
         }
@@ -526,10 +527,10 @@ function overview(ctx, d, body, alive, tab = 'sections', restored = false) {
         }
       } else if (name === 'food') {
         pane.append(el('p', { class: 'muted' }, `Carries between places to buy food, ${dirWord()}. Days are rough.`),
-          el('p', { class: 'food-key' }, el('span', { class: 'food-dot supermarket' }), 'Supermarket ', el('span', { class: 'food-dot store' }), 'Store ', el('span', { class: 'food-dot cafe' }), 'Café ', el('span', { class: 'food-dot box' }), 'Send a box'));
+          el('p', { class: 'food-key' }, foodBadge('supermarket', 16), 'Supermarket ', foodBadge('store', 16), 'Store ', foodBadge('cafe', 16), 'Café ', foodBadge('box', 16), 'Send a box'));
         for (const c of teAraroa.carries(d)) {
           const row = el('button', { type: 'button', class: `ta-row food${c.km >= 100 ? ' long' : ''}`, onclick: () => pick(stopPanel(ctx, d, d.resupply.indexOf(c.to), { fromList: true })) },
-            el('span', { class: 'ta-name' }, el('span', { class: 'food-leg' }, el('span', { class: `food-dot ${c.from.kind || c.from.level}` }), c.from.name, el('span', { class: 'food-arrow' }, '→'), el('span', { class: `food-dot ${c.to.kind || c.to.level}` }), c.to.name),
+            el('span', { class: 'ta-name' }, el('span', { class: 'food-leg' }, foodBadge(c.from, 16), c.from.name, el('span', { class: 'food-arrow' }, '→'), foodBadge(c.to, 16), c.to.name),
               el('small', {}, [`${km(c.km)} km`, teAraroa.daysText(c.days), c.hitch.length && `hitch: ${c.hitch.map((r) => r.name).join(', ')}`].filter(Boolean).join(' · '))));
           rows.set(`stop-${d.resupply.indexOf(c.to)}`, row);
           pane.append(row);
@@ -577,14 +578,14 @@ function stopPanel(ctx, d, i, { fromList = false } = {}) {
       if (r.note) body.append(el('p', { class: 'intro' }, r.note));
       if (r.bounce) body.append(el('p', { class: 'ta-facts' }, 'Walkers send food boxes here.'));
       const { behind, ahead } = teAraroa.foodAround(d, r.km);
-      const leg = (label, x) => x && el('li', {}, el('button', { type: 'button', onclick: () => openPicked(ctx, stopPanel(ctx, d, d.resupply.indexOf(x), { fromList }), { fromList, push: true }) }, el('span', { class: `food-dot ${x.kind || x.level}` }), el('span', { class: 'hut-name' }, `${label}${x.name}`, el('small', {}, teAraroa.KINDS[x.kind] || teAraroa.LEVELS[x.level])), el('span', { class: 'hut-km' }, `${km(Math.abs(x.km - r.km))} km · ${teAraroa.daysText(teAraroa.days(d, Math.min(r.km, x.km), Math.max(r.km, x.km)))}`)));
+      const leg = (label, x) => x && el('li', {}, el('button', { type: 'button', onclick: () => openPicked(ctx, stopPanel(ctx, d, d.resupply.indexOf(x), { fromList }), { fromList, push: true }) }, foodBadge(x), el('span', { class: 'hut-name' }, `${label}${x.name}`, el('small', {}, teAraroa.KINDS[x.kind] || teAraroa.LEVELS[x.level])), el('span', { class: 'hut-km' }, `${km(Math.abs(x.km - r.km))} km · ${teAraroa.daysText(teAraroa.days(d, Math.min(r.km, x.km), Math.max(r.km, x.km)))}`)));
       body.append(el('ul', { class: 'hut-list' }, [leg('Next: ', ahead), leg('Previous: ', behind)].filter(Boolean)));
       const here = (d.shops || []).map((x, k) => ({ x, k })).filter(({ x }) => x.stop === i);
       if (here.length) {
         const order = { supermarket: 0, store: 1, cafe: 2 };
         here.sort((a, b) => order[a.x.kind] - order[b.x.kind] || a.x.name.localeCompare(b.x.name));
         body.append(el('h3', { class: 'ta-sub' }, 'Shops and cafés'), el('ul', { class: 'hut-list' }, here.map(({ x, k }) => el('li', {}, el('button', { type: 'button', onclick: () => openPicked(ctx, shopPanel(ctx, d, k), { fromList, push: true }) },
-          el('span', { class: `food-dot ${x.kind}` }), el('span', { class: 'hut-name' }, x.name, el('small', {}, [teAraroa.KINDS[x.kind], x.address].filter(Boolean).join(' · '))))))));
+          foodBadge(x), el('span', { class: 'hut-name' }, x.name, el('small', {}, [teAraroa.KINDS[x.kind], x.address].filter(Boolean).join(' · '))))))));
       }
       if (r.shops?.length) body.append(el('details', { class: 'doc-section' }, el('summary', {}, 'Shops in Te Araroa’s notes'), el('div', { class: 'doc-section-body' }, el('ul', { class: 'plain-list' }, r.shops.map((t) => el('li', {}, t))))));
       body.append(el('p', { class: 'fine' }, 'From walkers’ resupply guides and Te Araroa’s notes. Shops and hours change.'));

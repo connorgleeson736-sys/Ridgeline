@@ -21,11 +21,13 @@ enum MapLayerRules {
     static func foodColour(_ kind: String) -> Int32 {
         switch kind {
         case "supermarket": return Int32(bitPattern: 0xFF22A35A)
-        case "store": return Int32(bitPattern: 0xFF8FD6AA)
-        case "cafe": return Int32(bitPattern: 0xFFD08A3F)
-        default: return Int32(bitPattern: 0xFFFFFFFF)
+        case "store": return Int32(bitPattern: 0xFF2B8C7E)
+        case "cafe": return Int32(bitPattern: 0xFFC4742F)
+        default: return TA_LINE
         }
     }
+    /// A food badge (FoodIcons, set by the app) [size] points across; nil: a plain dot.
+    static var foodBadge: ((String, Int) -> MapSpriteImage?)? = nil
     /// Label keys: taps on them open Te Araroa's pages ([TA_NAME]: the trail).
     static let TA_NAME = "te-araroa-name", TA_STOP = "te-araroa-stop", TA_SHOP = "te-araroa-shop", TA_PLACE = "te-araroa-place"
     /// The data zoom Te Araroa's lines are simplified for, by camera zoom.

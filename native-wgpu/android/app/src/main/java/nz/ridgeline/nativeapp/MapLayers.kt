@@ -25,7 +25,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         /** Te Araroa: the trail's red on a dark edge, its bypasses dashed, as on the website. */
         val TA_LINE=0xFFEF3B5D.toInt();val TA_HALO=0xBF280A10.toInt();val TA_OPTION=0xE6EF3B5D.toInt()
         /** Food stops and shops by kind: supermarket, store, café, send a box. */
-        fun foodColour(kind:String)=when(kind){"supermarket"->0xFF22A35A.toInt();"store"->0xFF8FD6AA.toInt();"cafe"->0xFFD08A3F.toInt();else->0xFFFFFFFF.toInt()}
+        fun foodColour(kind:String)=FoodIcons.colour(kind)
         /** Label keys: taps on them open Te Araroa's pages ([TA_NAME]: the trail). */
         const val POWER_PLACEMENT_MILLIS=200L;const val POWER_SELECTION_MILLIS=250L
         const val TA_NAME="te-araroa-name";const val TA_STOP="te-araroa-stop";const val TA_SHOP="te-araroa-shop";const val TA_PLACE="te-araroa-place"
@@ -970,12 +970,11 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
                 // 14); a stop with none listed (a box to send) keeps its own dot.
                 val split=zoom>=TopographyStyle.TRACK_NAME_ZOOM
                 if(zoom>=9)for((i,s) in trail.stops.withIndex()){if(split&&i in trail.stocked)continue;val p=merc(s.point);if(!inside(p))continue
-                    val r=if(zoom<10)2.6f else 3.6f
-                    labels.add(TopographyStyle.Label(p,"",r,foodColour(s.kind),40.0,circle=true,key="$TA_STOP:$i",halo=if(s.kind=="box")TA_LINE else 0xFFFFFFFF.toInt()))
-                    if(zoom>=10)labels.add(TopographyStyle.Label(p,s.name,11f,0xFFE7F7EC.toInt(),42.0,key="$TA_STOP-name:$i",anchor="top"))}
+                    labels.add(TopographyStyle.Label(p,"",0f,0,40.0,key="$TA_STOP:$i",anchor="center",sprite=FoodIcons.bitmap(s.kind,if(zoom<10)13 else 17)))
+                    if(zoom>=10)labels.add(TopographyStyle.Label(p,s.name,11f,0xFFE7F7EC.toInt(),42.0,key="$TA_STOP-name:$i",anchor="top",gap=8f))}
                 if(split)for((i,x) in trail.shops.withIndex()){val p=merc(x.point);if(!inside(p))continue
-                    labels.add(TopographyStyle.Label(p,"",if(zoom<14)3f else 4.2f,foodColour(x.kind),44.0,circle=true,key="$TA_SHOP:$i",halo=0xFFFFFFFF.toInt()))
-                    if(zoom>=14)labels.add(TopographyStyle.Label(p,x.name,11f,0xFFECF8EF.toInt(),46.0,key="$TA_SHOP-name:$i",anchor="top"))}
+                    labels.add(TopographyStyle.Label(p,"",0f,0,44.0,key="$TA_SHOP:$i",anchor="center",sprite=FoodIcons.bitmap(x.kind,if(zoom<14)14 else 18)))
+                    if(zoom>=14)labels.add(TopographyStyle.Label(p,x.name,11f,0xFFECF8EF.toInt(),46.0,key="$TA_SHOP-name:$i",anchor="top",gap=9f))}
                 // Places to stay the map does not show itself (huts it does): campsites, holiday parks, lodges.
                 if(zoom>=10)for((i,pl) in trail.places.withIndex()){val pt=pl.point?:continue;if(pl.approx||pl.hut)continue;val p=merc(pt);if(!inside(p))continue
                     val lodge=pl.type=="Hostel"||pl.type=="Lodge"

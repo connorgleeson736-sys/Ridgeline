@@ -24,6 +24,7 @@ import { SidePanel } from './side.js';
 import { openWalk, openTrack, openHut, openHunting, openTeAraroa, openTeAraroaPlace, openTeAraroaStop, openTeAraroaShop, pickOnTeAraroa } from './details.js';
 import * as teAraroa from './te-araroa.js';
 import { attach as attachField } from './field.js';
+import { addFoodImages } from './food.js';
 import { walkFor } from '../core/walks.js';
 import { el, icon, store, toast } from './ui.js';
 import { dataUrl } from './data-url.js';
@@ -137,9 +138,10 @@ async function main() {
   // is in, before any tile asks for them; and again if one is ever missing.
   const images = () => {
     if (!map.hasImage('hatch')) { const h = hatch(2); map.addImage('hatch', h.image, { pixelRatio: h.pixelRatio }); }
+    addFoodImages(map);
   };
   map.on('style.load', images);
-  map.on('styleimagemissing', (e) => { if (e.id === 'hatch') images(); });
+  map.on('styleimagemissing', (e) => { if (e.id === 'hatch' || e.id.startsWith('food-')) images(); });
   map.addControl(new ScaleControl({ maxWidth: 100, unit: 'metric' }), 'bottom-left');
   map.addControl(new AttributionControl({ compact: true, customAttribution: '<a href="/about/#credits">Data credits</a>' }), 'bottom-right');
 

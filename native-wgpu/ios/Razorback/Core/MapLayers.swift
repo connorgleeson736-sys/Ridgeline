@@ -1089,8 +1089,15 @@ final class MapLayers {
                 func dot(_ p: VectorTile.Point, _ r: Float, _ color: Int32, _ priority: Double, _ key: String, _ halo: Int32) {
                     var l = TopographyStyle.Label(point: p, text: "", size: r, color: color, priority: priority); l.circle = true; l.key = key; l.halo = halo; labels.append(l)
                 }
-                func name(_ p: VectorTile.Point, _ text: String, _ color: Int32, _ priority: Double, _ key: String) {
-                    var l = TopographyStyle.Label(point: p, text: text, size: 11, color: color, priority: priority); l.key = key; l.anchor = "top"; labels.append(l)
+                func name(_ p: VectorTile.Point, _ text: String, _ color: Int32, _ priority: Double, _ key: String, gap: Float = -1) {
+                    var l = TopographyStyle.Label(point: p, text: text, size: 11, color: color, priority: priority); l.key = key; l.anchor = "top"; l.gap = gap; labels.append(l)
+                }
+                // A food badge (as the waypoints'), else a dot; true for a badge.
+                func food(_ p: VectorTile.Point, _ kind: String, _ size: Int, _ radius: Float, _ priority: Double, _ key: String) -> Bool {
+                    if let image = R.foodBadge?(kind, size) {
+                        var l = TopographyStyle.Label(point: p, text: "", size: 0, color: 0, priority: priority); l.key = key; l.sprite = image; labels.append(l); return true
+                    }
+                    dot(p, radius, R.foodColour(kind), priority, key, Int32(bitPattern: 0xFFFFFFFF)); return false
                 }
                 // Food stops (towns) from zoom 9. From the zoom track names start, each splits into its
                 // shops and cafés (named from 14); a stop with none listed (a box to send) keeps its dot.
@@ -1098,13 +1105,13 @@ final class MapLayers {
                 if zoom >= 9 { for (i, s) in trail.stops.enumerated() {
                     if split && trail.stocked.contains(i) { continue }
                     let p = R.mercator(s.point); if !inside(p) { continue }
-                    dot(p, zoom < 10 ? 2.6 : 3.6, R.foodColour(s.kind), 40.0, "\(R.TA_STOP):\(i)", s.kind == "box" ? R.TA_LINE : Int32(bitPattern: 0xFFFFFFFF))
-                    if zoom >= 10 { name(p, s.name, Int32(bitPattern: 0xFFE7F7EC), 42.0, "\(R.TA_STOP)-name:\(i)") }
+                    let badge = food(p, s.kind, zoom < 10 ? 13 : 17, zoom < 10 ? 2.6 : 3.6, 40.0, "\(R.TA_STOP):\(i)")
+                    if zoom >= 10 { name(p, s.name, Int32(bitPattern: 0xFFE7F7EC), 42.0, "\(R.TA_STOP)-name:\(i)", gap: badge ? 8 : -1) }
                 } }
                 if split { for (i, x) in trail.shops.enumerated() {
                     let p = R.mercator(x.point); if !inside(p) { continue }
-                    dot(p, zoom < 14 ? 3 : 4.2, R.foodColour(x.kind), 44.0, "\(R.TA_SHOP):\(i)", Int32(bitPattern: 0xFFFFFFFF))
-                    if zoom >= 14 { name(p, x.name, Int32(bitPattern: 0xFFECF8EF), 46.0, "\(R.TA_SHOP)-name:\(i)") }
+                    let badge = food(p, x.kind, zoom < 14 ? 14 : 18, zoom < 14 ? 3 : 4.2, 44.0, "\(R.TA_SHOP):\(i)")
+                    if zoom >= 14 { name(p, x.name, Int32(bitPattern: 0xFFECF8EF), 46.0, "\(R.TA_SHOP)-name:\(i)", gap: badge ? 9 : -1) }
                 } }
                 // Places to stay the map does not show itself (huts it does): campsites, holiday parks, lodges.
                 if zoom >= 10 { for (i, pl) in trail.places.enumerated() {

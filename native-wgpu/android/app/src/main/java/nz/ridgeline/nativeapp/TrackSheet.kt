@@ -896,10 +896,11 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private fun label(text:CharSequence,size:Float=13.5f,color:Int=NativeUi.ink,bold:Boolean=false)=TextView(activity).apply{this.text=text;textSize=size;setTextColor(color);setLineSpacing(0f,1.15f);if(bold)setTypeface(null,Typeface.BOLD)}
     private fun dot(colour:Int,edge:Int=Color.WHITE)=View(activity).apply{background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(colour);setStroke(dp(2),edge)}}
     /** A list row: optional dot, title and detail, a value on the right. */
-    private fun row(title:String,detail:String="",right:String="",colour:Int?=null,edge:Int=Color.WHITE,number:String="",action:()->Unit):View{
+    private fun row(title:String,detail:String="",right:String="",colour:Int?=null,edge:Int=Color.WHITE,number:String="",food:String?=null,action:()->Unit):View{
         val r=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(9),0,dp(9));isClickable=true;background=NativeUi.pressable(activity,null);contentDescription=title;setOnClickListener{action()}}
         if(number.isNotEmpty())r.addView(label(number,12.5f,NativeUi.muted).apply{gravity=Gravity.END},LinearLayout.LayoutParams(dp(26),-2).apply{marginEnd=dp(10)})
-        colour?.let{r.addView(dot(it,edge),LinearLayout.LayoutParams(dp(12),dp(12)).apply{marginEnd=dp(12)})}
+        if(food!=null)r.addView(View(activity).apply{background=FoodIcons.drawable(food,resources.displayMetrics.density)},LinearLayout.LayoutParams(dp(20),dp(20)).apply{marginEnd=dp(10)})
+        else colour?.let{r.addView(dot(it,edge),LinearLayout.LayoutParams(dp(12),dp(12)).apply{marginEnd=dp(12)})}
         val text=NativeUi.column(activity)
         text.addView(label(title,14f,NativeUi.ink,true).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END})
         if(detail.isNotEmpty())text.addView(label(detail,12f,NativeUi.muted).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END})
@@ -964,7 +965,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
                     for(c in d.carries(nobo)){
                         val to=d.stops.indexOf(c.to)
                         val detail=listOf("${km(c.km)} km",TeAraroa.daysText(c.days),c.hitch.takeIf{it.isNotEmpty()}?.joinToString(", "){it.name}?.let{"hitch: $it"}.orEmpty()).filter{it.isNotEmpty()}.joinToString(" · ")
-                        list.addView(row("${c.from.name}  →  ${c.to.name}",detail,colour=MapLayers.foodColour(c.to.kind),edge=if(c.to.kind=="box")MapLayers.TA_LINE else NativeUi.line){showTaStop(to,push=true)}.apply{if(c.km>=100)setBackgroundColor(Color.argb(28,239,59,93))},LinearLayout.LayoutParams(-1,-2))
+                        list.addView(row("${c.from.name}  →  ${c.to.name}",detail,food=c.to.kind){showTaStop(to,push=true)}.apply{if(c.km>=100)setBackgroundColor(Color.argb(28,239,59,93))},LinearLayout.LayoutParams(-1,-2))
                         list.addView(divider(),LinearLayout.LayoutParams(-1,dp(1)))}}
                 else->{
                     for(o in d.walking(d.options.sortedBy{it.from},nobo)){
@@ -1020,7 +1021,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         // Food: the next place to buy it, and towns a hitch away before it.
         val (stop,gap,hitch)=d.nextFood(s,nobo)
         val food=LinearLayout(activity).apply{gravity=Gravity.TOP}
-        food.addView(dot(MapLayers.foodColour("supermarket")),LinearLayout.LayoutParams(dp(10),dp(10)).apply{topMargin=dp(5);marginEnd=dp(10)})
+        food.addView(View(activity).apply{background=FoodIcons.drawable("supermarket",resources.displayMetrics.density)},LinearLayout.LayoutParams(dp(18),dp(18)).apply{topMargin=dp(1);marginEnd=dp(8)})
         val foodText=NativeUi.column(activity)
         if(stop!=null){val i=d.stops.indexOf(stop)
             foodText.addView(links("Next food: ",stop.name to {showTaStop(i,push=true)},if(gap<.5)" (at the start)" else " in ${km(gap)} km"))
@@ -1087,12 +1088,12 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         if(r.bounce)taBelow.addView(label("Walkers send food boxes here.",13.5f,NativeUi.ink,true),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
         val (behind,ahead)=d.foodAround(r.km,nobo)
         for((title,x) in listOf("Next: " to ahead,"Previous: " to behind))if(x!=null){val k=d.stops.indexOf(x)
-            taBelow.addView(row(title+x.name,TeAraroa.KINDS[x.kind]?:TeAraroa.LEVELS[x.level].orEmpty(),"${km(abs(x.km-r.km))} km · ${TeAraroa.daysText(d.days(min(r.km,x.km),max(r.km,x.km)))}",MapLayers.foodColour(x.kind),if(x.kind=="box")MapLayers.TA_LINE else NativeUi.line){showTaStop(k,push=true)},LinearLayout.LayoutParams(-1,-2))}
+            taBelow.addView(row(title+x.name,TeAraroa.KINDS[x.kind]?:TeAraroa.LEVELS[x.level].orEmpty(),"${km(abs(x.km-r.km))} km · ${TeAraroa.daysText(d.days(min(r.km,x.km),max(r.km,x.km)))}",food=x.kind){showTaStop(k,push=true)},LinearLayout.LayoutParams(-1,-2))}
         val order=mapOf("supermarket" to 0,"store" to 1,"cafe" to 2)
         val here=d.shops.withIndex().filter{it.value.stop==i}.sortedWith(compareBy<IndexedValue<TeAraroa.Shop>>{order[it.value.kind]?:3}.thenBy{it.value.name})
         if(here.isNotEmpty()){
             taBelow.addView(label("Shops and cafés",14.5f,NativeUi.ink,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14)})
-            for((k,x) in here)taBelow.addView(row(x.name,listOf(TeAraroa.KINDS[x.kind].orEmpty(),x.address).filter{it.isNotBlank()}.joinToString(" · "),colour=MapLayers.foodColour(x.kind),edge=NativeUi.line){showTaShop(k,push=true)},LinearLayout.LayoutParams(-1,-2))
+            for((k,x) in here)taBelow.addView(row(x.name,listOf(TeAraroa.KINDS[x.kind].orEmpty(),x.address).filter{it.isNotBlank()}.joinToString(" · "),food=x.kind){showTaShop(k,push=true)},LinearLayout.LayoutParams(-1,-2))
         }
         if(r.shops.isNotEmpty())taFolds(listOf("Shops in Te Araroa’s notes" to r.shops.joinToString(""){"<li>${it.replace("<","&lt;")}</li>"}),emptyMap())
         taBelow.visibility=View.VISIBLE

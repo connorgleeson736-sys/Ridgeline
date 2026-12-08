@@ -31,6 +31,9 @@ final class TopographyStyle {
         var halo: Int32 = 0
         /// A picture in place of text (MapSprite: waypoint pins, ruler points, A and B).
         var sprite: MapSpriteImage? = nil
+        /// The space (points) between the point and an anchored name (-1: half the text size),
+        /// to clear a badge drawn on the point.
+        var gap: Float = -1
         /// A name written along a curve (as MapLibre's line labels): rows of the same
         /// [path] are its curve's points ([vertex], no sprite of their own, projected to
         /// find the curve on screen) and its letters ([glyph], in reading order, all

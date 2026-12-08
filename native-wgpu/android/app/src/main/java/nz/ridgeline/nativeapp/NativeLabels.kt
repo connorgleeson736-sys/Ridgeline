@@ -182,7 +182,8 @@ internal object NativeLabels {
             if(spacing>0f&&named[row.label.text]?.let{p->(p.indices step 2).any{k->val dx=p[k]-px;val dy=p[k+1]-py;dx*dx+dy*dy<spacing*spacing}}==true)continue
             val previous=before[i]
             val anchors=if(row.label.variable)listOf("top","bottom","left","right").sortedBy{if(it==previous)0 else 1}else listOf(row.label.anchor)
-            for(anchor in anchors){val ox=when(anchor){"left"->row.label.size*.7f;"right"->-row.width-row.label.size*.7f;else->-row.width/2};val oy=when(anchor){"top"->row.label.size*.5f;"bottom"->-row.height-row.label.size*.5f;else->-row.height/2}
+            val gx=if(row.label.gap>=0)row.label.gap else row.label.size*.7f;val gy=if(row.label.gap>=0)row.label.gap else row.label.size*.5f
+            for(anchor in anchors){val ox=when(anchor){"left"->gx;"right"->-row.width-gx;else->-row.width/2};val oy=when(anchor){"top"->gy;"bottom"->-row.height-gy;else->-row.height/2}
                 val rect=Box(px+ox*scale-padding,py+oy*scale-padding,px+(ox+row.width)*scale+padding,py+(oy+row.height)*scale+padding)
                 if(rect.left<0||rect.top<0||rect.right>width||rect.bottom>height)continue
                 val indexes=keys(rect);if(indexes.any{k->cells[k]?.any{it.intersects(rect)}==true})continue

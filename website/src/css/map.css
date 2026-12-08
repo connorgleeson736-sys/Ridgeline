@@ -343,11 +343,9 @@ body.sheet-open .maplibregl-ctrl-bottom-left, body.sheet-open .maplibregl-ctrl-b
 .ta-option-kind { display: flex; gap: 6px; align-items: center; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #c42a4a; }
 .ta-options .ta-option { margin: 0; }
 .ta-options { flex-direction: column; align-items: stretch; }
-.food-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; border: 1.8px solid #1f6b42; background: #e9f6ee; vertical-align: middle; }
-.food-dot.full { background: #2f8f5b; }
-.food-dot.box { background: #fff; border-color: #ef3b5d; }
+.food-badge { display: inline-block; flex: none; vertical-align: middle; }
 .food-key { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
-.food-key .food-dot { margin-left: 6px; }
+.food-key .food-badge { margin-left: 6px; }
 .food-carries { list-style: none; margin: 6px 0; padding: 0; }
 .food-carries li { padding: 8px 2px; border-bottom: 1px solid var(--line); display: grid; gap: 2px; }
 .food-carries li.long { border-left: 3px solid #ef3b5d; padding-left: 8px; }
@@ -357,7 +355,7 @@ body.sheet-open .maplibregl-ctrl-bottom-left, body.sheet-open .maplibregl-ctrl-b
 .food-stop small { font-weight: 400; color: var(--muted); }
 .food-arrow { color: var(--muted); }
 .food-hitch .link { font-size: 12px; }
-.ta-food .hut-list button .food-dot { margin: 0 2px; }
+.ta-food .hut-list button .food-badge { margin: 0 2px; }
 .plain-list { margin: 4px 0 8px; padding-left: 18px; font-size: 13px; line-height: 1.45; }
 /* "Part of Te Araroa" on walks, tracks and huts. */
 .ta-link { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: center; margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, #ef3b5d 10%, var(--surface)); }
@@ -393,7 +391,7 @@ body.sheet-open .maplibregl-ctrl-bottom-left, body.sheet-open .maplibregl-ctrl-b
 .ta-step .arrow { font-size: 20px; line-height: 1; flex: none; margin-top: -2px; }
 .ta-step-name { min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ta-food-line { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0; font-size: 13.5px; }
-.ta-food-line .food-dot { margin-top: 4px; }
+.ta-food-line .food-badge { margin-top: 1px; }
 .ta-food-line small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
 .ta-food-line .link, .ta-options .link { padding: 0; font-size: inherit; }
 .ta-options { display: block; margin: 8px 0; font-size: 13px; }
@@ -417,11 +415,6 @@ body.sheet-open .maplibregl-ctrl-bottom-left, body.sheet-open .maplibregl-ctrl-b
 }
 .side-panel .side-top { justify-content: space-between; align-items: center; padding: 8px 10px 0; }
 .side-panel .back { border: 0; background: none; color: var(--link); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; padding: 4px 6px; }
-.food-dot.supermarket { background: #2f8f5b; border-color: #1f6b42; }
-.food-dot.store { background: #a8dcbc; border-color: #1f6b42; }
-.food-dot.cafe { background: #c98a4b; border-color: #6b4421; }
-.food-dot.box { background: #fff; border-color: #ef3b5d; }
-.food-dot { width: 8px; height: 8px; border-width: 1.5px; }
 .ta-sub { margin: 12px 0 4px; font-size: 13px; }
 .on-map { font-size: 12px; white-space: nowrap; }
 .on-map { min-height: 0; display: inline; padding: 0; }

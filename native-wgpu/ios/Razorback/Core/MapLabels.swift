@@ -227,9 +227,10 @@ final class LabelPlacement {
             }
             let previous = before[i]
             let anchors: [String] = row.label.variable ? ["top", "bottom", "left", "right"].sortedBy { (a: String) -> Int in a == previous ? 0 : 1 } : [row.label.anchor]
+            let gx: Float = row.label.gap >= 0 ? row.label.gap : row.label.size * 0.7, gy: Float = row.label.gap >= 0 ? row.label.gap : row.label.size * 0.5
             for anchor in anchors {
-                let ox: Float = anchor == "left" ? row.label.size * 0.7 : anchor == "right" ? -row.width - row.label.size * 0.7 : -row.width / 2
-                let oy: Float = anchor == "top" ? row.label.size * 0.5 : anchor == "bottom" ? -row.height - row.label.size * 0.5 : -row.height / 2
+                let ox: Float = anchor == "left" ? gx : anchor == "right" ? -row.width - gx : -row.width / 2
+                let oy: Float = anchor == "top" ? gy : anchor == "bottom" ? -row.height - gy : -row.height / 2
                 let rect = Box(px + ox * scale - padding, py + oy * scale - padding, px + (ox + row.width) * scale + padding, py + (oy + row.height) * scale + padding)
                 if rect.left < 0 || rect.top < 0 || rect.right > w || rect.bottom > h { continue }
                 let indexes = keys(rect)
