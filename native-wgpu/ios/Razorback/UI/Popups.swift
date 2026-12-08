@@ -6,10 +6,16 @@ import UIKit
 enum Popups {
     /// One menu choice; [danger] shows it in red below a line (Delete); [note] is a small
     /// heading that is not a choice (Download failed at 62%).
+    /// [icon] draws a 22 pt symbol before the label; [divider] draws a line above it.
     struct Item {
         let label: String; let danger: Bool; let note: Bool; let action: () -> Void
+        var icon: ((CGContext, CGRect) -> Void)? = nil; var divider = false; var description: String? = nil
         init(_ label: String, danger: Bool = false, note: Bool = false, _ action: @escaping () -> Void = {}) {
             self.label = label; self.danger = danger; self.note = note; self.action = action
+        }
+        init(_ label: String, icon: @escaping (CGContext, CGRect) -> Void, divider: Bool = false, description: String? = nil, _ action: @escaping () -> Void) {
+            self.label = label; self.danger = false; self.note = false; self.action = action
+            self.icon = icon; self.divider = divider; self.description = description
         }
     }
     enum Kind { case plain, primary, danger }
@@ -68,7 +74,7 @@ enum Popups {
     }
 
     /// A menu beside [anchor]: a rounded card of choices; a tap outside closes it.
-    static func menu(_ anchor: UIView, _ items: [Item]) {
+    static func menu(_ anchor: UIView, _ items: [Item], alignStart: Bool = false) {
         guard let c = cover(dim: false), let w = c.window else { return }
         let card = card(13, NativeUi.surface)
         card.layoutMargins = UIEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
@@ -84,10 +90,19 @@ enum Popups {
                 lined = true
                 let spacer = UIView(); spacer.pin(lineView(), top: 4, leading: 0, bottom: 4, trailing: 0); card.addArrangedSubview(spacer)
             }
+            if item.divider && !card.arrangedSubviews.isEmpty {
+                let spacer = UIView(); spacer.pin(lineView(), top: 4, leading: 0, bottom: 4, trailing: 0); card.addArrangedSubview(spacer)
+            }
             let b = ActionButton(type: .system)
             b.setTitle(item.label, for: .normal); b.titleLabel?.font = NativeUi.font(15); b.contentHorizontalAlignment = .leading
+            if let d = item.description { b.accessibilityLabel = d }
+            if let draw = item.icon {
+                let icon = DrawnView(draw); icon.isUserInteractionEnabled = false
+                b.pin(icon, leading: 16, width: 22, height: 22); icon.centerYAnchor.constraint(equalTo: b.centerYAnchor).isActive = true
+                b.titleEdgeInsets = UIEdgeInsets(top: 0, left: 34, bottom: 0, right: -34)
+            }
             b.setTitleColor(item.danger ? NativeUi.orange : NativeUi.ink, for: .normal)
-            b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 18, bottom: 0, right: 22)
+            b.contentEdgeInsets = UIEdgeInsets(top: 0, left: item.icon == nil ? 18 : 16, bottom: 0, right: item.icon == nil ? 22 : 56)
             b.heightAnchor.constraint(equalToConstant: 46).isActive = true
             b.widthAnchor.constraint(greaterThanOrEqualToConstant: 190).isActive = true
             b.action = { [weak c] in close(c); item.action() }
@@ -99,7 +114,7 @@ enum Popups {
         // Below the button, or above it when there is no room below; its right edge on the button's.
         let at = anchor.convert(anchor.bounds, to: w)
         let below = at.maxY + size.height + 12 < w.bounds.height - w.safeAreaInsets.bottom
-        let x = max(8, min(at.maxX - size.width, w.bounds.width - size.width - 8))
+        let x = max(8, min(alignStart ? at.minX : at.maxX - size.width, w.bounds.width - size.width - 8))
         let y = below ? at.maxY : max(w.safeAreaInsets.top + 8, at.minY - size.height)
         card.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
         c.alpha = 0; UIView.animate(withDuration: 0.12) { c.alpha = 1 }

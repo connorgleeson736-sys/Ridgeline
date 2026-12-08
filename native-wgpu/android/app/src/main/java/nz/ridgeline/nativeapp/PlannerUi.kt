@@ -124,7 +124,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Fills the kea menu's waypoint list (FieldUi); the function closes the menu. */
     var savedWaypoints:(LinearLayout,()->Unit)->Unit={_,_->}
     /** Create new: the list of things to make (route, track, waypoint, offline map, import, measure). */
-    var onCreateNew:()->Unit={newRoute()}
+    var onCreateNew:(View)->Unit={newRoute()}
     private var routeSheetOpen=false
     /** Bottom map controls move above the route sheet's overlapping edge. */
     var onMapCover:(Int)->Unit={}
@@ -481,17 +481,19 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         val fieldBox=FrameLayout(activity).apply{addView(field,FrameLayout.LayoutParams(-1,-1));addView(clear,FrameLayout.LayoutParams(dp(32),dp(32),Gravity.END or Gravity.CENTER_VERTICAL).apply{marginEnd=dp(4)})}
         top.addView(fieldBox,LinearLayout.LayoutParams(0,dp(40),1f))
         top.addView(TextView(activity).apply{text="✕";textSize=18f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);contentDescription="Close saved routes";background=NativeUi.pressable(activity,null);isClickable=true;setOnClickListener{hideKeyboard();dismissDrawer()}},LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginStart=dp(4)});sidebar.addView(top)
-        // Two tabs: Routes and Offline maps (⚠ on it while a download is unfinished); each starts
-        // with its own Create new. The sidebar opens on the tab used last.
+        // Create new, above the tabs: a small menu of everything to make (route, track, waypoint,
+        // offline map, Import GPX, measure).
+        val createButton=button("＋  Create new"){}.apply{textSize=13f}
+        createButton.setOnClickListener{onCreateNew(createButton)}
+        val buttons=LinearLayout(activity).apply{addView(createButton,LinearLayout.LayoutParams(0,dp(38),1f))}
+        sidebar.addView(buttons,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)});routesButtons=buttons
+        // Two tabs: Routes and Offline maps (⚠ on it while a download is unfinished). The
+        // sidebar opens on the tab used last.
         val tabs=LinearLayout(activity).apply{background=NativeUi.background(activity,NativeUi.chip,11);setPadding(dp(3),dp(3),dp(3),dp(3))}
         val routesTabView=TextView(activity).apply{text="Routes"};val offlineTabView=TextView(activity)
         for(v in listOf(routesTabView,offlineTabView)){v.textSize=13f;v.gravity=Gravity.CENTER;v.isClickable=true;tabs.addView(v,LinearLayout.LayoutParams(0,dp(34),1f))}
         sidebar.addView(tabs,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(6)})
         unfinishedView=offlineTabView
-        // Routes: one Create new, listing everything to make (Import GPX is in that list).
-        val createButton=button("＋  Create new"){onCreateNew()}.apply{textSize=13f}
-        val buttons=LinearLayout(activity).apply{addView(createButton,LinearLayout.LayoutParams(0,dp(38),1f))}
-        sidebar.addView(buttons,LinearLayout.LayoutParams(-1,-2));routesButtons=buttons
         // Combine with…: a dark strip naming the first route, and Cancel; tap a route below to join it.
         val banner=TextView(activity).apply{textSize=13.5f;setTextColor(NativeUi.onInk);setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2}
         val bannerRow=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(6),dp(4),dp(6));background=NativeUi.background(activity,NativeUi.ink,10);visibility=View.GONE
@@ -499,9 +501,6 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             addView(TextView(activity).apply{text="Cancel";textSize=13.5f;setTextColor(NativeUi.onInk);alpha=.8f;gravity=Gravity.CENTER;setPadding(dp(10),0,dp(10),0);isClickable=true;background=NativeUi.pressable(activity,null)
                 setOnClickListener{combineFrom=null;drawerStamp=null;renderDrawer()}},LinearLayout.LayoutParams(-2,dp(36)))}
         sidebar.addView(bannerRow,LinearLayout.LayoutParams(-1,-2));combineBanner=banner
-        // Offline maps: Create new opens the offline page (Paint, Region, Te Araroa).
-        val offlineButtons=button("＋  Create new"){dismissDrawer();onOffline()}.apply{textSize=13f;contentDescription="Create a new offline download"}
-        sidebar.addView(offlineButtons,LinearLayout.LayoutParams(-1,dp(38)))
         drawerList=NativeUi.column(activity)
         val results=NativeUi.column(activity).apply{visibility=View.GONE};searchResults=results
         val regions=NativeUi.column(activity)
@@ -515,14 +514,14 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             val offline=preferences.getBoolean("offlineTab",false)
             for((v,on)in listOf(routesTabView to !offline,offlineTabView to offline)){v.isSelected=on;v.setTextColor(if(on)NativeUi.onInk else NativeUi.ink);v.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
                 v.background=if(on)NativeUi.background(activity,NativeUi.ink,8) else NativeUi.pressable(activity,null)}
-            buttons.visibility=if(offline)View.GONE else View.VISIBLE;list.visibility=buttons.visibility;waypointBox.visibility=buttons.visibility
-            offlineButtons.visibility=if(offline)View.VISIBLE else View.GONE;regions.visibility=offlineButtons.visibility
+            list.visibility=if(offline)View.GONE else View.VISIBLE;waypointBox.visibility=list.visibility
+            regions.visibility=if(offline)View.VISIBLE else View.GONE
             showUnfinished()
         }
         routesTabView.setOnClickListener{preferences.edit().putBoolean("offlineTab",false).apply();applyTab()}
         offlineTabView.setOnClickListener{preferences.edit().putBoolean("offlineTab",true).apply();applyTab()}
         applyTab()
-        routesContent=listOf(tabs,buttons,offlineButtons,list,regions)
+        routesContent=listOf(buttons,tabs,list,regions)
         loadSearch()
         overlay.addView(sidebar,FrameLayout.LayoutParams(minOf(dp(300),activity.resources.displayMetrics.widthPixels-dp(64)),-1,Gravity.START).apply{setMargins(dp(10),dp(10),0,dp(10))})
         // Above any bottom bar (they are raised 12 dp), as the layers panel: the menu
@@ -576,7 +575,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         combineBanner?.let{b->val first=state.records.firstOrNull{it.id==from}
             (b.parent as? View)?.visibility=if(first!=null)View.VISIBLE else View.GONE
             if(first!=null)b.text="Combine ${first.name} with…"}
-        routesButtons?.visibility=if(from!=null)View.GONE else if(preferences.getBoolean("offlineTab",false))View.GONE else View.VISIBLE
+        routesButtons?.visibility=if(from!=null)View.GONE else View.VISIBLE
     }
     /** A route's ⋯: Close (when open), Rename, Combine with…, Export GPX and Delete. */
     private fun routeMenu(anchor:View,id:String){

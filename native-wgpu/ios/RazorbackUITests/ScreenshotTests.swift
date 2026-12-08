@@ -52,6 +52,7 @@ final class ScreenshotTests: XCTestCase {
         // The sidebar's Offline maps tab, then its Create new.
         let offlineTab = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Offline maps")).firstMatch
         if offlineTab.waitForExistence(timeout: 5) { offlineTab.tap(); sleep(1); keep("10b-offline-tab", app) }
+        let createNew = app.buttons["＋  Create new"]; if createNew.waitForExistence(timeout: 3) { createNew.tap(); sleep(1) }
         let offline = app.buttons["Create a new offline download"]
         if offline.waitForExistence(timeout: 5) {
             offline.tap(); sleep(4)
@@ -277,6 +278,7 @@ final class ScreenshotTests: XCTestCase {
         if clear.exists && clear.isHittable { clear.tap(); sleep(1) }
         let tab = element(app, "BEGINSWITH", "Offline maps")
         if tab.waitForExistence(timeout: 5) { tab.tap(); sleep(1) }
+        let createNew = app.buttons["＋  Create new"]; if createNew.waitForExistence(timeout: 3) { createNew.tap(); sleep(1) }
         let create = app.buttons["Create a new offline download"]
         guard create.waitForExistence(timeout: 5) else { return false }
         create.tap(); sleep(4); return true

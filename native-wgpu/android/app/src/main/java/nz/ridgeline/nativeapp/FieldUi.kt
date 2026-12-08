@@ -53,30 +53,18 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         setPadding(dp(10),0,dp(12),0);background=NativeUi.pressable(activity,NativeUi.background(activity,NativeUi.surface,18));elevation=dp(2).toFloat()
         isClickable=true;visibility=View.GONE;setOnClickListener{showRecording()}}
 
-    /** The kea menu's Create new list: Route, Track, Waypoint, Offline map, Import GPX, then
-     * Measure under a divider. Each row closes the list and the menu, then acts. */
-    fun showCreate(){
-        val list=NativeUi.column(activity)
-        var handle:Popups.Handle?=null
-        fun row(icon:Drawable,name:String,detail:String,description:String=name,action:()->Unit){
-            val r=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(2),dp(9),dp(2),dp(9));isClickable=true;background=NativeUi.pressable(activity,null);contentDescription=description
-                setOnClickListener{handle?.dismiss();planner.dismissDrawer();action()}}
-            r.addView(ImageView(activity).apply{setImageDrawable(icon)},LinearLayout.LayoutParams(dp(26),dp(26)).apply{marginEnd=dp(14)})
-            val words=NativeUi.column(activity)
-            words.addView(TextView(activity).apply{text=name;textSize=15f;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD)})
-            words.addView(TextView(activity).apply{text=detail;textSize=12.5f;setTextColor(NativeUi.detail)})
-            r.addView(words,LinearLayout.LayoutParams(0,-2,1f))
-            list.addView(r,LinearLayout.LayoutParams(-1,-2))
-        }
+    /** The kea menu's Create new: a small menu under the button (Route, Track, Waypoint,
+     * Offline map, Import GPX, then Measure under a line). A tap elsewhere closes it. */
+    fun showCreate(anchor:View){
         val idle=Recorder.state==Recorder.State.IDLE
-        row(PathIcon(ICON_ROUTE),"Route","Draw it on the map"){planner.newRoute()}
-        row(RecordIcon(),"Track",if(idle)"Record with GPS" else "Recording · ${FieldGeo.duration(Recorder.elapsed())}",if(idle)"Record a GPS track" else "Show recording"){recordTapped()}
-        row(WaypointIcon(0,true),"Waypoint","Here, or the map's centre","Add a waypoint here"){waypointHere()}
-        row(PathIcon(ICON_OFFLINE),"Offline map","Paint, region or Te Araroa","Create a new offline map"){planner.onOffline()}
-        row(PathIcon(ICON_IMPORT),"Import GPX","Routes and waypoints from a file"){planner.importGpx()}
-        list.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1).apply{topMargin=dp(4);bottomMargin=dp(4)})
-        row(RulerIcon().also{it.on=true},"Measure distance","Lines with true and magnetic bearings","Measure distance and bearing"){startMeasure(null)}
-        handle=Popups.dialog(activity,"Create new",view=list,buttons=listOf(Popups.Button("Cancel")))
+        fun go(action:()->Unit):()->Unit={planner.dismissDrawer();action()}
+        Popups.menu(anchor,listOf(
+            Popups.Item("Route",icon=PathIcon(ICON_ROUTE),action=go{planner.newRoute()}),
+            Popups.Item(if(idle)"Track" else "Track · ${FieldGeo.duration(Recorder.elapsed())}",icon=RecordIcon().also{it.state=Recorder.state},description=if(idle)"Record a GPS track" else "Show recording",action=go{recordTapped()}),
+            Popups.Item("Waypoint",icon=WaypointIcon(0,false),description="Add a waypoint here",action=go{waypointHere()}),
+            Popups.Item("Offline map",icon=PathIcon(ICON_OFFLINE),description="Create a new offline download",action=go{planner.onOffline()}),
+            Popups.Item("Import GPX",icon=PathIcon(ICON_IMPORT),action=go{planner.importGpx()}),
+            Popups.Item("Measure",icon=RulerIcon().also{it.on=true},divider=true,description="Measure distance and bearing",action=go{startMeasure(null)})),alignStart=true)
     }
     /** Simple line icons for the Create new list (24-unit paths, as the previews). */
     private inner class PathIcon(private val kind:Int):Drawable(){

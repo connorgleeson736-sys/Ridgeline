@@ -43,6 +43,7 @@ adb shell input tap $(at 50 45); sleep 10; shot 08-map-tap
 tapon ends "open planner" && { sleep 2; shot 09-routes-menu; }
 if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Mueller Hut"; sleep 6; shot 10-search; tapon eq "Clear search"; adb shell input keyevent 111; sleep 1; fi
 tapon starts "Offline maps" && { sleep 1; shot 10b-offline-tab; }
+tapon contains "Create new" && sleep 1
 if tapon eq "Create a new offline download"; then
   sleep 4; shot 11-offline-paint
   # Hold, then drag: a painted stroke.
@@ -71,7 +72,7 @@ fi
 # (a section with A and B on the map, then a tap that clears it), the Region page's pickers,
 # size card, keyboard and a started download, a hut, then the main pages in dark.
 cancel(){ tapon eq "Cancel" >/dev/null && sleep 1; }
-open_offline(){ tapon ends "open planner" || return 1; sleep 2; tapon starts "Offline maps"; sleep 1; tapon eq "Create a new offline download" || return 1; sleep 4; }
+open_offline(){ tapon ends "open planner" || return 1; sleep 2; tapon starts "Offline maps"; sleep 1; tapon contains "Create new" && sleep 1; tapon eq "Create a new offline download" || return 1; sleep 4; }
 adb shell am force-stop "$PKG"; sleep 2
 adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 20
 tapon ends "open planner"; sleep 2

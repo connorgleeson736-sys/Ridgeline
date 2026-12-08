@@ -520,36 +520,20 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     private func redrawButtons() { updateRecordLabel(); recordChipDrawn?.setNeedsDisplay() }
 
     // ---- Kea menu: Create new ----
-    /// The kea menu's Create new list: Route, Track, Waypoint, Offline map, Import GPX, then
-    /// Measure under a divider. Each row closes the list and the menu, then acts.
-    func showCreate() {
-        let list = NativeUi.column(spacing: 0)
-        var handle: Popups.Handle?
-        func row(_ name: String, _ detail: String, _ description: String? = nil, _ draw: @escaping (CGContext, CGRect) -> Void, _ action: @escaping () -> Void) {
-            let r = TapRow { [weak self] in handle?.dismiss(); self?.planner.dismissDrawer(); action() }
-            r.isAccessibilityElement = true; r.accessibilityLabel = description ?? name; r.accessibilityTraits = .button
-            let line = NativeUi.row(spacing: 14); line.isUserInteractionEnabled = false; line.alignment = .center
-            let icon = DrawnView(draw)
-            icon.widthAnchor.constraint(equalToConstant: 26).isActive = true; icon.heightAnchor.constraint(equalToConstant: 26).isActive = true
-            let words = NativeUi.column(spacing: 1)
-            words.addArrangedSubview(NativeUi.text(name, 15, bold: true))
-            words.addArrangedSubview(NativeUi.text(detail, 12.5, color: NativeUi.detail))
-            line.addArrangedSubview(icon); line.addArrangedSubview(words)
-            r.pin(line, top: 9, leading: 2, bottom: 9, trailing: 2)
-            list.addArrangedSubview(r)
-        }
+    /// The kea menu's Create new: a small menu under the button (Route, Track, Waypoint,
+    /// Offline map, Import GPX, then Measure under a line). A tap elsewhere closes it.
+    func showCreate(_ anchor: UIView) {
         let idle = recorder.state == .IDLE
-        row("Route", "Draw it on the map", nil, { c, b in FieldUi.drawCreate(c, b, 0) }) { [weak self] in self?.planner.newRoute() }
-        row("Track", idle ? "Record with GPS" : "Recording · \(FieldGeo.duration(recorder.elapsed()))", idle ? "Record a GPS track" : "Show recording",
-            { [weak self] c, b in self?.drawRecordIcon(c, b) }) { [weak self] in self?.recordTapped() }
-        row("Waypoint", "Here, or the map's centre", "Add a waypoint here", { c, b in
-            let w = b.height * 0.74; FieldUi.drawWaypoint(c, CGRect(x: b.midX - w / 2, y: b.minY, width: w, height: b.height), 0, pin: true) }) { [weak self] in self?.waypointHere() }
-        row("Offline map", "Paint, region or Te Araroa", "Create a new offline map", { c, b in FieldUi.drawCreate(c, b, 1) }) { [weak self] in self?.planner.onOffline() }
-        row("Import GPX", "Routes and waypoints from a file", nil, { c, b in FieldUi.drawCreate(c, b, 2) }) { [weak self] in self?.planner.importGpx() }
-        let rule = UIView(); rule.backgroundColor = NativeUi.line; rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        let ruleWrap = UIView(); ruleWrap.pin(rule, top: 4, leading: 0, bottom: 4, trailing: 0); list.addArrangedSubview(ruleWrap)
-        row("Measure distance", "Lines with true and magnetic bearings", "Measure distance and bearing", { c, b in FieldUi.drawRuler(c, b, true) }) { [weak self] in self?.startMeasure(nil) }
-        handle = Popups.dialog("Create new", view: list, buttons: [Popups.Button("Cancel")])
+        func go(_ action: @escaping () -> Void) -> () -> Void { { [weak self] in self?.planner.dismissDrawer(); action() } }
+        Popups.menu(anchor, [
+            Popups.Item("Route", icon: { c, b in FieldUi.drawCreate(c, b, 0) }, go { [weak self] in self?.planner.newRoute() }),
+            Popups.Item(idle ? "Track" : "Track · \(FieldGeo.duration(recorder.elapsed()))", icon: { [weak self] c, b in self?.drawRecordIcon(c, b) },
+                        description: idle ? "Record a GPS track" : "Show recording", go { [weak self] in self?.recordTapped() }),
+            Popups.Item("Waypoint", icon: { c, b in FieldUi.drawWaypoint(c, b, 0, pin: false) }, description: "Add a waypoint here", go { [weak self] in self?.waypointHere() }),
+            Popups.Item("Offline map", icon: { c, b in FieldUi.drawCreate(c, b, 1) }, description: "Create a new offline download", go { [weak self] in self?.planner.onOffline() }),
+            Popups.Item("Import GPX", icon: { c, b in FieldUi.drawCreate(c, b, 2) }, go { [weak self] in self?.planner.importGpx() }),
+            Popups.Item("Measure", icon: { c, b in FieldUi.drawRuler(c, b, true) }, divider: true, description: "Measure distance and bearing", go { [weak self] in self?.startMeasure(nil) }),
+        ], alignStart: true)
     }
     /// Line icons for the Create new list (24-unit paths): 0 route, 1 offline map, 2 import.
     static func drawCreate(_ c: CGContext, _ b: CGRect, _ kind: Int) {

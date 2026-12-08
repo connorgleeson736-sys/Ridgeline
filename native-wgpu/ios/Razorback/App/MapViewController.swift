@@ -134,7 +134,7 @@ final class MapViewController: UIViewController {
             field.onCover = { [weak self] cover in self?.mapCover(cover) }
             field.onInset = { [weak self] inset in guard let terrain = self?.terrain else { return }; terrain.bottomInset = Int(Double(inset) * terrain.pixelScaleValue) }
             planner.savedWaypoints = { [weak field] box, close in field?.fillWaypoints(box, close) }
-            planner.onCreateNew = { [weak field] in field?.showCreate() }
+            planner.onCreateNew = { [weak field] anchor in field?.showCreate(anchor) }
             // While a track records: a chip under Locate (time and distance) that opens its bar.
             mapHost.pin(field.recordChip, top: 118, leading: 10, height: 36)
         }

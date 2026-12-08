@@ -16,11 +16,12 @@ import android.widget.*
  * menu, a rounded card in the middle for a dialog, a small dark pill for a message. */
 internal object Popups {
     private fun dp(a:Activity,v:Int)=NativeUi.dp(a,v)
-    /** One menu choice; [danger] shows it in red below a line (Delete). */
-    class Item(val label:String,val danger:Boolean=false,val note:Boolean=false,val action:()->Unit={})
+    /** One menu choice; [danger] shows it in red below a line (Delete); [icon] before the label;
+     * [divider] draws a line above it. */
+    class Item(val label:String,val danger:Boolean=false,val note:Boolean=false,val icon:android.graphics.drawable.Drawable?=null,val divider:Boolean=false,val description:String?=null,val action:()->Unit={})
 
     /** A menu beside [anchor]: a rounded card of choices; a tap outside closes it. */
-    fun menu(anchor:View,items:List<Item>){
+    fun menu(anchor:View,items:List<Item>,alignStart:Boolean=false){
         val a=anchor.context as? Activity?:return
         val card=NativeUi.column(a).apply{setPadding(0,dp(a,6),0,dp(a,6));background=NativeUi.background(a,NativeUi.surface,13);elevation=dp(a,12).toFloat()}
         val popup=PopupWindow(card,ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT,true).apply{
@@ -31,7 +32,10 @@ internal object Popups {
             if(item.note){card.addView(TextView(a).apply{text=item.label;textSize=13f;setTextColor(NativeUi.orange);setTypeface(null,Typeface.BOLD);setPadding(dp(a,18),dp(a,8),dp(a,22),dp(a,8))},LinearLayout.LayoutParams(-1,-2))
                 card.addView(View(a).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1).apply{bottomMargin=dp(a,4)});continue}
             if(item.danger&&!lined&&card.childCount>0){lined=true;card.addView(View(a).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1).apply{topMargin=dp(a,4);bottomMargin=dp(a,4)})}
+            if(item.divider&&card.childCount>0)card.addView(View(a).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1).apply{topMargin=dp(a,4);bottomMargin=dp(a,4)})
             card.addView(TextView(a).apply{text=item.label;textSize=15f;gravity=Gravity.CENTER_VERTICAL;minWidth=dp(a,190)
+                item.description?.let{contentDescription=it}
+                item.icon?.let{it.setBounds(0,0,dp(a,22),dp(a,22));setCompoundDrawablesRelative(it,null,null,null);compoundDrawablePadding=dp(a,12)}
                 setTextColor(if(item.danger)NativeUi.orange else NativeUi.ink);setPadding(dp(a,18),0,dp(a,22),0)
                 isClickable=true;background=NativeUi.pressable(a,null);setOnClickListener{popup.dismiss();item.action()}},LinearLayout.LayoutParams(-1,dp(a,46)))
         }
@@ -40,7 +44,7 @@ internal object Popups {
         val at=IntArray(2);anchor.getLocationInWindow(at)
         val screen=a.window.decorView.height
         val below=at[1]+anchor.height+card.measuredHeight+dp(a,12)<screen
-        val x=(at[0]+anchor.width-card.measuredWidth).coerceAtLeast(dp(a,8))
+        val x=(if(alignStart)at[0] else at[0]+anchor.width-card.measuredWidth).coerceAtLeast(dp(a,8))
         val y=if(below)at[1]+anchor.height else (at[1]-card.measuredHeight).coerceAtLeast(dp(a,8))
         popup.showAtLocation(anchor,Gravity.TOP or Gravity.START,x,y)
     }

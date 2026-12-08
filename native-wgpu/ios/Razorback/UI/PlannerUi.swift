@@ -61,7 +61,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     /// Saved waypoints in the Routes tab (FieldUi fills it).
     var savedWaypoints: (UIStackView, @escaping () -> Void) -> Void = { _, _ in }
     /// Create new: the list of things to make (route, track, waypoint, offline map, import, measure).
-    lazy var onCreateNew: () -> Void = { [weak self] in self?.newRoute() }
+    lazy var onCreateNew: (UIView) -> Void = { [weak self] _ in self?.newRoute() }
     /// Today's avalanche danger on the route (shown when the sheet is raised).
     let avalanche = AvalancheNotice()
     private var avalancheLine: [Coordinate] = [], avalancheHigh: Double?
@@ -522,8 +522,16 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         close.widthAnchor.constraint(equalToConstant: 40).isActive = true; close.heightAnchor.constraint(equalToConstant: 40).isActive = true
         top.addArrangedSubview(close)
         let topWrap = UIView(); topWrap.pin(top, top: 8, leading: 0, bottom: 2, trailing: 0); column.addArrangedSubview(topWrap)
-        // Two tabs: Routes and Offline maps (⚠ on it while a download is unfinished); each starts
-        // with its own Create new. The sidebar opens on the tab used last.
+        // Create new, above the tabs: a small menu of everything to make (route, track, waypoint,
+        // offline map, Import GPX, measure).
+        let createButton = NativeUi.button("＋  Create new") {}; createButton.titleLabel?.font = NativeUi.buttonFont(13)
+        (createButton as? ActionButton)?.action = { [weak self, weak createButton] in if let b = createButton { self?.onCreateNew(b) } }
+        let buttons = NativeUi.row(spacing: 6); buttons.alignment = .fill; buttons.distribution = .fillEqually
+        buttons.addArrangedSubview(createButton)
+        buttons.heightAnchor.constraint(equalToConstant: 38).isActive = true
+        let buttonsWrap = UIView(); buttonsWrap.pin(buttons, top: 8, leading: 0, bottom: 0, trailing: 0); column.addArrangedSubview(buttonsWrap); routesButtons = buttonsWrap
+        // Two tabs: Routes and Offline maps (⚠ on it while a download is unfinished). The
+        // sidebar opens on the tab used last.
         let tabs = UIView(); tabs.backgroundColor = NativeUi.chip; tabs.layer.cornerRadius = 11
         let tabRow = UIStackView(); tabRow.axis = .horizontal; tabRow.distribution = .fillEqually
         tabs.pin(tabRow, top: 3, leading: 3, bottom: 3, trailing: 3)
@@ -537,12 +545,6 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         }
         let tabsWrap = UIView(); tabsWrap.pin(tabs, top: 8, leading: 0, bottom: 6, trailing: 0); column.addArrangedSubview(tabsWrap)
         unfinishedView = offlineTab
-        // Routes: one Create new, listing everything to make (Import GPX is in that list).
-        let createButton = NativeUi.button("＋  Create new") { [weak self] in self?.onCreateNew() }; createButton.titleLabel?.font = NativeUi.buttonFont(13)
-        let buttons = NativeUi.row(spacing: 6); buttons.alignment = .fill; buttons.distribution = .fillEqually
-        buttons.addArrangedSubview(createButton)
-        buttons.heightAnchor.constraint(equalToConstant: 38).isActive = true
-        column.addArrangedSubview(buttons); routesButtons = buttons
         // Combine with…: a dark strip naming the first route, and Cancel; tap a route below to join it.
         let banner = NativeUi.text("", 13.5, color: NativeUi.onInk, bold: true); banner.numberOfLines = 2
         banner.setContentHuggingPriority(.defaultLow, for: .horizontal); banner.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -554,11 +556,6 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         let bannerBox = UIView(); bannerBox.backgroundColor = NativeUi.ink; bannerBox.layer.cornerRadius = 10; bannerBox.isHidden = true
         bannerBox.pin(bannerRow, top: 6, leading: 12, bottom: 6, trailing: 4)
         column.addArrangedSubview(bannerBox); combineBanner = banner
-        // Offline maps: Create new opens the offline page (Paint, Region, Te Araroa).
-        let offlineButton = NativeUi.button("＋  Create new") { [weak self] in self?.dismissDrawer(); self?.onOffline() }
-        offlineButton.titleLabel?.font = NativeUi.buttonFont(13); offlineButton.accessibilityLabel = "Create a new offline download"
-        offlineButton.heightAnchor.constraint(equalToConstant: 38).isActive = true
-        column.addArrangedSubview(offlineButton)
         let list = NativeUi.column(); drawerList = list
         let results = NativeUi.column(); results.isHidden = true; searchResults = results
         let scroll = UIScrollView(); let inner = NativeUi.column()
@@ -569,7 +566,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         column.addArrangedSubview(scroll)
         savedRegions(regions) { [weak self] in self?.dismissDrawer() }
         savedWaypoints(waypointBox) { [weak self] in self?.dismissDrawer() }
-        applyTab = { [weak self, weak routesTab, weak offlineTab, weak buttons, weak offlineButton, weak list, weak regions, weak waypointBox] in
+        applyTab = { [weak self, weak routesTab, weak offlineTab, weak buttonsWrap, weak list, weak regions, weak waypointBox] in
             guard let self = self else { return }
             let offline = self.preferences.bool(forKey: "offlineTab")
             routesTab?.text = "Routes"
@@ -577,12 +574,12 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
                 v?.backgroundColor = on ? NativeUi.ink : .clear; v?.textColor = on ? NativeUi.onInk : NativeUi.ink; v?.font = NativeUi.font(13, bold: on)
                 v?.accessibilityTraits = on ? [.button, .selected] : .button
             }
-            buttons?.isHidden = offline || self.combineFrom != nil; list?.isHidden = offline; waypointBox?.isHidden = offline || waypointBox?.arrangedSubviews.isEmpty != false
-            offlineButton?.isHidden = !offline; regions?.isHidden = !offline
+            buttonsWrap?.isHidden = self.combineFrom != nil; list?.isHidden = offline; waypointBox?.isHidden = offline || waypointBox?.arrangedSubviews.isEmpty != false
+            regions?.isHidden = !offline
             self.showUnfinished()
         }
         applyTab()
-        routesContent = [tabsWrap, buttons, offlineButton, list, waypointBox, regions]
+        routesContent = [buttonsWrap, tabsWrap, list, waypointBox, regions]
         loadSearch()
         let width = min(300, root.bounds.width - 64)
         overlay.pin(sidebar, top: 10, leading: 10, bottom: 10, width: width, guide: overlay.safeAreaLayoutGuide)
@@ -709,7 +706,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         let first = state.records.first { $0.id == from }
         combineBanner?.superview?.superview?.isHidden = first == nil
         if let f = first { combineBanner?.text = "Combine \(f.name) with…" }
-        routesButtons?.isHidden = from != nil || preferences.bool(forKey: "offlineTab")
+        routesButtons?.isHidden = from != nil
     }
     /// A route: its preview, name and length; tap to open it, ⋯ for the rest.
     private func makeCard(_ row: RouteSummary) -> Card {

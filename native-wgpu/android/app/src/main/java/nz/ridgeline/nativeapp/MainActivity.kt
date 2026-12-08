@@ -245,7 +245,7 @@ class MainActivity:Activity(){
         val launcher=MapControls.logo(this){layersUi.dismiss();planner.showRoutes()}
         mapHost.addView(launcher,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(10)})
         mapHost.addView(location.button,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(62)})
-        planner.onCreateNew={field.showCreate()}
+        planner.onCreateNew={anchor->field.showCreate(anchor)}
         // While a track records: a chip under Locate (time and distance) that opens its bar.
         mapHost.addView(field.recordChip,FrameLayout.LayoutParams(-2,dp(36),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(118)})
         val perspective=MapControls.Perspective(this){enabled->loader.mapSettings.change{it.copy(threeD=enabled,base=if(enabled&&it.base==MapSettings.Base.TOPO)it.lastPhoto else it.base)}}
