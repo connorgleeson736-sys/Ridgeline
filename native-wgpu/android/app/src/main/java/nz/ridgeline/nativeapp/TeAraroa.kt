@@ -284,13 +284,15 @@ internal class TeAraroa private constructor(
                     .sortedBy{when{Regex("closure",RegexOption.IGNORE_CASE).containsMatchIn(it.status)->0;Regex("warning",RegexOption.IGNORE_CASE).containsMatchIn(it.status)->1;else->2}}
             }
             /** DOC's alerts for a walk, track or hut (www.doc.govt.nz/api/alerts/guid/…). */
+            /** DOC's own list, or the site's relay of it ({"alerts":[{summary, description, date, note}]}). */
             fun parseDoc(text:String):List<Alert>{
-                val t=text.trim();if(!t.startsWith("["))return emptyList()
-                val a=JSONArray(t)
+                val t=text.trim()
+                val relayed=t.startsWith("{")
+                val a=if(relayed)org.json.JSONObject(t).optJSONArray("alerts")?:return emptyList() else if(t.startsWith("["))JSONArray(t) else return emptyList()
                 return (0 until min(30,a.length())).mapNotNull{i->val o=a.optJSONObject(i)?:return@mapNotNull null
                     fun s(k:String)=if(o.isNull(k))"" else o.optString(k,"")
                     val summary=s("summary").take(400);val body=Html.text(s("description")).take(8000)
-                    if(summary.isBlank()&&body.isBlank())null else Alert(summary.ifBlank{"Alert"},s("subText").take(300),null,null,body,s("displayDate").take(80))}
+                    if(summary.isBlank()&&body.isBlank())null else Alert(summary.ifBlank{"Alert"},s(if(relayed)"note" else "subText").take(300),null,null,body,s(if(relayed)"date" else "displayDate").take(80))}
             }
         }
     }

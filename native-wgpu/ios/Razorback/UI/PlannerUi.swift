@@ -151,7 +151,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             guard let self = self else { return }
             chartWrap.isHidden = !expanded; self.spacer.isHidden = expanded; self.heading.isHidden = !expanded
             self.summary.isHidden = !(expanded && self.controller.state.drawing && !(self.summary.text ?? "").isEmpty)
-            if !expanded { self.chart.clearInspection() }
+            if !expanded && self.chart.rangeEnds() == nil { self.chart.clearInspection() }
             self.showWaypointButton()
         }
         for b in rangeBadges { mapHost.addSubview(b) }

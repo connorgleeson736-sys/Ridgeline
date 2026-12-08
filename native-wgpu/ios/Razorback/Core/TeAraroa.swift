@@ -398,16 +398,20 @@ final class TeAraroa {
             return out.sortedBy { closure.containsMatchIn($0.status) ? 0 : warning.containsMatchIn($0.status) ? 1 : 2 }
         }
         /// DOC's alerts for a walk, track or hut (www.doc.govt.nz/api/alerts/guid/…).
+        /// DOC's own list, or the site's relay of it ({"alerts":[{summary, description, date, note}]}).
         static func parseDoc(_ text: String) -> [Alert] {
             let t = text.ktrim
-            guard t.hasPrefix("["), let a = try? JSONArray(t) else { return [] }
+            let relayed = t.hasPrefix("{")
+            let list: JSONArray?
+            if relayed { list = (try? JSONObject(t))?.optJSONArray("alerts") } else if t.hasPrefix("[") { list = try? JSONArray(t) } else { list = nil }
+            guard let a = list else { return [] }
             var out: [Alert] = []
             for i in 0..<min(30, a.length()) {
                 guard let o = a.optJSONObject(i) else { continue }
                 func s(_ k: String) -> String { o.isNull(k) ? "" : o.optString(k, "") }
                 let summary = s("summary").take(400), body = Html.text(s("description")).take(8000)
                 if summary.isBlank && body.isBlank { continue }
-                out.append(Alert(summary.isBlank ? "Alert" : summary, s("subText").take(300), nil, nil, body, s("displayDate").take(80)))
+                out.append(Alert(summary.isBlank ? "Alert" : summary, s(relayed ? "note" : "subText").take(300), nil, nil, body, s(relayed ? "date" : "displayDate").take(80)))
             }
             return out
         }

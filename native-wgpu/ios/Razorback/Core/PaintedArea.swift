@@ -89,8 +89,11 @@ final class PaintedArea {
         } }
         paint(PaintedArea.key(cell(cx), cell(cy)), detail)
     }
+    /// True where a brush at a detail must leave a cell as it is (key, brush detail, the cell's
+    /// detail): a track's line at a higher detail. Called with the lock held.
+    var keep: ((Int, Int, Int) -> Bool)?
     private func paint(_ key: Int, _ detail: Int) {
-        if detail < 0 { set(key, -1) } else if cells.count < PaintedArea.MAX_CELLS || cells[key] != nil { set(key, detail) }
+        if detail < 0 { set(key, -1) } else if keep?(key, detail, cells[key] ?? -1) == true { return } else if cells.count < PaintedArea.MAX_CELLS || cells[key] != nil { set(key, detail) }
     }
     /// Dabs every [r]/2 along a straight segment.
     func line(_ ax: Double, _ ay: Double, _ bx: Double, _ by: Double, _ r: Double, _ detail: Int) {
@@ -169,6 +172,56 @@ final class PaintedArea {
         return GeoBounds(Double(x0) / n * 360 - 180, CameraMath.latitude(Double(y1 + 1) / n), Double(x1 + 1) / n * 360 - 180, CameraMath.latitude(Double(y0) / n))
     }
     static func key(_ x: Int, _ y: Int) -> Int { (y << 16) | (x & 0xffff) }
+    /// An n×n RGBA coverage image of [cells] around (cx, cy) ± half (Mercator 0..1), and its
+    /// bounds (west, north, east, south). The image is locked to the cells' grid: a texel is a
+    /// whole number of cells (or a cell a whole number of texels) and its window starts on a texel
+    /// edge, so a painted shape looks the same at every zoom (sampling between cells made its edges
+    /// jump). A texel part painted is drawn fainter ([alpha] when whole); [under] gives the colour
+    /// (ARGB, 0 for none) where nothing is painted.
+    static func raster(_ cells: [Int: Int], _ cx: Double, _ cy: Double, _ half: Double, _ n: Int, _ alpha: Int,
+                       under: ((Double, Double) -> UInt32)? = nil) -> ([UInt8], [Double]) {
+        let g = GRID
+        var out = [UInt8](repeating: 0, count: n * n * 4)
+        let k = Int(ceil(log2(2 * half * Double(g) / Double(n)))).coerceIn(-8, 16)
+        let texel = pow(2.0, Double(k)) / Double(g)
+        let x0 = Int(floor((cx - half) / texel)), y0 = Int(floor((cy - half) / texel))
+        let wx = Double(x0) * texel, wy = Double(y0) * texel, span = Double(n) * texel
+        func floorDiv(_ a: Int, _ b: Int) -> Int { a >= 0 ? a / b : -((-a + b - 1) / b) }
+        var share = [Float](repeating: 0, count: n * n), best = [Int](repeating: -1, count: n * n)
+        if k <= 0 {
+            let per = 1 << -k
+            for row in 0..<n {
+                let y = floorDiv(y0 + row, per)
+                if y < 0 || y >= g { continue }
+                for col in 0..<n {
+                    let x = floorDiv(x0 + col, per)
+                    if x < 0 || x >= g { continue }
+                    if let d = cells[key(x, y)], d >= 0 { let i = row * n + col; share[i] = 1; best[i] = d }
+                }
+            }
+        } else {
+            let per = 1 << k, whole = Float(per) * Float(per)
+            for (cell, d) in cells where d >= 0 {
+                let col = floorDiv(cell & 0xffff, per) - x0, row = floorDiv(cell >> 16, per) - y0
+                if col < 0 || col >= n || row < 0 || row >= n { continue }
+                let i = row * n + col; share[i] += 1 / whole; if d > best[i] { best[i] = d }
+            }
+        }
+        for row in 0..<n {
+            let my = wy + (Double(row) + 0.5) * texel
+            for col in 0..<n {
+                let i = row * n + col
+                let argb: UInt32
+                if best[i] >= 0 {
+                    let a = Int((Float(alpha) * min(1, share[i])).rounded()).coerceIn(min(40, alpha), 255)
+                    argb = (COLORS[best[i]] & 0xffffff) | UInt32(a) << 24
+                } else { argb = under?(wx + (Double(col) + 0.5) * texel, my) ?? 0 }
+                let o = i * 4
+                out[o] = UInt8(argb >> 16 & 255); out[o + 1] = UInt8(argb >> 8 & 255); out[o + 2] = UInt8(argb & 255); out[o + 3] = UInt8(argb >> 24)
+            }
+        }
+        return (out, [wx, wy, wx + span, wy + span])
+    }
     private static func pack(_ x: Int, _ y: Int) -> Int64 { Int64(x) << 32 | (Int64(y) & 0xffffffff) }
     static func metersToMercator(_ meters: Double, _ latitude: Double) -> Double { meters / (40_075_016.686 * cos(latitude * .pi / 180)) }
     /// Paint colour index for a stored imagery zoom, or -1 (below Overview).

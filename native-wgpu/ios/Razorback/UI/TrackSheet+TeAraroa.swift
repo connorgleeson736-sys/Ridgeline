@@ -469,12 +469,27 @@ final class LiveStore {
     func get(_ url: String, _ callback: @escaping (String?) -> Void) {
         lock.lock(); let hit = cache[url]; lock.unlock()
         if let h = hit, h.0 > Date() { callback(h.1); return }
-        guard let u = URL(string: url) else { callback(nil); return }
+        // DOC's alerts come through the site's relay first (cached at the edge, as the website
+        // reads them), and from DOC itself when the relay cannot be reached.
+        if url.hasPrefix(LiveStore.DOC_ALERTS) {
+            fetch(LiveStore.RELAY + String(url.dropFirst(LiveStore.DOC_ALERTS.count))) { [weak self] relayed in
+                if let r = relayed, r.ktrim.hasPrefix("{\"alerts\"") { self?.done(url, r, callback) }
+                else { self?.fetch(url) { self?.done(url, $0, callback) } }
+            }
+        } else { fetch(url) { [weak self] in self?.done(url, $0, callback) } }
+    }
+    static let DOC_ALERTS = "https://www.doc.govt.nz/api/alerts/guid/"
+    static let RELAY = "https://razorbackmaps.co.nz/api/doc-alerts/"
+    private func fetch(_ url: String, _ got: @escaping (String?) -> Void) {
+        guard let u = URL(string: url) else { got(nil); return }
         var request = URLRequest(url: u); request.setValue("application/json", forHTTPHeaderField: "Accept")
-        session.dataTask(with: request) { [weak self] data, response, error in
-            guard let self = self else { return }
+        session.dataTask(with: request) { data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            var body: String? = error == nil && status == 200 ? data.map { String(decoding: $0, as: UTF8.self) } : error == nil && status == 204 ? "[]" : nil
+            got(error == nil && status == 200 ? data.map { String(decoding: $0, as: UTF8.self) } : error == nil && status == 204 ? "[]" : nil)
+        }.resume()
+    }
+    private func done(_ url: String, _ fetched: String?, _ callback: @escaping (String?) -> Void) {
+            var body = fetched
             var fromSaved = false
             if let b = body {
                 self.save(url, url.hasPrefix(TeAraroa.TRUST_API) ? (TeAraroa.Alert.trustAlertsOnly(b) ?? b) : b)
@@ -485,7 +500,6 @@ final class LiveStore {
             }
             self.lock.lock(); self.cache[url] = (Date().addingTimeInterval(body != nil && !fromSaved ? 600 : 60), body); self.lock.unlock()
             DispatchQueue.main.async { callback(body) }
-        }.resume()
     }
 }
 

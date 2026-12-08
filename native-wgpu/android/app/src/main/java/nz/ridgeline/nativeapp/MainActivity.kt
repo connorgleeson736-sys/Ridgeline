@@ -231,13 +231,11 @@ class MainActivity:Activity(){
         field.onInset={terrain.bottomInset=it}
         planner.savedWaypoints={box,close->field.fillWaypoints(box,close)}
         // Waypoints near a track or route: pins on its profile. Routes: Add waypoint (tap the line).
-        trackSheet.nearWaypoints={line->field.near(line)}
-        trackSheet.chartPinIcon={kind->field.badgeIcon(kind)}
         planner.nearWaypoints={line->field.near(line)}
         planner.chartPinIcon={kind->field.badgeIcon(kind)}
         planner.onPlaceWaypoint={line,back->field.placeOn(line,back)}
         planner.onRouteClosed={field.cancelPlace()}
-        field.onWaypoints={trackSheet.refreshPins();planner.refreshPins()}
+        field.onWaypoints={planner.refreshPins()}
         avalanche=AvalancheUi(this,mapHost,terrain,loader,mapLayers)
         field.onRecordChip={avalanche.lowered=it};avalanche.lowered=field.recordChip.visibility==View.VISIBLE
         // While drawing: a small note like the status message; tap it to finish.

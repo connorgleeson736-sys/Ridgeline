@@ -152,14 +152,6 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private val saveButton=TextView(activity).apply{
         text="Save as route";textSize=14f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD)
         background=NativeUi.pressable(activity,GradientDrawable().apply{setColor(Color.TRANSPARENT);cornerRadius=dpf(12f);setStroke(dp(1),NativeUi.line)});isClickable=true;visibility=View.GONE}
-    /** Saved waypoints near a line (distance along, name, kind), shown on its profile. */
-    var nearWaypoints:(List<Coordinate>)->List<Triple<Double,String,Int>> ={emptyList()}
-    /** A waypoint kind's badge, drawn on the profile. */
-    var chartPinIcon:(Int)->android.graphics.drawable.Drawable?
-        get()=chart.pinIcon
-        set(v){chart.pinIcon=v}
-    /** The waypoints changed: the profile's pins follow. */
-    fun refreshPins(){if(visible&&lineNow.size>=2)chart.pins=nearWaypoints(lineNow)}
     /** Te Araroa pages: download this stretch of trail for offline use. */
     private val offlineButton=TextView(activity).apply{
         text="Download for offline";textSize=14f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD)
@@ -269,14 +261,26 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         grip.contentDescription=if(level==2)"Collapse track summary" else "Expand track summary"
     }
     private fun settle(l:Int){level=l.coerceIn(0,2);if(level==0)bodyScroll.smoothScrollTo(0,0);place(true)}
-    private fun begin(rawY:Float){dragging=true;startY=rawY;panel.animate().cancel();slidingTo=Float.NaN;startShift=panel.translationY}
-    private fun drag(rawY:Float){if(dragging){panel.translationY=(startShift+rawY-startY).coerceIn(0f,full().toFloat());cover()}}
+    /** Recent finger positions (time, rawY) for the fling's speed, over the last tenth of a second. */
+    private val trail=ArrayDeque<Pair<Long,Float>>()
+    private fun record(rawY:Float){val now=android.os.SystemClock.uptimeMillis();trail.addLast(now to rawY);while(trail.size>2&&now-trail.first().first>100)trail.removeFirst()}
+    /** Upward speed in pixels a second (negative: down). */
+    private fun speed():Float{val a=trail.firstOrNull()?:return 0f;val b=trail.last();val dt=b.first-a.first;return if(dt<8)0f else (a.second-b.second)*1000f/dt}
+    private fun begin(rawY:Float){dragging=true;startY=rawY;panel.animate().cancel();slidingTo=Float.NaN;startShift=panel.translationY;trail.clear();record(rawY)}
+    private fun drag(rawY:Float){if(dragging){record(rawY);panel.translationY=(startShift+rawY-startY).coerceIn(0f,full().toFloat());cover()}}
     private fun finish(rawY:Float){
         if(!dragging)return;dragging=false
         val shown=full()-panel.translationY
         val nearest=(0..2).minByOrNull{abs(stop(it)-shown)}!!
         val moved=startY-rawY
-        settle(when{moved>dp(32)&&nearest<=level->level+1;moved< -dp(32)&&nearest>=level->level-1;else->nearest})
+        record(rawY)
+        // A fling is projected to where it would coast to (as iOS sheets do: the speed times a
+        // short deceleration); a hard, long one that lands past the middle skips it.
+        val v=speed();val projected=shown+v*.3f
+        val far=(0..2).minByOrNull{abs(stop(it)-projected)}!!
+        val hard=abs(v)>dp(2200)
+        settle(when{hard&&abs(far-level)==2&&(far>level)==(v>0)->far
+            moved>dp(32)&&nearest<=level->level+1;moved< -dp(32)&&nearest>=level->level-1;else->nearest})
     }
 
     private var request=0L
@@ -296,7 +300,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         trackTitle=title;walkTitle.visibility=View.GONE;sections.removeAllViews();sections.visibility=View.GONE
         intro.visibility=View.GONE;intro.text="";factsScroll.visibility=View.GONE;facts.removeAllViews();huts.removeAllViews();huts.visibility=View.GONE;page.visibility=View.GONE;page.text="DOC page"
         aside.removeAllViews();taTop.removeAllViews();taTop.visibility=View.GONE;taBelow.removeAllViews();taBelow.visibility=View.GONE;docAlerts.removeAllViews();docAlerts.visibility=View.GONE;lastAlerts=null
-        taLink.removeAllViews();taLink.visibility=View.GONE;saveButton.visibility=View.GONE;offlineButton.visibility=View.GONE;offlineStatus.visibility=View.GONE;fine.visibility=View.GONE;statsRow.visibility=View.VISIBLE;chart.markers=emptyList();chart.pins=emptyList()
+        taLink.removeAllViews();taLink.visibility=View.GONE;saveButton.visibility=View.GONE;offlineButton.visibility=View.GONE;offlineStatus.visibility=View.GONE;fine.visibility=View.GONE;statsRow.visibility=View.VISIBLE;chart.markers=emptyList()
         onLine(null,null);onPoint(null);onRange(emptyList());loader.cancelTrackProfile();chart.showAll();lineNow=emptyList();avalanche.update(emptyList(),null)
         if(panel.visibility!=View.VISIBLE){panel.visibility=View.VISIBLE;panel.translationY=full().toFloat()}
         if(!wasVisible)onShown()
@@ -720,7 +724,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
                     val total=DocTracks.length(line)
                     lineFound(id,line.reversed(),found.map{p->Part(p.title,p.detail,p.spans.map{(a,b)->total-b to total-a}.reversed(),p.blocks)},true,pieces);return@trackProfile}
             }
-            chart.data(values);chart.pins=nearWaypoints(line);val totals=NativeGeo.totals(values.map{it.height});val measured=values.count{it.height!=null}>=2
+            chart.data(values);val totals=NativeGeo.totals(values.map{it.height});val measured=values.count{it.height!=null}>=2
             wholeStats=arrayOf(values.lastOrNull()?.let{distance(it.distance)}?:wholeStats[0],if(measured&&totals.complete)metres(totals.ascent)else null,
                 if(measured&&totals.complete)metres(totals.descent)else null,totals.high?.let(::metres))
             if(selected<0)for(i in 0..3)stats[i].value(wholeStats[i])else select(selected,false)
@@ -1251,18 +1255,23 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private fun live(url:String,callback:(String?)->Unit){
         synchronized(liveCache){liveCache[url]}?.takeIf{it.first>System.currentTimeMillis()}?.let{callback(it.second);return}
         runCatching{liveIo.execute{
-            var body=runCatching{(java.net.URL(url).openConnection() as java.net.HttpURLConnection).run{
+            fun fetch(from:String)=runCatching{(java.net.URL(from).openConnection() as java.net.HttpURLConnection).run{
                 connectTimeout=8000;readTimeout=15000;setRequestProperty("Accept","application/json")
                 try{when(responseCode){200->inputStream.use{String(it.readBytes(),Charsets.UTF_8)};204->"[]";else->null}}finally{disconnect()}}}.getOrNull()
+            // DOC's alerts come through the site's relay first (cached at the edge, as the website
+            // reads them), and from DOC itself when the relay cannot be reached.
+            var body=if(url.startsWith(DOC_ALERTS))fetch(RELAY+url.removePrefix(DOC_ALERTS))?.takeIf{it.trimStart().startsWith("{\"alerts\"")}?:fetch(url) else fetch(url)
             // Kept small: the Trust's section data reduced to its alerts.
             if(body!=null){snapshots.save(url,if(url.startsWith(TeAraroa.TRUST_API))TeAraroa.Alert.trustAlertsOnly(body)?:body else body);liveSaved.remove(url)}
             else snapshots.load(url)?.let{(saved,at)->body=saved;liveSaved[url]=at}
             synchronized(liveCache){liveCache[url]=System.currentTimeMillis()+(if(body!=null&&!liveSaved.containsKey(url))600_000L else 60_000L) to body}
             main.post{callback(body)}}}.onFailure{callback(null)}
     }
+    private val DOC_ALERTS="https://www.doc.govt.nz/api/alerts/guid/"
+    private val RELAY="https://razorbackmaps.co.nz/api/doc-alerts/"
     /** DOC's current alerts for a walk, track or hut, below the chart and introduction. */
     private fun docAlertsFor(id:Long,guid:String,page:String){
-        val url="https://www.doc.govt.nz/api/alerts/guid/${guid.lowercase()}"
+        val url=DOC_ALERTS+guid.lowercase()
         live(url){body->
             if(id!=request)return@live
             alerts(docAlerts,body?.let{runCatching{TeAraroa.Alert.parseDoc(it)}.getOrNull()},"DOC alert","Couldn’t load DOC’s current alerts.",page.takeIf{it.startsWith("https://")}?:"https://www.doc.govt.nz/parks-and-recreation/know-before-you-go/alerts/",null,liveSaved[url])}

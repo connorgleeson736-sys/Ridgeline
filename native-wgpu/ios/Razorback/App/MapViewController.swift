@@ -136,11 +136,10 @@ final class MapViewController: UIViewController {
             field.onInset = { [weak self] inset in guard let terrain = self?.terrain else { return }; terrain.bottomInset = Int(Double(inset) * terrain.pixelScaleValue) }
             planner.savedWaypoints = { [weak field] box, close in field?.fillWaypoints(box, close) }
             // Waypoints near a track or route: pins on its profile. Routes: Add waypoint (tap the line).
-            trackSheet.nearWaypoints = { [weak field] line in field?.near(line) ?? [] }
             planner.nearWaypoints = { [weak field] line in field?.near(line) ?? [] }
             planner.onPlaceWaypoint = { [weak field] line, back in field?.placeOn(line, back: back) }
             planner.onRouteClosed = { [weak field] in field?.cancelPlace() }
-            field.onWaypoints = { [weak self] in self?.trackSheet.refreshPins(); self?.planner?.refreshPins() }
+            field.onWaypoints = { [weak self] in self?.planner?.refreshPins() }
             planner.onCreateNew = { [weak field] anchor in field?.showCreate(anchor) }
             field.onSprites = { [weak self] list in self?.terrain.layers?.sprites("field", list) }
             // While a track records: a chip under Locate (time and distance) that opens its bar.

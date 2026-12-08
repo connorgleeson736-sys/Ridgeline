@@ -237,7 +237,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         statRow.addOnLayoutChangeListener(resize);tools.addOnLayoutChangeListener(resize)
         sheet.onClose={controller.unload();onRouteClosed()}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
-        sheet.onSnap={expanded->chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;heading.visibility=if(expanded)View.VISIBLE else View.GONE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded)chart.clearInspection();showWaypointButton()}
+        sheet.onSnap={expanded->chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;heading.visibility=if(expanded)View.VISIBLE else View.GONE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded&&chart.rangeEnds()==null)chart.clearInspection();showWaypointButton()}
         for(badge in rangeBadges)mapHost.addView(badge,1,android.widget.FrameLayout.LayoutParams(dp(22),dp(22)))
         terrain.onRangeMarkers={points,positions->
             for((i,badge) in rangeBadges.withIndex()){

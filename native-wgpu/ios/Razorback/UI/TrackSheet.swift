@@ -75,10 +75,6 @@ final class TrackSheet: NSObject {
     let docAlerts = NativeUi.column()
     let taLink = NativeUi.column()
     let saveButton = ActionButton(type: .custom)
-    /// Saved waypoints near a line (distance along, name, kind), shown on its profile.
-    var nearWaypoints: ([Coordinate]) -> [(Double, String, Int)] = { _ in [] }
-    /// The waypoints changed: the profile's pins follow.
-    func refreshPins() { if visible && lineNow.count >= 2 { chart.pins = nearWaypoints(lineNow) } }
     /// Te Araroa pages: download this stretch of trail for offline use.
     let offlineButton = ActionButton(type: .custom)
     let offlineStatus = NativeUi.text("", 12.5, color: NativeUi.muted)
@@ -273,6 +269,11 @@ final class TrackSheet: NSObject {
             let shown = full() - panel.transform.ty
             let nearest = (0...2).min { abs(stop($0) - shown) < abs(stop($1) - shown) }!
             let moved = -g.translation(in: root).y
+            // A fling is projected to where it would coast to (the speed times a short
+            // deceleration); a hard, long one that lands past the middle skips it.
+            let v = -g.velocity(in: root).y, projected = shown + v * 0.3
+            let far = (0...2).min { abs(stop($0) - projected) < abs(stop($1) - projected) }!
+            if g.state == .ended && abs(v) > 2200 && abs(far - level) == 2 && (far > level) == (v > 0) { settle(far); return }
             settle(moved > 32 && nearest <= level ? level + 1 : moved < -32 && nearest >= level ? level - 1 : nearest)
         default: break
         }
@@ -296,7 +297,7 @@ final class TrackSheet: NSObject {
         photo.image = nil; photo.isHidden = true
         let labels = hut ? ["Bunks", "Elevation", "Bookings", "From road"] : ["Distance", "Ascent", "Descent", "Highest"]
         for (i, s) in stats.enumerated() { s.label = labels[i]; s.value(nil) }
-        chart.data([]); chart.markers = []; chart.pins = []; chart.message = ""; show(chart, !hut)
+        chart.data([]); chart.markers = []; chart.message = ""; show(chart, !hut)
         trackTitle = title; show(walkTitle, false); clear(sections)
         show(intro, false); intro.text = ""; show(factsScroll, false); facts.arrangedSubviews.forEach { $0.removeFromSuperview() }; clear(huts); show(page, false); page.setTitle("DOC page", for: .normal)
         aside.subviews.forEach { $0.removeFromSuperview() }; clear(taTop); clear(taBelow); clear(docAlerts); lastAlerts = nil; clear(taLink)
@@ -620,7 +621,7 @@ final class TrackSheet: NSObject {
                     self.lineFound(id, line.reversed(), turned, oriented: true, pieces: pieces); return
                 }
             }
-            self.chart.data(values); self.chart.pins = self.nearWaypoints(line)
+            self.chart.data(values)
             let totals = NativeGeo.totals(values.map { $0.height })
             let measured = values.filter { $0.height != nil }.count >= 2
             self.avalanche.update(line, totals.high)

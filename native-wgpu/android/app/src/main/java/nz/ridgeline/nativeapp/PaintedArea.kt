@@ -53,7 +53,9 @@ internal class PaintedArea {
         for(y in y0..y1)for(x in x0..x1){val dx=x+.5-cx;val dy=y+.5-cy;if(dx*dx+dy*dy<=rc*rc)paint(key(x,y),detail)}
         paint(key(floor(cx).toInt().coerceIn(0,GRID-1),floor(cy).toInt().coerceIn(0,GRID-1)),detail)
     }
-    private fun paint(key:Int,detail:Int){if(detail<0)set(key,-1)else if(cells.size<MAX_CELLS||cells.containsKey(key))set(key,detail)}
+    /** True where a brush at [detail] must leave a cell as it is (a track's line at a higher detail). */
+    var keep:((key:Int,detail:Int)->Boolean)?=null
+    private fun paint(key:Int,detail:Int){if(detail<0)set(key,-1)else if(keep?.invoke(key,detail)==true)return else if(cells.size<MAX_CELLS||cells.containsKey(key))set(key,detail)}
     /** Dabs every [r]/2 along a straight segment. */
     fun line(ax:Double,ay:Double,bx:Double,by:Double,r:Double,detail:Int){
         val steps=max(1,ceil(hypot(bx-ax,by-ay)/max(r*.5,1e-9)).toInt()).coerceAtMost(4096)
@@ -87,6 +89,38 @@ internal class PaintedArea {
     fun encode():String=encode(cells)
 
     companion object{
+    /** An n×n RGBA coverage image of [cells] around (cx, cy) ± half (Mercator 0..1), and its
+     * bounds (west, north, east, south). The image is locked to the cells' grid: a texel is a
+     * whole number of cells (or a cell a whole number of texels) and its window starts on a texel
+     * edge, so a painted shape looks the same at every zoom (sampling between cells made its edges
+     * jump). A texel part painted is drawn fainter ([alpha] when whole); [under] gives the colour
+     * (ARGB, 0 for none) where nothing is painted. */
+    fun raster(cells:Map<Int,Int>,cx:Double,cy:Double,half:Double,n:Int,alpha:Int,under:((Double,Double)->Int)?=null):Pair<ByteArray,DoubleArray>{
+        val g=GRID;val out=ByteArray(n*n*4)
+        val k=ceil(log2(2*half*g/n)).toInt().coerceIn(-8,16)
+        val texel=2.0.pow(k)/g
+        val x0=floor((cx-half)/texel).toLong();val y0=floor((cy-half)/texel).toLong()
+        val wx=x0*texel;val wy=y0*texel;val span=n*texel
+        val share=FloatArray(n*n);val best=IntArray(n*n){-1}
+        if(k<=0){val per=(1 shl -k).toLong()
+            for(row in 0 until n){val y=Math.floorDiv(y0+row,per);if(y<0||y>=g)continue
+                for(col in 0 until n){val x=Math.floorDiv(x0+col,per);if(x<0||x>=g)continue
+                    val d=cells[key(x.toInt(),y.toInt())]?:continue;if(d>=0){val i=row*n+col;share[i]=1f;best[i]=d}}}
+        }else{val per=(1 shl k).toLong();val whole=per.toFloat()*per
+            for((key,d) in cells){if(d<0)continue
+                val col=Math.floorDiv((key and 0xffff).toLong(),per)-x0;val row=Math.floorDiv((key ushr 16).toLong(),per)-y0
+                if(col<0||col>=n||row<0||row>=n)continue
+                val i=(row*n+col).toInt();share[i]+=1f/whole;if(d>best[i])best[i]=d}
+        }
+        for(row in 0 until n){val my=wy+(row+.5)*texel
+            for(col in 0 until n){val i=row*n+col
+                val argb=if(best[i]>=0)(COLORS[best[i]] and 0xffffff) or ((alpha*min(1f,share[i])).roundToInt().coerceIn(min(40,alpha),255) shl 24)
+                    else under?.invoke(wx+(col+.5)*texel,my)?:0
+                val o=i*4
+                out[o]=(argb shr 16 and 255).toByte();out[o+1]=(argb shr 8 and 255).toByte();out[o+2]=(argb and 255).toByte();out[o+3]=(argb ushr 24).toByte()
+            }}
+        return out to doubleArrayOf(wx,wy,wx+span,wy+span)
+    }
     /** Image tiles to download: every tile from zoom 0 to each cell's detail
      * zoom that covers a painted cell, ordered coarse to fine. */
     fun tilesOf(cells:Map<Int,Int>):List<GpuUploadQueue.Id>{

@@ -322,7 +322,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             val info=NativeUi.column(activity)
             info.addView(NativeUi.text(activity,stoppedNote(region),13f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.orange);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
             info.addView(downloadBar(dp(6)).apply{isIndeterminate=false;progress=(percent?:0)*10},LinearLayout.LayoutParams(-1,dp(6)).apply{topMargin=dp(5);bottomMargin=dp(4)})
-            info.addView(NativeUi.text(activity,if(downloading)"Resume when ${downloadTitle.ifBlank{"the current download"}} is done" else "${percent?.let{"$it%"}?:"Part"} downloaded · Resume carries on from there",11.5f).apply{setTextColor(NativeUi.muted);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+            info.addView(NativeUi.text(activity,"${percent?:0}% downloaded",11.5f).apply{setTextColor(NativeUi.muted);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
             val go=NativeUi.button(activity,"Resume",true){if(downloading){if(activeRegion()==region.id)stopDownload()}else resume(region,meta)}.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD);contentDescription="Resume downloading ${region.name}"}
             content.addView(footer(info,go,region=region.id),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
         }
@@ -348,17 +348,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         terrain.coverage(null,null)
         terrain.focus(listOf(Coordinate(b.west,b.south),Coordinate(b.east,b.north)),17.0)
         runCatching{overlayWorker.execute{
-            val n=CacheCoverage.SIZE;val out=ByteArray(n*n*4);val grid=PaintedArea.GRID.toDouble()
-            for(row in 0 until n){val my=cy-half+(row+.5)/n*2*half
-                for(col in 0 until n){val mx=cx-half+(col+.5)/n*2*half
-                    val d=if(cells!=null){val x=floor(mx*grid).toInt();val y=floor(my*grid).toInt()
-                        if(x in 0 until PaintedArea.GRID&&y in 0 until PaintedArea.GRID)cells[PaintedArea.key(x,y)]?:-1 else -1}
-                        else if(mx in x0..x1&&my in y0..y1)whole else -1
-                    if(d<0)continue
-                    val color=PaintedArea.COLORS[d];val i=(row*n+col)*4
-                    out[i]=(color shr 16 and 255).toByte();out[i+1]=(color shr 8 and 255).toByte();out[i+2]=(color and 255).toByte();out[i+3]=120.toByte()
-                }}
-            root.post{if(bar===panel)terrain.coverage(out,doubleArrayOf(cx-half,cy-half,cx+half,cy+half))}
+            val rect=(PaintedArea.COLORS[whole.coerceAtLeast(0)] and 0xffffff) or (120 shl 24)
+            val (out,bounds)=PaintedArea.raster(cells?:emptyMap(),cx,cy,half,CacheCoverage.SIZE,120,
+                if(cells==null)({mx:Double,my:Double->if(mx in x0..x1&&my in y0..y1)rect else 0}) else null)
+            root.post{if(bar===panel)terrain.coverage(out,bounds)}
         }}
     }
     /** Opens [region] for editing with the offline pages' own tabs: a painted region on the
@@ -628,7 +621,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val complete=!downloading&&android.os.SystemClock.uptimeMillis()<completeUntil
         // While a saved region is edited its footer keeps its size and Save changes (which stops
         // the running download first); a region's page shows the bar only for its own download.
-        for(f in footers){val busy=downloading&&editing==null&&(f.region==null||f.region==activeRegion())
+        // Editing the region that is downloading: the Paint page shows its download, as just after Download.
+        for(f in footers){val busy=downloading&&(if(editing==null)f.region==null||f.region==activeRegion() else f.region==null&&editing?.id==activeRegion())
             f.progress.visibility=if(busy||complete&&f.region==null)View.VISIBLE else View.GONE;f.info.visibility=if(busy||complete&&f.region==null)View.GONE else View.VISIBLE
             f.title.text=if(complete)completeTitle else downloadTitle.ifBlank{"Map"};f.count.text=if(busy)withPercent(progressText) else if(complete)"✓ Download complete" else ""
             if(complete){f.bar.isIndeterminate=false;f.bar.progress=1000}else showFraction(f.bar)
@@ -857,17 +851,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(tintBusy){tintAgain=true;return}
         tintBusy=true;val done=tintDone
         runCatching{overlayWorker.execute{
-            val n=CacheCoverage.SIZE;val out=ByteArray(n*n*4);val grid=PaintedArea.GRID.toDouble()
-            for(row in 0 until n){val my=cy-half+(row+.5)/n*2*half
-                for(col in 0 until n){val mx=cx-half+(col+.5)/n*2*half
-                    val x=floor(mx*grid).toInt();val y=floor(my*grid).toInt()
-                    val d=if(x in 0 until PaintedArea.GRID&&y in 0 until PaintedArea.GRID)cells[PaintedArea.key(x,y)]?:-1 else -1
-                    if(d<0)continue
-                    val color=PaintedArea.COLORS[d];val i=(row*n+col)*4
-                    out[i]=(color shr 16 and 255).toByte();out[i+1]=(color shr 8 and 255).toByte();out[i+2]=(color and 255).toByte();out[i+3]=120.toByte()
-                }}
+            val (out,bounds)=PaintedArea.raster(cells,cx,cy,half,CacheCoverage.SIZE,120)
             root.post{tintBusy=false
-                if(tintSource===cells&&done()){terrain.coverage(out,doubleArrayOf(cx-half,cy-half,cx+half,cy+half));tintArea=doubleArrayOf(cx,cy,half)}
+                if(tintSource===cells&&done()){terrain.coverage(out,bounds);tintArea=doubleArrayOf(cx,cy,half)}
                 if(tintAgain){tintAgain=false;tint(true)}}
         }}.onFailure{tintBusy=false}
     }
@@ -875,7 +861,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     // ---- Paint tab ----
     /** What is painted lives only while the Paint page is open: leaving it in any way drops it,
      * so it never comes back unasked (an older app version's saved draft is dropped too). */
-    private val area=PaintedArea().also{prefs.edit().remove("cells").apply()}
+    private val area=PaintedArea().also{prefs.edit().remove("cells").apply()
+        // A brush over a track's line only raises its detail: a lower (or the same) detail leaves the line as it is.
+        it.keep={key,detail->key in lineCells&&detail<=it.detailAt(key)}}
     private var brush=prefs.getInt("brush",2).coerceIn(0,3)
     private var erasing=false
     /** Cells painted along tracks and routes, which the cards recolour in Line mode; a
@@ -928,7 +916,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // A drawn undo arrow at icon size, centred on the word without changing its line.
         undo.text=android.text.SpannableString("\u200b  Undo").apply{setSpan(CentredIconSpan(LineIcon(activity,NativeUi.ink,LineIcon.UNDO,18f)),0,1,0)}
         val erase=NativeUi.button(activity,"Erase"){erasing=!erasing;if(erasing)lineMode=false;showBrush()}.apply{contentDescription="Eraser"};eraseChip=erase
-        val clear=NativeUi.button(activity,"Clear"){if(!area.isEmpty())Popups.confirm(activity,"Clear the painted area?","Clear",danger=true){area.clear();forgetLines();showBrush();areaChanged(true)}}
+        val clear=NativeUi.button(activity,"Clear"){if(!area.isEmpty())Popups.confirm(activity,"Clear the painted area?","Clear",danger=true){area.clear();showBrush();areaChanged(true)}}
         val route=NativeUi.button(activity,"Route…"){paintRoute()}.apply{contentDescription="Paint along a route"}
         // Four columns, as the detail cards above.
         controls.addView(LinearLayout(activity).apply{
@@ -1039,7 +1027,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     private fun downloadPainted(name:String){
         // Editing while another download runs: Save changes stops that one first (it is kept to resume).
-        if(downloading){if(editing!=null)saveAfterStop{downloadPainted(name)}else stopDownload();return}
+        // Editing the region that is downloading, its page shows the download and Stop.
+        if(downloading){if(editing!=null&&editing?.id!=activeRegion())saveAfterStop{downloadPainted(name)}else stopDownload();return}
         val cells=area.snapshot();val bounds=PaintedArea.boundsOf(cells)
         if(bounds==null){Popups.toast(activity,"Paint the area you want first.",false);return}
         val edit=editing
@@ -1129,20 +1118,12 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(overlayBusy){overlayAgain=true;return}
         overlayBusy=true;val revision=area.revision;val known=stored
         runCatching{overlayWorker.execute{
-            val n=CacheCoverage.SIZE;val out=ByteArray(n*n*4);val grid=PaintedArea.GRID.toDouble()
-            for(row in 0 until n){val my=cy-half+(row+.5)/n*2*half
-                for(col in 0 until n){val mx=cx-half+(col+.5)/n*2*half
-                    val x=floor(mx*grid).toInt();val y=floor(my*grid).toInt()
-                    val painted=if(x in 0 until PaintedArea.GRID&&y in 0 until PaintedArea.GRID)area.detailAt(PaintedArea.key(x,y))else -1
-                    val (color,alpha)=if(painted>=0)PaintedArea.COLORS[painted] to 150 else{
-                        val s=known?.level(mx,my)?.let{PaintedArea.detailForZoom(it)}?:-1
-                        if(s>=0)PaintedArea.COLORS[s] to 46 else 0 to 0}
-                    val i=(row*n+col)*4
-                    out[i]=(color shr 16 and 255).toByte();out[i+1]=(color shr 8 and 255).toByte();out[i+2]=(color and 255).toByte();out[i+3]=alpha.toByte()
-                }}
+            val (out,bounds)=PaintedArea.raster(area.snapshot(),cx,cy,half,CacheCoverage.SIZE,150){mx,my->
+                val d=known?.level(mx,my)?.let{PaintedArea.detailForZoom(it)}?:-1
+                if(d>=0)(PaintedArea.COLORS[d] and 0xffffff) or (46 shl 24) else 0}
             root.post{
                 overlayBusy=false
-                if(paintTabOn){terrain.coverage(out,doubleArrayOf(cx-half,cy-half,cx+half,cy+half));overlayArea=doubleArrayOf(cx,cy,half);overlayRevision=revision}
+                if(paintTabOn){terrain.coverage(out,bounds);overlayArea=doubleArrayOf(cx,cy,half);overlayRevision=revision}
                 if(overlayAgain){overlayAgain=false;refreshOverlay(true)}
             }
         }}.onFailure{overlayBusy=false}
@@ -1287,7 +1268,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         }
         val self=arrayOfNulls<TextView>(1)
         val download=NativeUi.button(activity,if(editing!=null)"Save changes" else "Download",true){
-            if(downloading){if(editing!=null)saveAfterStop{self[0]?.performClick()}else stopDownload();return@button}
+            if(downloading){if(editing!=null&&editing?.id!=activeRegion())saveAfterStop{self[0]?.performClick()}else stopDownload();return@button}
             try{
                 val b=bounds();val maps=regionMaps();loader.regionEstimate(b,zoom(),maps,regionOverlays)
                 val imagery=maps.filter{it!=MapSettings.Base.TOPO}

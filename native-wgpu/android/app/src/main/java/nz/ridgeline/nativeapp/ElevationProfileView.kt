@@ -68,7 +68,7 @@ class ElevationProfileView(context:Context):View(context){
     private var base:Bitmap?=null;private var highlight:Bitmap?=null;private var dirty=true
     private val density=resources.displayMetrics.density
     private val scaled=resources.displayMetrics.scaledDensity
-    private val left get()=46*density
+    private val left get()=38*density
     private val right get()=max(left+1,width-12*density)
     private val top get()=22*density
     private val bottom get()=max(top+1,height-30*density)

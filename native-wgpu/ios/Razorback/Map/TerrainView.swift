@@ -134,7 +134,7 @@ final class TerrainView: UIView {
         let h = Double(pixelDimensions.1)
         let f = h > 0 ? (Double(px) / h).coerceIn(0, 0.7) : 0
         if abs(f - CameraMath.shift) < 1e-4 { return }
-        CameraMath.shift = f; rl_view_shift(Float(f)); labelPose = nil; cameraChanged = true
+        CameraMath.shift = f; rl_view_shift(Float(f)); labelPose = nil; markerPose = nil; pinPose = nil; cameraChanged = true
     }
     private var focusAnimation: CADisplayLink?
     private var focusFrom = CameraPose(), focusTo = CameraPose(), focusStart = 0.0

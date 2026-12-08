@@ -18,7 +18,7 @@ final class ElevationProfileView: UIView {
     private var section: NativeGeo.Section?
     private var base: UIImage?, highlight: UIImage?, dirty = true
     private var fillPath = UIBezierPath(), linePath = UIBezierPath()
-    private var left: CGFloat { 46 }
+    private var left: CGFloat { 38 }
     private var right: CGFloat { max(left + 1, bounds.width - 12) }
     private var top: CGFloat { 22 }
     private var bottom: CGFloat { max(top + 1, bounds.height - 30) }

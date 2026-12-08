@@ -147,13 +147,13 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     /** Elevation-chart section ends (A, B), projected each frame like labels. */
     @Volatile private var rangeMarkers:List<Coordinate> = emptyList()
     private val markerInput=ByteBuffer.allocateDirect(32).order(ByteOrder.LITTLE_ENDIAN);private val markerOutput=ByteBuffer.allocateDirect(24).order(ByteOrder.LITTLE_ENDIAN)
-    private var appliedMarkers:List<Coordinate>?=null;private var markerPose:CameraPose?=null;private var markerSize=0L
+    private var appliedMarkers:List<Coordinate>?=null;private var markerPose:CameraPose?=null;private var markerSize=0L;private var markerShift=0.0
     internal var onRangeMarkers:(List<Coordinate>,FloatArray)->Unit={_,_->}
     fun rangeMarkers(points:List<Coordinate>){if(points==rangeMarkers)return;rangeMarkers=points;requestFrame()}
     /** Points shown as views over the map (waypoint pins, a dropped pin, ruler points and
      * labels), projected each frame the camera moves, as the range markers. */
     @Volatile private var pinPoints:List<Coordinate> = emptyList()
-    private var appliedPins:List<Coordinate>?=null;private var pinPose:CameraPose?=null;private var pinSize=0L
+    private var appliedPins:List<Coordinate>?=null;private var pinPose:CameraPose?=null;private var pinSize=0L;private var pinShift=0.0
     private var pinInput:ByteBuffer?=null;private var pinOutput:ByteBuffer?=null
     internal var onPins:(List<Coordinate>,FloatArray)->Unit={_,_->}
     fun pins(points:List<Coordinate>){if(points==pinPoints)return;pinPoints=points;requestFrame()}
@@ -543,7 +543,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
             projectedBytes.rewind();projected=FloatArray(count*3){projectedBytes.float}
             if(geometryChanged)labelPose=null
             val markers=rangeMarkers
-            if(markers!==appliedMarkers||markers.isNotEmpty()&&(markerPose!=pose||markerSize!=size||geometryChanged)){
+            if(markers!==appliedMarkers||markers.isNotEmpty()&&(markerPose!=pose||markerSize!=size||markerShift!=CameraMath.shift||geometryChanged)){
                 val positions=if(markers.isEmpty())FloatArray(0)else{
                     // Reused buffers (A and B only): no native allocation per frame.
                     val input=if(markers.size==2)markerInput.also{it.clear()}else ByteBuffer.allocateDirect(markers.size*16).order(ByteOrder.LITTLE_ENDIAN)
@@ -551,11 +551,11 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
                     input.rewind();val output=if(markers.size==2)markerOutput.also{it.clear()}else ByteBuffer.allocateDirect(markers.size*12).order(ByteOrder.LITTLE_ENDIAN)
                     val n=NativeBridge.project(handle,input,output);output.rewind();FloatArray(n*3){output.float}
                 }
-                appliedMarkers=markers;markerPose=pose;markerSize=size
+                appliedMarkers=markers;markerPose=pose;markerSize=size;markerShift=CameraMath.shift
                 post{if(rangeMarkers===markers)onRangeMarkers(markers,positions)}
             }
             val pinsNow=pinPoints
-            if(pinsNow!==appliedPins||pinsNow.isNotEmpty()&&(pinPose!=pose||pinSize!=size||geometryChanged)){
+            if(pinsNow!==appliedPins||pinsNow.isNotEmpty()&&(pinPose!=pose||pinSize!=size||pinShift!=CameraMath.shift||geometryChanged)){
                 val positions=if(pinsNow.isEmpty())FloatArray(0)else{
                     // The renderer reads whole buffers: sized exactly, reused while the count holds.
                     val input=pinInput?.takeIf{it.capacity()==pinsNow.size*16}?:ByteBuffer.allocateDirect(pinsNow.size*16).order(ByteOrder.LITTLE_ENDIAN).also{pinInput=it}
@@ -564,7 +564,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
                     input.rewind();output.clear()
                     val n=NativeBridge.project(handle,input,output);output.rewind();FloatArray(n*3){output.float}
                 }
-                appliedPins=pinsNow;pinPose=pose;pinSize=size
+                appliedPins=pinsNow;pinPose=pose;pinSize=size;pinShift=CameraMath.shift
                 post{if(pinPoints===pinsNow)onPins(pinsNow,positions)}
             }
             val atlas=appliedLayers?.atlas;val now=android.os.SystemClock.uptimeMillis()

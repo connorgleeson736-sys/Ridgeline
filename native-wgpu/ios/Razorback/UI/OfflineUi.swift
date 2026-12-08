@@ -35,6 +35,7 @@ final class OfflineUi: NSObject {
         // What is painted lives only while the Paint page is open: leaving it in any way drops it,
         // so it never comes back unasked (an older version's saved draft is dropped too).
         prefs.removeObject(forKey: "cells")
+        protectLines()
         brush = (prefs.object(forKey: "brush") as? Int ?? 2).coerceIn(0, 3)
         zoomChoice = (prefs.object(forKey: "regionZoom") as? Int ?? 2).coerceIn(0, 4)
         regionOverlays = prefs.object(forKey: "regionOverlays") as? Bool ?? true
@@ -490,8 +491,9 @@ final class OfflineUi: NSObject {
         let complete = !downloading && Date() < completeUntil
         // While a saved region is edited its footer keeps its size and Save changes (which stops the
         // running download first); a region's page shows the bar only for its own download.
+        // Editing the region that is downloading: the Paint page shows its download, as just after Download.
         for f in footers {
-            let busy = downloading && editing == nil && (f.region == nil || f.region == activeRegion())
+            let busy = downloading && (editing == nil ? f.region == nil || f.region == activeRegion() : f.region == nil && editing?.id == activeRegion())
             let done = complete && f.region == nil
             f.progress.isHidden = !(busy || done); f.info.isHidden = busy || done
             f.title.text = complete ? completeTitle : (downloadTitle.isBlank ? "Map" : downloadTitle)
@@ -720,24 +722,12 @@ final class OfflineUi: NSObject {
         tintBusy = true
         let generation = tintGeneration, done = tintDone
         overlayWorker.async { [weak self] in
-            let n = CacheCoverage.SIZE, grid = PaintedArea.GRID
-            var out = [UInt8](repeating: 0, count: n * n * 4)
-            for row in 0..<n {
-                let my = cy - half + (Double(row) + 0.5) / Double(n) * 2 * half
-                for col in 0..<n {
-                    let mx = cx - half + (Double(col) + 0.5) / Double(n) * 2 * half
-                    let x = Int(floor(mx * Double(grid))), y = Int(floor(my * Double(grid)))
-                    let d = x >= 0 && x < grid && y >= 0 && y < grid ? cells[PaintedArea.key(x, y)] ?? -1 : -1
-                    if d < 0 { continue }
-                    let color = PaintedArea.COLORS[d], i = (row * n + col) * 4
-                    out[i] = UInt8(color >> 16 & 255); out[i + 1] = UInt8(color >> 8 & 255); out[i + 2] = UInt8(color & 255); out[i + 3] = 120
-                }
-            }
+            let (out, bounds) = PaintedArea.raster(cells, cx, cy, half, CacheCoverage.SIZE, 120)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.tintBusy = false
                 if self.tintSource != nil && generation == self.tintGeneration && done() {
-                    self.terrain.coverage(out, [cx - half, cy - half, cx + half, cy + half]); self.tintArea = (cx, cy, half)
+                    self.terrain.coverage(out, bounds); self.tintArea = (cx, cy, half)
                 }
                 if self.tintAgain { self.tintAgain = false; self.tint(true) }
             }
@@ -971,7 +961,7 @@ final class OfflineUi: NSObject {
             info.addArrangedSubview(note)
             let bar = downloadBar(); bar.setProgress(Float(percent ?? 0) / 100, animated: false)
             let barWrap = UIView(); barWrap.pin(bar, top: 5, leading: 0, bottom: 4, trailing: 0, height: 6); info.addArrangedSubview(barWrap)
-            let detail = NativeUi.text(downloading ? "Resume when \(downloadTitle.isBlank ? "the current download" : downloadTitle) is done" : "\(percent.map { "\($0)%" } ?? "Part") downloaded · Resume carries on from there", 11.5, color: NativeUi.muted)
+            let detail = NativeUi.text("\(percent ?? 0)% downloaded", 11.5, color: NativeUi.muted)
             detail.numberOfLines = 1; detail.lineBreakMode = .byTruncatingTail
             info.addArrangedSubview(detail)
             let go = smallButton("Resume", primary: true, height: 46) { [weak self] in
@@ -1008,25 +998,12 @@ final class OfflineUi: NSObject {
         terrain.coverage(nil, nil)
         terrain.focus([Coordinate(b.west, b.south), Coordinate(b.east, b.north)], maximumZoom: 17)
         overlayWorker.async { [weak self] in
-            let n = CacheCoverage.SIZE, grid = PaintedArea.GRID
-            var out = [UInt8](repeating: 0, count: n * n * 4)
-            for row in 0..<n {
-                let my = cy - half + (Double(row) + 0.5) / Double(n) * 2 * half
-                for col in 0..<n {
-                    let mx = cx - half + (Double(col) + 0.5) / Double(n) * 2 * half
-                    let d: Int
-                    if let cells = cells {
-                        let x = Int(floor(mx * Double(grid))), y = Int(floor(my * Double(grid)))
-                        d = x >= 0 && x < grid && y >= 0 && y < grid ? cells[PaintedArea.key(x, y)] ?? -1 : -1
-                    } else { d = mx >= x0 && mx <= x1 && my >= y0 && my <= y1 ? whole : -1 }
-                    if d < 0 { continue }
-                    let color = PaintedArea.COLORS[d], i = (row * n + col) * 4
-                    out[i] = UInt8(color >> 16 & 255); out[i + 1] = UInt8(color >> 8 & 255); out[i + 2] = UInt8(color & 255); out[i + 3] = 120
-                }
-            }
+            let rect = (PaintedArea.COLORS[max(0, whole)] & 0xffffff) | UInt32(120) << 24
+            let (out, bounds) = PaintedArea.raster(cells ?? [:], cx, cy, half, CacheCoverage.SIZE, 120,
+                                                   under: cells == nil ? { mx, my in mx >= x0 && mx <= x1 && my >= y0 && my <= y1 ? rect : 0 } : nil)
             DispatchQueue.main.async {
                 guard let self = self, self.bar === panel else { return }
-                self.terrain.coverage(out, [cx - half, cy - half, cx + half, cy + half])
+                self.terrain.coverage(out, bounds)
             }
         }
     }
@@ -1242,6 +1219,13 @@ final class OfflineUi: NSObject {
     private weak var detailHeading: UILabel?
     private weak var lineToggle: SegmentBox?
     private func forgetLines() { lineCells.removeAll(); lineMode = false }
+    /// A brush over a track's line only raises its detail: a lower (or the same) detail leaves the line as it is.
+    private func protectLines() {
+        area.keep = { [weak self] key, detail, current in
+            guard let self = self else { return false }
+            return detail <= current && self.lineCells.contains(key)
+        }
+    }
     /// Paints along [points] at the line detail (or erases along it) and starts Line mode.
     private func addLine(_ points: [Coordinate], _ erase: Bool) {
         let keys = PaintedArea.corridorKeys(points, OfflineUi.ROUTE_HALF_WIDTH)
@@ -1304,7 +1288,7 @@ final class OfflineUi: NSObject {
         erase.accessibilityLabel = "Eraser"; eraseChip = erase
         let clear = smallButton("Clear", height: 40) { [weak self] in
             guard let self = self, !self.area.isEmpty() else { return }
-            self.confirm("Clear the painted area?", "Clear", destructive: true) { self.area.clear(); self.forgetLines(); self.showBrush(); self.areaChanged(true) }
+            self.confirm("Clear the painted area?", "Clear", destructive: true) { self.area.clear(); self.showBrush(); self.areaChanged(true) }
         }
         let route = smallButton("Route…", height: 40) { [weak self] in self?.paintRoute() }
         route.accessibilityLabel = "Paint along a route"
@@ -1442,7 +1426,7 @@ final class OfflineUi: NSObject {
     private func downloadPainted(_ name: String) {
         root.endEditing(true)
         // Editing while another download runs: Save changes stops that one first (it is kept to resume).
-        if downloading { if editing != nil { saveAfterStop { [weak self] in self?.downloadPainted(name) } } else { stopDownload() }; return }
+        if downloading { if editing != nil && editing?.id != activeRegion() { saveAfterStop { [weak self] in self?.downloadPainted(name) } } else { stopDownload() }; return }
         let cells = area.snapshot()
         guard let bounds = PaintedArea.boundsOf(cells), let top = cells.values.max() else { toast("Paint the area you want first.", long: false); return }
         let edit = editing
@@ -1570,26 +1554,15 @@ final class OfflineUi: NSObject {
         overlayBusy = true
         let revision = area.revision, known = stored, cells = area.snapshot()
         overlayWorker.async { [weak self] in
-            let n = CacheCoverage.SIZE, grid = PaintedArea.GRID
-            var out = [UInt8](repeating: 0, count: n * n * 4)
-            for row in 0..<n {
-                let my = cy - half + (Double(row) + 0.5) / Double(n) * 2 * half
-                for col in 0..<n {
-                    let mx = cx - half + (Double(col) + 0.5) / Double(n) * 2 * half
-                    let x = Int(floor(mx * Double(grid))), y = Int(floor(my * Double(grid)))
-                    let painted = x >= 0 && x < grid && y >= 0 && y < grid ? cells[PaintedArea.key(x, y)] ?? -1 : -1
-                    var color: UInt32 = 0, alpha: UInt8 = 0
-                    if painted >= 0 { color = PaintedArea.COLORS[painted]; alpha = 150 }
-                    else if let s = known.map({ PaintedArea.detailForZoom($0.level(mx, my)) }), s >= 0 { color = PaintedArea.COLORS[s]; alpha = 46 }
-                    let i = (row * n + col) * 4
-                    out[i] = UInt8(color >> 16 & 255); out[i + 1] = UInt8(color >> 8 & 255); out[i + 2] = UInt8(color & 255); out[i + 3] = alpha
-                }
+            let (out, bounds) = PaintedArea.raster(cells, cx, cy, half, CacheCoverage.SIZE, 150) { mx, my in
+                guard let s = known.map({ PaintedArea.detailForZoom($0.level(mx, my)) }), s >= 0 else { return 0 }
+                return (PaintedArea.COLORS[s] & 0xffffff) | UInt32(46) << 24
             }
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.overlayBusy = false
                 if self.paintTabOn {
-                    self.terrain.coverage(out, [cx - half, cy - half, cx + half, cy + half])
+                    self.terrain.coverage(out, bounds)
                     self.overlayArea = (cx, cy, half); self.overlayRevision = revision
                 }
                 if self.overlayAgain { self.overlayAgain = false; self.refreshOverlay(true) }
@@ -1804,7 +1777,7 @@ final class OfflineUi: NSObject {
         let download = smallButton(editing != nil ? "Save changes" : "Download", primary: true, height: 46) { [weak self] in
             guard let self = self else { return }
             self.root.endEditing(true)
-            if self.downloading { if self.editing != nil { self.saveAfterStop { [weak self] in self?.regionSave?() } } else { self.stopDownload() }; return }
+            if self.downloading { if self.editing != nil && self.editing?.id != self.activeRegion() { self.saveAfterStop { [weak self] in self?.regionSave?() } } else { self.stopDownload() }; return }
             do {
                 let b = try bounds()
                 let edit = self.editing, typed = name.text ?? ""

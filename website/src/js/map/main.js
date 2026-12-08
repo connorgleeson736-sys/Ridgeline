@@ -427,7 +427,7 @@ async function main() {
         const section = found?.named && name && map.getZoom() >= 15 && !sameAsWalk(name, overlays.infos()[found.line.guid]?.name);
         if (found && !section) { openWalk(ctx, found.line.guid, { push }); return; }
         const pieces = name ? map.querySourceFeatures('ridgeline-tracks', { sourceLayer: 'streets', filter: ['==', ['get', 'name'], name] }).flatMap((f) => lines(f.geometry)) : [geom];
-        openTrack(ctx, name || 'Track', lngLat, pieces.length ? pieces : [geom], { push });
+        openTrack(ctx, name || 'Track', lngLat, pieces.length ? pieces : [geom], { push, walk: found?.line.guid || null });
         return;
       }
     }

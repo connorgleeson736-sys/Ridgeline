@@ -100,8 +100,6 @@ export function profileBlock(ctx, line, alive, { onReady } = {}) {
   worker.call({ type: 'profile', points: line, max: 700 }).then((samples) => {
     if (!alive() || !samples) return;
     chart.set(samples, chart.markers);
-    // Saved waypoints within 50 m of the line, on the profile as their badges.
-    chart.setPins(ctx.field?.near(line) || []);
     const s = stats(samples);
     whole = [length(line), s.ascent, s.descent, s.high];
     node.setStats();
@@ -271,16 +269,17 @@ export function openWalk(ctx, guid, { push = false } = {}) {
   }, { push });
 }
 
-/** A map track by its own name (no DOC walk found): DOC's track record if there is one. */
-export function openTrack(ctx, name, tapped, pieces, { push = false } = {}) {
+/** A map track by its own name (no DOC walk found, or a named section of [walk]): DOC's track
+ * record if there is one; a section shows its walk's DOC alerts. */
+export function openTrack(ctx, name, tapped, pieces, { push = false, walk = null } = {}) {
   ctx.sheet.open({
     kind: 'track', title: name || 'Track', subtitle: 'Track',
     render(body, alive) {
       const controller = new AbortController();
       const line = chain(pieces, tapped);
       if (line.length >= 2) ctx.select([line]);
-      // Today's avalanche danger where the line enters a rated region.
-      const alerts = alertsBox(null);
+      // The walk's DOC alerts (a section of one), and today's avalanche danger where the line enters a rated region.
+      const alerts = alertsBox(walk, walk ? ctx.overlays.infos()[walk]?.page : null);
       body.append(line.length >= 2 ? profileBlock(ctx, line, alive, { onReady: (_, st) => alerts.snow(line, st.high) }) : busy());
       const extra = el('div');
       body.append(alerts, extra);
