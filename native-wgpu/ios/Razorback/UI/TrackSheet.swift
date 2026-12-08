@@ -75,6 +75,16 @@ final class TrackSheet: NSObject {
     let docAlerts = NativeUi.column()
     let taLink = NativeUi.column()
     let saveButton = ActionButton(type: .custom)
+    /// Tracks and walks: a new waypoint on the line (the next map tap, moved onto it).
+    let waypointButton = ActionButton(type: .custom)
+    /// Saved waypoints near a line (distance along, name, kind), shown on its profile.
+    var nearWaypoints: ([Coordinate]) -> [(Double, String, Int)] = { _ in [] }
+    /// "Add waypoint": the next map tap on the line places one.
+    var onPlaceWaypoint: ([Coordinate]) -> Void = { _ in }
+    /// The waypoints changed: the profile's pins follow.
+    func refreshPins() { if visible && lineNow.count >= 2 { chart.pins = nearWaypoints(lineNow) } }
+    /// Shows the page that was open before the sheet was closed for a moment (a waypoint added from it).
+    func reopen() { guard let again = current else { return }; restoring = true; keepView = true; keepStop = true; again() }
     /// Te Araroa pages: download this stretch of trail for offline use.
     let offlineButton = ActionButton(type: .custom)
     let offlineStatus = NativeUi.text("", 12.5, color: NativeUi.muted)
@@ -172,11 +182,12 @@ final class TrackSheet: NSObject {
         page.setTitle("DOC page", for: .normal); TrackSheet.outlined(page, NativeUi.orange, NativeUi.orange)
         saveButton.setTitle("Save as route", for: .normal); TrackSheet.outlined(saveButton, NativeUi.ink, NativeUi.line)
         offlineButton.setTitle("Download for offline", for: .normal); TrackSheet.outlined(offlineButton, NativeUi.ink, NativeUi.line)
+        waypointButton.setTitle("Add waypoint", for: .normal); TrackSheet.outlined(waypointButton, NativeUi.ink, NativeUi.line)
         intro.isHidden = true
         spaced(statsRow, 0); spaced(taTop, 10); spaced(optionScroll, 8); spaced(chart, 8, 230); spaced(partScroll, 10); spaced(partText, 4)
         spaced(walkTitle, 12); spaced(intro, 12); spaced(docAlerts, 12); spaced(taBelow, 12); spaced(factsScroll, 12); spaced(huts, 10)
-        spaced(sections, 8); spaced(page, 16, 44); spaced(saveButton, 10, 44); spaced(offlineButton, 10, 44); spaced(offlineStatus, 6); spaced(taLink, 16); spaced(fine, 14)
-        for v in [taTop, optionScroll, partScroll, partText, walkTitle, intro, docAlerts, taBelow, factsScroll, huts, sections, page, saveButton, offlineButton, offlineStatus, taLink, fine] as [UIView] { show(v, false) }
+        spaced(sections, 8); spaced(page, 16, 44); spaced(saveButton, 10, 44); spaced(waypointButton, 10, 44); spaced(offlineButton, 10, 44); spaced(offlineStatus, 6); spaced(taLink, 16); spaced(fine, 14)
+        for v in [taTop, optionScroll, partScroll, partText, walkTitle, intro, docAlerts, taBelow, factsScroll, huts, sections, page, saveButton, waypointButton, offlineButton, offlineStatus, taLink, fine] as [UIView] { show(v, false) }
         bodyScroll.showsVerticalScrollIndicator = false; bodyScroll.alwaysBounceVertical = true
         bodyScroll.pin(body, top: 0, leading: 16, bottom: 18, trailing: 16)
         body.widthAnchor.constraint(equalTo: bodyScroll.widthAnchor, constant: -32).isActive = true
@@ -292,11 +303,11 @@ final class TrackSheet: NSObject {
         photo.image = nil; photo.isHidden = true
         let labels = hut ? ["Bunks", "Elevation", "Bookings", "From road"] : ["Distance", "Ascent", "Descent", "Highest"]
         for (i, s) in stats.enumerated() { s.label = labels[i]; s.value(nil) }
-        chart.data([]); chart.markers = []; chart.message = ""; show(chart, !hut)
+        chart.data([]); chart.markers = []; chart.pins = []; chart.message = ""; show(chart, !hut)
         trackTitle = title; show(walkTitle, false); clear(sections)
         show(intro, false); intro.text = ""; show(factsScroll, false); facts.arrangedSubviews.forEach { $0.removeFromSuperview() }; clear(huts); show(page, false); page.setTitle("DOC page", for: .normal)
         aside.subviews.forEach { $0.removeFromSuperview() }; clear(taTop); clear(taBelow); clear(docAlerts); lastAlerts = nil; clear(taLink)
-        show(saveButton, false); show(offlineButton, false); show(offlineStatus, false); show(fine, false); show(statsRow, true)
+        show(saveButton, false); show(waypointButton, false); show(offlineButton, false); show(offlineStatus, false); show(fine, false); show(statsRow, true)
         onLine(nil, nil); onPoint(nil); onRange([]); loader.cancelTrackProfile(); chart.showAll(); lineNow = []; avalanche.update([], nil)
         if panel.isHidden { panel.isHidden = false; root.layoutIfNeeded(); panel.transform = CGAffineTransform(translationX: 0, y: full()) }
         // In front of the map and its controls; behind the layers panel when it is open.
@@ -600,6 +611,8 @@ final class TrackSheet: NSObject {
             let title = name.text ?? ""
             show(saveButton, true); saveButton.action = { [weak self] in guard let self = self else { return }; self.saveRoute(title, DocTracks.simplify(self.lineNow, 2000)) }
             show(offlineButton, true); offlineButton.action = { [weak self] in guard let self = self else { return }; self.onOpenTrackOffline(self.lineNow, title) }
+            // Lowered so the line shows above it while the place is tapped.
+            show(waypointButton, true); waypointButton.action = { [weak self] in guard let self = self else { return }; self.settle(0); self.onPlaceWaypoint(self.lineNow) }
         }
         if keepView { keepView = false; fitNext = false } else { fitNext = false; onFit(line) }
         let whole = TrackSheet.distance(DocTracks.length(line))
@@ -616,7 +629,7 @@ final class TrackSheet: NSObject {
                     self.lineFound(id, line.reversed(), turned, oriented: true, pieces: pieces); return
                 }
             }
-            self.chart.data(values)
+            self.chart.data(values); self.chart.pins = self.nearWaypoints(line)
             let totals = NativeGeo.totals(values.map { $0.height })
             let measured = values.filter { $0.height != nil }.count >= 2
             self.avalanche.update(line, totals.high)

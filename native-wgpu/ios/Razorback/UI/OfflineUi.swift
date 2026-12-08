@@ -321,7 +321,7 @@ final class OfflineUi: NSObject {
         content.addArrangedSubview(listScroll)
         download.action = { [weak self] in
             guard let self = self else { return }
-            if self.downloading { self.loader.cancelDownload(); return }
+            if self.downloading { self.stopDownload(); return }
             let pick = chosen(); if pick.isEmpty { return }
             let detail = self.taDetail, base = self.taBase
             download.isEnabled = false; self.twoLines(estimate, "Preparing…", "")
@@ -484,18 +484,23 @@ final class OfflineUi: NSObject {
     static let BAR = 7302
     /// Each page's footer: its size line or, while downloading, the download bar in its place, and
     /// its Download button, which becomes Stop.
-    private struct Footer { let info: UIView; let progress: UIView; let title: UILabel; let bar: UIProgressView; let count: UILabel; let button: UIButton; let label: String }
+    private struct Footer { let info: UIView; let progress: UIView; let title: UILabel; let bar: UIProgressView; let count: UILabel; let button: UIButton; let label: String; var region: String? = nil }
     private var footers: [Footer] = []
     private func showProgress() {
         let complete = !downloading && Date() < completeUntil
+        // While a saved region is edited its footer keeps its size and Save changes (which stops the
+        // running download first); a region's page shows the bar only for its own download.
         for f in footers {
-            f.progress.isHidden = !(downloading || complete); f.info.isHidden = downloading || complete
+            let busy = downloading && editing == nil && (f.region == nil || f.region == activeRegion())
+            let done = complete && f.region == nil
+            f.progress.isHidden = !(busy || done); f.info.isHidden = busy || done
             f.title.text = complete ? completeTitle : (downloadTitle.isBlank ? "Map" : downloadTitle)
-            f.count.text = downloading ? withPercent(progressText) : complete ? "✓ Download complete" : ""
+            f.count.text = busy ? withPercent(progressText) : complete ? "✓ Download complete" : ""
             if complete { f.bar.setProgress(1, animated: false) } else { showFraction(f.bar) }
-            f.button.setTitle(downloading ? "Stop" : f.label, for: .normal)
-            f.button.accessibilityLabel = downloading ? "Stop the download" : nil
-            if downloading { f.button.isEnabled = true; f.button.alpha = 1 }
+            f.button.setTitle(busy ? "Stop" : f.label, for: .normal)
+            f.button.accessibilityLabel = busy ? "Stop the download" : nil
+            if busy { f.button.isEnabled = true; f.button.alpha = 1 }
+            else if f.region != nil { f.button.isEnabled = !downloading; f.button.alpha = downloading ? 0.45 : 1 }
         }
         if downloading, let ring = sidebarRing { ring.fraction = CGFloat(fraction(progressText) ?? 0) }
         showStatusChip()
@@ -504,7 +509,7 @@ final class OfflineUi: NSObject {
     private var downloadTitle = ""
     /// A footer: [info] (the size) with the download bar in its place while downloading, then
     /// [extra] buttons (with their widths) and [download] (Stop while a download runs).
-    private func footer(_ info: UIView, _ download: UIButton, _ extra: [(UIView, CGFloat)] = []) -> UIView {
+    private func footer(_ info: UIView, _ download: UIButton, _ extra: [(UIView, CGFloat)] = [], region: String? = nil) -> UIView {
         let slot = UIView()
         slot.pin(info, leading: 0, trailing: 0); info.centerYAnchor.constraint(equalTo: slot.centerYAnchor).isActive = true
         info.topAnchor.constraint(greaterThanOrEqualTo: slot.topAnchor).isActive = true
@@ -520,7 +525,7 @@ final class OfflineUi: NSObject {
         // The slot is as tall as the size text (at least 46): without this the text could stretch.
         info.setContentHuggingPriority(.required, for: .vertical); progress.setContentHuggingPriority(.required, for: .vertical)
         let fitInfo = slot.heightAnchor.constraint(equalTo: info.heightAnchor); fitInfo.priority = .defaultHigh; fitInfo.isActive = true
-        footers.append(Footer(info: info, progress: progress, title: title, bar: bar, count: count, button: download, label: download.title(for: .normal) ?? "Download"))
+        footers.append(Footer(info: info, progress: progress, title: title, bar: bar, count: count, button: download, label: download.title(for: .normal) ?? "Download", region: region))
         let row = NativeUi.row(spacing: 8)
         slot.setContentHuggingPriority(.defaultLow, for: .horizontal); slot.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         row.addArrangedSubview(slot)
@@ -557,9 +562,9 @@ final class OfflineUi: NSObject {
     private func showStatusChip() {
         if !downloading || bar != nil { statusChip?.removeFromSuperview(); statusChip = nil; statusText = nil; statusBar = nil; return }
         if statusChip == nil {
-            let chip = TapRow { [weak self] in self?.startRegion() }
+            let chip = TapRow { [weak self] in self?.openActive() }
             chip.backgroundColor = NativeUi.glass; chip.layer.cornerRadius = 14; chip.elevate(4)
-            chip.isAccessibilityElement = true; chip.accessibilityLabel = "Download status. Opens Offline maps."
+            chip.isAccessibilityElement = true; chip.accessibilityLabel = "Download status. Opens the region."
             let t = NativeUi.text("", 12); t.numberOfLines = 2; statusText = t
             let b = downloadBar(); statusBar = b
             chip.pin(t, top: 7, leading: 12, trailing: 12)
@@ -957,6 +962,25 @@ final class OfflineUi: NSObject {
         delete.setTitleColor(NativeUi.link, for: .normal)
         let buttons = NativeUi.row(spacing: 8); buttons.distribution = .fillEqually
         for v in [edit, rename, delete] { buttons.addArrangedSubview(v) }
+        // Unfinished, or downloading now: how far it got and Resume (Stop while it runs), as the
+        // other offline pages' footers.
+        if activeRegion() == region.id || unfinished(region) {
+            let percent = percentOf(region)
+            let info = NativeUi.column()
+            let note = NativeUi.text(stoppedNote(region), 13, color: NativeUi.orange, bold: true); note.numberOfLines = 1; note.lineBreakMode = .byTruncatingTail
+            info.addArrangedSubview(note)
+            let bar = downloadBar(); bar.setProgress(Float(percent ?? 0) / 100, animated: false)
+            let barWrap = UIView(); barWrap.pin(bar, top: 5, leading: 0, bottom: 4, trailing: 0, height: 6); info.addArrangedSubview(barWrap)
+            let detail = NativeUi.text(downloading ? "Resume when \(downloadTitle.isBlank ? "the current download" : downloadTitle) is done" : "\(percent.map { "\($0)%" } ?? "Part") downloaded · Resume carries on from there", 11.5, color: NativeUi.muted)
+            detail.numberOfLines = 1; detail.lineBreakMode = .byTruncatingTail
+            info.addArrangedSubview(detail)
+            let go = smallButton("Resume", primary: true, height: 46) { [weak self] in
+                guard let self = self else { return }
+                if self.downloading { if self.activeRegion() == region.id { self.stopDownload() } } else { self.resume(region, meta) }
+            }
+            go.titleLabel?.font = NativeUi.font(14, bold: true); go.accessibilityLabel = "Resume downloading \(region.name)"
+            content.addArrangedSubview(padded(footer(info, go, region: region.id), top: 12))
+        }
         content.addArrangedSubview(padded(buttons, top: 12))
         let panel = bottomPanel(nil, "Close \(region.name)", 0.4, { [weak self] in self?.closeBar() }, content, under: nameRow)
         // The detail key sits on the map, above the bar's top left: each detail and its share of the area.
@@ -979,7 +1003,7 @@ final class OfflineUi: NSObject {
         root.insertSubview(card, belowSubview: panel)
         NSLayoutConstraint.activate([card.leadingAnchor.constraint(equalTo: root.safeAreaLayoutGuide.leadingAnchor, constant: 12), card.bottomAnchor.constraint(equalTo: panel.topAnchor, constant: -12)])
         mapKey = card
-        bar = panel
+        bar = panel; showProgress()
         loader.coverageOverride = true
         terrain.coverage(nil, nil)
         terrain.focus([Coordinate(b.west, b.south), Coordinate(b.east, b.north)], maximumZoom: 17)
@@ -1010,7 +1034,6 @@ final class OfflineUi: NSObject {
     /// more, erase or change detail; Save changes replaces it. A rectangular region opens as its
     /// painted cells.
     private func editRegion(_ region: OfflineStore.Region, _ meta: OfflineStore.Metadata) {
-        if downloading { toast("Wait for the current download to finish.", long: false); return }
         let cells = meta.cells.flatMap { PaintedArea.decode($0) } ?? rectangleCells(meta)
         if cells.isEmpty && meta.cells != nil { toast("This region cannot be edited.", long: false); return }
         closeBar()
@@ -1102,13 +1125,13 @@ final class OfflineUi: NSObject {
         let base = MapSettings.Base(rawValue: meta.basemap) ?? .LINZ
         let cells = meta.cells.flatMap { PaintedArea.decode($0) }
         if meta.cells != nil && cells == nil { toast("This region can't be resumed."); return }
-        downloading = true; downloadTitle = region.name; progressText = "Resuming…"; showProgress()
+        downloading = true; downloadTitle = region.name; progressText = "Resuming…"; currentReplaces = meta.replaces; showProgress()
         // The region's own choices, not the panel's current ones.
         do {
             try loader.downloadRegion(region.name, meta.bounds, meta.zoom, base: base, includeTopo: meta.topo ?? meta.overlays, resume: region.id, painted: cells,
-                                      also: meta.also.compactMap { MapSettings.Base(rawValue: $0) }, labels: meta.topo != nil ? meta.overlays : nil,
+                                      also: meta.also.compactMap { MapSettings.Base(rawValue: $0) }, labels: meta.topo != nil ? meta.overlays : nil, replaces: meta.replaces,
                                       progress: { [weak self] p in self?.progressText = p; self?.showProgress() }) { [weak self] in self?.downloadDone() }
-        } catch { downloading = false; showProgress(); toast("\(error)"); return }
+        } catch { downloading = false; currentReplaces = nil; showProgress(); toast("\(error)"); return }
         refreshRegions()
         toast("Resuming \(region.name)", long: false)
     }
@@ -1128,7 +1151,29 @@ final class OfflineUi: NSObject {
     /// A download just finished: "Download complete" in the footer for a few seconds (and a message).
     private var completeUntil = Date.distantPast, completeTitle = ""
     private func downloadDone() {
-        if loader.lastDownloadOutcome == "Ready" {
+        let outcome = loader.lastDownloadOutcome, id = loader.downloadRegionId, original = currentReplaces
+        let next = afterStop, discard = discardStopped
+        afterStop = nil; discardStopped = false; currentReplaces = nil
+        if outcome != "Ready" && next == nil {
+            // Stopped or failed: its own page (percent and Resume), not the page it was started from.
+            // A discarded edit goes, and the region it was an edit of shows (unchanged).
+            let show: (String?) -> Void = { [weak self] target in
+                guard let self = self, let target = target, self.bar != nil, !self.taBarOpen, self.editing == nil else { return }
+                self.loader.regions { [weak self] rows in
+                    guard let self = self, !self.downloading, self.bar != nil, !self.taBarOpen, self.editing == nil else { return }
+                    if let r = rows.first(where: { $0.id == target }), let m = r.metadata { self.viewRegion(r, m) }
+                }
+            }
+            if discard, let id = id {
+                thumbCache[id] = nil
+                loader.removeRegion(id) { [weak self] in
+                    guard let self = self else { return }
+                    self.refreshRegions(); self.loader.storedCoverage { [weak self] c in self?.stored = c; self?.refreshOverlay(true) }
+                    show(original); self.toast("Changes discarded", long: false)
+                }
+            } else { show(id) }
+        }
+        if outcome == "Ready" {
             completeTitle = downloadTitle.isBlank ? "Map" : downloadTitle; completeUntil = Date().addingTimeInterval(4)
             toast("\(completeTitle) downloaded", long: false)
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.1) { [weak self] in self?.showProgress() }
@@ -1136,16 +1181,54 @@ final class OfflineUi: NSObject {
             // and no further part has started).
             let title = downloadTitle
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                guard let self = self, !self.downloading, self.bar != nil else { return }
+                guard let self = self, !self.downloading, self.bar != nil, self.editing == nil else { return }
                 self.loader.regions { [weak self] rows in
-                    guard let self = self, !self.downloading, self.bar != nil else { return }
-                    if let r = rows.filter({ $0.name == title && $0.status == "Ready" && $0.metadata != nil }).max(by: { ($0.metadata?.saved ?? 0) < ($1.metadata?.saved ?? 0) }), let m = r.metadata { self.viewRegion(r, m) }
+                    guard let self = self, !self.downloading, self.bar != nil, self.editing == nil else { return }
+                    let byId = rows.first(where: { $0.id == id && $0.status == "Ready" && $0.metadata != nil })
+                    if let r = byId ?? rows.filter({ $0.name == title && $0.status == "Ready" && $0.metadata != nil }).max(by: { ($0.metadata?.saved ?? 0) < ($1.metadata?.saved ?? 0) }), let m = r.metadata { self.viewRegion(r, m) }
                 }
             }
         }
         downloading = false; progressText = ""; showProgress(); updatePaintInfo(); refreshRegions()
         loader.storedCoverage { [weak self] c in self?.stored = c; self?.refreshOverlay(true) }
+        // Save changes was waiting for that download to stop: the edit starts now.
+        if let next = next, editing != nil { next() }
     }
+    /// The region the running download replaces when complete (an edit), or nil.
+    private var currentReplaces: String?
+    /// Runs once the running download has stopped (an edit's Save changes waiting for it).
+    private var afterStop: (() -> Void)?
+    /// The stopped edit's copy is to be deleted (Discard).
+    private var discardStopped = false
+    /// The Region tab's Save changes (run again once the running download has stopped).
+    private var regionSave: (() -> Void)?
+    /// Stop: an edit's download asks whether to keep what it has (to resume later) or discard it.
+    private func stopDownload() {
+        if !downloading { return }
+        if currentReplaces == nil { loader.cancelDownload(); return }
+        let name = TileLoader.stripUnsaved(downloadTitle)
+        _ = Popups.dialog("Stop saving changes?", message: "\(name) stays as it was before the edit. Keep the changes downloaded so far to resume later, or discard them.", buttons: [
+            Popups.Button("Continue"),
+            Popups.Button("Discard", .danger) { [weak self] in guard let self = self, self.downloading else { return }; self.discardStopped = true; self.loader.cancelDownload() },
+            Popups.Button("Keep", .primary) { [weak self] in guard let self = self, self.downloading else { return }; self.loader.cancelDownload() }])
+    }
+    /// Save changes while another download runs: that one stops (kept to resume), then [save] runs.
+    private func saveAfterStop(_ save: @escaping () -> Void) {
+        let other = downloadTitle.isBlank ? "The download" : downloadTitle
+        _ = Popups.dialog("Stop the current download?", message: "\(other) stops and is kept to resume later. Then the changes to \(editing?.name ?? "this region") download.", buttons: [
+            Popups.Button("Cancel"),
+            Popups.Button("Stop and save", .primary) { [weak self] in guard let self = self else { return }; if self.downloading { self.afterStop = save; self.loader.cancelDownload() } else { save() } }])
+    }
+    /// The running download's own page (the offline pages when it has not begun yet).
+    private func openActive() {
+        guard let id = loader.downloadRegionId else { startRegion(); return }
+        loader.regions { [weak self] rows in
+            guard let self = self else { return }
+            if let r = rows.first(where: { $0.id == id }), let m = r.metadata { self.viewRegion(r, m) } else { self.startRegion() }
+        }
+    }
+    /// The saved region being downloaded now (nil when none, or not yet begun).
+    private func activeRegion() -> String? { downloading ? loader.downloadRegionId : nil }
 
     // ---- Paint tab ----
     private let area = PaintedArea()
@@ -1358,7 +1441,8 @@ final class OfflineUi: NSObject {
     }
     private func downloadPainted(_ name: String) {
         root.endEditing(true)
-        if downloading { loader.cancelDownload(); return }
+        // Editing while another download runs: Save changes stops that one first (it is kept to resume).
+        if downloading { if editing != nil { saveAfterStop { [weak self] in self?.downloadPainted(name) } } else { stopDownload() }; return }
         let cells = area.snapshot()
         guard let bounds = PaintedArea.boundsOf(cells), let top = cells.values.max() else { toast("Paint the area you want first.", long: false); return }
         let edit = editing
@@ -1366,7 +1450,7 @@ final class OfflineUi: NSObject {
         let f = DateFormatter(); f.dateFormat = "d MMM"
         let title = name.isBlank ? (edit?.name ?? "Painted area " + f.string(from: Date())) : name
         do {
-            downloading = true; downloadTitle = title; progressText = "Preparing…"; showProgress()
+            downloading = true; downloadTitle = title; progressText = "Preparing…"; currentReplaces = edit?.id; showProgress()
             try loader.downloadRegion(title, bounds, PaintedArea.DETAILS[top], base: edit?.base ?? loader.settings.base, includeTopo: edit?.overlays ?? true, painted: cells,
                                       replaces: edit?.id, line: lineCells.filter { cells[$0] != nil },
                                       progress: { [weak self] p in self?.progressText = p; self?.showProgress() }) { [weak self] in self?.downloadDone() }
@@ -1379,7 +1463,7 @@ final class OfflineUi: NSObject {
                 area.clear(); forgetLines(); showBrush(); areaChanged(true)
             }
         } catch {
-            downloading = false; showProgress()
+            downloading = false; currentReplaces = nil; showProgress()
             info?.textColor = NativeUi.orange; info?.text = "\(error)"
         }
     }
@@ -1720,14 +1804,14 @@ final class OfflineUi: NSObject {
         let download = smallButton(editing != nil ? "Save changes" : "Download", primary: true, height: 46) { [weak self] in
             guard let self = self else { return }
             self.root.endEditing(true)
-            if self.downloading { self.loader.cancelDownload(); return }
+            if self.downloading { if self.editing != nil { self.saveAfterStop { [weak self] in self?.regionSave?() } } else { self.stopDownload() }; return }
             do {
                 let b = try bounds()
                 let edit = self.editing, typed = name.text ?? ""
                 if edit == nil { self.regionName = typed }
                 let f = DateFormatter(); f.dateFormat = "d MMM HH:mm"
                 let title = !typed.isBlank ? typed : edit?.name ?? "Region " + f.string(from: Date())
-                self.downloading = true; self.downloadTitle = title; self.progressText = "Preparing…"; self.showProgress()
+                self.downloading = true; self.downloadTitle = title; self.progressText = "Preparing…"; self.currentReplaces = edit?.id; self.showProgress()
                 let maps = self.regionMaps(), imagery = maps.filter { $0 != .TOPO }
                 let progress: (String) -> Void = { [weak self] p in self?.progressText = p; self?.showProgress() }
                 if imagery.isEmpty {
@@ -1740,9 +1824,10 @@ final class OfflineUi: NSObject {
                     self.endEditing(); if self.bar != nil { self.startRegion() }
                     self.toast("Saving changes to \(edit.name)", long: false)
                 }
-            } catch { self.downloading = false; self.showProgress(); line.textColor = NativeUi.orange; self.plain(line, "\(error)") }
+            } catch { self.downloading = false; self.currentReplaces = nil; self.showProgress(); line.textColor = NativeUi.orange; self.plain(line, "\(error)") }
         }
         download.titleLabel?.font = NativeUi.font(14, bold: true)
+        regionSave = { [weak download] in download?.sendActions(for: .touchUpInside) }
         // Footer: the size on the left (the download bar in its place while downloading), PDF and Download on the right.
         footers.removeAll { $0.button.window == nil && $0.button !== paintDownload }
         let footerWrap = UIView(); footerWrap.pin(footer(line, download, [(pdf, 98)]), top: 6, leading: 0, bottom: 0, trailing: 0)

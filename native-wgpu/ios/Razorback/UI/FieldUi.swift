@@ -91,7 +91,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         terrain.onPins = { [weak self] points, positions in self?.place(points, positions) }
         planner.interceptTap = { [weak self] x, y in self?.tapped(x, y) ?? false }
-        waypoints.onChange = { [weak self] in self?.rebuildPins() }
+        waypoints.onChange = { [weak self] in self?.rebuildPins(); self?.onWaypoints() }
         recorderListener = recorder.listen { [weak self] in self?.recordingChanged() }
         recorder.onPermission = { [weak self] ok in
             guard let self = self else { return }
@@ -130,16 +130,17 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     private func clear() { content.arrangedSubviews.forEach { $0.removeFromSuperview() }; recordViews = nil }
     /// Closes the bar (a recording carries on; the ruler is cleared).
     func hide() {
-        endPlace(); onPlace = nil
+        endPlace(); onPlace = nil; snapLine = nil
         if mode == .none && panel.isHidden { return }
         if mode == .measure { endMeasure() }
         root.endEditing(true)
-        mode = .none; returnToRecording = false; dropped = nil; panel.isHidden = true; clear(); rebuildPins(); panelBottom.constant = 0; reportCover()
+        mode = .none; returnToRecording = false; afterTrack = nil; dropped = nil; panel.isHidden = true; clear(); rebuildPins(); panelBottom.constant = 0; reportCover()
     }
     var isShown: Bool { !panel.isHidden }
     func back() -> Bool {
         if panel.isHidden { return false }
         if mode == .edit && returnToRecording { showRecording(); return true }
+        if mode == .edit, let back = afterTrack { root.endEditing(true); hide(); back(); return true }
         hide(); return true
     }
 
@@ -324,7 +325,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
             button("Cancel") { [weak self] in
                 guard let self = self else { return }
                 self.root.endEditing(true)
-                if self.returnToRecording { self.showRecording() } else if let e = existing { self.showWaypoint(e) } else { self.hide() }
+                if let back = self.afterTrack { self.hide(); back() } else if self.returnToRecording { self.showRecording() } else if let e = existing { self.showWaypoint(e) } else { self.hide() }
             },
             button("Save", primary: true) { [weak self] in
                 guard let self = self else { return }
@@ -335,7 +336,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
                                  created: existing?.created ?? Recorder.now())
                 self.waypoints.save(w)
                 Toast.show(self.terrain, "Waypoint saved", long: false)
-                if self.returnToRecording { self.showRecording() } else { self.showWaypoint(w) }
+                if let back = self.afterTrack { self.hide(); back() } else if self.returnToRecording { self.showRecording() } else { self.showWaypoint(w) }
             }]), top: 10))
         if place == nil {
             onPlace = { [weak self] p in
@@ -399,6 +400,10 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     private func addRulerPoint(_ p: Coordinate) { ruler.append(p); rulerHeights = nil; fillMeasure(); drawRuler(); measureHeights() }
     /// Map taps: the ruler takes them while measuring; a tap elsewhere closes a point card.
     private func tapped(_ x: Double, _ y: Double) -> Bool {
+        if let line = snapLine {
+            if let hit = terrain.pick(x, y), let p = Coordinate.valid(hit.0, hit.1) { addAt(DocTracks.pointAt(line, DocTracks.along(line, p)), back: snapBack) }
+            return true
+        }
         if mode == .measure {
             if let hit = terrain.pick(x, y), let p = Coordinate.valid(hit.0, hit.1) { addRulerPoint(p) }
             return true
@@ -602,17 +607,44 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     /// the top says so; tap it to cancel). Another tap moves it.
     private func waypointHere() {
         hide(); editWaypoint(nil, nil, nil)
+        showHint("Tap the map to place a waypoint") { [weak self] in self?.hide() }
+    }
+    private func showHint(_ words: String, _ cancelled: @escaping () -> Void) {
         placeHint?.removeFromSuperview()
-        let view = TapRow { [weak self] in self?.hide() }
+        let view = TapRow(cancelled)
         view.backgroundColor = NativeUi.ink; view.layer.cornerRadius = 16; view.elevate(6)
         let row = NativeUi.row(spacing: 14); row.isUserInteractionEnabled = false; row.alignment = .center
-        row.addArrangedSubview(NativeUi.text("Tap the map to place a waypoint", 13.5, color: NativeUi.onInk, bold: true))
+        row.addArrangedSubview(NativeUi.text(words, 13.5, color: NativeUi.onInk, bold: true))
         let cancel = NativeUi.text("Cancel", 13.5, color: NativeUi.onInk); cancel.alpha = 0.7
         row.addArrangedSubview(cancel)
         view.pin(row, top: 9, leading: 16, bottom: 9, trailing: 16)
-        view.isAccessibilityElement = true; view.accessibilityLabel = "Tap the map to place a waypoint. Cancel"
+        view.isAccessibilityElement = true; view.accessibilityLabel = "\(words). Cancel"
         Popups.add(view); placeHint = view
     }
+
+    // ---- Waypoints along a track ----
+    /// Saved waypoints within [max] metres of [line]: (distance along, name, kind) for its profile.
+    func near(_ line: [Coordinate], max: Double = 50) -> [(Double, String, Int)] {
+        if line.count < 2 { return [] }
+        return waypoints.all.filter { DocTracks.distanceTo(line, $0.point) <= max }
+            .map { (DocTracks.along(line, $0.point), $0.name.isEmpty ? Waypoint.KINDS[$0.kind] : $0.name, $0.kind) }
+    }
+    /// The waypoints changed (a track's profile redraws its pins).
+    var onWaypoints: () -> Void = {}
+    /// Where Save or Cancel goes after a waypoint added from a track (back to it).
+    private var afterTrack: (() -> Void)?
+    /// The line the next map tap is moved onto, for a new waypoint on a track.
+    private var snapLine: [Coordinate]?, snapBack: () -> Void = {}
+    /// A new waypoint at [p] on a track; Save and Cancel go back with [back].
+    func addAt(_ p: Coordinate, back: @escaping () -> Void) { snapLine = nil; endPlace(); editWaypoint(nil, p, nil); afterTrack = back }
+    /// "Add waypoint" on a track: the next map tap, moved onto [line], places a new waypoint.
+    func placeOn(_ line: [Coordinate], back: @escaping () -> Void) {
+        if line.count < 2 { return }
+        snapLine = line; snapBack = back
+        showHint("Tap the track to place a waypoint") { [weak self] in self?.cancelPlace() }
+    }
+    /// Stops waiting for a tap on a track.
+    func cancelPlace() { if snapLine != nil { snapLine = nil; endPlace() } }
     private func endPlace() { placeHint?.removeFromSuperview(); placeHint = nil }
 
     // ---- Lines and pins on the map ----

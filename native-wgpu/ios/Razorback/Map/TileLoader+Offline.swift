@@ -167,11 +167,13 @@ extension TileLoader {
         }
         let state = downloadState
         state.start()
+        downloadRegionId = resume
         downloadQueue.async { [weak self] in
             guard let self = self else { return }
             let region = resume.map { self.offline.reopen($0) } ?? self.offline.begin(name, OfflineStore.Metadata(bounds: bounds, zoom: detail, basemap: base.rawValue, overlays: labels != nil ? overlays : includeTopo, cells: encoded,
                                                                                                                                    also: alsoBases.map { $0.rawValue }, topo: labels != nil ? topoRaster : nil, saved: TileLoader.millis(),
-                                                                                                                                   line: line.flatMap { l in l.isEmpty ? nil : PaintedArea.encode(Dictionary(uniqueKeysWithValues: l.map { ($0, 0) })) }))
+                                                                                                                                   line: line.flatMap { l in l.isEmpty ? nil : PaintedArea.encode(Dictionary(uniqueKeysWithValues: l.map { ($0, 0) })) }, replaces: replaces))
+            DispatchQueue.main.async { self.downloadRegionId = region }
             let batch = RegionBatch(region, self.offline)
             Thread.current.threadDictionary[TileLoader.REGION] = batch
             var demDone = Set<TileId>()
@@ -290,10 +292,17 @@ extension TileLoader {
             batch.flush()
             self.offline.status(region, status)
             // An edited region: complete, it takes the old one's place (OfflineStore.replace).
-            if status == "Ready", let old = replaces, old != region { self.offline.replace(old, region) }
+            // It takes the original's name (an edit of a stopped edit's copy replaces the copy and
+            // the region that was of).
+            if status == "Ready", let old = replaces, old != region {
+                let older = self.offline.metadataOf(old)?.replaces
+                self.offline.replace(old, region)
+                if let o = older, o != region { self.offline.replace(o, region) }
+                self.offline.rename(region, TileLoader.stripUnsaved(name)); self.offline.updateMetadata(region) { var m = $0; m.replaces = nil; return m }
+            }
             // An edit that did not finish: the region it was to replace stays as it was; this
             // copy says what it is (Resume finishes it).
-            else if status != "Ready", let old = replaces, old != region { self.offline.rename(region, "\(name) · unsaved changes") }
+            else if status != "Ready", let old = replaces, old != region { self.offline.rename(region, TileLoader.stripUnsaved(name) + TileLoader.UNSAVED) }
             Thread.current.threadDictionary[TileLoader.REGION] = nil
             let outcome = status == "Ready" ? "Ready" : state.cancelled ? "cancelled" : "failed"
             state.finish()

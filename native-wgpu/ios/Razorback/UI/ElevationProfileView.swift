@@ -25,7 +25,11 @@ final class ElevationProfileView: UIView {
     /// Shown in place of the chart while there is no elevation to draw.
     var message = "Elevation will appear here" { didSet { if message != oldValue { dirty = true; setNeedsDisplay() } } }
     /// Huts along the line (distance, name), drawn as small hut marks; tap one for its name.
-    var markers: [(Double, String)] = [] { didSet { picked = -1; dirty = true; setNeedsDisplay() } }
+    var markers: [(Double, String)] = [] { didSet { marks = markers.map { ($0.0, $0.1, -1) } + pins; picked = -1; dirty = true; setNeedsDisplay() } }
+    /// Saved waypoints near the line (distance, name, kind), drawn as their badges beside the huts.
+    var pins: [(Double, String, Int)] = [] { didSet { marks = markers.map { ($0.0, $0.1, -1) } + pins; picked = -1; dirty = true; setNeedsDisplay() } }
+    /// Huts (kind -1) then waypoints.
+    private var marks: [(Double, String, Int)] = []
     private var picked = -1
     private var v0 = 0.0, v1 = 0.0
     private var pinching = false, anchorA = 0.0, anchorB = 0.0
@@ -146,14 +150,18 @@ final class ElevationProfileView: UIView {
         }
     }
     private func markerAt(_ i: Int) -> CGPoint? {
-        guard let d = markers.getOrNull(i)?.0, d >= lo, d <= hi, let h = NativeGeo.profileAt(samples, d)?.height else { return nil }
-        return CGPoint(x: x(d), y: y(h) - 7)
+        guard let m = marks.getOrNull(i), m.0 >= lo, m.0 <= hi, let h = NativeGeo.profileAt(samples, m.0)?.height else { return nil }
+        return CGPoint(x: x(m.0), y: y(h) - (m.2 >= 0 ? 10 : 7))
     }
     private func drawMarkers(_ c: CGContext) {
         let r: CGFloat = 4.5
-        for i in markers.indices {
+        for i in marks.indices {
             guard let at = markerAt(i) else { continue }
             let s: CGFloat = i == picked ? 1.35 : 1, mx = at.x, my = at.y
+            if marks[i].2 >= 0 {
+                let half: CGFloat = i == picked ? 9 : 7
+                FieldUi.drawWaypoint(c, CGRect(x: mx - half, y: my - half, width: half * 2, height: half * 2), marks[i].2, pin: false); continue
+            }
             let hut = UIBezierPath()
             hut.move(to: CGPoint(x: mx - r * s, y: my)); hut.addLine(to: CGPoint(x: mx, y: my - r * s)); hut.addLine(to: CGPoint(x: mx + r * s, y: my))
             hut.addLine(to: CGPoint(x: mx + r * 0.75 * s, y: my)); hut.addLine(to: CGPoint(x: mx + r * 0.75 * s, y: my + r * s)); hut.addLine(to: CGPoint(x: mx - r * 0.75 * s, y: my + r * s))
@@ -162,7 +170,7 @@ final class ElevationProfileView: UIView {
             NativeUi.paper.setStroke(); hut.lineWidth = 1; hut.stroke()
         }
         guard let at = markerAt(picked) else { return }
-        let name = label(markers[picked].1, 11.5, .white, bold: true)
+        let name = label(marks[picked].1, 11.5, .white, bold: true)
         let w = name.size().width + 16, h: CGFloat = 21
         let bx = (at.x - w / 2).coerceIn(left, max(left, right - w)), by = max(2, at.y - r * 1.4 - 6 - h)
         NativeUi.ink.setFill(); UIBezierPath(roundedRect: CGRect(x: bx, y: by, width: w, height: h), cornerRadius: h / 2).fill()
@@ -170,7 +178,7 @@ final class ElevationProfileView: UIView {
     }
     private func markerHit(_ px: CGFloat, _ py: CGFloat) -> Int {
         var best = -1, bestD = CGFloat.greatestFiniteMagnitude
-        for i in markers.indices { guard let at = markerAt(i) else { continue }
+        for i in marks.indices { guard let at = markerAt(i) else { continue }
             let dx = abs(px - at.x), dy = abs(py - at.y)
             if dx < 18 && dy < 26 && dx + dy < bestD { bestD = dx + dy; best = i } }
         return best
@@ -289,7 +297,7 @@ final class ElevationProfileView: UIView {
         if zoomed && now - lastTapAt < 0.3 && abs(e.x - lastTapX) < 30 { lastTapAt = 0; resetZoom(); cursor = nil; picked = -1; onLeave(); setNeedsDisplay(); return }
         lastTapAt = now; lastTapX = e.x
         let hit = markerHit(e.x, e.y)
-        if hit >= 0 { picked = hit; cursor = nil; range = nil; section = nil; onRange(nil); if let p = NativeGeo.profileAt(samples, markers[hit].0) { onInspect(p, false) }; setNeedsDisplay(); return }
+        if hit >= 0 { picked = hit; cursor = nil; range = nil; section = nil; onRange(nil); if let p = NativeGeo.profileAt(samples, marks[hit].0) { onInspect(p, false) }; setNeedsDisplay(); return }
         picked = -1; range = nil; section = nil; onRange(nil); inspect(d)
     }
     override func touchesCancelled(_ set: Set<UITouch>, with event: UIEvent?) {

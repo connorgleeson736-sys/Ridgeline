@@ -16,7 +16,10 @@ final class OfflineStore {
         /// When it was saved (or its edit made), ms since 1970; nil for regions saved before dates were kept.
         var saved: Int64? = nil
         /// The cells painted along a track or route (PaintedArea.encode), so an edit opens in Line mode.
-        var line: String? = nil }
+        var line: String? = nil
+        /// The saved region this one is an edit of: it takes that one's place once complete
+        /// (kept so a stopped edit, resumed later, still replaces it).
+        var replaces: String? = nil }
     struct Region { let id: String; let name: String; let status: String; let bytes: Int64; let resources: Int; let metadata: Metadata? }
     private var db: OpaquePointer?
     private let lock = NSLock()
@@ -72,6 +75,7 @@ final class OfflineStore {
         if let t = m.topo { o["topo"] = t }
         if let d = m.saved { o["saved"] = d }
         if let l = m.line { o["line"] = l }
+        if let r = m.replaces { o["replaces"] = r }
         return (try? JSONSerialization.data(withJSONObject: o)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
     private func decode(_ text: String?) -> Metadata? {
@@ -84,7 +88,8 @@ final class OfflineStore {
         let cells = (o["cells"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return Metadata(bounds: b, zoom: z.coerceIn(8, 19), basemap: o["basemap"] as? String ?? "LINZ", overlays: (o["overlays"] as? NSNumber)?.boolValue ?? true, cells: cells,
                         also: o["also"] as? [String] ?? [], topo: (o["topo"] as? NSNumber)?.boolValue, saved: (o["saved"] as? NSNumber)?.int64Value,
-                        line: (o["line"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+                        line: (o["line"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                        replaces: (o["replaces"] as? String).flatMap { $0.isEmpty ? nil : $0 })
     }
     private func hasResources() -> Bool {
         if resourceState >= 0 { return resourceState == 1 }
@@ -175,6 +180,21 @@ final class OfflineStore {
         lock.lock(); defer { lock.unlock() }
         guard let s = prepare("UPDATE regions SET status=? WHERE id=?") else { return }
         bind(s, 1, status); bind(s, 2, id); sqlite3_step(s); sqlite3_finalize(s)
+    }
+    /// One region's metadata.
+    func metadataOf(_ id: String) -> Metadata? {
+        lock.lock(); defer { lock.unlock() }
+        guard let s = prepare("SELECT metadata FROM regions WHERE id=?") else { return nil }
+        defer { sqlite3_finalize(s) }
+        bind(s, 1, id)
+        return sqlite3_step(s) == SQLITE_ROW ? decode(text(s, 0)) : nil
+    }
+    /// The region's metadata, changed by [edit].
+    func updateMetadata(_ id: String, _ edit: (Metadata) -> Metadata) {
+        guard let m = metadataOf(id) else { return }
+        lock.lock(); defer { lock.unlock() }
+        guard let s = prepare("UPDATE regions SET metadata=? WHERE id=?") else { return }
+        bind(s, 1, encode(edit(m))); bind(s, 2, id); sqlite3_step(s); sqlite3_finalize(s)
     }
     /// Saved regions' metadata only (no size sums over every stored tile).
     func metadata() -> [Metadata] {

@@ -53,6 +53,11 @@ final class TileLoader {
     let downloadState = DownloadState()
     /// How the last region download ended: "Ready", "cancelled" or "failed" (set before its done runs).
     var lastDownloadOutcome = "Ready"
+    /// The saved region the latest download writes to (main thread; set once it has begun).
+    var downloadRegionId: String?
+    /// Added to an edit's copy whose download stopped (the original is left as it was).
+    static let UNSAVED = " · unsaved changes"
+    static func stripUnsaved(_ name: String) -> String { name.hasSuffix(UNSAVED) ? String(name.dropLast(UNSAVED.count)) : name }
     let storedIndex = StoredTileIndex()
     /// Layers > Advanced: tint the terrain by how detailed the stored imagery is.
     lazy var cacheCoverage = preferences.bool(forKey: "cacheCoverage")
