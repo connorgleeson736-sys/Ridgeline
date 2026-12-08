@@ -793,7 +793,7 @@ final class MapLayers {
     func teAraroaNameAt(_ longitude: Double, _ latitude: Double) -> Bool {
         nameHitsLock.lock(); let hits = nameHits; let font = nameFont; nameHitsLock.unlock()
         guard let f = font else { return false }
-        let p = VectorTile.Point(x: (longitude + 180) / 360, y: CameraMath.mercatorY(latitude))
+        let p = VectorTile.Point((longitude + 180) / 360, CameraMath.mercatorY(latitude))
         return hits.contains { PaintedName.covers(f, $0.0, $0.1, $0.2, p) }
     }
     // ---- Pictures fixed to the map (MapSprite), by owner: drawn with the names ----
@@ -1089,7 +1089,7 @@ final class MapLayers {
         // Fixed priority/key order keeps atlas slots stable; screen placement still follows the camera.
         // Nearest the camera first when there are more than the renderer takes (TopographyStyle.candidates).
         for (owner, list) in spriteSets { for (i, s) in list.enumerated() where pose.zoom >= s.minZoom {
-            var l = TopographyStyle.Label(point: VectorTile.Point(x: (s.point.longitude + 180) / 360, y: CameraMath.mercatorY(s.point.latitude)), text: "", size: 0, color: 0, priority: -100)
+            var l = TopographyStyle.Label(point: VectorTile.Point((s.point.longitude + 180) / 360, CameraMath.mercatorY(s.point.latitude)), text: "", size: 0, color: 0, priority: -100)
             l.key = "sprite:\(owner):\(i)"; l.anchor = s.bottom ? "bottom" : "center"; l.sprite = s.image
             labels.append(l)
         } }
