@@ -68,12 +68,12 @@ const W = (id, name, kind, lat, lng, note = '') => ({ id, name, kind, note, poin
 // [snap]: moved onto the route's line (a waypoint placed on the track).
 const S = (...a) => ({ ...W(...a), snap: true });
 export const WAYPOINTS = {
-  tongariro: [W('emerald', 'Emerald Lakes', 3, -39.13393, 175.65541, 'Best light early. Steep loose scree on the way down from Red Crater.'), W('blue', 'Blue Lake', 1, -39.12436, 175.66042, 'Sacred lake: look, don\'t touch. Fill up at the stream below.'),
-    W('ngau', 'Ngauruhoe side trip', 2, -39.1520, 175.6290, 'Loose rock, 2 to 3 h return. Turn back by noon.'), W('mhut', 'Mangatepopo Hut', 4, -39.14458, 175.59673)],
-  aspiring: [W('bevan', 'Bevan Col', 2, -44.39231, 168.69183, 'Steep slabs; ice axe and crampons.'), W('todd', 'Colin Todd Hut', 0, -44.37208, 168.69454, 'Bunks for 12. Camp on the moraine if full.'),
-    W('frenchw', 'Snowmelt', 1, -44.4180, 168.6960), W('summit', 'Summit view', 3, -44.38417, 168.72796)],
-  gillespie: [W('gp', 'Gillespie Pass', 3, -44.15645, 169.07060, 'Huge views of Mt Awful.'), W('crucible', 'Crucible Lake', 1, -44.17346, 169.00421),
-    W('siberia', 'Siberia Hut camp', 0, -44.20482, 169.06166), W('young', 'Young River crossing', 2, -44.1780, 169.1000, 'Impassable after heavy rain.')],
+  tongariro: [S('emerald', 'Emerald Lakes', 3, -39.13393, 175.65541, 'Best light early. Steep loose scree on the way down from Red Crater.'), S('blue', 'Blue Lake', 1, -39.12436, 175.66042, 'Sacred lake: look, don\'t touch. Fill up at the stream below.'),
+    W('ngau', 'Ngauruhoe side trip', 2, -39.1520, 175.6290, 'Loose rock, 2 to 3 h return. Turn back by noon.'), S('mhut', 'Mangatepopo Hut', 4, -39.14458, 175.59673)],
+  aspiring: [S('bevan', 'Bevan Col', 2, -44.39231, 168.69183, 'Steep slabs; ice axe and crampons.'), W('todd', 'Colin Todd Hut', 0, -44.37208, 168.69454, 'Bunks for 12. Camp on the moraine if full.'),
+    S('frenchw', 'Snowmelt', 1, -44.4100, 168.6830), W('summit', 'Summit view', 3, -44.38417, 168.72796)],
+  gillespie: [S('gp', 'Gillespie Pass', 3, -44.15645, 169.07060, 'Huge views of Mt Awful.'), W('crucible', 'Crucible Lake', 1, -44.17346, 169.00421, 'Side trip, 2 h return.'),
+    S('siberia', 'Siberia Hut camp', 0, -44.20482, 169.06166), S('young', 'Young River crossing', 2, -44.1780, 169.1000, 'Impassable after heavy rain.')],
   routeburn: [S('harris', 'Harris Saddle', 3, -44.72665, 168.17235, 'Side trip up Conical Hill if it\'s clear.'), W('conical', 'Conical Hill', 3, -44.72150, 168.16909),
     S('mack', 'Lake Mackenzie campsite', 0, -44.76763, 168.17355, 'Book with DOC.'), S('earland', 'Earland Falls', 1, -44.80336, 168.15841),
     S('slip', 'Avalanche path', 2, -44.7380, 168.1690, 'Winter: avalanche risk across the Hollyford Face.'), S('falls', 'Routeburn Falls Hut', 4, -44.72585, 168.19934)],
@@ -100,7 +100,7 @@ const OPTIONS = {
   'waypoints-aspiring': { b: { after: '12.3/-44.390/168.705/-40/65' }, c: { after: '11.4/-44.400/168.700/80/58' } },
   'profile-gillespie': { b: { after: '10.9/-44.17/169.06/-30/60' } },
   'hut-mueller': { b: { after: '12.7/-43.722/170.080/290/62' }, c: { after: '13.3/-43.716/170.066/340/66' } },
-  'measure-aoraki': { b: { after: '11.1/-43.660/170.120/290/55' }, c: { after: '11.2/-43.662/170.103/0/0' } },
+  'measure-aoraki': { b: { after: '11.3/-43.655/170.105/199/55' }, c: { after: '11.2/-43.662/170.103/0/0' } },
   'hut-angelus': { b: { after: '12.6/-41.900/172.760/30/60' } },
   'route-routeburn': { b: { after: '11.6/-44.765/168.170/20/60' } , c: { after: '12.3/-44.728/168.180/250/66' } },
   'route-kepler': { b: { after: '11.3/-45.390/167.580/40/58' }, c: { after: '12.1/-45.388/167.600/260/66' } },
@@ -265,8 +265,9 @@ for (const [name, scene] of Object.entries(SCENES)) {
   await page.goto(`${SITE}/?promo#${scene.view}`, { waitUntil: 'load' });
   await ready(page);
   let gpx = null, line = null;
-  if (scene.routeWalk) {
-    const [guid, title] = scene.routeWalk;
+  const walkGuid = scene.routeWalk?.[0] || (scene.open?.[0] === 'walk' && scene.waypoints ? scene.open[1] : null);
+  if (walkGuid) {
+    const guid = walkGuid;
     line = await page.evaluate(async (guid) => {
       const main = document.querySelector('script[src*="/map/main.js"]').getAttribute('src');
       const paths = (await import(main.replace('main.js', 'doc.js'))).walkLine(guid);
@@ -281,8 +282,9 @@ for (const [name, scene] of Object.entries(SCENES)) {
       }
       return out;
     }, guid);
-    gpx = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Razorback Maps" xmlns="http://www.topografix.com/GPX/1/1"><metadata><name>${title}</name></metadata><trk><name>${title}</name><trkseg>${line.map(([x, y]) => `<trkpt lat="${y.toFixed(6)}" lon="${x.toFixed(6)}"/>`).join('')}</trkseg></trk></gpx>`;
+    if (scene.routeWalk) gpx = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Razorback Maps" xmlns="http://www.topografix.com/GPX/1/1"><metadata><name>${scene.routeWalk[1]}</name></metadata><trk><name>${scene.routeWalk[1]}</name><trkseg>${line.map(([x, y]) => `<trkpt lat="${y.toFixed(6)}" lon="${x.toFixed(6)}"/>`).join('')}</trkseg></trk></gpx>`;
   }
+  if (scene.route && !line) line = [...readFileSync(new URL(`./promo-routes/${scene.route}`, import.meta.url), 'utf8').matchAll(/lat="([-\d.]+)" lon="([-\d.]+)"/g)].map((m) => [+m[2], +m[1]]);
   if (scene.waypoints) {
     const near = (p) => line.reduce((b, q) => (Math.hypot(q[0] - p[0], (q[1] - p[1]) * 1.4) < Math.hypot(b[0] - p[0], (b[1] - p[1]) * 1.4) ? q : b), line[0]);
     const list = WAYPOINTS[scene.waypoints].map(({ snap, ...w }) => (snap && line ? { ...w, point: near(w.point) } : w));
