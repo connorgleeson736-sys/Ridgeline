@@ -141,7 +141,10 @@ export class Sheet {
     let box = store.get('card', null);
     const clamp = (b) => {
       const w = Math.min(Math.max(320, b.w), innerWidth - 24), h = b.h == null ? null : Math.min(Math.max(220, b.h), innerHeight - 24);
-      return { x: Math.min(Math.max(12, b.x), innerWidth - w - 12), y: Math.min(Math.max(12, b.y), innerHeight - (h ?? 220) - 12), w, h };
+      // A card sized to its content (a waypoint's, the ruler's) is kept on screen by its own
+      // height, not the height saved for the larger panels (which pinned it near the top).
+      const tall = root.dataset.size === 'fit' ? Math.min(root.offsetHeight || 220, innerHeight - 24) : h ?? 220;
+      return { x: Math.min(Math.max(12, b.x), innerWidth - w - 12), y: Math.min(Math.max(12, b.y), innerHeight - tall - 12), w, h };
     };
     const apply = () => {
       if (!wide.matches || !box) { for (const k of ['left', 'top', 'width', 'height', 'bottom', 'maxHeight']) root.style[k] = ''; return; }
