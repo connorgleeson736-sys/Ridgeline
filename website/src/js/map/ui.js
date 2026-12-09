@@ -19,7 +19,8 @@ const ICONS = {
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
-  back: '<path d="M15 5l-7 7 7 7"/>',
+  // The app's back arrow (NativeUi LineIcon.BACK: its 20 units scaled to 24).
+  back: '<path d="M19.2 12H4.8M10.8 5.4L4.2 12l6.6 6.6"/>',
   locate: '<circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   route: '<circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 6h8a4 4 0 0 1 0 8H9a4 4 0 0 0 0 8h8"/>',
@@ -90,7 +91,7 @@ export function ago(t, now = Date.now()) {
  * the pages that go back to the trail. */
 export function backTo(button, label) {
   const named = label === 'Te Araroa';
-  button.replaceChildren(icon('back', 22), named ? el('span', {}, label) : '');
+  button.replaceChildren(icon('back', 19), named ? el('span', {}, label) : '');
   button.setAttribute('aria-label', `Back to ${label || 'the last page'}`);
   button.title = `Back to ${label || 'the last page'}`;
 }

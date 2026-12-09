@@ -38,6 +38,9 @@ function unflatten(points, waypoints) {
 export function attach(ctx) {
   const { map, sheet } = ctx;
   let route = null;            // {id, name, legs, saved}
+  // Routes open on the map (the app's): the one shown, and the others drawn blue; a tap on
+  // a blue one makes it the one shown.
+  let opened = [];
   let drawing = false, selected = -1;
   let history = [];
   let queue = Promise.resolve(), pending = 0, pendingLine = null;
@@ -48,7 +51,9 @@ export function attach(ctx) {
     if (!route || route.legs.length < 2) return;
     const { points, waypoints } = flatten(route.legs);
     const list = saved().filter((r) => r.id !== route.id);
-    list.unshift({ id: route.id, name: route.name, points, waypoints, updated: Date.now() });
+    const was = saved().find((r) => r.id === route.id);
+    list.unshift({ id: route.id, name: route.name, points, waypoints, updated: Date.now(), opened: was?.opened || Date.now() });
+    if (!opened.includes(route.id)) opened.push(route.id);
     if (!store.set('routes', list.slice(0, MAX_ROUTES))) toast('This browser would not save the route. Share it as a link instead.');
     else if (!route.saved && !store.get('appNudged', false)) {
       // The first route saved in this browser: once, a pointer to taking it offline.
@@ -70,6 +75,9 @@ export function attach(ctx) {
     if (legs.length >= 2) lines.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: points } });
     if (pendingLine) lines.push({ type: 'Feature', properties: { pending: true }, geometry: { type: 'LineString', coordinates: pendingLine } });
     map.getSource('route')?.setData({ type: 'FeatureCollection', features: lines });
+    const rows = saved();
+    map.getSource('routes-open')?.setData({ type: 'FeatureCollection', features: opened.filter((id) => id !== route?.id).map((id) => rows.find((r) => r.id === id)).filter((r) => r?.points?.length >= 2)
+      .map((r) => ({ type: 'Feature', properties: { id: r.id }, geometry: { type: 'LineString', coordinates: r.points } })) });
     const show = drawing || legs.length < 2;
     map.getSource('waypoints')?.setData({ type: 'FeatureCollection', features: legs.map((l, i) => ({ type: 'Feature', id: i, properties: { i, end: i === 0 || i === legs.length - 1, selected: i === selected }, geometry: { type: 'Point', coordinates: l.p } })).filter((f) => show || f.properties.end) });
   }
@@ -256,6 +264,8 @@ export function attach(ctx) {
     const was = sheet.current?.kind === 'route' ? sheet.root.dataset.size : null;
     sheet.open({
       kind: 'route', size: size || was || 'expanded', backLabel: route.name || 'Route',
+      // A track, hut or waypoint opened over it: its × (or Back) brings the route back.
+      keep: ((id) => () => route?.id === id)(route.id),
       render(body) {
         // As the app's route sheet: name, stats, chart, then Edit / Undo / Share / Delete point.
         const name = el('input', { class: 'route-name', value: route.name, 'aria-label': 'Route name', placeholder: 'Route name', maxlength: 80, oninput: (e) => { route.name = e.target.value.trim() || 'Untitled route'; persist(); } });
@@ -269,9 +279,10 @@ export function attach(ctx) {
           el('button', { class: 'btn', type: 'button', onclick: undo, disabled: !drawing || !history.length }, 'Undo'),
           el('button', { class: 'btn', type: 'button', onclick: share, disabled: route.legs.length < 2 }, 'Share'),
           el('button', { class: 'btn danger', type: 'button', onclick: () => deletePoint(selected), disabled: !drawing || selected < 0 }, 'Delete point'));
-        // Add waypoint, under the graph: the next map tap, moved onto the route.
+        // Add waypoint, under the graph: the next map tap, anywhere (the app's); the route
+        // stays drawn and Save or Cancel comes back to it.
         const addWaypoint = !drawing && route.legs.length >= 2 && ctx.field
-          ? el('button', { class: 'btn block add-waypoint route-extra', type: 'button', onclick: () => { renderPanel({ size: 'compact' }); ctx.field.placeOn(flatten(route.legs).points); } }, '+ Add waypoint') : null;
+          ? el('button', { class: 'btn block add-waypoint route-extra', type: 'button', onclick: () => { renderPanel({ size: 'compact' }); ctx.field.placeAnywhere(); } }, '+ Add waypoint') : null;
         body.append(name, statsBox, el('div', { class: 'chart-wrap grow' }, canvas), ...(addWaypoint ? [addWaypoint] : []), tools);
         if (!drawing) body.append(el('div', { class: 'app-cta route-extra' }, el('p', {}, 'Take your routes offline with the Razorback Maps app.'), el('a', { class: 'btn', href: '/about/#app' }, 'Get the app')));
         updateStats();
@@ -314,19 +325,46 @@ export function attach(ctx) {
     clear();
     sheet.close();
   }
-  function clear() { route = null; drawing = false; document.body.classList.remove('drawing'); pendingLine = null; ctx.note(null); render(); }
+  function clear() { if (route) opened = opened.filter((id) => id !== route.id); route = null; drawing = false; document.body.classList.remove('drawing'); pendingLine = null; ctx.note(null); render(); }
   function fit() {
     if (!route || route.legs.length < 2) return;
-    const b = bounds(flatten(route.legs).points, 0);
+    // The routes open with it in view too (the app's).
+    const rows = saved(), others = opened.filter((id) => id !== route.id).flatMap((id) => rows.find((r) => r.id === id)?.points || []);
+    const b = bounds([...flatten(route.legs).points, ...others], 0);
     ctx.fitBox(b);
   }
   function load(r, { fitTo = true, edit = false } = {}) {
+    if (drawing) setDrawing(false);
+    // The route that was shown stays open (blue) unless it was never saved.
+    if (route && !route.saved) opened = opened.filter((id) => id !== route.id);
+    if (r.id) {
+      if (!opened.includes(r.id)) opened.push(r.id);
+      // Opened just now: the list is newest first by this ("opened 5 min ago").
+      store.set('routes', saved().map((x) => (x.id === r.id ? { ...x, opened: Date.now() } : x)));
+    }
+    // The route panels before it are not gone back to (Back leads past them).
+    sheet.stack = sheet.stack.filter((p) => p.kind !== 'route');
     route = { id: r.id || uid(), name: r.name || 'Untitled route', legs: unflatten(r.points, r.waypoints?.length ? r.waypoints : [0, r.points.length - 1]), saved: !!r.id };
     history = []; selected = -1; drawing = edit;
     document.body.classList.toggle('drawing', edit);
     render();
     renderPanel();
     if (fitTo) fit();
+  }
+  /** The open (blue) route under a map tap, other than the one shown. */
+  function otherAt(e) {
+    if (drawing || !opened.some((id) => id !== route?.id) || !map.getLayer('routes-open-line')) return null;
+    const q = e.point, r = TAP_PX;
+    const hit = map.queryRenderedFeatures([[q.x - r, q.y - r], [q.x + r, q.y + r]], { layers: ['routes-open-line'] })[0];
+    return hit ? saved().find((x) => x.id === hit.properties.id) || null : null;
+  }
+  /** Makes an open (blue) route the one shown, the map left where it is. */
+  function switchTo(r) { load(r, { fitTo: false }); }
+  /** Closes a route that is open (shown or blue). */
+  function closeRoute(id) {
+    if (route?.id === id) { clear(); sheet.close(); return; }
+    opened = opened.filter((x) => x !== id);
+    render();
   }
 
   // ---- Saved routes, in the drawer (as the app's cards) ----
@@ -345,7 +383,9 @@ export function attach(ctx) {
   /** The app's sidebar: Routes | Offline maps tabs. Routes: Import GPX and Create new, then a
    * card per route, newest first, with when it was edited and a ⋯ menu. */
   function list(container) {
-    const routes = saved().slice().sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    // Newest first by when each was opened (or made), as the app's list.
+    const when = (r) => r.opened || r.updated || 0;
+    const routes = saved().slice().sort((a, b) => when(b) - when(a));
     const tab = store.get('drawerTab', 'routes');
     const choose = (t) => { store.set('drawerTab', t); list(container); };
     const tabs = el('div', { class: 'tabs', role: 'tablist' },
@@ -368,7 +408,7 @@ export function attach(ctx) {
     const remove = async (r) => {
       if (!(await confirmPopup(`Delete “${r.name}”?`, 'Delete', { danger: true }))) return;
       store.set('routes', saved().filter((x) => x.id !== r.id));
-      if (route?.id === r.id) { clear(); sheet.close(); }
+      if (route?.id === r.id) { clear(); sheet.close(); } else closeRoute(r.id);
       list(container);
     };
     const open = (r) => { ctx.closeDrawer(); load(r); };
@@ -389,7 +429,7 @@ export function attach(ctx) {
         more.addEventListener('click', (e) => {
           e.stopPropagation();
           menu(more, [
-            { label: route?.id === r.id ? 'Opened' : 'Open', action: () => open(r) },
+            opened.includes(r.id) ? { label: 'Close', action: () => { closeRoute(r.id); list(container); } } : { label: 'Open', action: () => open(r) },
             { label: 'Rename', action: () => rename(r) },
             { label: 'Share', action: () => shareRoute(r) },
             { label: 'Delete', danger: true, action: () => remove(r) },
@@ -398,8 +438,8 @@ export function attach(ctx) {
         return el('div', { class: 'route-card' },
           el('div', { class: 'head', role: 'button', tabindex: 0, onclick: () => open(r), onkeydown: (e) => { if (e.key === 'Enter') open(r); } },
             thumbnail(r.points),
-            el('div', { class: 'text' }, el('b', {}, r.name), el('small', {}, [distance(length(r.points)), r.updated ? `edited ${ago(r.updated)}` : ''].filter(Boolean).join(' · '))),
-            route?.id === r.id ? el('span', { class: 'pill' }, 'Open') : null,
+            el('div', { class: 'text' }, el('b', {}, r.name), el('small', {}, [distance(length(r.points)), r.opened ? `opened ${ago(r.opened)}` : r.updated ? `added ${ago(r.updated)}` : ''].filter(Boolean).join(' · '))),
+            opened.includes(r.id) ? el('span', { class: 'pill' }, 'Open') : null,
             more));
       }),
       ctx.field?.list(),
@@ -462,7 +502,7 @@ export function attach(ctx) {
     get active() { return !!route; },
     tap,
     lineTap: (lngLat) => (drawing && route && route.legs.length > 1 ? insertAt(lngLat) : false),
-    newRoute, list, fromLine, startAt, openLink, setDrawing, clear,
+    newRoute, list, fromLine, startAt, openLink, setDrawing, clear, otherAt, switchTo,
     undo: () => drawing && undo(),
     deleteSelected: () => drawing && selected >= 0 && deletePoint(selected),
     close() { if (drawing) setDrawing(false); clear(); },

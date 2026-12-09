@@ -163,7 +163,8 @@ export function attach(ctx) {
             } }, 'Delete')));
       },
     };
-    if (fresh) { sheet.stack = []; sheet.show(panel); } else sheet.open(panel);
+    // Fresh: in place of the form, Back (or ×) still to an open route under it.
+    if (fresh) { sheet.stack = sheet.stack.filter((p) => p.keep?.()); sheet.show(panel); } else sheet.open(panel);
   }
   /** A waypoint's sheet: name, kind and note; a new one ([w] null) waits for a tap on the map. */
   function edit(w, at = null, { along = false } = {}) {
@@ -207,6 +208,12 @@ export function attach(ctx) {
     const stop = () => { onPlace = null; hideHint(); };
     onPlace = (p) => { stop(); addAt(nearestOn(line, p).at); };
     showHint('Tap the track to place a waypoint', stop);
+  }
+  /** A new waypoint from a route: the next map tap, anywhere; Save or Cancel returns to the route. */
+  function placeAnywhere() {
+    const stop = () => { onPlace = null; hideHint(); };
+    onPlace = (p) => { stop(); addAt(p); };
+    showHint(undefined, stop);
   }
   /** Saved waypoints within [max] metres of [line]: [along, name, kind] for its profile. */
   function near(line, max = 50) {
@@ -284,5 +291,5 @@ export function attach(ctx) {
     show: (id) => { const w = all().find((x) => x.id === id); if (w) show(w, true); },
     ruler: (points) => { measure(points[0]); for (const p of points.slice(1)) tap({ lngLat: { lng: p[0], lat: p[1] } }); },
   };
-  return { tap, newWaypoint, addAt, placeOn, near, measure, list, render, promo, icon: menuIcon, get busy() { return !!onPlace || measuring; } };
+  return { tap, newWaypoint, addAt, placeOn, placeAnywhere, near, measure, list, render, promo, icon: menuIcon, get busy() { return !!onPlace || measuring; } };
 }

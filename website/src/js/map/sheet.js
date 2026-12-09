@@ -45,7 +45,8 @@ export class Sheet {
     // Opened straight from another panel (a track tapped with a route open): Back
     // returns to it. The same panel shown again (a route redrawn) keeps the way back.
     const same = cur && cur.kind === panel.kind && (cur.title || '') === (panel.title || '');
-    if (cur && (push || !same)) { this.stack.push(cur); if (this.stack.length > 12) this.stack.shift(); }
+    // A route panel whose route is gone is not gone back to.
+    if (cur && (push || !same) && !(cur.keep && !cur.keep())) { this.stack.push(cur); if (this.stack.length > 12) this.stack.shift(); }
     else if (!cur) this.stack = [];
     this.show(panel);
   }
@@ -69,6 +70,9 @@ export class Sheet {
     this.icon.replaceChildren(...(panel.icon ? [panel.icon()] : [])); this.icon.hidden = !panel.icon;
     this.aside.replaceChildren();
     this.back.hidden = !this.stack.length;
+    // A waypoint's Back sits beside its name (the app's); elsewhere, in the grip.
+    if (panel.kind === 'waypoint' && this.stack.length) this.head.prepend(this.back);
+    else if (this.back.parentNode !== this.grip) this.grip.prepend(this.back);
     const prev = this.stack[this.stack.length - 1];
     backTo(this.back, prev?.backLabel || prev?.title);
     this.body.replaceChildren();
@@ -107,6 +111,14 @@ export class Sheet {
   pop() { const prev = this.stack.pop(); if (prev) this.show(prev, { restored: true }); else this.close(); }
   close() {
     if (this.root.hidden) return;
+    // A panel opened over one that stays (an open route, its keep()): × goes back to it.
+    const at = this.stack.findLastIndex((p) => p.keep?.());
+    if (at >= 0 && this.current !== this.stack[at]) {
+      const base = this.stack[at];
+      this.stack = this.stack.slice(0, at);
+      this.show(base, { restored: true });
+      return;
+    }
     this.token++;
     this.cleanup?.();
     this.cleanup = null;

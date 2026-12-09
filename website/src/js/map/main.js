@@ -255,7 +255,7 @@ async function main() {
     openLinked(a.dataset.map.replace(/^\//, ''));
   });
   if (promo) window.bushlinePromo = {
-    walk: (guid) => openWalk(ctx, guid), teAraroa: (slug = null) => openTeAraroa(ctx, slug), sheet,
+    walk: (guid) => openWalk(ctx, guid), teAraroa: (slug = null) => openTeAraroa(ctx, slug), sheet, map,
     route: (gpx) => planner.promoGpx(gpx),
     // Saved waypoints redrawn (the pictures put them in this browser's store first), one's card, a hut's page, a ruler.
     waypoints: () => field.render(), waypoint: (id) => field.promo.show(id),
@@ -370,6 +370,9 @@ async function main() {
       return;
     }
     if (field.tap(e)) return;
+    // Another open route (blue): it becomes the route shown, the map left where it is.
+    const other = planner.otherAt(e);
+    if (other) { planner.switchTo(other); return; }
     identify(e);
   });
   function nearestFeature(point, layers, px) {
@@ -442,7 +445,7 @@ async function main() {
   }
   const sameAsWalk = (a, b) => !!b && a.toLowerCase() === b.toLowerCase();
   // Pointer cursor over what can be tapped.
-  const tappable = ['nz-huts-dot', 'nz-huts-label', 'te-araroa', 'te-araroa-name', 'te-araroa-option', 'te-araroa-places', 'te-araroa-food', 'te-araroa-shops', 'nz-tracks', 'nz-tracks-label', 'doc-walks', 'doc-walk-names', 'field-waypoints'];
+  const tappable = ['nz-huts-dot', 'nz-huts-label', 'te-araroa', 'te-araroa-name', 'te-araroa-option', 'te-araroa-places', 'te-araroa-food', 'te-araroa-shops', 'nz-tracks', 'nz-tracks-label', 'doc-walks', 'doc-walk-names', 'field-waypoints', 'routes-open-line'];
   for (const l of tappable) {
     map.on('mouseenter', l, () => { if (!planner.drawing) map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', l, () => { if (!planner.drawing) map.getCanvas().style.cursor = ''; });
