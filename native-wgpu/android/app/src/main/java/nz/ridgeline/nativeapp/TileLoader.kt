@@ -39,8 +39,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         val keys=offline.keysOf(urls).distinct();keys.isNotEmpty()&&offline.existing(keys).size==keys.size
     }.getOrDefault(false)
     private fun addStandIn(source:Source,rank:Int){
-        // One stand-in serves every tile under it (one lookup, not one per failing tile).
-        if(standIns.keys.any{it.geometry==source.geometry&&it.id.z<source.id.z&&it.id.gpu().contains(source.id.gpu())})return
+        // Each failing tile looks up its own nearest saved ancestor: one coarse stand-in must
+        // not stand for tiles under it whose finer parents are saved.
         val id=CachedFallback.standIn(source.id.gpu()){savedLocally(Id(it.z,it.x,it.y),source.geometry)}?:return
         if(standIns.putIfAbsent(Source(Id(id.z,id.x,id.y),source.geometry),rank)==null)view.post{cameraChanged()}
     }
@@ -399,7 +399,13 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                     failures[source]=failure
                     // Drawn meanwhile: the nearest coarser tile that can be had (a saved region's, offline).
                     addStandIn(source,priority)
-                    if(!offlineOnly&&TileRetryPolicy.shouldWake(attempt,e))runCatching{scheduler.schedule({
+                    // A still map plans again only when something changes, so a failed tile waits for
+                    // this wake (or for the map to move). With downloaded maps only: the first
+                    // retries, and every retry for a tile that is saved (a hiccup in reading it
+                    // must not leave the coarse map up until the map is panned).
+                    val wake=if(offlineOnly)attempt<=3||savedLocally(source.id,source.geometry)else TileRetryPolicy.shouldWake(attempt,e)
+                    android.util.Log.w("Razorback","${if(source.geometry)"terrain" else "image"} ${source.id} failed (attempt $attempt): $e")
+                    if(wake)runCatching{scheduler.schedule({
                         // Only the current wanted failure may wake a stationary
                         // view; canceled/replaced work must not revive old demand.
                         if(!dead&&active&&source in wanted&&failures[source]===failure)cameraChanged()

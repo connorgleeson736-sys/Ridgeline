@@ -469,8 +469,10 @@ final class TileLoader {
             let attempt = (attempts[source] ?? 0) + 1; attempts[source] = attempt
             let wait = TileRetryPolicy.shouldRetry(attempt, status: status) ? Double(TileRetryPolicy.delayMillis(attempt)) / 1000 : 60
             failures[source] = Date().addingTimeInterval(wait)
-            // One stand-in serves every tile under it (one lookup, not one per failing tile).
-            let rank = standIns.keys.contains { $0.geometry == source.geometry && $0.id.z < source.id.z && $0.id.contains(source.id) } ? nil : ranks[source]
+            let retries = attempt <= 3
+            // Each failing tile looks up its own nearest saved ancestor: one coarse stand-in must
+            // not stand for tiles under it whose finer parents are saved.
+            let rank = ranks[source]
             lock.unlock()
             // Drawn meanwhile: the nearest coarser tile that can be had (a saved region's, offline).
             if let rank = rank, let id = CachedFallback.standIn(source.id, { self.savedLocally($0, source.geometry) }) {
@@ -479,6 +481,11 @@ final class TileLoader {
                 if added { onReady() }
             }
             NSLog("Razorback: tile %@ %@ failed: %@", source.geometry ? "terrain" : "image", source.id.description, "\(error)")
+            // A still map plans again only when frames run: wake it for the retry, or the coarse
+            // map stays up until it is panned. The first retries, and every retry for a saved tile.
+            if retries || savedLocally(source.id, source.geometry) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait + 0.05) { [weak self] in self?.onReady() }
+            }
         }
     }
     /// The map's style changed (TileLoader.changeMapStyle): work for the old terrain or
