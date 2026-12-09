@@ -135,7 +135,21 @@ tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contai
 if tapon eq "Record a GPS track"; then sleep 3
   tapon eq "Not now"; sleep 6; shot 38-recording
   tapon eq "Close"; sleep 2; shot 38b-recording-chip; tapon starts "Recording"; sleep 2
-  { tapon eq "Stop & save" || adb shell input tap $(at 81 96); } && { sleep 2; shot 39-recording-save; tapon eq "Discard" && { sleep 1; tapon eq "Discard"; sleep 1; }; }
+  # GPS fixes along a short line (the emulator's location), a waypoint on the way, then Save.
+  for i in 0 1 2 3 4 5 6 7; do adb emu geo fix $(python3 -c "print(170.10+$i*0.0004, -43.72-$i*0.0003)") 900 >/dev/null 2>&1; sleep 3; done
+  sleep 2; shot 38c-recording-fixes
+  if tapon eq "Waypoint"; then sleep 2; tapon eq "Save" && sleep 2; shot 38d-after-waypoint; fi
+  { tapon eq "Stop & save" || adb shell input tap $(at 81 96); } && { sleep 2; shot 39-recording-save; tapon eq "Save" && { sleep 6; shot 39b-recording-saved; }; }
+  adb shell pidof "$PKG" >/dev/null && echo "running after saving a recording" || echo "::error::the app closed after saving a recording"
+  adb logcat -d -b crash > "$OUT/../crash-record.txt" 2>/dev/null || true
+  adb shell pidof "$PKG" >/dev/null || { adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 20; }
+  # A second recording, discarded.
+  tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
+  if tapon eq "Record a GPS track"; then sleep 4
+    adb emu geo fix 170.11 -43.73 900 >/dev/null 2>&1; sleep 3
+    tapon eq "Stop & save" && { sleep 2; tapon eq "Discard" && { sleep 1; tapon eq "Discard"; sleep 4; }; }
+    adb shell pidof "$PKG" >/dev/null && echo "running after discarding a recording" || echo "::error::the app closed after discarding a recording"
+  fi
 fi
 # Dark: Layers > Advanced > Dark (the app restarts in dark).
 tapon eq "Map layers"; sleep 2
