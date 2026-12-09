@@ -323,9 +323,19 @@ async function main() {
       try { map.setSourceTileLodParams(levels, ratio, id); } catch { /* older engines */ }
     }
     overlays.refresh();
+    openAddress();
+  });
+  // The place in the address (a walk, hut or Te Araroa page, or a shared route) opens as
+  // soon as the map's style is ready: its data does not wait for the map's first tiles
+  // (the map's load event does, many seconds on a phone).
+  let addressOpened = false;
+  function openAddress() {
+    if (addressOpened) return;
+    addressOpened = true;
     if (/[#&]r=/.test(location.hash)) planner.openLink(location.hash);
     else if (!openLinked(location.hash) && document.body.dataset.open) openPage();
-  });
+  }
+  if (map.isStyleLoaded()) openAddress(); else map.once('style.load', () => requestAnimationFrame(openAddress));
   map.on('error', (e) => { if (/WebGL|context/i.test(String(e?.error?.message))) toast('The map stopped drawing. Reload the page to continue.', 6000); });
   let loadingTimer = 0;
   map.on('dataloading', () => { clearTimeout(loadingTimer); loadingTimer = setTimeout(() => document.body.classList.add('loading'), 400); });

@@ -172,41 +172,43 @@ details p { margin: 12px 0 0; color: var(--muted); }
 @media (min-width: 1200px) { #features > .wrap { width: min(1640px, 100% - 64px); } }
 @media (max-width: 1100px) { .trio.four.five { grid-template-columns: repeat(3, 1fr); max-width: 960px; gap: 40px 28px; } }
 .carousel-controls { display: none; }
-/* Screens wider than a phone: one preview in the middle, its neighbours either side smaller
-   and faded (site.js adds .cover; without it the grid above). A side one or the arrows bring it in. */
-@media (min-width: 601px) {
-  /* As large as fits the screen's height with its words and arrows under it. */
-  .carousel.cover { --cw: min(clamp(280px, 30vw, 470px), max(250px, calc((100vh - 250px) * 430 / 932))); position: relative; }
-  .carousel.cover .trio { display: block; position: relative; max-width: none; margin: 0; height: var(--stage, 900px); overflow: hidden; transition: height .4s; }
-  .carousel.cover .trio > figure { position: absolute; top: 0; left: 50%; width: var(--cw); margin-left: calc(var(--cw) / -2);
-    transition: transform .55s cubic-bezier(.2, .7, .2, 1), opacity .55s, filter .55s; will-change: transform, opacity; }
-  .carousel.cover .trio > figure:not(.on) { cursor: pointer; }
-  .carousel.cover .trio > figure:not(.on) figcaption { opacity: 0; pointer-events: none; }
-  .carousel.cover .trio > figure:not(.on) img { box-shadow: 0 10px 28px rgb(12 13 16 / 14%); }
-  .carousel.cover figcaption { text-align: center; max-width: 420px; margin: 0 auto; transition: opacity .35s; position: relative; left: 50%; transform: translateX(-50%); width: max(100%, 420px); }
-  .carousel.cover .carousel-controls { display: flex; align-items: center; justify-content: center; gap: 18px; margin-top: 8px; }
-  .carousel.cover .carousel-arrow { width: 46px; height: 46px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 28px; line-height: 1; padding: 0 0 3px; cursor: pointer; box-shadow: var(--shadow); }
-  .carousel.cover .carousel-dots { display: flex; gap: 9px; }
-  .carousel.cover .carousel-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--line); cursor: pointer; transition: background .2s, transform .2s; }
-  .carousel.cover .carousel-dots span.on { background: var(--orange); transform: scale(1.25); }
-}
-@media (min-width: 601px) and (prefers-reduced-motion: reduce) { .carousel.cover .trio > figure { transition: none; } }
-/* Phones: the previews one at a time, swiped or stepped with the arrows. */
+/* The previews, on every screen: one in the middle, its neighbours either side smaller
+   and faded (site.js adds .cover; without it the grid above, or on phones a row to swipe).
+   A side one, the arrows, the dots, a swipe or the arrow keys bring the next one in. */
+/* As large as fits the screen's height with its words and arrows under it. */
+.carousel.cover { --cw: min(clamp(280px, 30vw, 470px), max(250px, calc((100vh - 250px) * 430 / 932))); position: relative; }
+.carousel.cover .trio { display: block; position: relative; max-width: none; margin: 0; height: var(--stage, 900px); overflow: hidden; transition: height .4s; touch-action: pan-y; }
+.carousel.cover .trio > figure { position: absolute; top: 0; left: 50%; width: var(--cw); margin-left: calc(var(--cw) / -2);
+  transition: transform .55s cubic-bezier(.2, .7, .2, 1), opacity .55s, filter .55s; will-change: transform, opacity; }
+.carousel.cover .trio > figure:not(.on) { cursor: pointer; }
+.carousel.cover .trio > figure:not(.on) figcaption { opacity: 0; pointer-events: none; }
+.carousel.cover .trio > figure:not(.on) img { box-shadow: 0 10px 28px rgb(12 13 16 / 14%); }
+.carousel.cover .trio img { -webkit-user-drag: none; user-select: none; }
+.carousel.cover figcaption { text-align: center; max-width: 420px; margin: 0 auto; transition: opacity .35s; position: relative; left: 50%; transform: translateX(-50%); width: max(100%, 420px); }
+.carousel.cover .carousel-controls { display: flex; align-items: center; justify-content: center; gap: 18px; margin-top: 8px; }
+.carousel.cover .carousel-arrow { width: 46px; height: 46px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 28px; line-height: 1; padding: 0 0 3px; cursor: pointer; box-shadow: var(--shadow); }
+.carousel.cover .carousel-dots { display: flex; gap: 9px; }
+.carousel.cover .carousel-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--line); cursor: pointer; transition: background .2s, transform .2s; }
+.carousel.cover .carousel-dots span.on { background: var(--orange); transform: scale(1.25); }
+@media (prefers-reduced-motion: reduce) { .carousel.cover .trio > figure { transition: none; } }
+/* Phones: the whole middle phone and the arrows under it fit the screen below the header,
+   the neighbours peeking in at the screen's edges; the words under the arrows. */
 @media (max-width: 600px) {
-  .trio.four { display: flex; gap: 0; max-width: none; margin: 0; padding: 0 0 4px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
-  .trio.four::-webkit-scrollbar { display: none; }
-  .trio.four > figure { flex: 0 0 100%; scroll-snap-align: center; display: flex; flex-direction: column; align-items: center; }
-  /* The whole phone and the arrows under it fit the screen below the header: the
-     phone as tall as the screen allows (to 300px wide), the arrows just under it, then the words. */
-  .carousel { position: relative; --pw: min(300px, 100vw - 32px, calc((100svh - 150px) * 430 / 932)); }
-  .trio.four .phone picture { width: var(--pw); margin-bottom: 70px; }
-  .trio.four figcaption { max-width: 320px; text-align: center; padding-top: 6px; }
-  .carousel-controls { display: flex; align-items: center; justify-content: center; gap: 18px; position: absolute; left: 0; right: 0; top: calc(var(--pw) * 932 / 430 + 14px); }
-  .carousel-arrow { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 26px; line-height: 1; padding: 0 0 3px; cursor: pointer; box-shadow: var(--shadow); }
-  .carousel-arrow:disabled { opacity: .35; cursor: default; }
-  .carousel-dots { display: flex; gap: 8px; }
-  .carousel-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--line); transition: background .2s, transform .2s; }
-  .carousel-dots span.on { background: var(--orange); transform: scale(1.25); }
+  .carousel.cover { --cw: min(62vw, 300px, calc((100svh - 150px) * 430 / 932)); }
+  .carousel.cover .trio { margin-inline: calc(50% - 50vw); }
+  .carousel.cover .trio > figure picture { display: block; margin-bottom: 70px; }
+  .carousel.cover figcaption { width: min(320px, 100vw - 32px); padding-top: 6px; }
+  .carousel.cover .carousel-controls { position: absolute; left: 0; right: 0; top: calc(var(--cw) * 932 / 430 + 14px); margin: 0; }
+  .carousel.cover .carousel-arrow { width: 44px; height: 44px; font-size: 26px; }
+  .carousel.cover .carousel-dots { gap: 8px; }
+}
+/* Without the script, on phones: the previews one at a time, swiped. */
+@media (max-width: 600px) {
+  .carousel:not(.cover) .trio.four { display: flex; gap: 0; max-width: none; margin: 0; padding: 0 0 4px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .carousel:not(.cover) .trio.four::-webkit-scrollbar { display: none; }
+  .carousel:not(.cover) .trio.four > figure { flex: 0 0 100%; scroll-snap-align: center; display: flex; flex-direction: column; align-items: center; }
+  .carousel:not(.cover) .trio.four .phone picture { width: min(300px, 100vw - 32px); }
+  .carousel:not(.cover) .trio.four figcaption { max-width: 320px; text-align: center; padding-top: 6px; }
 }
 
 /* Walk, hut and Te Araroa pages (lib/seo-pages.mjs) */

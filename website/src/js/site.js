@@ -32,9 +32,10 @@ for (const form of document.querySelectorAll('[data-notify]')) {
   });
 }
 
-// The app previews on wider screens: one in the middle, a smaller faded one either side
-// (going round, so there is always one each side); the arrows, dots, keys or a side one move it.
-const wide = matchMedia('(min-width: 601px)');
+// The app previews, on every screen: one in the middle, a smaller faded one either side
+// (going round, so there is always one each side); the arrows, dots, keys, a swipe or a side
+// one move it. (Every width now: on phones too, the neighbours peeking in at the edges.)
+const wide = matchMedia('all');
 for (const carousel of document.querySelectorAll('[data-carousel]')) {
   const track = carousel.querySelector('.trio'), slides = [...track.children];
   const dots = carousel.querySelector('.carousel-dots'), [prev, next] = carousel.querySelectorAll('.carousel-arrow');
@@ -68,8 +69,21 @@ for (const carousel of document.querySelectorAll('[data-carousel]')) {
     if (wide.matches) { track.scrollLeft = 0; place(); }
     else slides.forEach((f) => { f.removeAttribute('style'); f.classList.remove('on'); f.removeAttribute('aria-hidden'); });
   };
+  // A swipe across the middle one: the next or the one before (a mostly-sideways drag of
+  // 40 px or more; up and down still scroll the page).
+  let swipe = null, swiped = false;
+  track.addEventListener('pointerdown', (e) => { if (wide.matches && e.isPrimary) { swipe = { x: e.clientX, y: e.clientY }; swiped = false; } });
+  track.addEventListener('pointerup', (e) => {
+    if (!swipe) return;
+    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+    swipe = null;
+    if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.2) { swiped = true; go(at + (dx < 0 ? 1 : -1)); }
+  });
+  track.addEventListener('pointercancel', () => { swipe = null; });
   carousel.addEventListener('click', (e) => {
     if (!wide.matches) return;
+    // The click that ends a swipe does not also pick a side one.
+    if (swiped) { swiped = false; e.preventDefault(); e.stopImmediatePropagation(); return; }
     const f = e.target.closest('.trio > figure');
     if (f && !f.classList.contains('on')) { e.preventDefault(); go(slides.indexOf(f)); return; }
     const b = e.target.closest('.carousel-arrow');

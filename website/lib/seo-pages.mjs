@@ -11,6 +11,7 @@ import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { hutName, named, namedOnly, pageText, HUT_METERS } from '../src/js/core/walks.js';
 import { along } from '../src/js/core/geo.js';
+import { walkQuery, walkLineQuery } from '../src/js/core/docquery.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const slugify = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'place';
@@ -70,7 +71,7 @@ const crumbsNav = (items) => `<nav class="crumbs" aria-label="Breadcrumb"><ol>${
  * Until the map has loaded and opened the place, the text is shown on its own, as the
  * panel (heading, breadcrumbs and summary first), so it is read without the 3D map. */
 let mapTemplate = '';
-function mapPage({ path, title, description, h1, jsonld, open, view, panel, panelTitle = '', article, crumbs, sub = '', summary = '', image = '' }) {
+function mapPage({ path, title, description, h1, jsonld, open, view, panel, panelTitle = '', article, crumbs, sub = '', summary = '', image = '', fetches = [] }) {
   let html = mapTemplate;
   const swap = (from, to) => { if (!html.includes(from)) throw new Error(`map page template: ${from}`); html = html.replace(from, to); };
   swap(/<title>[^<]*<\/title>/.exec(html)?.[0] || '<title>', `<title>${esc(title)}</title>`);
@@ -82,6 +83,9 @@ function mapPage({ path, title, description, h1, jsonld, open, view, panel, pane
   // The place's own photo (DOC's) as its preview in search results and shared links; the
   // site's promo image only where a place has none (it was every page's, so all looked alike).
   if (/^https:\/\//.test(image)) swap('<meta property="og:image" content="{{site.domain}}/img/promo/og.jpg">', `<meta property="og:image" content="${esc(image)}">\n<meta name="twitter:image" content="${esc(image)}">`);
+  // What opening the place needs, asked for with the page (not once the map's scripts have
+  // run): the map's own requests for the same URLs take these.
+  if (fetches.length) swap('</head>', `${fetches.map((u) => `<link rel="preload" href="${esc(u)}" as="fetch" crossorigin>`).join('\n')}\n</head>`);
   swap('</head>', `<script type="application/ld+json">${JSON.stringify(jsonld).replace(/</g, '\\u003c').replace(/\{\{/g, '{\\u007b')}</script>\n</head>`);
   swap('<body class="map-page">', `<body class="map-page" data-open="${esc(open)}" data-view="${esc(view)}" data-panel="${esc(panel)}"${panelTitle ? ` data-panel-title="${esc(panelTitle)}"` : ''}>`);
   // The page's one heading is the place's own, in its panel.
@@ -241,6 +245,7 @@ ${hutsNear.length ? `<h3>Huts nearby</h3>${linkList(hutsNear.map(([h, d]) => `<l
     out.push({ rel: `walks/${w.slug}/index.html`, html: mapPage({
       path: walkUrl(w), title: `${w.name} – 3D map and elevation profile`, description: desc, h1: w.name, image: w.image,
       open: `w=${w.guid}`, view: viewOf(w.lines, w.point, 12.5), panel: 'walk', article,
+      fetches: [`/data/{{dataVersion}}/walks/${w.guid}.json`, '/data/{{dataVersion}}/walks.json', walkQuery(w.guid), walkLineQuery(w.guid)],
       crumbs: [['Razorback Maps', '/'], ...regionCrumb(w.region), [w.name, walkUrl(w)]],
       sub: ['DOC walk', w.region].filter(Boolean).join(' · '),
       summary: facts([['Distance', esc(w.distance)], ['Time', esc(w.time)], ['Grade', esc(level)], ['Huts', w.huts.length ? String(w.huts.length) : ''], ['Dogs', esc(w.dogs)]], ' place-summary'),

@@ -2,14 +2,8 @@
 // live as the app does: walks, their lines, huts, tracks and hunting areas.
 import { guidOf, names, characteristics } from '../core/walks.js';
 import { dataUrl } from './data-url.js';
+import { ORG, quote, box, query, WALK_FIELDS, walkQuery, walkLineQuery } from '../core/docquery.js';
 
-const ORG = 'https://services1.arcgis.com/3JjYDyG3oajxU6HO/ArcGIS/rest/services/';
-const f6 = (v) => v.toFixed(6);
-const quote = (s) => `'${String(s).replace(/'/g, "''")}'`;
-const box = (b) => `&geometry=${b.map(f6).join(',')}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects`;
-function query(service, where, fields, geometry, extra = '', format = 'json') {
-  return `${ORG}${service}/FeatureServer/0/query?where=${encodeURIComponent(where)}&outFields=${encodeURIComponent(fields)}&returnGeometry=${geometry}&outSR=4326${extra}&f=${format}`;
-}
 async function get(url, signal) {
   const r = await fetch(url, { signal });
   if (!r.ok) throw new Error(`DOC ${r.status}`);
@@ -42,10 +36,9 @@ export function walks() {
     return out;
   }).catch((e) => { walkList = null; throw e; }));
 }
-const WALK_FIELDS = 'name,introduction,difficulty,completionTime,introductionThumbnail,walkingAndTrampingWebPage,hasAlerts';
 const parseWalk = (f) => ({ name: text(f.attributes.name), introduction: text(f.attributes.introduction), difficulty: text(f.attributes.difficulty), time: text(f.attributes.completionTime), thumbnail: text(f.attributes.introductionThumbnail), page: text(f.attributes.walkingAndTrampingWebPage), alerts: text(f.attributes.hasAlerts), point: point(f.geometry) });
 export async function walkByGuid(guid, signal) {
-  const j = await get(query('DOC_Walking_Experiences', `walkingAndTrampingWebPage LIKE ${quote('%' + guid.replace(/-/g, '').toLowerCase() + '%')}`, WALK_FIELDS, true), signal);
+  const j = await get(walkQuery(guid), signal);
   return (j.features || []).map(parseWalk)[0] || null;
 }
 /** DOC's walks with the tapped track's name near it. */
@@ -62,7 +55,7 @@ export async function linesNear(b, signal) {
 }
 /** One walk's own line, finely (about 2 m). */
 export async function walkLine(guid, signal) {
-  const j = await get(query('DOC_WebsiteWalkingandTrampingLns_DTO', `EPISERVERGUID=${quote(guid)}`, 'EPISERVERGUID', true, '&maxAllowableOffset=0.00002'), signal);
+  const j = await get(walkLineQuery(guid), signal);
   return (j.features || []).flatMap((f) => pathsOf(f.geometry));
 }
 
