@@ -513,12 +513,13 @@ final class TerrainView: UIView {
         if powerSaving { link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 20, preferred: 20) }
         else { link.preferredFrameRateRange = .default }
     }
-    private func applyRenderScale() {
+    /// The render scale and the one kept ready (rl_render_scale), applied by the next frame.
+    private func wantedRenderScale() -> (Float, Float) {
         // Lower resolution while moving saves GPU work in 3D only: a flat map is cheap to draw and
         // its fine print (NZ Topo above all) would blur, so it stays at full resolution.
         let scale: Float = powerSaving ? 0.6 : (motionResolution && gestures.active && loader.settings.threeD ? 0.75 : 1)
         let prepare: Float = powerSaving ? 0.6 : (motionResolution ? 0.75 : 1)
-        if scale != appliedScale || prepare != appliedPrepare { rl_render_scale(handle, scale, prepare); appliedScale = scale; appliedPrepare = prepare }
+        return (scale, prepare)
     }
     /// MapSettings' style as the renderer reads it (TerrainView.configure).
     private func stylePacket(_ s: MapSettings.State) -> [UInt8] {
@@ -545,7 +546,8 @@ final class TerrainView: UIView {
         let width = Int(bounds.width.rounded()), height = Int(bounds.height.rounded())
         if width < 1 || height < 1 { return }
         // What the renderer holds now: it drops tiles past its budget, and those load again.
-        refreshResidency()
+        // (While a frame runs, that frame rereads them.)
+        if rendering { residencyWanted = true } else { refreshResidency() }
         let (pw, ph) = pixelDimensions
         let focus = surfaceFocus.current(pose, pw, ph, pixelScale, TerrainView.millis())
         let index = coverageIndex
@@ -600,8 +602,6 @@ final class TerrainView: UIView {
     private var focusWakeAt = 0.0
     /// Provisional terrain interiors waiting to upload (TerrainView.kt offerInterior).
     private var interiors: [TileId: (Int64, [UInt8])] = [:]
-    /// How many uploads a frame takes (measured upload and render costs).
-    private let admission = UploadAdmission()
     private func interior(_ id: TileId, _ token: Int64, _ packet: [UInt8]?) {
         if let p = packet { interiors[id] = (token, p) }
         else {
@@ -623,37 +623,35 @@ final class TerrainView: UIView {
     static let tileBudget = 128
     /// Spare room in the renderer's budget (rl_tile_budget), counted within its memory
     /// cap: 128 images, 96 terrain tiles.
-    private func room(_ geometry: Bool) -> Int {
-        let held = resident.filter { $0.geometry == geometry }.count
-        return (geometry ? TerrainView.tileBudget * 3 / 4 : TerrainView.tileBudget) - held
-    }
+    private func room(_ geometry: Bool) -> Int { FrameWorker.room(resident, geometry) }
     /// Uploads since launch (loading diagnostics and the periodic log).
     private(set) var uploads = 0
-    /// The renderer's resident tiles (TerrainView.kt refreshResidency).
+    /// The renderer's resident tiles (TerrainView.kt refreshResidency). Main thread, never
+    /// while a frame runs on the render queue (that frame rereads them instead).
     private func refreshResidency() {
         guard handle != 0 else { resident.removeAll(); return }
-        for _ in 0..<2 {
-            let ok = residencyBuffer.withUnsafeMutableBufferPointer { rl_residency(handle, $0.baseAddress, $0.count) }
-            if ok != 0, let r = Residency.parse(residencyBuffer) {
-                resident = Set(r.geometry.map { TileLoader.Source(id: $0, geometry: true) } + r.images.map { TileLoader.Source(id: $0, geometry: false) })
-                coverageIndex = (ResidentCoverage.Index(r.geometry), ResidentCoverage.Index(r.images))
-                return
-            }
-            // More tiles than the buffer holds: twice the room, once (at most 64k tiles).
-            if residencyBuffer.count >= 8 + 65_536 * 8 { return }
-            residencyBuffer = [UInt8](repeating: 0, count: residencyBuffer.count * 2)
-        }
+        if rendering { residencyWanted = true; residencyGeneration += 1; return }
+        residencyGeneration += 1; residencyWanted = false
+        if let r = FrameWorker.readResidency(handle, &residencyBuffer) { applyResidency(r) }
     }
+    private func applyResidency(_ r: (geometry: Set<TileId>, images: Set<TileId>)) {
+        resident = Set(r.geometry.map { TileLoader.Source(id: $0, geometry: true) } + r.images.map { TileLoader.Source(id: $0, geometry: false) })
+        coverageIndex = (ResidentCoverage.Index(r.geometry), ResidentCoverage.Index(r.images))
+    }
+    // ---- Frames: gathered here (main thread), drawn on the render queue (FrameWorker) ----
+    private lazy var worker = FrameWorker(loader)
+    /// A frame's renderer work is running on the render queue: the main thread makes no
+    /// renderer call until it finishes (they would wait on the renderer's lock).
+    private var rendering = false
+    /// Planning asked for the renderer's resident tiles while a frame ran.
+    private var residencyWanted = false
+    /// Bumped whenever the main thread rereads the resident tiles: an older frame's
+    /// record of them is then not applied.
+    private var residencyGeneration = 0
     @objc private func frame(_ link: CADisplayLink) {
         guard handle != 0 else { return }
         let started = CACurrentMediaTime()
         let animating = gestures.step()
-        var changed = false
-        if !styleApplied {
-            var packet = stylePacket(loader.settings)
-            styleApplied = packet.withUnsafeMutableBufferPointer { rl_configure(handle, $0.baseAddress, $0.count) } != 0
-            changed = changed || styleApplied
-        }
         // Replan when the camera moved (leading edge, then at most every 50 ms: PlanCadence), and now and then.
         if cameraChanged && started - planned >= 0.05 || started - planned > 1.0 { plan() }
         else if cameraChanged { drawPending = true }
@@ -662,94 +660,28 @@ final class TerrainView: UIView {
             let state = MapLayers.ViewState(pose: pose, width: w, height: h, scale: pixelScale, gesture: gestures.active, powerSaving: powerSaving)
             if state != layerView { layerView = state; layers.update(state); layers.refresh() }
         }
-        if var packet = demandPacket {
-            if packet.withUnsafeMutableBufferPointer({ rl_demand(handle, $0.baseAddress, $0.count) }) != 0 { appliedDemand = packet; demandPacket = nil; changed = true }
-        }
-        // A busy GPU: the newest camera waits for the next frame, no older frames queue.
-        if rl_gpu_backlog(handle) >= 2 { drawPending = true; return }
-        // Uploads (TerrainView.kt drawFrame, UploadAdmission): the view's best-ranked tile
-        // first; while still, the idle allowance; while moving, a bounded minimum keeps
-        // terrain and imagery refining; a tile nothing shows yet always goes first.
-        var uploaded = 0, geometryChanged = false
-        let backlog = Int(rl_gpu_backlog(handle))
-        let stationary = submittedPose == pose && !gestures.active
-        let frameNanos = Int64(max(0.004, link.targetTimestamp - link.timestamp) * 1e9)
-        let lateness = Int64(max(0, started - link.timestamp) * 1e9)
-        let allowance = admission.allowance(gestures.active, frameNanos, lateness, stationary: stationary)
-        var count = 0, bytes = 0, geometryThisFrame = 0, imagesThisFrame = 0
-        let uploadStart = DispatchTime.now().uptimeNanoseconds
-        func elapsed() -> Int64 { Int64(DispatchTime.now().uptimeNanoseconds - uploadStart) }
-        while let tile = loader.peekReady() {
-            // A tile loaded ahead goes up only into spare room, never in place of the view's.
-            if resident.contains(tile.source) || (loader.isWarm(tile.source) && room(tile.source.geometry) <= 2) { loader.takeReady(tile.source); continue }
-            let kind: UploadAdmission.Kind = tile.source.geometry ? .geometry : .image
-            let index = tile.source.geometry ? coverageIndex.geometry : coverageIndex.images
-            let urgent = !index.complete(tile.source.id, allowAncestors: true)
-            let now = Int64(DispatchTime.now().uptimeNanoseconds)
-            let minimum = !stationary && !urgent && admission.movementMinimum(kind, elapsed(), count, bytes, tile.bytes.count, backlog, geometryThisFrame, imagesThisFrame, now)
-            if !minimum && !admission.allows(kind, elapsed(), count, bytes, tile.bytes.count, allowance, backlog, urgent: urgent, starvedIdle: stationary) { drawPending = true; break }
-            loader.takeReady(tile.source)
-            var payload = [UInt8](tile.bytes)
-            let id = tile.source.id
-            let began = elapsed()
-            let result = payload.withUnsafeMutableBufferPointer { b -> Int32 in
-                tile.source.geometry ? rl_upload_geometry_result(handle, Int32(id.z), Int32(id.x), Int32(id.y), b.baseAddress, b.count)
-                    : rl_upload_image_result(handle, Int32(id.z), Int32(id.x), Int32(id.y), b.baseAddress, b.count)
-            }
-            admission.uploaded(kind, elapsed() - began)
-            if minimum { admission.movementUploaded(kind, Int64(DispatchTime.now().uptimeNanoseconds)) }
-            count += 1; bytes += tile.bytes.count
-            if tile.source.geometry { geometryThisFrame += 1 } else { imagesThisFrame += 1 }
-            if result == 1 {
-                resident.insert(tile.source); uploaded += 1; uploads += 1; geometryChanged = geometryChanged || tile.source.geometry
-                if tile.source.geometry { interiors[id] = nil }
-                if !loaded { loaded = true; onStatus("") }
-            } else { NSLog("Razorback: upload %@ %@: %d", tile.source.geometry ? "terrain" : "image", id.description, result) }
-        }
-        // Provisional interiors are terrain uploads too: at most two a frame, oldest first.
-        var interiorsSent = 0
-        for (id, entry) in interiors.sorted(by: { $0.value.0 < $1.value.0 }) {
-            if interiorsSent >= 2 || CACurrentMediaTime() - started > 0.008 { drawPending = true; break }
-            interiors[id] = nil
-            if resident.contains(TileLoader.Source(id: id, geometry: true)) { continue }
-            var packet = entry.1
-            if packet.withUnsafeMutableBufferPointer({ rl_upload_interior(handle, Int32(id.z), Int32(id.x), Int32(id.y), entry.0, $0.baseAddress, $0.count) }) != 0 {
-                geometryChanged = true; changed = true
-            }
-            interiorsSent += 1
-        }
-        // More waiting: the next frame continues.
-        if loader.readyCount > 0 { drawPending = true }
-        if uploaded > 0 { refreshResidency(); focusCoverDirty = true }
+        // One frame at a time: the next is gathered when this one has finished (finish).
+        if rendering { if animating || gestures.active { drawPending = true }; return }
+        var changed = false
         let layersBefore = appliedLayers, placementBefore = appliedPlacement?.1
         applyLayers()
         if appliedLayers !== layersBefore || appliedPlacement?.1 != placementBefore { changed = true }
-        if coverage.0 != appliedCoverage {
-            let c = coverage
-            let ok: UInt8
-            if var grid = c.1, let b = c.2 { ok = grid.withUnsafeMutableBufferPointer { rl_coverage(handle, $0.baseAddress, $0.count, b[0], b[1], b[2], b[3]) } }
-            else { ok = rl_coverage(handle, nil, 0, 0, 0, 0, 0) }
-            if ok != 0 { appliedCoverage = c.0; changed = true }
-        }
-        if var packet = routePacket {
-            if packet.withUnsafeMutableBufferPointer({ rl_routes(handle, $0.baseAddress, $0.count) }) != 0 { routePacket = nil; changed = true }
-        }
-        if inspection.0 != appliedInspection {
-            let p = inspection.1
-            if rl_inspect(handle, p?.longitude ?? 0, p?.latitude ?? 0, p != nil ? 1 : 0) != 0 { appliedInspection = inspection.0; changed = true }
-        }
-        if gpsPoint.0 != appliedGps {
-            let p = gpsPoint.1
-            if rl_location(handle, p?.longitude ?? 0, p?.latitude ?? 0, p != nil ? 1 : 0) != 0 { appliedGps = gpsPoint.0; changed = true }
-        }
-        let scaleBefore = (appliedScale, appliedPrepare)
-        applyRenderScale()
-        if scaleBefore != (appliedScale, appliedPrepare) { changed = true }
+        let style: [UInt8]? = styleApplied ? nil : stylePacket(loader.settings)
+        let tint = coverage.0 != appliedCoverage ? (revision: coverage.0, grid: coverage.1, bounds: coverage.2) : nil
+        let inspect = inspection.0 != appliedInspection ? (revision: inspection.0, point: inspection.1) : nil
+        let gps = gpsPoint.0 != appliedGps ? (revision: gpsPoint.0, point: gpsPoint.1) : nil
+        let scale = wantedRenderScale()
+        let rescale = scale.0 != appliedScale || scale.1 != appliedPrepare ? (scale: scale.0, prepare: scale.1) : nil
+        let packets = style != nil || demandPacket != nil || routePacket != nil || tint != nil || inspect != nil || gps != nil || rescale != nil
+        let waiting = loader.readyCount > 0 || !interiors.isEmpty
         // Draw only when something changed, the renderer asked (names fading), or the map
         // moves; otherwise the display link sleeps until a change or the renderer wakes it.
         let adaptiveDue = adaptiveAt > 0 && started >= adaptiveAt
-        let draw = drawPending || changed || uploaded > 0 || animating || gestures.active || adaptiveDue || submittedPose != pose
-        if !draw {
+        let draw = drawPending || changed || animating || gestures.active || adaptiveDue || submittedPose != pose
+        if draw {
+            drawPending = false; idleFrames = 0
+            if adaptiveDue { adaptiveAt = 0 }
+        } else {
             idleFrames += 1
             if idleFrames >= TerrainView.IDLE_FRAMES {
                 link.isPaused = true
@@ -758,59 +690,69 @@ final class TerrainView: UIView {
                     DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.requestFrame() }
                 }
             }
-            return
+            if !waiting && !packets && !residencyWanted { return }
         }
-        drawPending = false; idleFrames = 0
-        if adaptiveDue { adaptiveAt = 0 }
+        // Provisional interiors: at most two a frame, oldest first.
+        var sent: [(id: TileId, token: Int64, packet: [UInt8])] = []
+        for (id, entry) in interiors.sorted(by: { $0.value.0 < $1.value.0 }).prefix(2) {
+            interiors[id] = nil
+            if !resident.contains(TileLoader.Source(id: id, geometry: true)) { sent.append((id: id, token: entry.0, packet: entry.1)) }
+        }
         let (w, h) = pixelSize
-        rl_prepare_frame(handle, 4_000_000, cameraChanged || gestures.active ? 0 : 1)
-        guard rl_acquire(handle, w, h) > 0 else { drawPending = true; return }
-        // Keep the eye clear of the terrain (TerrainView.kt): the renderer reports the
-        // floor under the camera and the ground under the view's centre; out of a
-        // gesture the camera is lifted above it.
-        var ground = Float.nan, groundZoom = -1
-        do {
-            var out = [UInt8](repeating: 0, count: 12)
-            let p = pose
-            let ok = out.withUnsafeMutableBufferPointer { b in
-                rl_camera_safety(handle, w, h, p.longitude, p.latitude, p.zoom + log2(pixelScale), p.bearing, p.pitch, p.elevation, b.baseAddress, b.count)
-            }
-            if ok != 0 {
-                let r = ByteReader(out)
-                ground = r.float(at: 4); groundZoom = Int(r.float(at: 8))
-                let floor = r.float(at: 0)
-                if !gestures.active && floor.isFinite && floor > p.elevation + 0.01 {
-                    pose = CameraMath.clearTerrain(p, Int(h), pixelScale, Double(floor - p.elevation))
-                    var again = [UInt8](repeating: 0, count: 12)
-                    let q = pose
-                    if again.withUnsafeMutableBufferPointer({ b in rl_camera_safety(handle, w, h, q.longitude, q.latitude, q.zoom + log2(pixelScale), q.bearing, q.pitch, q.elevation, b.baseAddress, b.count) }) != 0 {
-                        let next = ByteReader(again).float(at: 0)
-                        if next.isFinite && next > q.elevation + 0.01 { pose = CameraMath.clearTerrain(q, Int(h), pixelScale, Double(next - q.elevation)) }
-                    }
-                }
-            }
-        }
-        // Refined terrain changes the pivot, not the physical eye.
-        let shouldRecenter = ground.isFinite && groundZoom >= 0 && !gestures.active && (geometryChanged || recenterPending)
         revision += 1
-        if revision == 1 || revision % 300 == 0 { NSLog("Razorback: frame %lld, %d tiles resident, %d uploads", revision, resident.count, uploads) }
-        let rendered = pose
-        let renderStarted = DispatchTime.now().uptimeNanoseconds
-        let shown = rl_render(handle, w, h, rendered.longitude, rendered.latitude, rendered.zoom + log2(pixelScale), rendered.zoom, rendered.bearing, rendered.pitch, rendered.elevation, revision, 0, 0)
-        admission.rendered(Int64(DispatchTime.now().uptimeNanoseconds - renderStarted))
-        if shown > 1 { adaptiveAt = CACurrentMediaTime() + Double(shown - 2) / 1000 }
-        if shown > 0 {
+        let job = FrameJob(
+            handle: handle, pose: pose, width: w, height: h, pixelScale: pixelScale,
+            gestureActive: gestures.active, stationary: submittedPose == pose && !gestures.active,
+            frameNanos: Int64(max(0.004, link.targetTimestamp - link.timestamp) * 1e9),
+            lateness: Int64(max(0, started - link.timestamp) * 1e9),
+            idle: !(cameraChanged || gestures.active), draw: draw, revision: revision,
+            resident: resident, coverage: coverageIndex, wantResidency: residencyWanted, interiors: sent,
+            style: style, demand: demandPacket, routes: routePacket, tint: tint, inspection: inspect, gps: gps, renderScale: rescale)
+        residencyWanted = false
+        rendering = true
+        let generation = residencyGeneration, worker = self.worker
+        worker.queue.async { [weak self] in
+            let result = worker.run(job)
+            DispatchQueue.main.async { self?.finish(job, result, generation) }
+        }
+    }
+    /// A frame's results, back on the main thread: what was applied, the resident tiles,
+    /// the camera drawn and what follows it on screen.
+    private func finish(_ job: FrameJob, _ result: FrameResult, _ generation: Int) {
+        rendering = false
+        guard handle == job.handle else { return }
+        // Applied, unless the style changed meanwhile (the next frame applies the new one).
+        if result.styleApplied, let applied = job.style, applied == stylePacket(loader.settings) { styleApplied = true; labelPose = nil }
+        if result.demandApplied, let d = job.demand { appliedDemand = d; if demandPacket == d { demandPacket = nil } }
+        if result.routesApplied, let r = job.routes, routePacket == r { routePacket = nil }
+        if result.tintApplied, let t = job.tint { appliedCoverage = t.revision }
+        if result.inspectionApplied, let i = job.inspection { appliedInspection = i.revision }
+        if result.gpsApplied, let g = job.gps { appliedGps = g.revision }
+        if result.scaleApplied, let s = job.renderScale { appliedScale = s.scale; appliedPrepare = s.prepare }
+        if result.busy || result.moreWaiting { drawPending = true }
+        if generation == residencyGeneration {
+            if let r = result.residency { applyResidency(r) } else { resident = result.resident }
+        } else { refreshResidency() }
+        if result.uploaded > 0 {
+            uploads += result.uploaded; focusCoverDirty = true
+            if !loaded { loaded = true; onStatus("") }
+        }
+        if result.drew && (job.revision == 1 || job.revision % 300 == 0) { NSLog("Razorback: frame %lld, %d tiles resident, %d uploads", job.revision, resident.count, uploads) }
+        // The camera lifted clear of the terrain, unless it has moved since.
+        if let corrected = result.corrected, pose == job.pose { pose = corrected }
+        if result.shown > 1 { adaptiveAt = CACurrentMediaTime() + Double(result.shown - 2) / 1000 }
+        if let rendered = result.rendered {
+            let (w, h) = (job.width, job.height)
             submittedPose = rendered; projectLabels(rendered, w, h)
             // Names along curves follow the frame just drawn: once more after the camera stops.
             if curveSet != nil && curvePose?.0 != rendered { drawPending = true }
-            var out = [UInt8](repeating: 0, count: 2048 * 12)
-            let n = Int(out.withUnsafeMutableBufferPointer { rl_waypoints(handle, $0.baseAddress, $0.count) })
-            let r = ByteReader(out)
-            projected = (0..<(max(0, min(n, 2048)) * 3)).map { r.float(at: $0 * 4) }
+            if let p = result.waypoints { projected = p }
             projectMarkers(rendered)
             projectPins(rendered)
+            // Refined terrain changes the pivot, not the physical eye.
+            let shouldRecenter = result.ground.isFinite && result.groundZoom >= 0 && !job.gestureActive && (result.geometryChanged || recenterPending)
             // The detail focus: the ground under the view's centre, measured after frames.
-            let now = TerrainView.millis()
+            let now = TerrainView.millis(), started = CACurrentMediaTime()
             let sample = surfaceFocus.needsSample(rendered, Int(w), Int(h), pixelScale, now, focusCoverDirty, gestures.active)
             if sample || shouldRecenter {
                 let point = centrePoint(w, h)
@@ -824,7 +766,8 @@ final class TerrainView: UIView {
                 focusWakeAt = started + 0.24
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in self?.requestFrame() }
             }
-        } else { drawPending = true }
+        }
+        if drawPending || submittedPose != pose || loader.readyCount > 0 { requestFrame() }
     }
     deinit {
         layers?.close()
