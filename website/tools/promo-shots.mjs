@@ -54,12 +54,19 @@ export const SCENES = {
   'hut-mueller': { size: [430, 932], view: '13.2/-43.715/170.08/300/64', hut: ['Mueller Hut', 170.0646, -43.72111], waypoints: 'mueller', after: '12.9/-43.712/170.072/25/64' },
   // The ruler: Mueller Hut to the Hooker Hut and on to Aoraki's summit.
   'measure-aoraki': { size: [430, 932], view: '11.6/-43.66/170.11/330/55', ruler: [[170.0646, -43.72111], [170.09269, -43.69915], [170.14193, -43.59535]], after: '11.3/-43.668/170.103/19/52' },
+  // New places: a DOC walk's own line opened as a route, with waypoints along it (snapped to the line).
+  'route-routeburn': { size: [430, 932], view: '11.4/-44.75/168.17/0/58', routeWalk: ['69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25', 'Routeburn Track'], waypoints: 'routeburn', after: '11.9/-44.745/168.175/340/64' },
+  'route-kepler': { size: [430, 932], view: '11.2/-45.40/167.58/0/58', routeWalk: ['440b190a-9035-48d2-b11d-5ba2a90b5b2a', 'Kepler Track'], waypoints: 'kepler', after: '11.6/-45.395/167.57/300/62' },
+  'route-roys': { size: [430, 932], view: '12.6/-44.685/169.065/0/60', routeWalk: ['c073dc44-e9aa-4c36-9b8a-75cb8365f047', 'Roys Peak Track'], waypoints: 'roys', after: '12.9/-44.685/169.062/220/64' },
+  'route-mueller': { size: [430, 932], view: '13.2/-43.72/170.08/0/60', routeWalk: ['7d8f8b98-f8a9-468e-bf9b-871859ce8828', 'Mueller Hut Route'], waypoints: 'muellerRoute', after: '13.5/-43.719/170.078/300/64' },
   // Angelus Hut's page, Nelson Lakes.
   'hut-angelus': { size: [430, 932], view: '13.0/-41.885/172.75/200/62', hut: ['Angelus Hut', 172.74869, -41.88825], after: '13.0/-41.89/172.75/200/62' },
 };
 
 // Saved waypoints for the pictures (as the app's: id, name, kind 0 Camp 1 Water 2 Hazard 3 Photo 4 Flag, note, [lng, lat]).
 const W = (id, name, kind, lat, lng, note = '') => ({ id, name, kind, note, point: [lng, lat], created: Date.now() - 86400000 * 3 });
+// [snap]: moved onto the route's line (a waypoint placed on the track).
+const S = (...a) => ({ ...W(...a), snap: true });
 export const WAYPOINTS = {
   tongariro: [W('emerald', 'Emerald Lakes', 3, -39.13393, 175.65541, 'Best light early. Steep loose scree on the way down from Red Crater.'), W('blue', 'Blue Lake', 1, -39.12436, 175.66042, 'Sacred lake: look, don\'t touch. Fill up at the stream below.'),
     W('ngau', 'Ngauruhoe side trip', 2, -39.1520, 175.6290, 'Loose rock, 2 to 3 h return. Turn back by noon.'), W('mhut', 'Mangatepopo Hut', 4, -39.14458, 175.59673)],
@@ -67,6 +74,15 @@ export const WAYPOINTS = {
     W('frenchw', 'Snowmelt', 1, -44.4180, 168.6960), W('summit', 'Summit view', 3, -44.38417, 168.72796)],
   gillespie: [W('gp', 'Gillespie Pass', 3, -44.15645, 169.07060, 'Huge views of Mt Awful.'), W('crucible', 'Crucible Lake', 1, -44.17346, 169.00421),
     W('siberia', 'Siberia Hut camp', 0, -44.20482, 169.06166), W('young', 'Young River crossing', 2, -44.1780, 169.1000, 'Impassable after heavy rain.')],
+  routeburn: [S('harris', 'Harris Saddle', 3, -44.72665, 168.17235, 'Side trip up Conical Hill if it\'s clear.'), W('conical', 'Conical Hill', 3, -44.72150, 168.16909),
+    S('mack', 'Lake Mackenzie campsite', 0, -44.76763, 168.17355, 'Book with DOC.'), S('earland', 'Earland Falls', 1, -44.80336, 168.15841),
+    S('slip', 'Avalanche path', 2, -44.7380, 168.1690, 'Winter: avalanche risk across the Hollyford Face.'), S('falls', 'Routeburn Falls Hut', 4, -44.72585, 168.19934)],
+  kepler: [S('lux', 'Luxmore Hut', 0, -45.38523, 167.61916, 'Caves behind the hut: bring a torch.'), W('mtlux', 'Mt Luxmore', 3, -45.38619, 167.59053),
+    S('ridge', 'Exposed ridge', 2, -45.3930, 167.5600, 'No shelter from wind for 3 h.'), S('iris', 'Iris Burn Hut', 0, -45.39904, 167.50950), S('irisw', 'Waterfall', 1, -45.4060, 167.5200)],
+  roys: [W('roy', 'Roys Peak', 3, -44.69406, 169.04874, 'The view down Lake Wānaka.'), S('ridge', 'Ridge lookout', 3, -44.6880, 169.0540),
+    S('carry', 'No water above here', 1, -44.6780, 169.0700, 'Carry 2 L in summer.'), S('ice', 'Icy in winter', 2, -44.6920, 169.0500)],
+  muellerRoute: [S('sealyR', 'Sealy Tarns', 3, -43.71353, 170.07433, 'Last water before the hut.'), S('scree', 'Steep scree', 2, -43.7170, 170.0680, 'Avalanche terrain in winter.'),
+    S('mhutR', 'Mueller Hut', 0, -43.72111, 170.06460), S('keaR', 'Kea Point turn', 4, -43.70331, 170.07411)],
   mueller: [W('sealy', 'Sealy Tarns', 3, -43.71353, 170.07433), W('kea', 'Kea Point', 4, -43.70331, 170.07411), W('ollivier', 'Mt Ollivier', 3, -43.72553, 170.06453)],
 };
 
@@ -86,6 +102,10 @@ const OPTIONS = {
   'hut-mueller': { b: { after: '12.7/-43.722/170.080/290/62' }, c: { after: '13.3/-43.716/170.066/340/66' } },
   'measure-aoraki': { b: { after: '11.1/-43.660/170.120/290/55' }, c: { after: '11.2/-43.662/170.103/0/0' } },
   'hut-angelus': { b: { after: '12.6/-41.900/172.760/30/60' } },
+  'route-routeburn': { b: { after: '11.6/-44.765/168.170/20/60' } , c: { after: '12.3/-44.728/168.180/250/66' } },
+  'route-kepler': { b: { after: '11.3/-45.390/167.580/40/58' }, c: { after: '12.1/-45.388/167.600/260/66' } },
+  'route-roys': { b: { after: '12.5/-44.685/169.060/300/60' }, c: { after: '13.3/-44.690/169.052/180/66' } },
+  'route-mueller': { b: { after: '13.1/-43.715/170.080/20/62' }, c: { after: '13.8/-43.720/170.068/250/66' } },
 };
 for (const [name, opts] of Object.entries(OPTIONS)) for (const [k, o] of Object.entries(opts)) SCENES[`${name}~${k}`] = { ...SCENES[name], ...o };
 
@@ -244,7 +264,30 @@ for (const [name, scene] of Object.entries(SCENES)) {
   const t0 = Date.now();
   await page.goto(`${SITE}/?promo#${scene.view}`, { waitUntil: 'load' });
   await ready(page);
-  if (scene.waypoints) { await page.evaluate((list) => { localStorage.setItem('bushline.waypoints', JSON.stringify(list)); window.bushlinePromo.waypoints(); }, WAYPOINTS[scene.waypoints]); }
+  let gpx = null, line = null;
+  if (scene.routeWalk) {
+    const [guid, title] = scene.routeWalk;
+    line = await page.evaluate(async (guid) => {
+      const main = document.querySelector('script[src*="/map/main.js"]').getAttribute('src');
+      const paths = (await import(main.replace('main.js', 'doc.js'))).walkLine(guid);
+      // The pieces chained end to end (each next the nearest to the line's end, turned to suit).
+      const left = (await paths).slice().sort((a, b) => b.length - a.length), out = left.shift().slice();
+      const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+      while (left.length) {
+        let best = 0, flip = false, at = 'end', min = Infinity;
+        left.forEach((p, i) => { for (const [q, f, w] of [[p[0], false, 'end'], [p.at(-1), true, 'end'], [p.at(-1), false, 'start'], [p[0], true, 'start']]) { const e = d(q, w === 'end' ? out.at(-1) : out[0]); if (e < min) { min = e; best = i; flip = f; at = w; } } });
+        const p = left.splice(best, 1)[0]; const q = flip ? p.slice().reverse() : p;
+        if (at === 'end') out.push(...q); else out.unshift(...q);
+      }
+      return out;
+    }, guid);
+    gpx = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Razorback Maps" xmlns="http://www.topografix.com/GPX/1/1"><metadata><name>${title}</name></metadata><trk><name>${title}</name><trkseg>${line.map(([x, y]) => `<trkpt lat="${y.toFixed(6)}" lon="${x.toFixed(6)}"/>`).join('')}</trkseg></trk></gpx>`;
+  }
+  if (scene.waypoints) {
+    const near = (p) => line.reduce((b, q) => (Math.hypot(q[0] - p[0], (q[1] - p[1]) * 1.4) < Math.hypot(b[0] - p[0], (b[1] - p[1]) * 1.4) ? q : b), line[0]);
+    const list = WAYPOINTS[scene.waypoints].map(({ snap, ...w }) => (snap && line ? { ...w, point: near(w.point) } : w));
+    await page.evaluate((list) => { localStorage.setItem('bushline.waypoints', JSON.stringify(list)); window.bushlinePromo.waypoints(); }, list);
+  }
   if (scene.hut) { const [n, lng, lat] = scene.hut; await page.evaluate(([n, p]) => window.bushlinePromo.hut(n, p), [n, [lng, lat]]); await page.waitForTimeout(5000); }
   if (scene.ruler) { await page.evaluate((pts) => window.bushlinePromo.ruler(pts), scene.ruler); await page.waitForTimeout(1500); }
   if (scene.hunting) {
@@ -256,9 +299,9 @@ for (const [name, scene] of Object.entries(SCENES)) {
     if (scene.after) await page.evaluate((v) => window.bushlinePromo.view(v), scene.after);
     await ready(page);
   }
-  if (scene.open || scene.route) {
+  if (scene.open || scene.route || gpx) {
     if (scene.open) await page.evaluate(([kind, arg]) => window.bushlinePromo[kind](arg), scene.open);
-    else await page.evaluate((gpx) => window.bushlinePromo.route(gpx), readFileSync(new URL(`./promo-routes/${scene.route}`, import.meta.url), 'utf8'));
+    else await page.evaluate((gpx) => window.bushlinePromo.route(gpx), gpx || readFileSync(new URL(`./promo-routes/${scene.route}`, import.meta.url), 'utf8'));
     // The panel opens and the map flies to its line: let both settle.
     await page.waitForTimeout(6000);
     if (scene.sheet) await page.evaluate((s) => window.bushlinePromo.sheet.size(s), scene.sheet);
