@@ -574,3 +574,11 @@ body.promo .app-cta { display: none !important; }
 .av-band .muted { color: var(--muted); }
 .check .key.avalanche { width: 14px; height: 10px; border: 1.5px solid #f7941e; background: repeating-linear-gradient(-45deg, rgb(247 148 30 / 45%) 0 1.5px, transparent 1.5px 4px); }
 .sheet-body > .add-waypoint { margin-top: 6px; font-weight: 600; flex: none; }
+/* Narrow phones (a folded Fold, a first iPhone SE): the four figures and the route's four
+   buttons shrink with the screen, so none is cut short or wraps. */
+@media (max-width: 359.98px) {
+  .stats { gap: 2px; }
+  .stat b { font-size: clamp(13px, 4.9vw, 16.25px); }
+  .route-tools { gap: 4px; }
+  .route-tools .btn { font-size: clamp(9.5px, 3.4vw, 11px); padding: 2px 1px; white-space: nowrap; }
+}
