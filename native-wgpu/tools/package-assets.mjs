@@ -22,8 +22,17 @@ for(const [key,entry]of Object.entries(north.coarse)){const row={};
 Object.assign(overview.tiles,north.tiles);overview.files=[...catalog.files,...north.files];
 // Capacitor0.18 explicitly excludes website-only Cook substitutions.
 fs.rmSync(path.join(out,'assets/cook-reference-v1'),{recursive:true,force:true});
+// Gap imagery: the lossless WebP copy of each PNG (tools/gap-webp.py, the same
+// pixels in about 60% of the bytes) where there is one, else the PNG itself.
+fs.rmSync(path.join(out,'assets/gap-imagery-v4'),{recursive:true,force:true});
+const gapWebp=path.join(root,'native-wgpu/assets/gap-imagery');let gapPng=0;
+for(const entry of Object.values(gap.coarse||{})){const name=entry.url?.replace(/^\//,'');if(!name?.startsWith('assets/'))continue;
+ const webp=path.join(gapWebp,path.basename(name).replace(/\.png$/,'.webp'));
+ const use=name.endsWith('.png')&&fs.existsSync(webp);if(!use)gapPng++;
+ const packaged=use?name.replace(/\.png$/,'.webp'):name;const dest=path.join(out,packaged);fs.mkdirSync(path.dirname(dest),{recursive:true});
+ fs.copyFileSync(use?webp:path.join(root,'public',name),dest);entry.url='/'+packaged;}
+if(gapPng)console.warn(`${gapPng} gap images bundled as PNG: run native-wgpu/tools/gap-webp.py`);
 fs.writeFileSync(path.join(out,'gap-atlas.json'),JSON.stringify(gap));
-for(const entry of Object.values(gap.coarse||{})){const name=entry.url?.replace(/^\//,'');if(!name?.startsWith('assets/'))continue;const dest=path.join(out,name);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(path.join(root,'public',name),dest);}
 const full=process.env.RIDGELINE_BUNDLE_OVERVIEWS!=='0';
 const packOutput=path.join(out,'overview-packs');fs.rmSync(packOutput,{recursive:true,force:true});
 overview.archives={};

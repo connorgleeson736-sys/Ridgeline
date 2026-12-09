@@ -5,6 +5,7 @@ Never print app.js or keys. Website-only reference substitutions are forbidden.
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import zipfile
 
@@ -19,7 +20,8 @@ with zipfile.ZipFile(args.apk) as apk:
     assert 'ridge-reference=cook-reference-v1' not in app and 'let directSampling=true' in app
     index=json.loads((assets/'overview-index.json').read_text());assert 'reference' not in index
     atlas=assignment(apk.read('assets/public/gap-imagery-atlas.js').decode(),'const data=')
-    assert atlas==json.loads((assets/'gap-atlas.json').read_text())
+    # Gap images are bundled as lossless WebP copies of the PNGs (tools/gap-webp.py).
+    assert atlas==json.loads(re.sub(r'(/assets/gap-imagery-v4/[0-9a-f]{24})\.webp',r'\1.png',(assets/'gap-atlas.json').read_text()))
     south=assignment(apk.read('assets/public/south-overviews.js').decode(),'RidgeSouthOverviews=')
     for key,entry in index['coarse'].items():
         for mode,path in entry.items():
