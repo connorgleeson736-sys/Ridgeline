@@ -39,13 +39,18 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         background=GradientDrawable().apply{setColor(NativeUi.paper);val r=dpf(20f);cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)}
         clipToOutline=true;elevation=dpf(12f);clipChildren=false
     }
-    /** Back (top left, as the track sheet's) to the route a waypoint was tapped over. */
-    private val backArrow=NativeUi.backLabel(activity,""){}.apply{visibility=View.GONE;contentDescription="Back to route"}
+    /** Back to the route (or track) a waypoint was tapped over: an arrow just before the name. */
+    private val backArrow=NativeUi.backLabel(activity,""){}.apply{visibility=View.GONE;contentDescription="Back to route"
+        compoundDrawablePadding=0;setPadding(0,0,dp(8),0)}
     private var detour:(()->Unit)?=null
     /** Shows Back to [again] (the route this waypoint card was opened over) while the card is up. */
-    fun backTo(again:()->Unit){if(mode!=Mode.WAYPOINT)return;detour=again;backArrow.visibility=View.VISIBLE
-        // The name (raised into the grip's strip) drops below the arrow, with a little room.
-        (content.getChildAt(0)?.layoutParams as? LinearLayout.LayoutParams)?.let{it.topMargin=dp(14);content.getChildAt(0).requestLayout()}}
+    fun backTo(again:()->Unit){if(mode!=Mode.WAYPOINT)return;detour=again;(content.getChildAt(0) as? LinearLayout)?.let(::placeBack)}
+    /** The arrow leads the waypoint's name row (on the name's line, the name kept where it was). */
+    private fun placeBack(head:LinearLayout){
+        (backArrow.parent as? ViewGroup)?.removeView(backArrow)
+        if(detour==null){backArrow.visibility=View.GONE;return}
+        backArrow.visibility=View.VISIBLE
+        head.addView(backArrow,0,LinearLayout.LayoutParams(-2,dp(26)))}
     /** The bar closed (× , Back, or another bar opening). */
     var onHidden:()->Unit={}
     private val close=TextView(activity).apply{text="×";contentDescription="Close";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);isClickable=true;background=NativeUi.pressable(activity,null)}
@@ -112,7 +117,8 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
             isClickable=true;contentDescription="$words. Cancel";setOnClickListener{cancel()}}
         placeHint=view;Popups.add(activity,view)
         // Wider than the column between the top buttons (it sits below them), so it fits on one line.
-        (view.layoutParams as? LinearLayout.LayoutParams)?.let{it.width=-2;it.topMargin=dp(8);it.leftMargin=-dp(40);it.rightMargin=-dp(30);view.layoutParams=it}
+        (view.layoutParams as? LinearLayout.LayoutParams)?.let{it.width=-2;it.topMargin=dp(16);it.leftMargin=-dp(40);it.rightMargin=-dp(30);view.layoutParams=it}
+        view.translationX=dp(16).toFloat()
     }
     // ---- Waypoints along a track ----
     /** Saved waypoints within [max] metres of [line]: (distance along, name, kind) for its profile. */
@@ -165,7 +171,6 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         val top=FrameLayout(activity)
         top.addView(View(activity).apply{background=NativeUi.background(activity,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER))
         top.addView(close,FrameLayout.LayoutParams(dp(44),dp(28),Gravity.END or Gravity.CENTER_VERTICAL))
-        top.addView(backArrow,FrameLayout.LayoutParams(-2,dp(28),Gravity.START or Gravity.CENTER_VERTICAL))
         panel.addView(top,LinearLayout.LayoutParams(-1,dp(26)))
         panel.addView(content,LinearLayout.LayoutParams(-1,-2))
         close.setOnClickListener{val back=afterTrack?:detour;hide();back?.invoke()}
@@ -286,6 +291,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         head.addView(title(w.name.ifBlank{Waypoint.KINDS[w.kind]}),LinearLayout.LayoutParams(0,-2,1f))
         // Raised into the grip's strip (clear of the close button) so the bar is shorter.
         content.addView(head,LinearLayout.LayoutParams(-1,-2).apply{topMargin=-dp(8);marginEnd=dp(30)})
+        placeBack(head)
         val away=here()?.let{FieldGeo.distance(FieldGeo.meters(it,w.point))+" away"}
         listOfNotNull(w.height?.let(FieldGeo::height),away).joinToString(" · ").takeIf{it.isNotEmpty()}?.let{content.addView(muted(it,12f).apply{setPadding(0,dp(3),0,0)})}
         content.addView(coordRows(w.point),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})

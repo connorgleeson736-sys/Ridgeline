@@ -80,10 +80,11 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         let x = ActionButton(type: .system); x.setTitle("×", for: .normal); x.titleLabel?.font = NativeUi.buttonFont(19); x.setTitleColor(NativeUi.ink, for: .normal)
         x.accessibilityLabel = "Close"; x.action = { [weak self] in let back = self?.afterTrack ?? self?.detour; self?.hide(); back?() }
         grip.pin(x, top: 0, bottom: 0, trailing: 0, width: 46)
-        // Back (top left, as the track sheet's) to the route a waypoint was tapped over.
+        // Back to the route (or track) a waypoint was tapped over: an arrow just before the name.
         NativeUi.back(backArrow, "", to: "route"); backArrow.isHidden = true
+        backArrow.contentEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        backArrow.heightAnchor.constraint(equalToConstant: 26).isActive = true
         backArrow.action = { [weak self] in let back = self?.detour; self?.hide(); back?() }
-        grip.pin(backArrow, top: 0, leading: 0, bottom: 0)
         panel.pin(grip, top: 0, leading: 0, trailing: 0, height: 28)
         panel.pin(content, leading: 16, trailing: 16)
         content.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true
@@ -265,6 +266,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         // Raised into the grip's strip (clear of the close button) so the bar is shorter.
         let raised = UIView(); raised.pin(head, top: -8, leading: 0, bottom: 0, trailing: 30)
         content.addArrangedSubview(raised)
+        placeBack(head)
         let away = here().map { FieldGeo.distance(FieldGeo.meters($0, w.point)) + " away" }
         let detail = [w.height.map(FieldGeo.height), away].compactMap { $0 }.joined(separator: " · ")
         if !detail.isEmpty { content.addArrangedSubview(padded(muted(detail, 12), top: 3)) }
@@ -631,7 +633,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         cancel.setContentCompressionResistancePriority(.required, for: .horizontal)
         row.addArrangedSubview(cancel)
         view.pin(row, top: 6, leading: 12, bottom: 6, trailing: 12)
-        view.transform = CGAffineTransform(translationX: 0, y: 8)
+        view.transform = CGAffineTransform(translationX: 16, y: 16)
         view.isAccessibilityElement = true; view.accessibilityLabel = "\(words). Cancel"
         Popups.add(view); placeHint = view
     }
@@ -657,9 +659,15 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     private var detour: (() -> Void)?
     /// Shows Back to [again] (the route this waypoint card was opened over) while the card is up.
     func backTo(_ again: @escaping () -> Void) {
-        if mode != .waypoint { return }; detour = again; backArrow.isHidden = false
-        // The name (raised into the grip's strip) drops below the arrow, with a little room.
-        if let raised = content.arrangedSubviews.first { for c in raised.constraints where c.firstAttribute == .top && c.constant < 0 { c.constant = 14 } }
+        if mode != .waypoint { return }; detour = again
+        if let head = content.arrangedSubviews.first?.subviews.first as? UIStackView { placeBack(head) }
+    }
+    /// The arrow leads the waypoint's name row (on the name's line, the name kept where it was).
+    private func placeBack(_ head: UIStackView) {
+        backArrow.removeFromSuperview()
+        guard detour != nil else { backArrow.isHidden = true; return }
+        backArrow.isHidden = false
+        head.insertArrangedSubview(backArrow, at: 0)
     }
     /// The bar closed (×, Back, or another bar opening).
     var onHidden: () -> Void = {}

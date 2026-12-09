@@ -1106,7 +1106,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         pane.addView(ScrollView(activity).apply{addView(list)},LinearLayout.LayoutParams(-1,minOf(dp(280),dp(62)*(list.childCount)+dp(8))))
         paintControls?.visibility=View.GONE;pane.visibility=View.VISIBLE
     }
-    // Terrain tint: painted cells in their colour, stored areas faintly.
+    // Terrain tint: painted cells in their colour, crisp-edged.
     private val overlayWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
     private var overlayArea:DoubleArray?=null;private var overlayRevision=-1L;private var overlayBusy=false;private var overlayAgain=false
     private fun refreshOverlay(force:Boolean){
@@ -1116,11 +1116,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val moved=a==null||abs(a[0]-cx)>a[2]/4||abs(a[1]-cy)>a[2]/4||abs(ln(a[2]/half)/ln(2.0))>=.5
         if(!force&&!moved&&overlayRevision==area.revision)return
         if(overlayBusy){overlayAgain=true;return}
-        overlayBusy=true;val revision=area.revision;val known=stored
+        overlayBusy=true;val revision=area.revision
         runCatching{overlayWorker.execute{
-            val (out,bounds)=PaintedArea.raster(area.snapshot(),cx,cy,half,CacheCoverage.SIZE,150){mx,my->
-                val d=known?.level(mx,my)?.let{PaintedArea.detailForZoom(it)}?:-1
-                if(d>=0)(PaintedArea.COLORS[d] and 0xffffff) or (46 shl 24) else 0}
+            // Only the painting, crisp-edged (as a region's overview shades it): no soft wash of what is already saved under it.
+            val (out,bounds)=PaintedArea.raster(area.snapshot(),cx,cy,half,CacheCoverage.SIZE,150)
             root.post{
                 overlayBusy=false
                 if(paintTabOn){terrain.coverage(out,bounds);overlayArea=doubleArrayOf(cx,cy,half);overlayRevision=revision}

@@ -1552,12 +1552,10 @@ final class OfflineUi: NSObject {
         if !force && !moved && overlayRevision == area.revision { return }
         if overlayBusy { overlayAgain = true; return }
         overlayBusy = true
-        let revision = area.revision, known = stored, cells = area.snapshot()
+        let revision = area.revision, cells = area.snapshot()
         overlayWorker.async { [weak self] in
-            let (out, bounds) = PaintedArea.raster(cells, cx, cy, half, CacheCoverage.SIZE, 150) { mx, my in
-                guard let s = known.map({ PaintedArea.detailForZoom($0.level(mx, my)) }), s >= 0 else { return 0 }
-                return (PaintedArea.COLORS[s] & 0xffffff) | UInt32(46) << 24
-            }
+            // Only the painting, crisp-edged (as a region's overview shades it): no soft wash of what is already saved under it.
+            let (out, bounds) = PaintedArea.raster(cells, cx, cy, half, CacheCoverage.SIZE, 150)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.overlayBusy = false
