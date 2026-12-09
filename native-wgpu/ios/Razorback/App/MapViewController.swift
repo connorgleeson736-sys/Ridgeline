@@ -119,7 +119,11 @@ final class MapViewController: UIViewController {
         // Offline bars move the map and its controls as the route and track bars do.
         offline.onCover = { [weak self] cover in self?.mapCover(cover) }
         offline.onInset = { [weak self] inset in guard let terrain = self?.terrain else { return }; terrain.bottomInset = Int(Double(inset) * terrain.pixelScaleValue) }
-        trackSheet.onShown = { [weak self, weak offline] in _ = offline?.back(); self?.planner?.closeRoute(); self?.field?.hide() }
+        // A track or hut tapped over an open route: Back (top left) returns to the route.
+        trackSheet.onShown = { [weak self, weak offline] in
+            _ = offline?.back(); self?.field?.hide()
+            if let route = self?.planner?.closeRoute() { self?.trackSheet.backTo { [weak self] in self?.planner?.reopen(route) } }
+        }
         planner?.onRouteSheet = { [weak self, weak offline] in self?.trackSheet.hide(); _ = offline?.back(); self?.field?.hide() }
         trackSheet.onOfflineDownload = { [weak offline] title, cells, base, extra, profiles, progress, done in
             try offline?.startCorridor(title, cells, base, extra, profiles, progress, done) ?? false
@@ -131,7 +135,11 @@ final class MapViewController: UIViewController {
         // Field tools: the point card, waypoints, the ruler and track recording (kea menu's Tools row).
         if let planner = planner {
             let field = FieldUi(root, mapHost, terrain, planner); self.field = field
-            field.onShown = { [weak self, weak offline] in self?.trackSheet.hide(); _ = offline?.back(); self?.planner?.closeRoute(); self?.layersUi.dismiss() }
+            // A waypoint for a route keeps the route drawn; one tapped over a route has Back to it.
+            field.onShown = { [weak self, weak offline, weak field] in
+                self?.trackSheet.hide(); _ = offline?.back(); self?.layersUi.dismiss()
+                if field?.forRoute != true, let route = self?.planner?.closeRoute() { field?.backTo { [weak self] in self?.planner?.reopen(route) } }
+            }
             field.onCover = { [weak self] cover in self?.mapCover(cover) }
             field.onInset = { [weak self] inset in guard let terrain = self?.terrain else { return }; terrain.bottomInset = Int(Double(inset) * terrain.pixelScaleValue) }
             planner.savedWaypoints = { [weak field] box, close in field?.fillWaypoints(box, close) }

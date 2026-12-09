@@ -79,6 +79,7 @@ class RouteDatabase(context:Context,name:String="routes-v1.sqlite"):SQLiteOpenHe
             return RouteSummary(key,title,points.size,length,now)
         }finally {db.endTransaction()}
     }
+    @Synchronized override fun touch(id:String,now:Long):Boolean = writableDatabase.update("routes",ContentValues().apply{put("updated",now)},"id=?",arrayOf(id))==1
     @Synchronized override fun delete(id:String):Boolean = writableDatabase.delete("routes","id=?",arrayOf(id))==1
     @Synchronized override fun rename(id:String,name:String,now:Long):Boolean {
         val title=name.trim();require(title.isNotEmpty()&&title.length<=80){"Use a route name of 1–80 characters."}

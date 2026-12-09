@@ -1512,7 +1512,7 @@ final class OfflineUi: NSObject {
         if let o = open { let show = row("Open route · \(o.name)", "") { along(o.points, o.name) }; show(o.points) }
         for r in records where r.id != open?.id {
             var loaded: [Coordinate]?
-            let show = row(r.name, "\(km(r.lengthMeters)) · edited \(NativeUi.ago(r.updatedMillis))") { [weak self] in
+            let show = row(r.name, "\(km(r.lengthMeters)) · opened \(NativeUi.ago(r.updatedMillis))") { [weak self] in
                 if let pts = loaded { along(pts, r.name) }
                 else { controller.loadOther(r.id) { route in if let route = route { along(route.points, route.summary.name) } else { self?.toast("Could not open that route.", long: false) } } }
             }

@@ -188,8 +188,10 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         val points=controller.state.points;if(points.size<2)return@button
         val id=controller.state.id
         // Lowered so the route shows above it while the place is tapped; Save or Cancel brings the route back.
-        sheet.settle(0)
-        onPlaceWaypoint(points){if(id!=null){restoreId=id;controller.open(id);main.post{sheet.settle(1)}}}
+        // The sheet is put away (the route stays drawn) while the place is tapped; Save or Cancel brings it back.
+        if(id==null)return@button
+        park()
+        onPlaceWaypoint(points){unpark()}
     }.apply{textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);minimumHeight=0;minHeight=0}
     private fun showWaypointButton(){val on=sheet.expanded()&&!controller.state.drawing&&controller.state.points.size>=2;(if(on)View.VISIBLE else View.GONE).let{if(waypointButton.visibility!=it)waypointButton.visibility=it}}
     /** The route sheet was closed (a waiting Add waypoint stops). */
@@ -285,7 +287,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             if(!restoring&&state.loaded){restoring=true;val old=preferences.getString("active",null);if(old!=null&&state.records.any{it.id==old}){restoreId=old;main.post{controller.open(old)}}}
             val routeOpen=state.drawing||state.points.isNotEmpty()||state.id!=null
             if(routeOpen&&!routeSheetOpen)onRouteSheet()
-            routeSheetOpen=routeOpen;sheet.show(routeOpen)
+            if(!routeOpen)parked=false
+            routeSheetOpen=routeOpen;sheet.show(routeOpen&&!parked)
             terrain.routeEditing=state.drawing;onDrawing(state.drawing)
             if(title.text.toString()!=state.name&&!title.hasFocus()){changingTitle=true;title.setText(state.name);changingTitle=false}
             show(edit,if(state.drawing)"Done"else"Edit");edit.isEnabled=state.loaded&&!state.busy
@@ -581,7 +584,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             }
             if(list.getChildAt(index+1)!==card.view){(card.view.parent as? LinearLayout)?.removeView(card.view);list.addView(card.view,index+1)}
             if(card.name.text.toString()!=row.name)card.name.text=row.name
-            val summaryText="${formatDistance(row.lengthMeters)} · edited ${NativeUi.ago(row.updatedMillis)}";if(card.summary.text.toString()!=summaryText)card.summary.text=summaryText
+            val summaryText="${formatDistance(row.lengthMeters)} · opened ${NativeUi.ago(row.updatedMillis)}";if(card.summary.text.toString()!=summaryText)card.summary.text=summaryText
             card.pill.visibility=if(from==null&&(row.id in state.opened||state.id==row.id))View.VISIBLE else View.GONE
             // Picking a route to combine with: the first one is left out, and no ⋯.
             card.view.visibility=if(row.id==from)View.GONE else View.VISIBLE;card.more.visibility=if(from==null)View.VISIBLE else View.GONE
@@ -652,7 +655,17 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         }catch(e:Exception){main.post{if(!closed)toast(e.message?:"File operation failed")}}}
     }
     /** Closes the route bar (the route stays saved; the routes drawer opens it again). */
-    fun closeRoute(){if(controller.state.drawing)controller.drawing(false);if(controller.state.id!=null||controller.state.points.isNotEmpty())controller.unload()}
+    /** Closes the route; its saved id (to come back to with [reopen]), or null. */
+    fun closeRoute():String?{parked=false;val key=controller.state.id;val level=if(sheet.expanded())1 else 0
+        if(controller.state.drawing)controller.drawing(false);if(controller.state.id!=null||controller.state.points.isNotEmpty())controller.unload()
+        if(key!=null)reopenLevel=level;return key}
+    private var reopenLevel=1
+    /** Back to a route closed by [closeRoute] (a track, hut or waypoint tapped over it). */
+    fun reopen(key:String){if(!controller.state.records.any{it.id==key})return;restoreId=key;controller.open(key);val level=reopenLevel;main.post{sheet.settle(level)}}
+    /** The route stays loaded and drawn with its sheet put away (a waypoint being placed). */
+    private var parked=false
+    private fun park(){if(controller.state.drawing)controller.drawing(false);parked=true;sheet.show(false)}
+    private fun unpark(){if(!parked)return;parked=false;if(routeSheetOpen){sheet.show(true);main.post{sheet.settle(1)}}}
     fun back():Boolean{if(dismissDrawer())return true;if(controller.state.drawing){controller.drawing(false);return true};if(controller.state.id!=null||controller.state.points.isNotEmpty()){controller.unload();return true};return false}
     fun pause(){controller.cancelDrag();controller.flush();loader.cancelProfile();profileDirty=true}
     fun resume(){if(profileDirty)controller.drawing(controller.state.drawing)}

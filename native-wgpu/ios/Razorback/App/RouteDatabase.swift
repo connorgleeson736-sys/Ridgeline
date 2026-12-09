@@ -102,6 +102,12 @@ final class RouteDatabase: RouteStorage {
         sqlite3_bind_text(s, 1, title, -1, RouteDatabase.TRANSIENT); sqlite3_bind_int64(s, 2, now); sqlite3_bind_text(s, 3, id, -1, RouteDatabase.TRANSIENT)
         return sqlite3_step(s) == SQLITE_DONE && sqlite3_changes(db) == 1
     }
+    func touch(_ id: String, now: Int64) throws -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let s = try prepare("UPDATE routes SET updated=? WHERE id=?"); defer { sqlite3_finalize(s) }
+        sqlite3_bind_int64(s, 1, now); sqlite3_bind_text(s, 2, id, -1, RouteDatabase.TRANSIENT)
+        return sqlite3_step(s) == SQLITE_DONE && sqlite3_changes(db) == 1
+    }
     func delete(_ id: String) throws -> Bool {
         lock.lock(); defer { lock.unlock() }
         let s = try prepare("DELETE FROM routes WHERE id=?"); defer { sqlite3_finalize(s) }

@@ -78,8 +78,12 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         let notch = UIView(); notch.backgroundColor = NativeUi.grip; notch.layer.cornerRadius = 2
         grip.pin(notch, width: 32, height: 4, centerX: true); notch.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
         let x = ActionButton(type: .system); x.setTitle("×", for: .normal); x.titleLabel?.font = NativeUi.buttonFont(19); x.setTitleColor(NativeUi.ink, for: .normal)
-        x.accessibilityLabel = "Close"; x.action = { [weak self] in self?.hide() }
+        x.accessibilityLabel = "Close"; x.action = { [weak self] in let back = self?.afterTrack; self?.hide(); back?() }
         grip.pin(x, top: 0, bottom: 0, trailing: 0, width: 46)
+        // Back (top left, as the track sheet's) to the route a waypoint was tapped over.
+        NativeUi.back(backArrow, "", to: "route"); backArrow.isHidden = true
+        backArrow.action = { [weak self] in let back = self?.detour; self?.hide(); back?() }
+        grip.pin(backArrow, top: 0, leading: 0, bottom: 0)
         panel.pin(grip, top: 0, leading: 0, trailing: 0, height: 28)
         panel.pin(content, leading: 16, trailing: 16)
         content.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true
@@ -122,6 +126,8 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         let wasOpen = !panel.isHidden
         if next != .measure && mode == .measure { endMeasure() }
         mode = next; panel.isHidden = false; onPlace = nil
+        if next != .waypoint { detour = nil }
+        backArrow.isHidden = detour == nil
         root.bringSubviewToFront(panel)
         for v in root.subviews where v is PassThroughView { root.bringSubviewToFront(v) }
         if !wasOpen { onShown() }
@@ -134,6 +140,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         if mode == .none && panel.isHidden { return }
         if mode == .measure { endMeasure() }
         root.endEditing(true)
+        detour = nil; backArrow.isHidden = true
         mode = .none; returnToRecording = false; afterTrack = nil; dropped = nil; panel.isHidden = true; clear(); rebuildPins(); panelBottom.constant = 0; reportCover()
     }
     var isShown: Bool { !panel.isHidden }
@@ -141,6 +148,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         if panel.isHidden { return false }
         if mode == .edit && returnToRecording { showRecording(); return true }
         if mode == .edit, let back = afterTrack { root.endEditing(true); hide(); back(); return true }
+        if let back = detour { hide(); back(); return true }
         hide(); return true
     }
 
@@ -401,7 +409,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     /// Map taps: the ruler takes them while measuring; a tap elsewhere closes a point card.
     private func tapped(_ x: Double, _ y: Double) -> Bool {
         if let line = snapLine {
-            if let hit = terrain.pick(x, y), let p = Coordinate.valid(hit.0, hit.1) { addAt(DocTracks.pointAt(line, DocTracks.along(line, p)), back: snapBack) }
+            if let hit = terrain.pick(x, y), let p = Coordinate.valid(hit.0, hit.1), snapLine == line { addAt(p, back: snapBack) }
             return true
         }
         if mode == .measure {
@@ -479,7 +487,8 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         if recorder.reducedAccuracy { Toast.show(terrain, "Precise location is off: the track will be rough. Turn on Precise Location for Razorback Maps in Settings.") }
         recorder.start(); showRecording(); Toast.show(terrain, "Recording started", long: false)
     }
-    private func showRecording() { returnToRecording = false; open(.record); dropped = nil; rebuildPins(); fillRecording() }
+    // Rebuilt: after the waypoint editor the bar's views are not the recording's.
+    private func showRecording() { returnToRecording = false; open(.record); dropped = nil; rebuildPins(); recordViews = nil; recordPaused = nil; fillRecording() }
     private var recordViews: [UILabel]?, recordPaused: Bool?
     private func fillRecording() {
         if recorder.state == .IDLE { hide(); return }
@@ -487,7 +496,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         let headline = "\(paused ? "Paused" : "Recording") · \(FieldGeo.duration(recorder.elapsed()))"
         let gps = recorder.accuracy.map { "GPS ±\(Int($0.rounded())) m" } ?? "Finding GPS…"
         let values = [FieldGeo.distance(recorder.distance), FieldGeo.height(recorder.ascent), paused ? "—" : FieldGeo.speed(recorder.speed), recorder.altitude.map(FieldGeo.height) ?? "—"]
-        if let views = recordViews, recordPaused == paused, !content.arrangedSubviews.isEmpty {
+        if let views = recordViews, recordPaused == paused, !content.arrangedSubviews.isEmpty, views[0].window != nil {
             views[0].text = headline; views[1].text = gps; for i in 0..<4 { views[i + 2].text = values[i] }
             return
         }
@@ -522,7 +531,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         field.onReturn = { [weak field] in field?.resignFirstResponder() }
         let summary = "\(FieldGeo.distance(recorder.distance)) · \(FieldGeo.duration(recorder.elapsed())) · \(FieldGeo.height(recorder.ascent)) up"
         Popups.dialog("Save recording", message: summary, view: field, buttons: [
-            Popups.Button("Discard") { [weak self] in
+            Popups.Button("Discard", .danger) { [weak self] in
                 Popups.confirm("Discard this recording? It cannot be recovered.", "Discard", danger: true) { _ = self?.recorder.stop(); self?.hide() }
             },
             Popups.Button("Keep recording"),
@@ -570,7 +579,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         func go(_ action: @escaping () -> Void) -> () -> Void { { [weak self] in self?.planner.dismissDrawer(); action() } }
         Popups.menu(anchor, [
             Popups.Item("Route", icon: { c, b in FieldUi.drawCreate(c, b, 0) }, go { [weak self] in self?.planner.newRoute() }),
-            Popups.Item(idle ? "Track" : "Track · \(FieldGeo.duration(recorder.elapsed()))", icon: { [weak self] c, b in self?.drawRecordIcon(c, b) },
+            Popups.Item(idle ? "Record" : "Recording · \(FieldGeo.duration(recorder.elapsed()))", icon: { [weak self] c, b in self?.drawRecordIcon(c, b) },
                         description: idle ? "Record a GPS track" : "Show recording", go { [weak self] in self?.recordTapped() }),
             Popups.Item("Waypoint", icon: { c, b in FieldUi.drawWaypoint(c, b, 0, pin: false) }, description: "Add a waypoint here", go { [weak self] in self?.waypointHere() }),
             Popups.Item("Offline map", icon: { c, b in FieldUi.drawCreate(c, b, 1) }, description: "Create a new offline download", go { [weak self] in self?.planner.onOffline() }),
@@ -633,15 +642,21 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     var onWaypoints: () -> Void = {}
     /// Where Save or Cancel goes after a waypoint added from a track (back to it).
     private var afterTrack: (() -> Void)?
-    /// The line the next map tap is moved onto, for a new waypoint on a track.
+    /// Waiting for a map tap to place a waypoint for a route (anywhere: on the line or off it).
     private var snapLine: [Coordinate]?, snapBack: () -> Void = {}
-    /// A new waypoint at [p] on a track; Save and Cancel go back with [back].
-    func addAt(_ p: Coordinate, back: @escaping () -> Void) { snapLine = nil; endPlace(); editWaypoint(nil, p, nil); afterTrack = back }
+    /// A new waypoint at [p] for a route; Save and Cancel (and ×) go back with [back].
+    func addAt(_ p: Coordinate, back: @escaping () -> Void) { snapLine = nil; endPlace(); afterTrack = back; editWaypoint(nil, p, nil) }
+    /// A waypoint for a route is being placed or edited (the route stays open, its sheet put away).
+    var forRoute: Bool { snapLine != nil || afterTrack != nil }
+    private let backArrow = ActionButton(type: .custom)
+    private var detour: (() -> Void)?
+    /// Shows Back to [again] (the route this waypoint card was opened over) while the card is up.
+    func backTo(_ again: @escaping () -> Void) { if mode != .waypoint { return }; detour = again; backArrow.isHidden = false }
     /// "Add waypoint" on a track: the next map tap, moved onto [line], places a new waypoint.
     func placeOn(_ line: [Coordinate], back: @escaping () -> Void) {
         if line.count < 2 { return }
         snapLine = line; snapBack = back
-        showHint("Tap the track to place a waypoint") { [weak self] in self?.cancelPlace() }
+        showHint("Tap the map to place a waypoint") { [weak self] in self?.cancelPlace(); back() }
     }
     /// Stops waiting for a tap on a track.
     func cancelPlace() { if snapLine != nil { snapLine = nil; endPlace() } }

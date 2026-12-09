@@ -1097,7 +1097,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(open!=null)row("Open route · ${open.name}","",open.points){along(open.points,open.name)}
         for(r in records)if(r.id!=open?.id){
             var loaded:List<Coordinate>?=null
-            row(r.name,"${km(r.lengthMeters)} · edited ${NativeUi.ago(r.updatedMillis)}",null){
+            row(r.name,"${km(r.lengthMeters)} · opened ${NativeUi.ago(r.updatedMillis)}",null){
                 val pts=loaded
                 if(pts!=null)along(pts,r.name)else controller!!.loadOther(r.id){route->if(route!=null)along(route.points,route.summary.name)else Popups.toast(activity,"Could not open that route.",false)}}
             val thumb=list.getChildAt(list.childCount-1).tag as RouteThumbnailView

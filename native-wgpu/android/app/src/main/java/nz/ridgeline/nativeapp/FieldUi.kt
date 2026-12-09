@@ -39,6 +39,11 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         background=GradientDrawable().apply{setColor(NativeUi.paper);val r=dpf(20f);cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)}
         clipToOutline=true;elevation=dpf(12f);clipChildren=false
     }
+    /** Back (top left, as the track sheet's) to the route a waypoint was tapped over. */
+    private val backArrow=NativeUi.backLabel(activity,""){}.apply{visibility=View.GONE;contentDescription="Back to route"}
+    private var detour:(()->Unit)?=null
+    /** Shows Back to [again] (the route this waypoint card was opened over) while the card is up. */
+    fun backTo(again:()->Unit){if(mode!=Mode.WAYPOINT)return;detour=again;backArrow.visibility=View.VISIBLE}
     private val close=TextView(activity).apply{text="×";contentDescription="Close";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);isClickable=true;background=NativeUi.pressable(activity,null)}
     // Not clipped: a waypoint's name rises into the grip row above it.
     private val content=NativeUi.column(activity).apply{setPadding(dp(16),0,dp(16),dp(12));clipChildren=false;clipToPadding=false}
@@ -61,7 +66,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         fun go(action:()->Unit):()->Unit={planner.dismissDrawer();action()}
         Popups.menu(anchor,listOf(
             Popups.Item("Route",icon=PathIcon(ICON_ROUTE),action=go{planner.newRoute()}),
-            Popups.Item(if(idle)"Track" else "Track · ${FieldGeo.duration(Recorder.elapsed())}",icon=RecordIcon().also{it.state=Recorder.state},description=if(idle)"Record a GPS track" else "Show recording",action=go{recordTapped()}),
+            Popups.Item(if(idle)"Record" else "Recording · ${FieldGeo.duration(Recorder.elapsed())}",icon=RecordIcon().also{it.state=Recorder.state},description=if(idle)"Record a GPS track" else "Show recording",action=go{recordTapped()}),
             Popups.Item("Waypoint",icon=WaypointIcon(0,false),description="Add a waypoint here",action=go{waypointHere()}),
             Popups.Item("Offline map",icon=PathIcon(ICON_OFFLINE),description="Create a new offline download",action=go{planner.onOffline()}),
             Popups.Item("Import GPX",icon=PathIcon(ICON_IMPORT),action=go{planner.importGpx()}),
@@ -110,16 +115,18 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     var onWaypoints:()->Unit={}
     /** Where Save or Cancel goes after a waypoint added from a track (back to it). */
     private var afterTrack:(()->Unit)?=null
-    /** A new waypoint at [p] on a track; Save and Cancel go back with [back]. */
-    fun addAt(p:Coordinate,back:()->Unit){snapLine=null;endPlace();editWaypoint(null,p,null);afterTrack=back}
+    /** A new waypoint at [p] for a route; Save and Cancel (and ×) go back with [back]. */
+    fun addAt(p:Coordinate,back:()->Unit){snapLine=null;endPlace();afterTrack=back;editWaypoint(null,p,null)}
+    /** A waypoint for a route is being placed or edited (the route stays open, its sheet put away). */
+    val forRoute get()=snapLine!=null||afterTrack!=null
     /** Stops waiting for a tap on a track. */
     fun cancelPlace(){if(snapLine!=null){snapLine=null;endPlace()}}
-    /** The line the next map tap is moved onto, for a new waypoint on a track. */
+    /** Waiting for a map tap to place a waypoint for a route (anywhere: on the line or off it). */
     private var snapLine:List<Coordinate>?=null;private var snapBack:()->Unit={}
     fun placeOn(line:List<Coordinate>,back:()->Unit){
         if(line.size<2)return
         snapLine=line;snapBack=back
-        showHint("Tap the track to place a waypoint"){snapLine=null;endPlace()}
+        showHint("Tap the map to place a waypoint"){snapLine=null;endPlace();back()}
     }
     private fun badge(kind:Int):Drawable=WaypointIcon(kind,false)
     /** A kind's round badge, for the track profile. */
@@ -151,9 +158,11 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         val top=FrameLayout(activity)
         top.addView(View(activity).apply{background=NativeUi.background(activity,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER))
         top.addView(close,FrameLayout.LayoutParams(dp(44),dp(28),Gravity.END or Gravity.CENTER_VERTICAL))
+        top.addView(backArrow,FrameLayout.LayoutParams(-2,dp(28),Gravity.START or Gravity.CENTER_VERTICAL))
         panel.addView(top,LinearLayout.LayoutParams(-1,dp(26)))
         panel.addView(content,LinearLayout.LayoutParams(-1,-2))
-        close.setOnClickListener{hide()}
+        close.setOnClickListener{val back=afterTrack;hide();back?.invoke()}
+        backArrow.setOnClickListener{val back=detour;hide();back?.invoke()}
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
         // The bar rides above the keyboard while a field in it is typed in.
         panel.setOnApplyWindowInsetsListener{v,insets->
@@ -175,6 +184,8 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         val wasOpen=panel.visibility==View.VISIBLE
         if(next!=Mode.MEASURE&&mode==Mode.MEASURE)endMeasure()
         mode=next;panel.visibility=View.VISIBLE;onPlace=null
+        if(next!=Mode.WAYPOINT)detour=null
+        backArrow.visibility=if(detour!=null)View.VISIBLE else View.GONE
         if(!wasOpen)onShown()
         panel.post{reportCover()}
     }
@@ -184,12 +195,14 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         if(mode==Mode.NONE&&panel.visibility!=View.VISIBLE)return
         if(mode==Mode.MEASURE)endMeasure()
         if(mode==Mode.EDIT)hideKeyboard()
+        detour=null;backArrow.visibility=View.GONE
         mode=Mode.NONE;returnToRecording=false;afterTrack=null;dropped=null;panel.visibility=View.GONE;content.removeAllViews();rebuildPins();reportCover()
     }
     fun back():Boolean{
         if(panel.visibility!=View.VISIBLE)return false
         if(mode==Mode.EDIT&&returnToRecording){showRecording();return true}
         if(mode==Mode.EDIT&&afterTrack!=null){val back=afterTrack!!;hideKeyboard();hide();back();return true}
+        detour?.let{back->hide();back();return true}
         hide();return true}
     private fun hideKeyboard(){(activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(root.windowToken,0)}
 
@@ -362,7 +375,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private fun addRulerPoint(p:Coordinate){ruler.add(p);rulerHeights=null;fillMeasure();drawRuler();measureHeights()}
     /** Map taps: the ruler takes them while measuring; a tap elsewhere closes a point card. */
     private fun tapped(x:Double,y:Double):Boolean{
-        snapLine?.let{line->terrain.pick(x,y){hit->if(hit!=null&&snapLine===line){val p=Coordinate(hit[0],hit[1]);addAt(DocTracks.pointAt(line,DocTracks.along(line,p)),snapBack)}};return true}
+        snapLine?.let{line->terrain.pick(x,y){hit->if(hit!=null&&snapLine===line)addAt(Coordinate(hit[0],hit[1]),snapBack)};return true}
         if(mode==Mode.MEASURE){terrain.pick(x,y){hit->if(hit!=null&&mode==Mode.MEASURE)addRulerPoint(Coordinate(hit[0],hit[1]))};return true}
         if(mode==Mode.EDIT&&onPlace!=null){terrain.pick(x,y){hit->if(hit!=null&&mode==Mode.EDIT)onPlace?.invoke(Coordinate(hit[0],hit[1]))};return true}
         if(mode==Mode.POINT){hide();return true}
@@ -435,7 +448,8 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private fun begin(){Recorder.start(activity);showRecording();Popups.toast(activity,"Recording started")}
     fun permission(request:Int){if(request==PERMISSIONS&&pendingStart)startRecording()}
     fun permissionDenied(request:Int){if(request==PERMISSIONS){pendingStart=false;Popups.toast(activity,"Recording needs location permission.",true)}}
-    private fun showRecording(){returnToRecording=false;open(Mode.RECORD);dropped=null;rebuildPins();fillRecording()}
+    // The bar is rebuilt (content.tag cleared): after the waypoint editor its views are not the recording's.
+    private fun showRecording(){returnToRecording=false;open(Mode.RECORD);dropped=null;rebuildPins();content.tag=null;recordViews=null;fillRecording()}
     private var recordViews:Array<TextView>?=null
     private fun fillRecording(){
         if(Recorder.state==Recorder.State.IDLE){hide();return}
@@ -444,7 +458,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         val gps=Recorder.accuracy?.let{"GPS ±${it.roundToInt()} m"}?:"Finding GPS…"
         val values=arrayOf(FieldGeo.distance(Recorder.distance),FieldGeo.height(Recorder.ascent),if(paused)"—" else FieldGeo.speed(Recorder.speed),Recorder.altitude?.let(FieldGeo::height)?:"—")
         val views=recordViews
-        if(views!=null&&content.childCount>0&&content.tag==paused){
+        if(views!=null&&mode==Mode.RECORD&&content.childCount>0&&content.tag==paused){
             views[0].text=headline;views[1].text=gps;for(i in 0..3)views[i+2].text=values[i];return}
         content.removeAllViews();content.tag=paused
         val dot=View(activity).apply{background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(if(paused)NativeUi.muted else NativeUi.orange)}}
@@ -468,7 +482,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
             background=NativeUi.background(activity,NativeUi.surface,10);setPadding(dp(12),dp(10),dp(12),dp(10));selectAll()}
         val summary="${FieldGeo.distance(Recorder.distance)} · ${FieldGeo.duration(Recorder.elapsed())} · ${FieldGeo.height(Recorder.ascent)} up"
         Popups.dialog(activity,"Save recording",summary,view=field,buttons=listOf(
-            Popups.Button("Discard",Popups.Kind.PLAIN){Popups.confirm(activity,"Discard this recording? It cannot be recovered.","Discard",danger=true){Recorder.stop(activity);hide()}},
+            Popups.Button("Discard",Popups.Kind.DANGER){Popups.confirm(activity,"Discard this recording? It cannot be recovered.","Discard",danger=true){Recorder.stop(activity);hide()}},
             Popups.Button("Keep recording"),
             Popups.Button("Save",Popups.Kind.PRIMARY){
                 val name=field.text.toString().trim().ifEmpty{Recorder.defaultName()}

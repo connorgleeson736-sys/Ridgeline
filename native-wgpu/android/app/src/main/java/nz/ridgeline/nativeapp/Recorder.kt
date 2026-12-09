@@ -69,10 +69,12 @@ internal object Recorder {
     }
     fun pause(c:Context){if(state!=State.RECORDING)return;state=State.PAUSED;pausedAt=System.currentTimeMillis();speed=0.0;save(c);changed();RecordingService.refresh(c)}
     fun resume(c:Context){if(state!=State.PAUSED)return;pausedTotal+=System.currentTimeMillis()-pausedAt;state=State.RECORDING;climbBase=null;save(c);changed();RecordingService.start(c)}
-    /** Ends the recording: its points (or none), and the file is cleared. */
+    /** Ends the recording: its points (or none), and the file is cleared. The service stops
+     * itself when it hears (never stopService: a start still on its way would then find it
+     * gone before startForeground, and Android closes the app for that). */
     fun stop(c:Context):List<Fix>{
         val out=fixes.toList();state=State.IDLE;fixes.clear();distance=0.0;ascent=0.0;descent=0.0;speed=0.0
-        runCatching{file(c).delete()};save(c);changed();RecordingService.stop(c);return out
+        runCatching{file(c).delete()};save(c);changed();return out
     }
     /** A fix from the service; poor ones (over 50 m) and jitter under the accuracy are left out. */
     fun location(c:Context,l:Location){
@@ -111,7 +113,6 @@ class RecordingService:Service(),LocationListener{
         private const val PAUSE="nz.ridgeline.nativeapp.PAUSE";private const val RESUME="nz.ridgeline.nativeapp.RESUME"
         internal fun start(c:Context){runCatching{c.startForegroundService(Intent(c,RecordingService::class.java))}}
         internal fun refresh(c:Context){if(running)start(c)}
-        internal fun stop(c:Context){runCatching{c.stopService(Intent(c,RecordingService::class.java))}}
         @Volatile private var running=false
     }
     private val main=Handler(Looper.getMainLooper())
@@ -122,10 +123,12 @@ class RecordingService:Service(),LocationListener{
     override fun onCreate(){super.onCreate();running=true;Recorder.restore(this);Recorder.listen(update)}
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
         when(intent?.action){PAUSE->Recorder.pause(this);RESUME->Recorder.resume(this)}
-        if(Recorder.state==Recorder.State.IDLE){stopSelf();return START_NOT_STICKY}
+        // Every start must reach startForeground, even one that finds the recording already
+        // stopped (Android closes the app otherwise); then it stops straight away.
         val n=notification()
         try{if(Build.VERSION.SDK_INT>=29)startForeground(ID,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)else startForeground(ID,n)}
-        catch(_:Exception){stopSelf();return START_NOT_STICKY}
+        catch(_:Exception){finish();return START_NOT_STICKY}
+        if(Recorder.state==Recorder.State.IDLE){finish();return START_NOT_STICKY}
         listen(Recorder.state==Recorder.State.RECORDING)
         main.removeCallbacks(tick);main.postDelayed(tick,15_000)
         return START_STICKY
@@ -142,8 +145,9 @@ class RecordingService:Service(),LocationListener{
     override fun onProviderDisabled(provider:String){}
     @Deprecated("Deprecated in Java") override fun onStatusChanged(provider:String?,status:Int,extras:android.os.Bundle?){}
     private var lastText=""
+    private fun finish(){listen(false);main.removeCallbacks(tick);runCatching{stopForeground(STOP_FOREGROUND_REMOVE)};stopSelf()}
     private fun notifyNow(){
-        if(Recorder.state==Recorder.State.IDLE){stopSelf();return}
+        if(Recorder.state==Recorder.State.IDLE){finish();return}
         listen(Recorder.state==Recorder.State.RECORDING)
         val n=notification();val text=n.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
         if(text!=lastText){lastText=text;runCatching{getSystemService(NotificationManager::class.java)?.notify(ID,n)}}

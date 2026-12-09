@@ -132,7 +132,8 @@ class MainActivity:Activity(){
         trackSheet.onOpenTrackOffline={line,title->trackSheet.hide();layersUi.dismiss();offlineUi.paintTrack(line,title)}
         // One bottom bar at a time: a track, a route or an offline page opening closes the others.
         offlineUi.onOpened={trackSheet.hide();planner.closeRoute();if(::field.isInitialized)field.hide()}
-        trackSheet.onShown={offlineUi.back();planner.closeRoute();if(::field.isInitialized)field.hide()}
+        // A track or hut tapped over an open route: Back (top left) returns to the route.
+        trackSheet.onShown={offlineUi.back();if(::field.isInitialized)field.hide();val route=planner.closeRoute();if(route!=null)trackSheet.backTo{planner.reopen(route)}}
         planner.onRouteSheet={trackSheet.hide();offlineUi.back();if(::field.isInitialized)field.hide()}
         loader.powerSaving=terrain.powerSaving
         trackSheet.onLine={line,part->planner.highlightTrack(line,part)}
@@ -226,7 +227,8 @@ class MainActivity:Activity(){
         // Press and hold for grid references, waypoints, the ruler and track recording (one bar).
         field=FieldUi(this,root,mapHost,terrain,loader,planner)
         field.showWaypoints=loader.mapSettings.state.waypoints
-        field.onShown={trackSheet.hide();offlineUi.back();planner.closeRoute();layersUi.dismiss()}
+        // A waypoint for a route keeps the route drawn; one tapped over a route has Back to it.
+        field.onShown={trackSheet.hide();offlineUi.back();layersUi.dismiss();if(!field.forRoute){val route=planner.closeRoute();if(route!=null)field.backTo{planner.reopen(route)}}}
         field.onCover={cover->planner.onMapCover(cover)}
         field.onInset={terrain.bottomInset=it}
         planner.savedWaypoints={box,close->field.fillWaypoints(box,close)}

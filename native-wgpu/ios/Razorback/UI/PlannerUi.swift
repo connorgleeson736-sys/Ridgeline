@@ -213,7 +213,8 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         }
         let routeOpen = state.drawing || !state.points.isEmpty || state.id != nil
         if routeOpen && !routeSheetOpen { onRouteSheet() }
-        routeSheetOpen = routeOpen; sheet.show(routeOpen)
+        if !routeOpen { parked = false }
+        routeSheetOpen = routeOpen; sheet.show(routeOpen && !parked)
         terrain.routeEditing = state.drawing; onDrawing(state.drawing)
         if title.text != state.name && !title.isFirstResponder { title.text = state.name }
         edit.setTitle(state.drawing ? "Done" : "Edit", for: .normal); edit.isEnabled = state.loaded && !state.busy
@@ -683,7 +684,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             let position = index + 1
             if list.arrangedSubviews.getOrNull(position) !== card.view { card.view.removeFromSuperview(); list.insertArrangedSubview(card.view, at: min(position, list.arrangedSubviews.count)) }
             if card.name.text != row.name { card.name.text = row.name }
-            let summaryText = "\(PlannerUi.formatDistance(row.lengthMeters)) · edited \(NativeUi.ago(row.updatedMillis))"
+            let summaryText = "\(PlannerUi.formatDistance(row.lengthMeters)) · opened \(NativeUi.ago(row.updatedMillis))"
             if card.summary.text != summaryText { card.summary.text = summaryText }
             card.pill.isHidden = !(from == nil && (state.opened.contains(row.id) || state.id == row.id))
             // Picking a route to combine with: the first one is left out, and no ⋯.
@@ -857,20 +858,35 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     }
     private func addWaypoint() {
         let points = controller.state.points; if points.count < 2 { return }
-        let id = controller.state.id
-        // Lowered so the route shows above it while the place is tapped; Save or Cancel brings the route back.
-        sheet.settle(0)
-        onPlaceWaypoint(points) { [weak self] in
-            guard let self = self, let id = id else { return }
-            self.restoreId = id; self.controller.open(id)
-            DispatchQueue.main.async { [weak self] in self?.sheet.settle(1) }
-        }
+        // The sheet is put away (the route stays drawn) while the place is tapped; Save or Cancel brings it back.
+        if controller.state.id == nil { return }
+        park()
+        onPlaceWaypoint(points) { [weak self] in self?.unpark() }
     }
     /// The waypoints changed: the profile's pins follow.
     func refreshPins() { if profilePoints.count >= 2 { chart.pins = nearWaypoints(profilePoints) } }
-    func closeRoute() {
+    /// Closes the route; its saved id (to come back to with [reopen]), or nil.
+    @discardableResult func closeRoute() -> String? {
+        parked = false
+        let key = controller.state.id, level = sheet.expanded() ? 1 : 0
         if controller.state.drawing { controller.drawing(false) }
         if controller.state.id != nil || !controller.state.points.isEmpty { controller.unload() }
+        if key != nil { reopenLevel = level }
+        return key
+    }
+    private var reopenLevel = 1
+    /// Back to a route closed by [closeRoute] (a track, hut or waypoint tapped over it).
+    func reopen(_ key: String) {
+        guard controller.state.records.contains(where: { $0.id == key }) else { return }
+        restoreId = key; controller.open(key); let level = reopenLevel
+        DispatchQueue.main.async { [weak self] in self?.sheet.settle(level) }
+    }
+    /// The route stays loaded and drawn with its sheet put away (a waypoint being placed).
+    private var parked = false
+    private func park() { if controller.state.drawing { controller.drawing(false) }; parked = true; sheet.show(false) }
+    private func unpark() {
+        if !parked { return }; parked = false
+        if routeSheetOpen { sheet.show(true); DispatchQueue.main.async { [weak self] in self?.sheet.settle(1) } }
     }
     func back() -> Bool {
         if dismissDrawer() { return true }

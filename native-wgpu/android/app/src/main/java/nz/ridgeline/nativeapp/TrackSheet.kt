@@ -421,6 +421,11 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         current=again;currentIsHut=hut;currentLabel=label;currentTa=ta;taBack=false
         backButton.text="";backButton.contentDescription="Back to ${stack.lastOrNull()?.first.orEmpty()}";backButton.visibility=if(stack.isEmpty())View.GONE else View.VISIBLE
     }
+    /** Back (top left) to [again], outside the sheet: the route this page was opened over. */
+    fun backTo(again:()->Unit){
+        stack.add(0,"Route" to {restoring=false;keepView=false;hide();again()});returnTo=null
+        backButton.contentDescription="Back to ${stack.last().first}";backButton.visibility=View.VISIBLE
+    }
     /** Back to the page this one was opened from, the map left where it is. */
     private fun goBack(){val (_,again)=stack.removeLastOrNull()?:return;restoring=true;keepView=true;again()}
     /** The X (and back at the lowest stop): to the track a hut was opened from, else closed. */

@@ -420,6 +420,11 @@ final class TrackSheet: NSObject {
         current = again; currentIsHut = hut; currentLabel = label; currentTa = ta; taBack = false
         NativeUi.back(backButton, "", to: stack.last?.0 ?? ""); backButton.isHidden = stack.isEmpty
     }
+    /// Back (top left) to [again], outside the sheet: the route this page was opened over.
+    func backTo(_ again: @escaping () -> Void) {
+        stack.insert(("Route", { [weak self] in self?.restoring = false; self?.keepView = false; self?.hide(); again() }), at: 0); returnTo = nil
+        NativeUi.back(backButton, "", to: stack.last?.0 ?? ""); backButton.isHidden = false
+    }
     private func goBack() { guard let (_, again) = stack.popLast() else { return }; restoring = true; keepView = true; again() }
     /// The X (and back at the lowest stop): to the track a hut was opened from, else closed.
     func closeOrReturn() {

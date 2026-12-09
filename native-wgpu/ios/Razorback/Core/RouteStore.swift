@@ -57,7 +57,12 @@ protocol RouteStorage: AnyObject {
     func save(_ id: String?, _ name: String, _ points: [Coordinate], now: Int64, shape: [Bool]) throws -> RouteSummary
     func rename(_ id: String, _ name: String, now: Int64) throws -> Bool
     func delete(_ id: String) throws -> Bool
+    func touch(_ id: String, now: Int64) throws -> Bool
     func close()
+}
+extension RouteStorage {
+    /// Marks a route as just opened: the list is newest first by this time ("opened 5 min ago").
+    func touch(_ id: String, now: Int64) throws -> Bool { false }
 }
 extension RouteStorage {
     static var nowMillis: Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)) }
@@ -185,7 +190,12 @@ final class RouteController {
             self.io.async { [storage = self.storage] in
                 do {
                     guard let route = try storage.load(key) else { throw RouteBlob.Failure(description: "Missing route") }
-                    self.post { self.reset(route.points, route.summary.name, key, false, route.shape); if !self.opened.contains(key) { self.opened.append(key) }; self.emit(.opened) }
+                    let rows: [RouteSummary]? = (try? storage.touch(key, now: currentMillis())).flatMap { _ in try? storage.summaries() }
+                    self.post {
+                        self.reset(route.points, route.summary.name, key, false, route.shape); if !self.opened.contains(key) { self.opened.append(key) }
+                        if let rows = rows { self.records = rows }
+                        self.emit(.opened); if rows != nil { self.emit(.list) }
+                    }
                 } catch { self.post { self.busy = false; self.error = "This saved route could not be opened."; self.emit(.view) } }
             }
         }

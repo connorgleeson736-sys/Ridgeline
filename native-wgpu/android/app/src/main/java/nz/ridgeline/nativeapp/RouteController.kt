@@ -14,6 +14,8 @@ interface RouteStorage {
     fun save(id:String?,name:String,points:List<Coordinate>,now:Long=System.currentTimeMillis(),shape:List<Boolean> = emptyList()):RouteSummary
     fun rename(id:String,name:String,now:Long=System.currentTimeMillis()):Boolean
     fun delete(id:String):Boolean
+    /** Marks a route as just opened: the list is newest first by this time ("opened 5 min ago"). */
+    fun touch(id:String,now:Long=System.currentTimeMillis()):Boolean=false
 }
 
 /** UI-owner session; all storage work is serialized off the UI thread. Stable
@@ -106,7 +108,8 @@ class RouteController(
     fun unload(){navigate{val previous=id;reset(emptyList(),name,null,false);if(previous!=null)opened.remove(previous);emit(Change.GEOMETRY)}}
     fun open(key:String){navigate{
         busy=true;emit(Change.VIEW)
-        io.execute{try{val route=storage.load(key)?:error("Missing route");post{reset(route.points,route.summary.name,key,false,route.shape);opened.add(key);emit(Change.OPENED)}}catch(_:Exception){post{busy=false;error="This saved route could not be opened.";emit(Change.VIEW)}}}
+        io.execute{try{val route=storage.load(key)?:error("Missing route");val rows=runCatching{storage.touch(key);storage.summaries()}.getOrNull()
+            post{reset(route.points,route.summary.name,key,false,route.shape);opened.add(key);if(rows!=null)records=rows;emit(Change.OPENED);if(rows!=null)emit(Change.LIST)}}catch(_:Exception){post{busy=false;error="This saved route could not be opened.";emit(Change.VIEW)}}}
     }}
     fun showOther(key:String){if(editable()){opened.add(key);emit(Change.LIST)}}
     fun closeOther(key:String){if(key==id)unload()else if(editable()){opened.remove(key);emit(Change.LIST)}}
