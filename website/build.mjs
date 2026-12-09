@@ -6,7 +6,7 @@
 // and styles are copied into a folder named by their content hash, so they can
 // be cached for a year; pages are always revalidated.
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { buildSeoPages } from './lib/seo-pages.mjs';
 import { encodePolyline } from './src/js/core/share.js';
@@ -57,94 +57,19 @@ const overviewTiles = overviewCorrected ? (process.env.OVERVIEW_TILES || 'ctiles
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
-// ---- Scripts and styles, versioned by content ----
+// A folder's content hash (paths and bytes).
 const hashOf = (dir) => {
   const h = createHash('sha256');
   const walk = (d) => { for (const f of readdirSync(d).sort()) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else { h.update(relative(dir, p)); h.update(readFileSync(p)); } } };
   walk(dir);
   return h.digest('hex').slice(0, 10);
 };
-// The data files' version, from everything they are made from: their URLs carry it
-// (?v=), so a changed file is fetched afresh while unchanged ones stay cached.
-const dataVersion = (() => {
-  const h = createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).update(hashOf(join(here, 'data')));
-  for (const f of [join(appAssets, 'topography-style.json'), join(appAssets, 'search/places.tsv'), join(appAssets, 'walks/walks.json'), join(repo, 'capacitor/overview-catalog.json'), join(repo, 'native-wgpu/assets/overviews/north-island.json'), join(repo, 'public/south-overviews.js'), join(repo, 'public/gap-imagery-atlas.js')]) if (existsSync(f)) h.update(readFileSync(f));
-  return h.digest('hex').slice(0, 10);
-})();
-const config = `export default ${JSON.stringify({ linzKey, esriKey: esri ? esriKey : '', overviewUrl, playUrl: SITE.playUrl, betaUrl: SITE.betaUrl, version: SITE.updated, dataVersion, esri, overviewCorrected, overviewTiles })};\n`;
-const jsVersion = createHash('sha256').update(hashOf(join(src, 'js'))).update(config).digest('hex').slice(0, 10);
-const cssVersion = hashOf(join(src, 'css'));
-const jsOut = join(out, 'js', jsVersion), cssOut = join(out, 'css', cssVersion);
-cpSync(join(src, 'js'), jsOut, { recursive: true });
-writeFileSync(join(jsOut, 'map/config.js'), config);
-cpSync(join(src, 'css'), cssOut, { recursive: true });
-cpSync(join(src, 'img'), join(out, 'img'), { recursive: true });
-cpSync(join(src, 'fonts'), join(out, 'fonts'), { recursive: true });
-cpSync(join(src, 'site.webmanifest'), join(out, 'site.webmanifest'));
-// MapLibre, by version (its own path never changes content).
-const maplibre = 'maplibre-gl-6.16.0-p1'; // patched: vendor/maplibre-gl-6.16.0-p1/PATCHES.md
-mkdirSync(join(out, 'vendor', maplibre), { recursive: true });
-for (const f of readdirSync(join(here, 'vendor', maplibre))) {
-  let body = readFileSync(join(here, 'vendor', maplibre, f));
-  if (f.endsWith('.mjs')) body = body.toString().replace(/\n\/\/# sourceMappingURL=.*\s*$/, '\n');
-  writeFileSync(join(out, 'vendor', maplibre, f), body);
-}
-
-// Every module the map loads at start, found by following static imports from
-// main.js: preloaded together, instead of discovered one level at a time.
-const startModules = (() => {
-  const seen = new Set();
-  const visit = (file) => {
-    if (seen.has(file)) return;
-    seen.add(file);
-    const code = readFileSync(join(jsOut, file), 'utf8');
-    for (const m of code.matchAll(/^\s*(?:import|export)\s[^;]*?\bfrom\s*['"](\.{1,2}\/[^'"]+)['"]|^\s*import\s*['"](\.{1,2}\/[^'"]+)['"]/gm)) {
-      visit(relative(jsOut, join(jsOut, dirname(file), m[1] || m[2])).split('\\').join('/'));
-    }
-  };
-  visit('map/main.js');
-  return [...seen].slice(1).map((f) => `js/${f}`);
-})();
-
-// ---- Pages: shared header and footer, site values, versioned asset paths ----
-const partials = Object.fromEntries(readdirSync(join(src, '_partials')).map((f) => [f.replace('.html', ''), readFileSync(join(src, '_partials', f), 'utf8')]));
-const render = (html) => html
-  .replace(/\{\{>\s*(\w+)\s*\}\}/g, (_, name) => partials[name] ?? '')
-  .replace(/\{\{site\.(\w+)\}\}/g, (_, key) => SITE[key] ?? '')
-  .replace(/\{\{year\}\}/g, '2026')
-  .replace(/\{\{dataVersion\}\}/g, dataVersion)
-  .replace(/\{\{maplibre\}\}/g, `/vendor/${maplibre}`)
-  .replace(/<link rel="preconnect" href="\{\{overviewOrigin\}\}"[^>]*>\n?/g, overviewUrl ? `<link rel="preconnect" href="${new URL(overviewUrl).origin}" crossorigin>\n` : '')
-  .replace(/(<link rel="modulepreload" href="\/js\/map\/main\.js">\n)/, (line) => line + startModules.map((m) => `<link rel="modulepreload" href="/${m}">\n`).join(''))
-  .replace(/(["'(])\/js\//g, `$1/js/${jsVersion}/`)
-  .replace(/(["'(])\/css\//g, `$1/css/${cssVersion}/`)
-  // Promo images keep their names, so a version from their content makes browsers fetch a changed one at once.
-  .replace(/\/img\/promo\/([\w.-]+\.(?:jpg|webp|png))(?=[\s"',)])/g, (m, f) => existsSync(join(src, 'img/promo', f)) ? `${m}?v=${createHash('sha256').update(readFileSync(join(src, 'img/promo', f))).digest('hex').slice(0, 8)}` : m);
-const pages = [];
-const walkPages = (d) => {
-  for (const f of readdirSync(d)) {
-    const p = join(d, f);
-    if (f.startsWith('_') || ['js', 'css', 'img', 'fonts'].includes(f) && d === src) continue;
-    if (statSync(p).isDirectory()) walkPages(p);
-    else if (f.endsWith('.html')) {
-      const rel = relative(src, p);
-      mkdirSync(dirname(join(out, rel)), { recursive: true });
-      writeFileSync(join(out, rel), render(readFileSync(p, 'utf8')));
-      pages.push(rel);
-    }
-  }
-};
-walkPages(src);
-// Walk, hut and Te Araroa section pages (lib/seo-pages.mjs), for search and sharing.
-for (const { rel, html } of buildSeoPages({ here, appAssets, domain: SITE.domain, mapHtml: readFileSync(join(src, 'index.html'), 'utf8') })) {
-  mkdirSync(dirname(join(out, rel)), { recursive: true });
-  writeFileSync(join(out, rel), render(html));
-  pages.push(rel);
-}
-
 // ---- Map data ----
-// Data files under their version (dataVersion): cached for good, a new version is a new path.
-const data = join(out, 'data', dataVersion);
+// Written here first, then each file (or folder, for the per-walk and per-section
+// files) moves under its own content hash: /data/<hash>/<name>, cached for good.
+// A change to one file gives only that file a new URL; the rest stay cached.
+const staging = join(out, 'data', '_staging');
+const data = staging;
 mkdirSync(data, { recursive: true });
 // The app's topographic style (LINZ topographic-v2), with the app's own changes:
 // river names later, other tracks named from zoom 13 (MapLayers / TopographyStyle).
@@ -300,6 +225,87 @@ writeFileSync(join(data, 'gaps.json'), JSON.stringify(gaps.entries));
 writeFileSync(join(data, 'gaps-index.json'), JSON.stringify({ z: gaps.z, keys: Object.keys(gaps.entries), coarse: gaps.coarse }));
 // The aerial imagery's shading corrections (tools/shade-corrections.py): which blocks exist.
 if (existsSync(join(here, 'data/shade-index.json'))) writeFileSync(join(data, 'shade.json'), readFileSync(join(here, 'data/shade-index.json')));
+const dataFiles = {};
+for (const name of readdirSync(staging).sort()) {
+  const from = join(staging, name);
+  const hash = statSync(from).isDirectory() ? hashOf(from) : createHash('sha256').update(readFileSync(from)).digest('hex').slice(0, 10);
+  dataFiles[name] = hash;
+  mkdirSync(join(out, 'data', hash), { recursive: true });
+  renameSync(from, join(out, 'data', hash, name));
+}
+rmSync(staging, { recursive: true });
+
+// ---- Scripts and styles, versioned by content ----
+const config = `export default ${JSON.stringify({ linzKey, esriKey: esri ? esriKey : '', overviewUrl, playUrl: SITE.playUrl, betaUrl: SITE.betaUrl, version: SITE.updated, dataFiles, esri, overviewCorrected, overviewTiles })};\n`;
+const jsVersion = createHash('sha256').update(hashOf(join(src, 'js'))).update(config).digest('hex').slice(0, 10);
+const cssVersion = hashOf(join(src, 'css'));
+const jsOut = join(out, 'js', jsVersion), cssOut = join(out, 'css', cssVersion);
+cpSync(join(src, 'js'), jsOut, { recursive: true });
+writeFileSync(join(jsOut, 'map/config.js'), config);
+cpSync(join(src, 'css'), cssOut, { recursive: true });
+cpSync(join(src, 'img'), join(out, 'img'), { recursive: true });
+cpSync(join(src, 'fonts'), join(out, 'fonts'), { recursive: true });
+cpSync(join(src, 'site.webmanifest'), join(out, 'site.webmanifest'));
+// MapLibre, by version (its own path never changes content).
+const maplibre = 'maplibre-gl-6.16.0-p1'; // patched: vendor/maplibre-gl-6.16.0-p1/PATCHES.md
+mkdirSync(join(out, 'vendor', maplibre), { recursive: true });
+for (const f of readdirSync(join(here, 'vendor', maplibre))) {
+  let body = readFileSync(join(here, 'vendor', maplibre, f));
+  if (f.endsWith('.mjs')) body = body.toString().replace(/\n\/\/# sourceMappingURL=.*\s*$/, '\n');
+  writeFileSync(join(out, 'vendor', maplibre, f), body);
+}
+
+// Every module the map loads at start, found by following static imports from
+// main.js: preloaded together, instead of discovered one level at a time.
+const startModules = (() => {
+  const seen = new Set();
+  const visit = (file) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const code = readFileSync(join(jsOut, file), 'utf8');
+    for (const m of code.matchAll(/^\s*(?:import|export)\s[^;]*?\bfrom\s*['"](\.{1,2}\/[^'"]+)['"]|^\s*import\s*['"](\.{1,2}\/[^'"]+)['"]/gm)) {
+      visit(relative(jsOut, join(jsOut, dirname(file), m[1] || m[2])).split('\\').join('/'));
+    }
+  };
+  visit('map/main.js');
+  return [...seen].slice(1).map((f) => `js/${f}`);
+})();
+
+// ---- Pages: shared header and footer, site values, versioned asset paths ----
+const partials = Object.fromEntries(readdirSync(join(src, '_partials')).map((f) => [f.replace('.html', ''), readFileSync(join(src, '_partials', f), 'utf8')]));
+const render = (html) => html
+  .replace(/\{\{>\s*(\w+)\s*\}\}/g, (_, name) => partials[name] ?? '')
+  .replace(/\{\{site\.(\w+)\}\}/g, (_, key) => SITE[key] ?? '')
+  .replace(/\{\{year\}\}/g, '2026')
+  .replace(/\/data\/\{\{dataVersion\}\}\/([\w.-]+)/g, (_, name) => (dataFiles[name] ? `/data/${dataFiles[name]}/${name}` : `/data/${name}`))
+  .replace(/\{\{maplibre\}\}/g, `/vendor/${maplibre}`)
+  .replace(/<link rel="preconnect" href="\{\{overviewOrigin\}\}"[^>]*>\n?/g, overviewUrl ? `<link rel="preconnect" href="${new URL(overviewUrl).origin}" crossorigin>\n` : '')
+  .replace(/(<link rel="modulepreload" href="\/js\/map\/main\.js">\n)/, (line) => line + startModules.map((m) => `<link rel="modulepreload" href="/${m}">\n`).join(''))
+  .replace(/(["'(])\/js\//g, `$1/js/${jsVersion}/`)
+  .replace(/(["'(])\/css\//g, `$1/css/${cssVersion}/`)
+  // Promo images keep their names, so a version from their content makes browsers fetch a changed one at once.
+  .replace(/\/img\/promo\/([\w.-]+\.(?:jpg|webp|png))(?=[\s"',)])/g, (m, f) => existsSync(join(src, 'img/promo', f)) ? `${m}?v=${createHash('sha256').update(readFileSync(join(src, 'img/promo', f))).digest('hex').slice(0, 8)}` : m);
+const pages = [];
+const walkPages = (d) => {
+  for (const f of readdirSync(d)) {
+    const p = join(d, f);
+    if (f.startsWith('_') || ['js', 'css', 'img', 'fonts'].includes(f) && d === src) continue;
+    if (statSync(p).isDirectory()) walkPages(p);
+    else if (f.endsWith('.html')) {
+      const rel = relative(src, p);
+      mkdirSync(dirname(join(out, rel)), { recursive: true });
+      writeFileSync(join(out, rel), render(readFileSync(p, 'utf8')));
+      pages.push(rel);
+    }
+  }
+};
+walkPages(src);
+// Walk, hut and Te Araroa section pages (lib/seo-pages.mjs), for search and sharing.
+for (const { rel, html } of buildSeoPages({ here, appAssets, domain: SITE.domain, mapHtml: readFileSync(join(src, 'index.html'), 'utf8') })) {
+  mkdirSync(dirname(join(out, rel)), { recursive: true });
+  writeFileSync(join(out, rel), render(html));
+  pages.push(rel);
+}
 
 // ---- Hosting: headers, sitemap, robots ----
 const connect = ["'self'", 'https://basemaps.linz.govt.nz', 'https://services1.arcgis.com', ...(esri ? [esriKey ? 'https://ibasemaps-api.arcgis.com' : 'https://services.arcgisonline.com'] : [])];
