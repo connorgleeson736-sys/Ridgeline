@@ -2,6 +2,7 @@
 // permit areas, fetched per data tile as the app does: nearest the centre
 // first, a few at a time, obsolete requests cancelled, a bounded tile cache,
 // and the map's sources updated once per batch rather than per tile.
+import { syncer, sameProps, sameFeature } from './geojson-sync.js';
 import { tilesFor, lonToX, latToY } from '../core/geo.js';
 import { large } from '../core/walks.js';
 import * as doc from './doc.js';
@@ -96,8 +97,17 @@ async function walkLinesIn(box, signal) {
   return out;
 }
 
+// Label anchors per hunting area geometry (worked out once, not on every update).
+const anchors = new WeakMap();
+const anchorOf = (geometry) => {
+  if (!anchors.has(geometry)) anchors.set(geometry, anchor(geometry));
+  return anchors.get(geometry);
+};
+
 export function attach(map, settings) {
   let infos = {};
+  const syncWalks = syncer(map, 'doc-walks', (a, b) => a.geometry.coordinates === b.geometry.coordinates && sameProps(a.properties, b.properties));
+  const syncHunting = syncer(map, 'hunting', sameFeature);
   let walkDirty = false, huntDirty = false, frame = 0, huntZ = 8, lastHuntZ = null, shownHuntZ = 8;
   const flush = () => {
     frame = 0;
@@ -108,9 +118,9 @@ export function attach(map, settings) {
         if (seen.has(l.guid)) continue;
         seen.add(l.guid);
         const info = infos[l.guid];
-        features.push({ type: 'Feature', properties: { guid: l.guid, name: info?.name || '', large: !!(info && large(info)) }, geometry: { type: 'MultiLineString', coordinates: l.paths } });
+        features.push({ type: 'Feature', id: l.guid, properties: { guid: l.guid, name: info?.name || '', large: !!(info && large(info)) }, geometry: { type: 'MultiLineString', coordinates: l.paths } });
       }
-      map.getSource('doc-walks')?.setData({ type: 'FeatureCollection', features });
+      syncWalks(features);
     }
     if (huntDirty) {
       huntDirty = false;
@@ -124,10 +134,10 @@ export function attach(map, settings) {
         seen.add(id);
         const props = { id, name: f.properties.HuntBlockName || '', permit: f.properties.PermitArea || '', type: f.properties.BlockType || '', page: f.properties.HuntingWebPage || '', ha: f.properties.Ha || 0 };
         features.push({ type: 'Feature', id, properties: props, geometry: f.geometry });
-        const a = props.name && anchor(f.geometry);
-        if (a) features.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: a } });
+        const a = props.name && anchorOf(f.geometry);
+        if (a) features.push({ type: 'Feature', id: `${id}:name`, properties: props, geometry: { type: 'Point', coordinates: a } });
       }
-      map.getSource('hunting')?.setData({ type: 'FeatureCollection', features });
+      syncHunting(features);
     }
   };
   const schedule = () => { if (!frame) frame = requestAnimationFrame(flush); };

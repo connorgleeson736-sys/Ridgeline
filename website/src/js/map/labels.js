@@ -126,8 +126,22 @@ function stillOn(p, cluster, kind, gap) {
   return cluster.some(({ coords }) => edgeDistance(p, [coords], 1) < (gap / 40) ** 2);
 }
 
+// The same labels at the same places (properties are flat values): compared
+// directly instead of serialising every label on every run.
+function sameLabels(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const p = a[i].geometry.coordinates, q = b[i].geometry.coordinates;
+    if (p[0] !== q[0] || p[1] !== q[1]) return false;
+    const x = a[i].properties, y = b[i].properties, keys = Object.keys(x);
+    if (keys.length !== Object.keys(y).length) return false;
+    for (const k of keys) if (x[k] !== y[k] && JSON.stringify(x[k]) !== JSON.stringify(y[k])) return false;
+  }
+  return true;
+}
+
 export function attach(map, specs) {
-  let placed = new Map(), last = '', timer = 0, lastRun = 0;
+  let placed = new Map(), last = [], timer = 0, lastRun = 0;
 
   function run() {
     timer = 0; lastRun = performance.now();
@@ -180,8 +194,7 @@ export function attach(map, specs) {
       }
     }
     placed = next;
-    const json = JSON.stringify(features);
-    if (json !== last) { last = json; source.setData({ type: 'FeatureCollection', features }); }
+    if (!sameLabels(features, last)) { last = features; source.setData({ type: 'FeatureCollection', features }); }
   }
   const settle = () => { clearTimeout(timer); timer = setTimeout(run, SETTLE_MS); };
   const sources = new Set(specs.map((s) => s.source));
