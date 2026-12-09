@@ -144,11 +144,12 @@ async fn run() {
         0.,
         1000.,
     );
-    assert!(
-        r.next_adaptive_frame().is_some(),
-        "coarsening waits for stable eligibility"
-    );
-    std::thread::sleep(std::time::Duration::from_millis(360));
+    // A tile's first measured frame takes its level at once (cold start, see
+    // adaptive.rs); only a tile already drawn at a measured level waits 350 ms
+    // before coarsening. Either way the frame after that holds the plane.
+    if r.next_adaptive_frame().is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(360));
+    }
     r.render(
         &output.create_view(&Default::default()),
         center,
@@ -187,6 +188,13 @@ async fn run() {
         0.,
         1000.,
     );
+    // Routes are prepared off the frame: draw until the route is in.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while r.overlays_pending() {
+        assert!(std::time::Instant::now() < deadline, "route preparation completes");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        r.render(&output.create_view(&Default::default()), center, 12., 0., 0., 1000.);
+    }
     assert_eq!(
         r.drawn_surface_triangles, 32768,
         "route-bearing terrain retains full geometry for exact depth/occlusion"

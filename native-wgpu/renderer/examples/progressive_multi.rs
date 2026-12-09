@@ -80,6 +80,7 @@ async fn run() {
         relief: 1.,
         sky: 0xff17242f,
         three_d: true,
+        slope: false,
     });
     let id = TileId { z: 11, x: 1991, y: 1300 };
     let children = id.children();

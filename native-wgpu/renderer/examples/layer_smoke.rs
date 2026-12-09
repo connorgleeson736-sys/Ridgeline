@@ -15,14 +15,23 @@ fn render(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         r.render(target, center, zoom, bearing, pitch, elevation);
-        if !r.cartography_pending() {
+        // Cartography and route overlays are both prepared off the frame.
+        if !r.cartography_pending() && !r.overlays_pending() {
             break;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "asynchronous cartography completes"
+            "asynchronous cartography and overlays complete"
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    // Then the frames the renderer asks for (labels fade in after their
+    // visibility is read back), as an app's frame loop would draw them.
+    let settle = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while let Some(wait) = r.next_adaptive_frame() {
+        assert!(std::time::Instant::now() < settle, "adaptive frames settle");
+        std::thread::sleep(std::time::Duration::from_millis(wait.clamp(1, 50)));
+        r.render(target, center, zoom, bearing, pitch, elevation);
     }
 }
 fn read(r: &Renderer, output: &wgpu::Texture) -> Vec<u8> {
@@ -197,10 +206,11 @@ async fn run() {
         cartography == expanded,
         "instanced line quads retain every frame pixel"
     );
-    assert_eq!(expanded_bytes, instanced_bytes * 6);
-    println!(
-        "Line batch bytes: expanded {expanded_bytes}, instanced {instanced_bytes}; identical pixels"
-    );
+    // Map lines are painted into overlay textures (overlay.rs), whatever the
+    // route geometry layout: switching it repaints nothing. (The old draped
+    // line geometry was uploaded six times larger when expanded.)
+    assert_eq!(expanded_bytes, instanced_bytes, "the route layout does not repaint map lines");
+    println!("Route geometry expanded and instanced: identical pixels; map lines not repainted ({instanced_bytes} bytes)");
     r.expanded_overlay_validation(false);
 
     r.set_label_atlas(
@@ -233,6 +243,7 @@ async fn run() {
         relief: 1.,
         sky: 0xff17242f,
         three_d: true,
+        slope: false,
     };
     r.set_map_style(style);
     render(&mut r, &target, center, 11., 0., 0., 500.);
