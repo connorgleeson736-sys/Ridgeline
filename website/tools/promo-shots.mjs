@@ -59,6 +59,8 @@ export const SCENES = {
   'route-kepler': { size: [430, 932], view: '11.2/-45.40/167.58/0/58', routeWalk: ['440b190a-9035-48d2-b11d-5ba2a90b5b2a', 'Kepler Track'], waypoints: 'kepler', after: '11.6/-45.395/167.57/300/62' },
   'route-roys': { size: [430, 932], view: '12.6/-44.685/169.065/0/60', routeWalk: ['c073dc44-e9aa-4c36-9b8a-75cb8365f047', 'Roys Peak Track'], waypoints: 'roys', after: '12.9/-44.685/169.062/220/64' },
   'route-mueller': { size: [430, 932], view: '13.2/-43.72/170.08/0/60', routeWalk: ['7d8f8b98-f8a9-468e-bf9b-871859ce8828', 'Mueller Hut Route'], waypoints: 'muellerRoute', after: '13.5/-43.719/170.078/300/64' },
+  // Earnslaw Burn (a drawn route), seen as on the phone: looking up the valley to the glacier, the sheet small.
+  'route-earnslaw': { size: [430, 932], view: '12.8/-44.68/168.41/-8/62', route: 'earnslaw-burn.gpx', waypoints: 'earnslaw', sheet: 'compact', after: '12.75/-44.683/168.405/-8/62' },
   // Angelus Hut's page, Nelson Lakes.
   'hut-angelus': { size: [430, 932], view: '13.0/-41.885/172.75/200/62', hut: ['Angelus Hut', 172.74869, -41.88825], after: '13.0/-41.89/172.75/200/62' },
 };
@@ -83,6 +85,7 @@ export const WAYPOINTS = {
     S('carry', 'No water above here', 1, -44.6780, 169.0700, 'Carry 2 L in summer.'), S('ice', 'Icy in winter', 2, -44.6920, 169.0500)],
   muellerRoute: [S('sealyR', 'Sealy Tarns', 3, -43.71353, 170.07433, 'Last water before the hut.'), S('scree', 'Steep scree', 2, -43.7170, 170.0680, 'Avalanche terrain in winter.'),
     S('mhutR', 'Mueller Hut', 0, -43.72111, 170.06460), S('keaR', 'Kea Point turn', 4, -43.70331, 170.07411)],
+  earnslaw: [S('ebivvy', 'Earnslaw Burn bivvy', 0, -44.6791, 168.4102, 'Rock bivvy: room for four.'), S('glacier', 'Earnslaw glacier', 3, -44.658026, 168.409768, 'Icefalls off Mt Earnslaw.')],
   mueller: [W('sealy', 'Sealy Tarns', 3, -43.71353, 170.07433), W('kea', 'Kea Point', 4, -43.70331, 170.07411), W('ollivier', 'Mt Ollivier', 3, -43.72553, 170.06453)],
 };
 
@@ -101,6 +104,7 @@ const OPTIONS = {
   'profile-gillespie': { b: { after: '10.9/-44.17/169.06/-30/60' } },
   'hut-mueller': { b: { after: '12.7/-43.722/170.080/290/62' }, c: { after: '13.3/-43.716/170.066/340/66' } },
   'measure-aoraki': { b: { after: '11.3/-43.655/170.105/199/55' }, c: { after: '11.2/-43.662/170.103/0/0' } },
+  'route-earnslaw': { b: { sheet: null }, c: { after: '12.5/-44.69/168.40/-8/62' } },
   'hut-angelus': { b: { after: '12.6/-41.900/172.760/30/60' } },
   'route-routeburn': { b: { after: '11.6/-44.765/168.170/20/60' } , c: { after: '12.3/-44.728/168.180/250/66' } },
   'route-kepler': { b: { after: '11.3/-45.390/167.580/40/58' }, c: { after: '12.1/-45.388/167.600/260/66' } },
