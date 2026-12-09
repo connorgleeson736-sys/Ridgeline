@@ -520,7 +520,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
             for((source,priority)in ranked.entries.sortedBy{it.value}){
                 if(resident(source))continue
                 // A stand-in is drawn sharp: the coarse backdrop under it does not count.
-                val fallback=source in fallbackSources&&source !in standIns
+                val fallback=source in fallbackSources&&!standIns.containsKey(source)
                 // NZ Topo prints different maps per zoom (Topo250 out, Topo50 in):
                 // finer resident tiles never stand in for a wanted coarser one.
                 if(if(!source.geometry&&mapSettings.state.base==MapSettings.Base.TOPO)view.hasResidentTile(source.id.gpu(),false)else view.hasResidentCoverage(source.id.gpu(),source.geometry,!fallback))continue
