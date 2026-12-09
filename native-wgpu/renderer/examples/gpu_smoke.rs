@@ -111,6 +111,9 @@ async fn run() {
         &[36, 113, 74, 255],
         "exact reference affine grade"
     );
+    // One flat tile with one photo, centred in this view: the grid any such tile
+    // draws here (blocks simplified on flat ground, blocks off screen culled).
+    let one_grid = (r.drawn_surface_triangles, r.drawn_triangles - r.drawn_surface_triangles);
     let counts = (r.scene_uploads, r.instance_uploads);
     r.render(
         &output.create_view(&Default::default()),
@@ -195,9 +198,15 @@ async fn run() {
         std::thread::sleep(std::time::Duration::from_millis(1));
         r.render(&output.create_view(&Default::default()), center, 12., 0., 0., 1000.);
     }
-    assert_eq!(
-        r.drawn_surface_triangles, 32768,
-        "route-bearing terrain retains full geometry for exact depth/occlusion"
+    // Route-bearing terrain keeps full geometry for exact depth/occlusion: every
+    // block drawn (8x8 blocks of 16x16 cells, 512 triangles each at full detail)
+    // is at full detail. Blocks off screen are culled, so not the whole tile: the
+    // 512 px tile fills twice this 256 px view, whose 4x4 central blocks must be drawn.
+    let full_block = 16 * 16 * 2;
+    let triangles = r.drawn_surface_triangles;
+    assert!(
+        triangles % full_block == 0 && triangles >= 16 * full_block && triangles <= 64 * full_block,
+        "route-bearing terrain retains full geometry for exact depth/occlusion ({triangles} triangles)"
     );
     r.set_routes(Vec::new());
     r.set_geometry_profile(parent, [1e12, 1e12]); // Force full detail for the existing ownership fixtures.
@@ -300,14 +309,16 @@ async fn run() {
     assert_eq!(at(192, 64), expected_red.as_slice());
     assert_eq!(at(64, 192), &[36, 113, 74, 255]);
     assert_eq!(at(192, 192), expected_red.as_slice());
+    // The same flat tile and view as the first frame: the same triangles, with
+    // four photos instead of one.
     assert_eq!(
         r.drawn_surface_triangles,
-        128 * 128 * 2,
+        one_grid.0,
         "four full-resolution child photos share exactly one native grid"
     );
     assert_eq!(
         r.drawn_triangles - r.drawn_surface_triangles,
-        512 * 2,
+        one_grid.1,
         "imagery subdivision keeps only the original terrain perimeter skirts"
     );
     // A minified 1px black/white checker must sample the generated pyramid,
@@ -401,7 +412,8 @@ async fn run() {
         1500.,
     );
     let closed = read(&seam, &output);
-    let sky = |p: &[u8]| p == [189, 203, 208, 255];
+    // The sky is a blue gradient (sky.rs); the terrain here is green and red.
+    let sky = |p: &[u8]| p[2] > 200 && p[2] > p[0] + 40 && p[2] > p[1] + 20;
     let repaired = open
         .chunks_exact(4)
         .zip(closed.chunks_exact(4))
