@@ -663,9 +663,24 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Back to a route closed by [closeRoute] (a track, hut or waypoint tapped over it). */
     fun reopen(key:String){if(!controller.state.records.any{it.id==key})return;restoreId=key;controller.open(key);val level=reopenLevel;main.post{sheet.settle(level)}}
     /** The route stays loaded and drawn with its sheet put away (a waypoint being placed). */
-    private var parked=false
-    private fun park(){if(controller.state.drawing)controller.drawing(false);parked=true;sheet.show(false)}
-    private fun unpark(){if(!parked)return;parked=false;if(routeSheetOpen){sheet.show(true);main.post{sheet.settle(1)}}}
+    private var parked=false;private var parkedLevel=1
+    private fun park(){if(parked)return;parkedLevel=if(sheet.expanded())1 else 0;if(controller.state.drawing)controller.drawing(false);parked=true;sheet.show(false)}
+    private fun unpark(){if(!parked)return;parked=false;if(routeSheetOpen){val level=parkedLevel;sheet.show(true);main.post{sheet.settle(level)}}}
+    /** A track or hut opened over the route: the route stays open and drawn, its sheet put
+     * away until [returnToRoute] (the track's × or Back). False when no route is open. */
+    fun parkRoute():Boolean{if(!routeSheetOpen)return false;park();return true}
+    fun returnToRoute()=unpark()
+    /** Other routes are open (drawn blue). */
+    val hasOtherRoutes get()=controller.state.let{s->s.opened.any{it!=s.id}}
+    /** The open route (blue) whose line is within a finger of [p], other than the one shown. */
+    fun otherRouteAt(p:Coordinate):String?{
+        val state=controller.state
+        val reach=reach(p)
+        return state.opened.filter{it!=state.id}.mapNotNull{key->passive[key]?.takeIf{it.size>=2}?.let{key to DocTracks.distanceTo(it,p)}}
+            .filter{it.second<=reach}.minByOrNull{it.second}?.first
+    }
+    /** Makes an open (blue) route the one shown, the map left where it is. */
+    fun switchTo(key:String){parked=false;if(controller.state.drawing)controller.drawing(false);restoreId=key;controller.open(key)}
     fun back():Boolean{if(dismissDrawer())return true;if(controller.state.drawing){controller.drawing(false);return true};if(controller.state.id!=null||controller.state.points.isNotEmpty()){controller.unload();return true};return false}
     fun pause(){controller.cancelDrag();controller.flush();loader.cancelProfile();profileDirty=true}
     fun resume(){if(profileDirty)controller.drawing(controller.state.drawing)}

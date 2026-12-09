@@ -132,12 +132,13 @@ class MainActivity:Activity(){
         trackSheet.onOpenTrackOffline={line,title->trackSheet.hide();layersUi.dismiss();offlineUi.paintTrack(line,title)}
         // One bottom bar at a time: a track, a route or an offline page opening closes the others.
         offlineUi.onOpened={trackSheet.hide();planner.closeRoute();if(::field.isInitialized)field.hide()}
-        // A track or hut tapped over an open route: Back (top left) returns to the route.
-        trackSheet.onShown={offlineUi.back();if(::field.isInitialized)field.hide();val route=planner.closeRoute();if(route!=null)trackSheet.backTo{planner.reopen(route)}}
+        // A track or hut tapped over an open route: the route stays open and drawn; the
+        // track's × (or Back, top left) returns to it.
+        trackSheet.onShown={offlineUi.back();if(::field.isInitialized)field.hide();if(planner.parkRoute())trackSheet.backTo{}}
         planner.onRouteSheet={trackSheet.hide();offlineUi.back();if(::field.isInitialized)field.hide()}
         loader.powerSaving=terrain.powerSaving
         trackSheet.onLine={line,part->planner.highlightTrack(line,part)}
-        trackSheet.onClosed={planner.relayout()}
+        trackSheet.onClosed={planner.returnToRoute();planner.relayout()}
         trackSheet.onPoint={terrain.inspect(it)}
         trackSheet.onRange={terrain.rangeMarkers(it)}
         trackSheet.mapLine={name,at,callback->mapLayers.trackLine(name,at,callback)}
@@ -185,7 +186,9 @@ class MainActivity:Activity(){
         }
         trackSheet.saveRoute={name,line->trackSheet.hide();planner.controller.import(GpxCodec.Imported(name,line))}
         planner.hutAt={x,y->mapLayers.hutAt(x,y)}
+        // Another open route (drawn blue) tapped: it becomes the route shown.
         planner.onIdleTap={x,y->
+          fun idleTap(){
             val label=mapLayers.labelAt(x,y)
             val at=label?.let{Coordinate(it.point.x*360-180,CameraMath.latitude(it.point.y))}
             // A hut's dot (not only its name) opens the hut, marked on the map.
@@ -219,6 +222,10 @@ class MainActivity:Activity(){
                     if(trackSheet.inTeAraroa)mapLayers.teAraroaAt(hit[0],hit[1],zoom){slug->if(slug!=null)trackSheet.showTaSection(slug)else tracks(::hunting)}
                     else tracks{mapLayers.teAraroaAt(hit[0],hit[1],zoom){slug->if(slug!=null)trackSheet.showTaSection(slug)else hunting()}}}
             }
+          }
+            if(!planner.hasOtherRoutes)idleTap()
+            else terrain.pick(x,y){hit->val key=hit?.let{planner.otherRouteAt(Coordinate(it[0],it[1]))}
+                if(key!=null){trackSheet.hide();planner.switchTo(key)}else idleTap()}
         }
         planner.onProfilePoint={terrain.inspect(it)}
         layersUi=LayersUi(this,root,terrain,loader,offlineUi){planner.newRoute()}

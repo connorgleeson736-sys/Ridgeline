@@ -882,12 +882,32 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         DispatchQueue.main.async { [weak self] in self?.sheet.settle(level) }
     }
     /// The route stays loaded and drawn with its sheet put away (a waypoint being placed).
-    private var parked = false
-    private func park() { if controller.state.drawing { controller.drawing(false) }; parked = true; sheet.show(false) }
+    private var parked = false, parkedLevel = 1
+    private func park() {
+        if parked { return }
+        parkedLevel = sheet.expanded() ? 1 : 0
+        if controller.state.drawing { controller.drawing(false) }; parked = true; sheet.show(false)
+    }
     private func unpark() {
         if !parked { return }; parked = false
-        if routeSheetOpen { sheet.show(true); DispatchQueue.main.async { [weak self] in self?.sheet.settle(1) } }
+        let level = parkedLevel
+        if routeSheetOpen { sheet.show(true); DispatchQueue.main.async { [weak self] in self?.sheet.settle(level) } }
     }
+    /// A track or hut opened over the route: the route stays open and drawn, its sheet put
+    /// away until [returnToRoute] (the track's × or Back). False when no route is open.
+    func parkRoute() -> Bool { if !routeSheetOpen { return false }; park(); return true }
+    func returnToRoute() { unpark() }
+    /// Other routes are open (drawn blue).
+    var hasOtherRoutes: Bool { let s = controller.state; return s.opened.contains { $0 != s.id } }
+    /// The open route (blue) whose line is within a finger of [p], other than the one shown.
+    func otherRouteAt(_ p: Coordinate) -> String? {
+        let state = controller.state, limit = reach(p)
+        return state.opened.filter { $0 != state.id }
+            .compactMap { key -> (String, Double)? in guard let line = passive[key], line.count >= 2 else { return nil }; return (key, DocTracks.distanceTo(line, p)) }
+            .filter { $0.1 <= limit }.min { $0.1 < $1.1 }?.0
+    }
+    /// Makes an open (blue) route the one shown, the map left where it is.
+    func switchTo(_ key: String) { parked = false; if controller.state.drawing { controller.drawing(false) }; restoreId = key; controller.open(key) }
     func back() -> Bool {
         if dismissDrawer() { return true }
         if controller.state.drawing { controller.drawing(false); return true }

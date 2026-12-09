@@ -120,9 +120,11 @@ final class MapViewController: UIViewController {
         offline.onCover = { [weak self] cover in self?.mapCover(cover) }
         offline.onInset = { [weak self] inset in guard let terrain = self?.terrain else { return }; terrain.bottomInset = Int(Double(inset) * terrain.pixelScaleValue) }
         // A track or hut tapped over an open route: Back (top left) returns to the route.
+        // A track or hut tapped over an open route: the route stays open and drawn; the
+        // track's × (or Back, top left) returns to it.
         trackSheet.onShown = { [weak self, weak offline] in
             _ = offline?.back(); self?.field?.hide()
-            if let route = self?.planner?.closeRoute() { self?.trackSheet.backTo { [weak self] in self?.planner?.reopen(route) } }
+            if self?.planner?.parkRoute() == true { self?.trackSheet.backTo {} }
         }
         planner?.onRouteSheet = { [weak self, weak offline] in self?.trackSheet.hide(); _ = offline?.back(); self?.field?.hide() }
         trackSheet.onOfflineDownload = { [weak offline] title, cells, base, extra, profiles, progress, done in
@@ -170,12 +172,18 @@ final class MapViewController: UIViewController {
     }
     private func wirePlanner(_ planner: PlannerUi, status: UIView) {
         let terrain = self.terrain, sheet = trackSheet!
-        planner.onIdleTap = { [weak self] x, y in self?.mapTap(x, y) }
+        // Another open route (drawn blue) tapped: it becomes the route shown.
+        planner.onIdleTap = { [weak self, weak planner] x, y in
+            guard let self = self else { return }
+            if let planner = planner, planner.hasOtherRoutes, let hit = self.terrain.pick(x, y),
+               let p = Coordinate.valid(hit.0, hit.1), let key = planner.otherRouteAt(p) { self.trackSheet.hide(); planner.switchTo(key); return }
+            self.mapTap(x, y)
+        }
         planner.onProfilePoint = { terrain.inspect($0) }
         planner.onMapCover = { [weak self] in self?.mapCover($0) }
         planner.onMapInset = { terrain.bottomInset = Int(Double($0) * terrain.pixelScaleValue) }
         sheet.onLine = { line, part in planner.highlightTrack(line, part) }
-        sheet.onClosed = { planner.relayout() }
+        sheet.onClosed = { [weak planner] in planner?.returnToRoute(); planner?.relayout() }
         sheet.saveRoute = { name, line in sheet.hide(); planner.importLine(name, line) }
         if let layers = terrain.layers {
             planner.hutAt = { x, y in layers.hutAt(x, y) }
