@@ -16,10 +16,14 @@ internal object ResidentCoverage {
                 }
             }
         }
+        /** The available tiles packed (as [GpuUploadQueue.Id.packed]) and sorted: ancestor
+         * lookups without an [GpuUploadQueue.Id] per level (asked per demanded tile per frame). */
+        private val packed:LongArray by lazy { LongArray(available.size).also{a->var i=0;for(id in available)a[i++]=id.packed;a.sort()} }
         fun complete(target:GpuUploadQueue.Id,allowAncestors:Boolean=true):Boolean {
             if(target in available)return true
-            if(allowAncestors){var id=target
-                while(id.z>0){id=GpuUploadQueue.Id(id.z-1,id.x/2,id.y/2);if(id in available)return true}}
+            if(allowAncestors){var z=target.z;var x=target.x;var y=target.y;val ids=packed
+                while(z>0){z--;x=x shr 1;y=y shr 1
+                    if(java.util.Arrays.binarySearch(ids,(z.toLong() shl 44)or(x.toLong() shl 22)or y.toLong())>=0)return true}}
             return target in full
         }
     }

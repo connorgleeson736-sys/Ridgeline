@@ -161,7 +161,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     var onLongPress:((Double,Double)->Unit)?=null
     @Volatile private var labelPlacement:Pair<NativeLabelAtlas,ByteBuffer>?=null
     private var appliedPlacement:Pair<NativeLabelAtlas,ByteBuffer>?=null
-    private var curveAtlas:NativeLabelAtlas?=null;private var curveSet:NativeLabels.Curves?=null;private var curvePose:Pair<CameraPose,List<Double>>?=null
+    private var curveAtlas:NativeLabelAtlas?=null;private var curveSet:NativeLabels.Curves?=null;private var curvePose:CameraPose?=null;private var curveWidth=-1;private var curveHeight=-1;private var curveShift=Double.NaN
     private val labelProjection=ByteBuffer.allocateDirect(512*12).order(ByteOrder.LITTLE_ENDIAN)
     private var labelPose:CameraPose?=null;private var labelSize=0L;private var labelTime=0L
     /** GPU terrain visibility of every label candidate (read back a few frames
@@ -183,6 +183,13 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     private var uploadDemand:Pair<Set<GpuUploadQueue.Id>,Set<GpuUploadQueue.Id>>?=null
     private val projectedBytes=ByteBuffer.allocateDirect(2000*12).order(ByteOrder.LITTLE_ENDIAN)
     @Volatile private var projected=FloatArray(0)
+    /** The waypoints' positions from [projectedBytes]: the same array while nothing
+     * moved (it is shared with the UI thread, so a change is always a new array). */
+    private fun projectedChanged(count:Int):FloatArray{
+        val old=projected;val n=count*3
+        if(old.size==n){var same=true;for(i in 0 until n)if(projectedBytes.getFloat(i*4)!=old[i]){same=false;break};if(same)return old}
+        return FloatArray(n){projectedBytes.getFloat(it*4)}
+    }
     fun projectedWaypoints()=projected
     /** [shape]: the first path's points along a followed track (drawn as line,
      * no waypoint dot, not selectable); empty for none. */
@@ -272,7 +279,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
             return Residency(ground,photos,g,i,if(sameGround)geometryCoverage else ResidentCoverage.Index(g),if(samePhotos)imageCoverage else ResidentCoverage.Index(i))
         }
         companion object {
-            private fun ids(rows:LongArray)=rows.map{GpuUploadQueue.Id((it ushr 44).toInt(),((it ushr 22)and 0x3fffff).toInt(),(it and 0x3fffff).toInt())}.toSet()
+            private fun ids(rows:LongArray)=rows.mapTo(HashSet(rows.size*2)){GpuUploadQueue.Id((it ushr 44).toInt(),((it ushr 22)and 0x3fffff).toInt(),(it and 0x3fffff).toInt())}
         }
     }
     @Volatile private var residency=Residency(LongArray(0),LongArray(0))
@@ -310,11 +317,16 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         if(powerSaving&&lastDrawNanos!=0L&&stamp-lastDrawNanos<POWER_FRAME_NANOS){queued.set(true);choreographer.postFrameCallback(vsyncAgain);return@FrameCallback}
         lastDrawNanos=stamp
         frameTimeNanos=stamp
-        display?.refreshRate?.takeIf{it.isFinite()&&it in 20f..240f}?.let{activeFrameNanos=(1_000_000_000.0/it).toLong()}
+        // The display's rate, read at most once a second (Display.getRefreshRate can
+        // refresh the whole display info: too much for every vsync).
+        if(stamp-refreshRateRead>=1_000_000_000L){refreshRateRead=stamp
+            val rate=display?.refreshRate?:0f
+            if(rate.isFinite()&&rate in 20f..240f)activeFrameNanos=(1_000_000_000.0/rate).toLong()}
         drawFrame()
     }
     private val vsyncAgain:Choreographer.FrameCallback=Choreographer.FrameCallback{stamp->vsync.doFrame(stamp)}
     private var lastDrawNanos=0L
+    private var refreshRateRead=Long.MIN_VALUE/2
     private val adaptiveWake=Runnable{requestFrame()}
     private val focusWake=Runnable{requestFrame()}
     private val retryWake=Runnable{requestFrame()}
@@ -382,7 +394,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         if(deviceUnavailable){recoverGpu();return}
         // Provisional terrain interiors are terrain uploads: same per-frame
         // allowance when still, same bounded minimum while moving.
-        for(interior in interiorPackets.values.sortedBy{it.token}){
+        if(interiorPackets.isNotEmpty())for(interior in interiorPackets.values.sortedBy{it.token}){
             val now=System.nanoTime();val elapsed=now-started
             val admitted=backlog<2&&count<4&&(if(stationary)(allowance>0&&elapsed+1_000_000<=allowance||geometryThisFrame==0)
                 else (!cameraFirst&&allowance>0&&elapsed+1_000_000<=allowance||uploadAdmission.movementMinimum(GpuUploadQueue.Kind.GEOMETRY,elapsed,count,bytes,interior.data.capacity(),backlog,geometryThisFrame,imagesThisFrame,now)))
@@ -444,10 +456,10 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
             if(curveAtlas!==atlas){curveAtlas=atlas;curveSet=NativeLabels.curves(atlas)}
             val curves=curveSet;val drawn=submittedPose
             if(curves!=null&&drawn!=null){
-                val key=drawn to listOf(width.toDouble(),height.toDouble(),CameraMath.shift)
-                if(placement!==appliedPlacement||key!=curvePose){
+                // Laid out for this pose, size and view shift (compared field by field: no key object per frame).
+                if(placement!==appliedPlacement||drawn!=curvePose||width!=curveWidth||height!=curveHeight||CameraMath.shift!=curveShift){
                     val merged=NativeLabels.withCurves(atlas,curves,placement.second,{i,o->NativeBridge.projectCurve(handle,i,o)},width,height,pixelScale.toFloat(),drawn.zoom)
-                    if(NativeBridge.placeLabels(handle,merged)){appliedPlacement=placement;curvePose=key}
+                    if(NativeBridge.placeLabels(handle,merged)){appliedPlacement=placement;curvePose=drawn;curveWidth=width;curveHeight=height;curveShift=CameraMath.shift}
                 }
             }else if(placement!==appliedPlacement&&NativeBridge.placeLabels(handle,placement.second))appliedPlacement=placement
         }
@@ -515,7 +527,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         if(shown>0){presentationFailures=0
             val previous=submittedPose;submittedPose=pose;submittedFrom=requested
             // Names along curves follow the frame just drawn: once more after the camera stops.
-            if(curveSet!=null&&curvePose?.first!=pose)requestFrame()
+            if(curveSet!=null&&curvePose!=pose)requestFrame()
             val rendered=pose
             if(previous!=pose&&pose!=requested)post{if(cameraPose==requested&&live&&active)onCamera()}
             val focusNow=android.os.SystemClock.elapsedRealtime()
@@ -540,7 +552,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
             }}
         }
             val count=NativeBridge.waypoints(handle,projectedBytes)
-            projectedBytes.rewind();projected=FloatArray(count*3){projectedBytes.float}
+            projectedBytes.rewind();projected=projectedChanged(count)
             if(geometryChanged)labelPose=null
             val markers=rangeMarkers
             if(markers!==appliedMarkers||markers.isNotEmpty()&&(markerPose!=pose||markerSize!=size||markerShift!=CameraMath.shift||geometryChanged)){
@@ -637,7 +649,10 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         return when{am.isLowRamDevice||gb<=3.2->16;gb<=4.2->24;gb<=6.2->40;else->48}
     }
     private fun requestFrame(delay:Long=0) {
-        if(delay>0){if(live&&active)gpu.post{gpu.removeCallbacks(retryWake);gpu.postDelayed(retryWake,delay)};return}
+        if(delay>0){if(live&&active){
+            // On the GPU thread (most calls, from the frame): no Runnable per call.
+            if(android.os.Looper.myLooper()===gpu.looper){gpu.removeCallbacks(retryWake);gpu.postDelayed(retryWake,delay)}
+            else gpu.post{gpu.removeCallbacks(retryWake);gpu.postDelayed(retryWake,delay)}};return}
         if(live&&active&&queued.compareAndSet(false,true))gpu.post {
             if(live&&active)choreographer.postFrameCallbackDelayed(vsync,delay)else queued.set(false)
         }
