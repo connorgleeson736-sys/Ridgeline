@@ -5,9 +5,11 @@
 // /api/avalanche/forecast, cached at Cloudflare's edge (regions a day, forecasts 30
 // minutes, as the app fetches them). Used by worker/site.js, worker/prod.js and
 // functions/api/avalanche/[what].js (Cloudflare Pages).
+import { store } from './edge-cache.js';
+
 const KEEP = { region: 86400, forecast: 1800 };
 
-export async function avalanche(what) {
+export async function avalanche(what, ctx) {
   const maxAge = KEEP[what];
   if (!maxAge) return new Response('Not found', { status: 404 });
   const cache = caches.default, key = new Request(`https://avalanche.internal/${what}`);
@@ -23,6 +25,6 @@ export async function avalanche(what) {
   const body = await r.text();
   if (body.length > 4 * 1024 * 1024) return new Response(JSON.stringify({ error: 'Too large' }), { status: 502, headers: { 'Content-Type': 'application/json' } });
   const response = new Response(body, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': `public, max-age=${maxAge}` } });
-  await cache.put(key, response.clone());
+  await store(cache, key, response, ctx);
   return response;
 }

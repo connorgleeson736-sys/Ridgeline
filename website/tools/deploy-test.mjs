@@ -61,6 +61,7 @@ form.append('doc-alerts.js', new Blob([readFileSync(join(here, 'worker/doc-alert
 form.append('te-araroa.js', new Blob([readFileSync(join(here, 'worker/te-araroa.js'), 'utf8')], { type: 'application/javascript+module' }), 'te-araroa.js');
 form.append('avalanche.js', new Blob([readFileSync(join(here, 'worker/avalanche.js'), 'utf8')], { type: 'application/javascript+module' }), 'avalanche.js');
 form.append('notify.js', new Blob([readFileSync(join(here, 'worker/notify.js'), 'utf8')], { type: 'application/javascript+module' }), 'notify.js');
+form.append('edge-cache.js', new Blob([readFileSync(join(here, 'worker/edge-cache.js'), 'utf8')], { type: 'application/javascript+module' }), 'edge-cache.js');
 await call('PUT', `${api}/workers/scripts/${script}`, form);
 await call('POST', `${api}/workers/scripts/${script}/subdomain`, JSON.stringify({ enabled: true, previews_enabled: false }), { 'Content-Type': 'application/json' });
 const sub = (await (await call('GET', `${api}/workers/subdomain`)).json()).result.subdomain;

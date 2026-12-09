@@ -3,6 +3,8 @@
 // cannot read it from another site, so the site relays it at /api/doc-alerts/<id>,
 // cached at Cloudflare's edge for a few minutes. Used by worker/site.js (the test
 // copy) and functions/api/doc-alerts/[guid].js (Cloudflare Pages).
+import { store } from './edge-cache.js';
+
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_AGE = 600;
 
@@ -12,7 +14,7 @@ const json = (body, status, maxAge = 0) => new Response(JSON.stringify(body), {
   headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': maxAge ? `public, max-age=${maxAge}` : 'no-store' },
 });
 
-export async function docAlerts(id) {
+export async function docAlerts(id, ctx) {
   const guid = String(id || '').toLowerCase();
   if (!GUID.test(guid)) return json({ error: 'Not a DOC page id' }, 400);
   const cache = caches.default, key = new Request(`https://doc-alerts.internal/${guid}`);
@@ -36,6 +38,6 @@ export async function docAlerts(id) {
     note: text(a?.subText, 300),
   })).filter((a) => a.summary || a.description);
   const response = json({ alerts }, 200, MAX_AGE);
-  await cache.put(key, response.clone());
+  await store(cache, key, response, ctx);
   return response;
 }

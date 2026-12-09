@@ -79,7 +79,7 @@ form.append('metadata', new Blob([JSON.stringify({
   assets: { jwt: completion, config: { html_handling: 'auto-trailing-slash', not_found_handling: '404-page' } },
   bindings: [{ type: 'assets', name: 'ASSETS' }, { type: 'r2_bucket', name: 'OVERVIEWS', bucket_name: overviewBucket }, { type: 'r2_bucket', name: 'SIGNUPS', bucket_name: signups }],
 })], { type: 'application/json' }));
-for (const m of ['prod.js', 'doc-alerts.js', 'te-araroa.js', 'avalanche.js', 'notify.js']) form.append(m, new Blob([readFileSync(join(here, 'worker', m), 'utf8')], { type: 'application/javascript+module' }), m);
+for (const m of ['prod.js', 'doc-alerts.js', 'te-araroa.js', 'avalanche.js', 'notify.js', 'edge-cache.js']) form.append(m, new Blob([readFileSync(join(here, 'worker', m), 'utf8')], { type: 'application/javascript+module' }), m);
 await call('PUT', `${api}/workers/scripts/${script}`, form);
 } else await call('POST', `${api}/workers/scripts/${script}/subdomain`, JSON.stringify({ enabled: false, previews_enabled: false }), { 'Content-Type': 'application/json' });
 

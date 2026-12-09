@@ -3,6 +3,7 @@
 // redirects and the headers that Pages would apply from _headers/_redirects.
 // HEADERS and REDIRECTS are filled in by tools/deploy-test.mjs.
 import { docAlerts } from './doc-alerts.js';
+import { store } from './edge-cache.js';
 import { teAraroa } from './te-araroa.js';
 import { avalanche } from './avalanche.js';
 import { notify } from './notify.js';
@@ -25,7 +26,7 @@ const matches = (pattern, path) => (pattern.endsWith('/*') ? path.startsWith(pat
 const redirects = REDIRECTS.split('\n').map((l) => l.trim().split(/\s+/)).filter((r) => r.length >= 2);
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     // One address: www goes to the domain.
     if (url.hostname.startsWith('www.')) return Response.redirect(`https://${url.hostname.slice(4)}${url.pathname}${url.search}`, 301);
@@ -37,13 +38,13 @@ export default {
     try { path = decodeURIComponent(url.pathname); } catch { return new Response('Bad request', { status: 400 }); }
     // DOC's current alerts (as functions/api/doc-alerts on Pages).
     const alerts = /^\/api\/doc-alerts\/([^/]+)$/.exec(path);
-    if (alerts && request.method === 'GET') return docAlerts(alerts[1]);
+    if (alerts && request.method === 'GET') return docAlerts(alerts[1], ctx);
     // Te Araroa's section status and alerts (as functions/api/te-araroa on Pages).
     // The NZ Avalanche Advisory's regions and forecasts (as functions/api/avalanche on Pages).
     const av = /^\/api\/avalanche\/(region|forecast)$/.exec(path);
-    if (av && request.method === 'GET') return avalanche(av[1]);
+    if (av && request.method === 'GET') return avalanche(av[1], ctx);
     const ta = /^\/api\/te-araroa\/(.+)$/.exec(path);
-    if (ta && request.method === 'GET') return teAraroa(ta[1]);
+    if (ta && request.method === 'GET') return teAraroa(ta[1], ctx);
     // The app's overview imagery, from its bucket, cached at Cloudflare's edge
     // (r2.dev is uncached and rate-limited): /tiles/<pack>/<offset>.webp.
     // …the same with LINZ's shading taken out (/ctiles/, tools/correct-overview.py),
@@ -55,7 +56,7 @@ export default {
       const object = await env.OVERVIEWS.get(path.slice(1));
       if (!object) return new Response('Not found', { status: 404 });
       const response = new Response(object.body, { headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=31536000, immutable', 'Access-Control-Allow-Origin': '*', ETag: object.httpEtag } });
-      if (get) await cache.put(request, response.clone());
+      if (get) await store(cache, request, response, ctx);
       return request.method === 'HEAD' ? new Response(null, { headers: response.headers }) : response;
     }
     // The original overview ZIPs, for keeping all of them offline in the app: from the
