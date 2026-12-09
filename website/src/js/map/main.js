@@ -15,7 +15,8 @@ import { build, GROUPS, sky, hatch, shown, grade, NZ_BOUNDS, COVER, aerialTiles 
 import { START as A_COLOUR, END as B_COLOUR } from './chart.js';
 import { install as installOverview, loadOverview, loadGapIndex } from './overview.js';
 import { attach as attachOverlays } from './overlays.js';
-import { install as installVector, attach as attachVector } from './vector.js';
+import { install as installVector, attach as attachVector, bytes as vectorBytes } from './vector.js';
+import { data as dataWorker } from './workers.js';
 import { attach as attachLabels } from './labels.js';
 import { attach as attachPlanner } from './planner.js';
 import { attach as attachSearch } from './search.js';
@@ -33,6 +34,8 @@ import { dataUrl } from './data-url.js';
 setWorkerUrl('/vendor/maplibre-gl-6.16.0-p1/maplibre-gl-worker.mjs');
 installOverview({ addProtocol });
 installVector({ addProtocol });
+// Route following reads the map's own vector tiles (one download each).
+dataWorker.serve('vector', ({ z, x, y }) => vectorBytes(z, x, y));
 loadOverview();
 loadGapIndex();
 // Imagery, terrain and the app's overview tiles all come over HTTP/2: more requests

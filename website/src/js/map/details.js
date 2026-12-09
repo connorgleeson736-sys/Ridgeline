@@ -14,8 +14,7 @@ import * as avalanche from './avalanche.js';
 import { data as worker, search } from './workers.js';
 import { dataUrl } from './data-url.js';
 
-let facts = null;
-const walkFacts = () => facts || (facts = fetch(dataUrl('/data/walks.json')).then((r) => (r.ok ? r.json() : {})).catch(() => ({})));
+const walkFacts = doc.walkFacts;
 
 const DOC_NOTE = 'Track information from the Department of Conservation. Check conditions with DOC before you go.';
 /** DOC writes bunks as "8 each", "20", "4 (bunks)"… */

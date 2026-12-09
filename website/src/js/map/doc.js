@@ -16,14 +16,16 @@ const point = (g) => (g && isFinite(g.x) && isFinite(g.y) ? [g.x, g.y] : null);
 const pathsOf = (g) => (g?.paths || []).filter((p) => p.length >= 2);
 
 // ---- Walks ----
-let walkList = null;
+let walkList = null, facts = null;
+/** The site's compiled walk facts (/data/walks.json), fetched once:
+ * by line id, [distance, time, shape, dogs, name]. */
+export const walkFacts = () => facts || (facts = fetch(dataUrl('/data/walks.json')).then((r) => (r.ok ? r.json() : {})).catch(() => ({})));
 /** Every DOC walk (about 1,350), by line id: {guid, name, difficulty, time, page}. */
 export function walks() {
   // DOC's list lacks some walks that have a line and a page (the Great Walks among
   // them: the Milford, Heaphy, Hollyford…); their names come from their pages, compiled
   // into the site's walk facts ([distance, time, shape, dogs, name]).
-  const compiled = fetch(dataUrl('/data/walks.json')).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
-  return walkList || (walkList = Promise.all([get(query('DOC_Walking_Experiences', '1=1', 'name,difficulty,completionTime,walkingAndTrampingWebPage', false)), compiled]).then(([j, facts]) => {
+  return walkList || (walkList = Promise.all([get(query('DOC_Walking_Experiences', '1=1', 'name,difficulty,completionTime,walkingAndTrampingWebPage', false)), walkFacts()]).then(([j, facts]) => {
     const out = {};
     for (const f of j.features || []) {
       const a = f.attributes, page = text(a.walkingAndTrampingWebPage), guid = guidOf(page);

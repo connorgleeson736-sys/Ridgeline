@@ -13,19 +13,31 @@ const cache = new Map();
 
 const linz = (z, x, y) => urls.vector.replace('{z}', z).replace('{x}', x).replace('{y}', y);
 
+const download = (z, x, y) => fetch(linz(z, x, y)).then((r) => {
+  if (r.status === 204) return new ArrayBuffer(0);
+  if (!r.ok) throw new Error(`Tile ${r.status}`);
+  return r.arrayBuffer();
+});
+
 function get(z, x, y) {
   const k = `${z}/${x}/${y}`;
   let p = cache.get(k);
   if (p) { cache.delete(k); cache.set(k, p); return p; }
-  p = fetch(linz(z, x, y)).then((r) => {
-    if (r.status === 204) return new ArrayBuffer(0);
-    if (!r.ok) throw new Error(`Tile ${r.status}`);
-    return r.arrayBuffer();
-  });
+  p = download(z, x, y);
   p.catch(() => { if (cache.get(k) === p) cache.delete(k); });
   cache.set(k, p);
   while (cache.size > MAX) cache.delete(cache.keys().next().value);
   return p;
+}
+
+/** A tile's bytes for another thread (workers/data.js), as that thread reads
+ * them: empty where LINZ has none (204, or 404 outside its tiles). A tile the
+ * map holds (or is fetching) is not downloaded again; others are fetched
+ * without entering the map's cache, so a long route's tiles never push out
+ * the ones on screen. */
+export function bytes(z, x, y) {
+  const held = cache.get(`${z}/${x}/${y}`) || download(z, x, y);
+  return held.then((d) => d.slice(0), (e) => (e.message === 'Tile 404' ? new ArrayBuffer(0) : Promise.reject(e)));
 }
 
 export function install({ addProtocol }) {

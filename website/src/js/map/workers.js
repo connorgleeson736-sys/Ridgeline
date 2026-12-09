@@ -3,11 +3,12 @@ import config from './config.js';
 
 function client(url, { key = false } = {}) {
   let worker = null, next = 1;
-  const waiting = new Map();
+  const waiting = new Map(), handlers = new Map();
   const start = () => {
     if (worker) return worker;
     worker = new Worker(new URL(url, import.meta.url), { type: 'module' });
     worker.onmessage = ({ data }) => {
+      if (data.request) { answer(data); return; }
       const w = waiting.get(data.id);
       if (!w) { data.result?.close?.(); return; } // a cancelled call's image: freed now
       waiting.delete(data.id);
@@ -15,9 +16,27 @@ function client(url, { key = false } = {}) {
     };
     worker.onerror = () => { for (const w of waiting.values()) w.reject(new Error('Worker failed')); waiting.clear(); worker = null; };
     if (key && config.linzKey) worker.postMessage({ type: 'key', key: config.linzKey });
+    if (handlers.size) worker.postMessage({ type: 'serves', types: [...handlers.keys()] });
     return worker;
   };
+  // A request from the worker to this thread (`serve`): answered with { reply }.
+  const answer = async ({ request, rid, ...args }) => {
+    const w = worker;
+    try {
+      const handler = handlers.get(request);
+      if (!handler) throw new Error(`Nothing serves ${request}`);
+      const result = await handler(args);
+      w?.postMessage({ reply: rid, result }, result instanceof ArrayBuffer ? [result] : []);
+    } catch (error) {
+      w?.postMessage({ reply: rid, error: String(error?.message || error) });
+    }
+  };
   return {
+    /** Answer the worker's `request` messages of this type with `fn(args)`. */
+    serve(type, fn) {
+      handlers.set(type, fn);
+      worker?.postMessage({ type: 'serves', types: [...handlers.keys()] });
+    },
     /** With a signal, aborting it tells the worker to drop the call (`cancel`). */
     call(message, signal) {
       const id = next++;

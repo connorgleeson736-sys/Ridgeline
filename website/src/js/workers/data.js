@@ -29,12 +29,23 @@ const inflight = new Map();
 const vectorUrl = (z, x, y) => `https://basemaps.linz.govt.nz/v1/tiles/topographic-v2/3857/${z}/${x}/${y}.pbf?api=${key}`;
 const tileBox = (z, x, y) => { const n = 2 ** z; return [xToLon(x / n), yToLat((y + 1) / n), xToLon((x + 1) / n), yToLat(y / n)]; };
 
+// Tile bytes come from the page (map/vector.js), which holds the tiles the map
+// has read: a tile the map and route following both want is downloaded once.
+const asked = new Map();
+let askId = 0;
+const fromPage = (z, x, y) => new Promise((resolve, reject) => {
+  const rid = ++askId;
+  asked.set(rid, { resolve, reject });
+  postMessage({ request: 'vector', rid, z, x, y });
+});
+const vectorBytes = (z, x, y) => (pageServes ? fromPage(z, x, y) : fetch(vectorUrl(z, x, y)).then((r) => (r.ok ? r.arrayBuffer() : r.status === 404 ? new ArrayBuffer(0) : Promise.reject(new Error(r.status)))));
+let pageServes = false;
 function readTile(z, x, y) {
   const id = `${z}/${x}/${y}`;
   const hit = vectorTiles.get(id);
   if (hit) return Promise.resolve(hit);
   if (inflight.has(id)) return inflight.get(id);
-  const p = fetch(vectorUrl(z, x, y)).then((r) => (r.ok ? r.arrayBuffer() : r.status === 404 ? new ArrayBuffer(0) : Promise.reject(new Error(r.status)))).then((buf) => {
+  const p = vectorBytes(z, x, y).then((buf) => {
     const box = tileBox(z, x, y);
     const tracks = [], ways = [], water = [];
     for (const f of buf.byteLength ? decode(new Uint8Array(buf), z, x, y, LAYERS) : []) {
@@ -167,6 +178,13 @@ async function runDrag() {
 self.onmessage = async (event) => {
   const m = event.data;
   if (m.type === 'key') { key = encodeURIComponent(m.key); return; }
+  if (m.type === 'serves') { pageServes = m.types.includes('vector'); return; }
+  if (m.reply) {
+    const w = asked.get(m.reply);
+    asked.delete(m.reply);
+    if (m.error) w?.reject(new Error(m.error)); else w?.resolve(m.result);
+    return;
+  }
   if (m.type === 'drag') {
     // Only the newest position matters while a finger moves.
     if (latestDrag) postMessage({ id: latestDrag.id, result: undefined, superseded: true });
