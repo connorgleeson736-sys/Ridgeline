@@ -235,7 +235,10 @@ class MainActivity:Activity(){
         field=FieldUi(this,root,mapHost,terrain,loader,planner)
         field.showWaypoints=loader.mapSettings.state.waypoints
         // A waypoint for a route keeps the route drawn; one tapped over a route has Back to it.
-        field.onShown={trackSheet.hide();offlineUi.back();layersUi.dismiss();if(!field.forRoute){val route=planner.closeRoute();if(route!=null)field.backTo{planner.reopen(route)}}}
+        // A waypoint tapped over a route (or a waypoint being added to it): the route stays open
+        // and drawn, its sheet put away; × or Back (top left) returns to it.
+        field.onShown={trackSheet.hide();offlineUi.back();layersUi.dismiss();if(planner.parkRoute()&&!field.forRoute)field.backTo{}}
+        field.onHidden={planner.returnToRoute()}
         field.onCover={cover->planner.onMapCover(cover)}
         field.onInset={terrain.bottomInset=it}
         planner.savedWaypoints={box,close->field.fillWaypoints(box,close)}

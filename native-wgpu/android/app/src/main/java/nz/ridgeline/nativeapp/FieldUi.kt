@@ -43,7 +43,11 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private val backArrow=NativeUi.backLabel(activity,""){}.apply{visibility=View.GONE;contentDescription="Back to route"}
     private var detour:(()->Unit)?=null
     /** Shows Back to [again] (the route this waypoint card was opened over) while the card is up. */
-    fun backTo(again:()->Unit){if(mode!=Mode.WAYPOINT)return;detour=again;backArrow.visibility=View.VISIBLE}
+    fun backTo(again:()->Unit){if(mode!=Mode.WAYPOINT)return;detour=again;backArrow.visibility=View.VISIBLE
+        // The name (raised into the grip's strip) drops below the arrow, with a little room.
+        (content.getChildAt(0)?.layoutParams as? LinearLayout.LayoutParams)?.let{it.topMargin=dp(6);content.getChildAt(0).requestLayout()}}
+    /** The bar closed (× , Back, or another bar opening). */
+    var onHidden:()->Unit={}
     private val close=TextView(activity).apply{text="×";contentDescription="Close";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);isClickable=true;background=NativeUi.pressable(activity,null)}
     // Not clipped: a waypoint's name rises into the grip row above it.
     private val content=NativeUi.column(activity).apply{setPadding(dp(16),0,dp(16),dp(12));clipChildren=false;clipToPadding=false}
@@ -196,7 +200,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         if(mode==Mode.MEASURE)endMeasure()
         if(mode==Mode.EDIT)hideKeyboard()
         detour=null;backArrow.visibility=View.GONE
-        mode=Mode.NONE;returnToRecording=false;afterTrack=null;dropped=null;panel.visibility=View.GONE;content.removeAllViews();rebuildPins();reportCover()
+        mode=Mode.NONE;returnToRecording=false;afterTrack=null;onHidden();dropped=null;panel.visibility=View.GONE;content.removeAllViews();rebuildPins();reportCover()
     }
     fun back():Boolean{
         if(panel.visibility!=View.VISIBLE)return false

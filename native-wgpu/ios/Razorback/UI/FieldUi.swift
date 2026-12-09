@@ -141,7 +141,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         if mode == .measure { endMeasure() }
         root.endEditing(true)
         detour = nil; backArrow.isHidden = true
-        mode = .none; returnToRecording = false; afterTrack = nil; dropped = nil; panel.isHidden = true; clear(); rebuildPins(); panelBottom.constant = 0; reportCover()
+        mode = .none; returnToRecording = false; afterTrack = nil; onHidden(); dropped = nil; panel.isHidden = true; clear(); rebuildPins(); panelBottom.constant = 0; reportCover()
     }
     var isShown: Bool { !panel.isHidden }
     func back() -> Bool {
@@ -652,7 +652,13 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     private let backArrow = ActionButton(type: .custom)
     private var detour: (() -> Void)?
     /// Shows Back to [again] (the route this waypoint card was opened over) while the card is up.
-    func backTo(_ again: @escaping () -> Void) { if mode != .waypoint { return }; detour = again; backArrow.isHidden = false }
+    func backTo(_ again: @escaping () -> Void) {
+        if mode != .waypoint { return }; detour = again; backArrow.isHidden = false
+        // The name (raised into the grip's strip) drops below the arrow, with a little room.
+        if let raised = content.arrangedSubviews.first { for c in raised.constraints where c.firstAttribute == .top && c.constant < 0 { c.constant = 6 } }
+    }
+    /// The bar closed (×, Back, or another bar opening).
+    var onHidden: () -> Void = {}
     /// "Add waypoint" on a track: the next map tap, moved onto [line], places a new waypoint.
     func placeOn(_ line: [Coordinate], back: @escaping () -> Void) {
         if line.count < 2 { return }

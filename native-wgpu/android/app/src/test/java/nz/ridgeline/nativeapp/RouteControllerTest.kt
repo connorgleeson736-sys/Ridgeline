@@ -69,4 +69,13 @@ class RouteControllerTest {
   f.controller.drawing(false);val id=f.controller.state.id!!;f.controller.closeAll();f.until{f.controller.state.id==null};assertTrue(f.controller.state.opened.isEmpty());assertNotNull(f.storage.load(id))
  }}
 
+ @Test fun switchingRoutesKeepsTheOneLeftOpen(){Fixture().use{f->
+  f.controller.append(a);f.controller.append(b);f.saved();f.controller.drawing(false);val first=f.controller.state.id!!
+  val second=f.storage.save(null,"Second",listOf(Coordinate(170.2,-43.2),Coordinate(170.21,-43.21))).id
+  f.controller.reload();f.until{f.controller.state.records.any{it.id==second}}
+  f.controller.open(second);f.until{f.controller.state.id==second&&!f.controller.state.busy}
+  assertTrue(first in f.controller.state.opened);assertTrue(second in f.controller.state.opened)
+  f.controller.open(first);f.until{f.controller.state.id==first&&!f.controller.state.busy}
+  assertEquals(setOf(first,second),f.controller.state.opened)
+ }}
 }

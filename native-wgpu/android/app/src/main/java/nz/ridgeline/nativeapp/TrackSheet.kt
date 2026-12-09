@@ -419,13 +419,15 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
             if(hut){if(visible&&!currentIsHut&&current!=null)returnTo=current else if(!visible)returnTo=null}
             else returnTo=null}
         current=again;currentIsHut=hut;currentLabel=label;currentTa=ta;taBack=false
-        backButton.text="";backButton.contentDescription="Back to ${stack.lastOrNull()?.first.orEmpty()}";backButton.visibility=if(stack.isEmpty())View.GONE else View.VISIBLE
+        backButton.text="";backButton.contentDescription="Back to ${stack.lastOrNull()?.first.orEmpty()}";backButton.visibility=if(stack.isEmpty())View.GONE else View.VISIBLE;spaceBack()
     }
     /** Back (top left) to [again], outside the sheet: the route this page was opened over. */
     fun backTo(again:()->Unit){
         stack.add(0,"Route" to {restoring=false;keepView=false;hide();again()});returnTo=null
-        backButton.contentDescription="Back to ${stack.last().first}";backButton.visibility=View.VISIBLE
+        backButton.contentDescription="Back to ${stack.last().first}";backButton.visibility=View.VISIBLE;spaceBack()
     }
+    /** With Back showing (top left), the name sits a little lower, clear of the arrow. */
+    private fun spaceBack(){val top=if(backButton.visibility==View.VISIBLE)dp(8)else 0;if(header.paddingTop!=top)header.setPadding(dp(16),top,dp(16),dp(10))}
     /** Back to the page this one was opened from, the map left where it is. */
     private fun goBack(){val (_,again)=stack.removeLastOrNull()?:return;restoring=true;keepView=true;again()}
     /** The X (and back at the lowest stop): to the track a hut was opened from, else closed. */
@@ -436,7 +438,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     /** Runs when the sheet slides up from closed (other bottom bars close). */
     var onShown:()->Unit={}
     fun hide(){
-        returnTo=null;stack.clear();backButton.visibility=View.GONE;currentTa=false;taBack=false
+        returnTo=null;stack.clear();backButton.visibility=View.GONE;spaceBack();currentTa=false;taBack=false
         if(!visible)return
         visible=false;request++;loader.cancelTrackProfile();onLine(null,null);onPoint(null);onRange(emptyList());chart.clearInspection()
         if(map.layoutParams.height!=-1)map.layoutParams=map.layoutParams.apply{height=-1}
@@ -631,8 +633,11 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     /** A hut or bivouac: DOC's category, bunks, bookings, walk from the road
      * end, facilities, photo, page text, and its elevation. */
     fun showHut(hutName:String,at:Coordinate){
+        val trackLine=lineNow
         remember({showHut(hutName,at)},true)
         val id=begin(hutName,true);fitNext=false
+        // Opened from a track (its × goes back there): the track stays drawn under the hut.
+        if(returnTo!=null&&trackLine.size>=2)onLine(trackLine,null)
         onPoint(at);onTeAraroa(id,at)
         loader.trackProfile(listOf(at,Coordinate(at.longitude+.00002,at.latitude))){values,_->
             if(id==request)values.firstOrNull()?.height?.let{stats[1].value(metres(it))}}
@@ -1003,7 +1008,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         val d=teAraroa?:return;val s=d.bySlug[slug]?:return
         remember({showTaSection(slug,false,fromList)},false,shortName(s.name),true,push)
         // "‹ Te Araroa" takes precedence over any earlier page.
-        stack.clear();returnTo=null;taBack=true;backButton.text="Te Araroa";backButton.contentDescription="Back to Te Araroa";backButton.visibility=View.VISIBLE
+        stack.clear();returnTo=null;taBack=true;backButton.text="Te Araroa";backButton.contentDescription="Back to Te Araroa";backButton.visibility=View.VISIBLE;spaceBack()
         val id=begin(s.name,false);fitNext=false
         fun sub()=if(s.alternative)"${TeAraroa.optionKind(s).first} · leaves the trail at km ${km(kmIn(d,if(nobo)s.to else s.from))}, rejoins at km ${km(kmIn(d,if(nobo)s.from else s.to))}"
             else "Section ${s.n} · ${kmRange(d,s.from,s.to)}"

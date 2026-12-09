@@ -145,7 +145,8 @@ final class TrackSheet: NSObject {
         titles.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)  // the title takes the spare width; the pill keeps to its words
         header.addArrangedSubview(topRow)
         top.pin(grip, top: 0, leading: 0, trailing: 0, height: 28)
-        let headerWrap = UIView(); headerWrap.pin(header, top: 0, leading: 16, bottom: 10, trailing: 16)
+        let headerWrap = UIView(); headerWrap.pin(header, leading: 16, bottom: 10, trailing: 16)
+        headerTop = header.topAnchor.constraint(equalTo: headerWrap.topAnchor); headerTop?.isActive = true
         top.pin(headerWrap, leading: 0, bottom: 0, trailing: 0); headerWrap.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true
         // Stats size to their text and line up by their tops.
         statsRow.axis = .horizontal; statsRow.distribution = .fillEqually; statsRow.spacing = 8; statsRow.alignment = .top
@@ -418,12 +419,15 @@ final class TrackSheet: NSObject {
             if hut { if visible && !currentIsHut, let c = current { returnTo = c } else if !visible { returnTo = nil } } else { returnTo = nil }
         }
         current = again; currentIsHut = hut; currentLabel = label; currentTa = ta; taBack = false
-        NativeUi.back(backButton, "", to: stack.last?.0 ?? ""); backButton.isHidden = stack.isEmpty
+        NativeUi.back(backButton, "", to: stack.last?.0 ?? ""); backButton.isHidden = stack.isEmpty; spaceBack()
     }
+    private var headerTop: NSLayoutConstraint?
+    /// With Back showing (top left), the name sits a little lower, clear of the arrow.
+    private func spaceBack() { let top: CGFloat = backButton.isHidden ? 0 : 8; if headerTop?.constant != top { headerTop?.constant = top } }
     /// Back (top left) to [again], outside the sheet: the route this page was opened over.
     func backTo(_ again: @escaping () -> Void) {
         stack.insert(("Route", { [weak self] in self?.restoring = false; self?.keepView = false; self?.hide(); again() }), at: 0); returnTo = nil
-        NativeUi.back(backButton, "", to: stack.last?.0 ?? ""); backButton.isHidden = false
+        NativeUi.back(backButton, "", to: stack.last?.0 ?? ""); backButton.isHidden = false; spaceBack()
     }
     private func goBack() { guard let (_, again) = stack.popLast() else { return }; restoring = true; keepView = true; again() }
     /// The X (and back at the lowest stop): to the track a hut was opened from, else closed.
@@ -431,7 +435,7 @@ final class TrackSheet: NSObject {
         if let again = returnTo, visible { returnTo = nil; restoring = true; keepView = true; again() } else { hide() }
     }
     func hide() {
-        returnTo = nil; stack.removeAll(); backButton.isHidden = true; currentTa = false; taBack = false
+        returnTo = nil; stack.removeAll(); backButton.isHidden = true; spaceBack(); currentTa = false; taBack = false
         if !visible { return }
         visible = false; request += 1; loader.cancelTrackProfile(); onLine(nil, nil); onPoint(nil); onRange([]); chart.clearInspection()
         onInset(0); onClosed()
@@ -512,8 +516,11 @@ final class TrackSheet: NSObject {
     /// A hut or bivouac: DOC's category, bunks, bookings, walk from the road end,
     /// facilities, photo, page text, and its elevation.
     func showHut(_ hutName: String, _ at: Coordinate) {
+        let trackLine = lineNow
         remember({ [weak self] in self?.showHut(hutName, at) }, true)
         let id = begin(hutName, true); fitNext = false
+        // Opened from a track (its × goes back there): the track stays drawn under the hut.
+        if returnTo != nil && trackLine.count >= 2 { onLine(trackLine, nil) }
         onPoint(at); onTeAraroa(id, at)
         loader.trackProfile([at, Coordinate(at.longitude + 0.00002, at.latitude)]) { [weak self] values, _ in
             guard let self = self, id == self.request, let h = values.first?.height else { return }
