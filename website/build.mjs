@@ -117,7 +117,9 @@ const render = (html) => html
   .replace(/<link rel="preconnect" href="\{\{overviewOrigin\}\}"[^>]*>\n?/g, overviewUrl ? `<link rel="preconnect" href="${new URL(overviewUrl).origin}" crossorigin>\n` : '')
   .replace(/(<link rel="modulepreload" href="\/js\/map\/main\.js">\n)/, (line) => line + startModules.map((m) => `<link rel="modulepreload" href="/${m}">\n`).join(''))
   .replace(/(["'(])\/js\//g, `$1/js/${jsVersion}/`)
-  .replace(/(["'(])\/css\//g, `$1/css/${cssVersion}/`);
+  .replace(/(["'(])\/css\//g, `$1/css/${cssVersion}/`)
+  // Promo images keep their names, so a version from their content makes browsers fetch a changed one at once.
+  .replace(/\/img\/promo\/([\w.-]+\.(?:jpg|webp|png))(?=[\s"',)])/g, (m, f) => existsSync(join(src, 'img/promo', f)) ? `${m}?v=${createHash('sha256').update(readFileSync(join(src, 'img/promo', f))).digest('hex').slice(0, 8)}` : m);
 const pages = [];
 const walkPages = (d) => {
   for (const f of readdirSync(d)) {
