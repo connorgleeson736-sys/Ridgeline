@@ -189,6 +189,11 @@ pub(crate) struct Overlay {
     small: u32,
     slots: Vec<Slot>,
     by_tile: HashMap<TileId, usize>,
+    /// Groups near each tile of the last frame, with a hash of their identities,
+    /// valid for `near_revision`. Saves a scan of every group per visible tile
+    /// per frame while the line data is unchanged.
+    near: HashMap<TileId, (Vec<Arc<Group>>, u64)>,
+    near_revision: u64,
     frame: u64,
     /// A visible tile still shows an outdated (or no) overlay.
     pub pending: bool,
@@ -263,6 +268,8 @@ impl Overlay {
             small: 0,
             slots: Vec::new(),
             by_tile: HashMap::new(),
+            near: HashMap::new(),
+            near_revision: 0,
             frame: 0,
             pending: false,
             renders: 0,
@@ -417,16 +424,28 @@ impl Overlay {
         // Each visible tile with lines by its place in that order (finest first).
         let mut ranks: HashMap<TileId, usize> = HashMap::new();
         let mut rank = 0;
+        let mut previous = std::mem::take(&mut self.near);
+        if self.near_revision != self.revision {
+            previous.clear();
+            self.near_revision = self.revision;
+        }
         for tile in order {
-            let b = tile.bounds();
-            let s = b[2] - b[0];
-            let pad = s * 0.05;
-            let near: Vec<Arc<Group>> = self
-                .groups
-                .iter()
-                .filter(|g| intersects(g.bounds, [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad]))
-                .cloned()
-                .collect();
+            let (near, groups_hash) = previous.remove(&tile).unwrap_or_else(|| {
+                let b = tile.bounds();
+                let pad = (b[2] - b[0]) * 0.05;
+                let near: Vec<Arc<Group>> = self
+                    .groups
+                    .iter()
+                    .filter(|g| intersects(g.bounds, [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad]))
+                    .cloned()
+                    .collect();
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                for g in &near {
+                    (g.key, g.hash).hash(&mut hasher);
+                }
+                (near, hasher.finish())
+            });
+            let near = &self.near.entry(tile).or_insert((near, groups_hash)).0;
             if near.is_empty() {
                 if let Some(slot) = self.by_tile.remove(&tile) {
                     self.slots[slot].tile = None;
@@ -436,10 +455,7 @@ impl Overlay {
             rank += 1;
             ranks.insert(tile, rank - 1);
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            (band as i64, tile.z, tile.x, tile.y).hash(&mut hasher);
-            for g in &near {
-                (g.key, g.hash).hash(&mut hasher);
-            }
+            (band as i64, tile.z, tile.x, tile.y, groups_hash).hash(&mut hasher);
             let fingerprint = hasher.finish();
             let existing = self.by_tile.get(&tile).copied();
             if let Some(slot) = existing {
@@ -449,7 +465,7 @@ impl Overlay {
                     continue;
                 }
             }
-            work.push((tile, near, fingerprint, existing, rank - 1));
+            work.push((tile, near.clone(), fingerprint, existing, rank - 1));
         }
         // Tiles with no overlay at all are painted before stale ones are
         // refreshed, so lines never go missing while others are repainted.

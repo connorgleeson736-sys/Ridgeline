@@ -1415,63 +1415,12 @@ impl Renderer {
     }
     fn trim_geometry(&mut self) {
         let mut coarse = self.tiles.keys().filter(|id| id.z <= 12).count();
+        let mut cached: Option<(HashSet<TileId>, HashSet<TileId>)> = None;
         while self.tiles.len() > self.geometry_budget {
-            // Protect a visible source if removing it would expose an uncovered
-            // region. Fine tiles may fall back to an existing real ancestor;
-            // a partial parent's unfilled siblings must never disappear.
-            let owners: HashSet<_> = if self.demand.is_some() {
-                self.active_sources(true).into_iter().collect()
-            } else {
-                HashSet::new()
-            };
-            let mut protected = owners.clone();
-            if let Some(view) = self.last_view {
-                let (matrix, ppm) = camera_matrix(
-                    view.width,
-                    view.height,
-                    view.center,
-                    view.zoom,
-                    view.bearing,
-                    view.pitch,
-                    view.elevation,
-                );
-                let world = 512. * 2f64.powf(view.zoom);
-                for row in
-                    ridgeline_core::resident_cover(&self.tiles.keys().copied().collect::<Vec<_>>())
-                {
-                    let mut ancestor = row.source.parent();
-                    let mut fallback = false;
-                    while let Some(id) = ancestor {
-                        if self.tiles.contains_key(&id) {
-                            fallback = true;
-                            break;
-                        }
-                        ancestor = id.parent();
-                    }
-                    if !fallback
-                        && Self::visible(
-                            &row,
-                            &self.tiles[&row.source],
-                            matrix,
-                            view.center,
-                            world,
-                            ppm,
-                            view.elevation,
-                            self.map_style.height_scale(),
-                        )
-                    {
-                        protected.insert(row.source);
-                    }
-                }
-            }
-            if let Some((wanted, _)) = &self.demand {
-                protected.extend(
-                    wanted
-                        .iter()
-                        .filter(|id| self.tiles.contains_key(id))
-                        .copied(),
-                );
-            }
+            // Protection depends on the resident set, so it is recomputed only
+            // after a removal that can change it (see `removal_keeps_protection`).
+            let (owners, protected) = cached.get_or_insert_with(|| self.geometry_protection());
+            let (owners, protected) = (&*owners, &*protected);
             let reserve = coarse <= self.geometry_budget / 5
                 && self
                     .tiles
@@ -1524,7 +1473,19 @@ impl Renderer {
             if victim.z <= 12 {
                 coarse = coarse.saturating_sub(1);
             }
+            let keeps = self.interiors.is_empty()
+                && Self::removal_keeps_protection(&self.tiles, victim, owners);
             self.tiles.remove(&victim);
+            if !keeps {
+                cached = None;
+            } else if cfg!(debug_assertions) {
+                let fresh = self.geometry_protection();
+                let resident = |set: &HashSet<TileId>| -> HashSet<TileId> {
+                    set.iter().filter(|id| self.tiles.contains_key(id)).copied().collect()
+                };
+                let kept = cached.as_ref().unwrap();
+                debug_assert!(resident(&kept.0) == resident(&fresh.0) && resident(&kept.1) == resident(&fresh.1));
+            }
             if self.exact_route_sources.contains(&victim) {
                 self.terrain_overlays_changed();
             }
@@ -1532,64 +1493,10 @@ impl Renderer {
     }
     fn trim_images(&mut self) {
         let mut coarse = self.images.keys().filter(|id| id.z <= 12).count();
+        let mut cached: Option<(HashSet<TileId>, HashSet<TileId>)> = None;
         while self.images.len() > self.budget {
-            let owners: HashSet<_> = if self.demand.is_some() {
-                self.active_sources(false).into_iter().collect()
-            } else {
-                HashSet::new()
-            };
-            let mut protected = owners.clone();
-            if let Some(view) = self.last_view {
-                let (matrix, ppm) = camera_matrix(
-                    view.width,
-                    view.height,
-                    view.center,
-                    view.zoom,
-                    view.bearing,
-                    view.pitch,
-                    view.elevation,
-                );
-                let world = 512. * 2f64.powf(view.zoom);
-                for row in
-                    ridgeline_core::resident_cover(&self.images.keys().copied().collect::<Vec<_>>())
-                {
-                    let mut ancestor = row.source.parent();
-                    let mut fallback = false;
-                    while let Some(id) = ancestor {
-                        if self.images.contains_key(&id) {
-                            fallback = true;
-                            break;
-                        }
-                        ancestor = id.parent();
-                    }
-                    let b = row.region.bounds();
-                    if !fallback
-                        && selection::visible_box(
-                            matrix,
-                            [
-                                ((b[0] - view.center[0]) * world) as f32,
-                                ((view.center[1] - b[3]) * world) as f32,
-                                (-100. - view.elevation) * ppm,
-                            ],
-                            [
-                                ((b[2] - view.center[0]) * world) as f32,
-                                ((view.center[1] - b[1]) * world) as f32,
-                                (4000. - view.elevation) * ppm,
-                            ],
-                        )
-                    {
-                        protected.insert(row.source);
-                    }
-                }
-            }
-            if let Some((_, wanted)) = &self.demand {
-                protected.extend(
-                    wanted
-                        .iter()
-                        .filter(|id| self.images.contains_key(id))
-                        .copied(),
-                );
-            }
+            let (owners, protected) = cached.get_or_insert_with(|| self.image_protection());
+            let (owners, protected) = (&*owners, &*protected);
             let reserve = coarse <= self.budget / 5
                 && self
                     .images
@@ -1642,8 +1549,164 @@ impl Renderer {
             if victim.z <= 12 {
                 coarse = coarse.saturating_sub(1);
             }
+            let keeps = Self::removal_keeps_protection(&self.images, victim, owners);
             self.images.remove(&victim);
+            if !keeps {
+                cached = None;
+            } else if cfg!(debug_assertions) {
+                let fresh = self.image_protection();
+                let resident = |set: &HashSet<TileId>| -> HashSet<TileId> {
+                    set.iter().filter(|id| self.images.contains_key(id)).copied().collect()
+                };
+                let kept = cached.as_ref().unwrap();
+                debug_assert!(resident(&kept.0) == resident(&fresh.0) && resident(&kept.1) == resident(&fresh.1));
+            }
         }
+    }
+    /// Geometry sources a trim must keep: (owners drawn for the demand,
+    /// owners plus visible sources without a resident fallback and demanded tiles).
+    fn geometry_protection(&self) -> (HashSet<TileId>, HashSet<TileId>) {
+        // Protect a visible source if removing it would expose an uncovered
+        // region. Fine tiles may fall back to an existing real ancestor;
+        // a partial parent's unfilled siblings must never disappear.
+        let owners: HashSet<_> = if self.demand.is_some() {
+            self.active_sources(true).into_iter().collect()
+        } else {
+            HashSet::new()
+        };
+        let mut protected = owners.clone();
+        if let Some(view) = self.last_view {
+            let (matrix, ppm) = camera_matrix(
+                view.width,
+                view.height,
+                view.center,
+                view.zoom,
+                view.bearing,
+                view.pitch,
+                view.elevation,
+            );
+            let world = 512. * 2f64.powf(view.zoom);
+            for row in
+                ridgeline_core::resident_cover(&self.tiles.keys().copied().collect::<Vec<_>>())
+            {
+                let mut ancestor = row.source.parent();
+                let mut fallback = false;
+                while let Some(id) = ancestor {
+                    if self.tiles.contains_key(&id) {
+                        fallback = true;
+                        break;
+                    }
+                    ancestor = id.parent();
+                }
+                if !fallback
+                    && Self::visible(
+                        &row,
+                        &self.tiles[&row.source],
+                        matrix,
+                        view.center,
+                        world,
+                        ppm,
+                        view.elevation,
+                        self.map_style.height_scale(),
+                    )
+                {
+                    protected.insert(row.source);
+                }
+            }
+        }
+        if let Some((wanted, _)) = &self.demand {
+            protected.extend(
+                wanted
+                    .iter()
+                    .filter(|id| self.tiles.contains_key(id))
+                    .copied(),
+            );
+        }
+        (owners, protected)
+    }
+    /// Image sources a trim must keep, as for [Self::geometry_protection].
+    fn image_protection(&self) -> (HashSet<TileId>, HashSet<TileId>) {
+        let owners: HashSet<_> = if self.demand.is_some() {
+            self.active_sources(false).into_iter().collect()
+        } else {
+            HashSet::new()
+        };
+        let mut protected = owners.clone();
+        if let Some(view) = self.last_view {
+            let (matrix, ppm) = camera_matrix(
+                view.width,
+                view.height,
+                view.center,
+                view.zoom,
+                view.bearing,
+                view.pitch,
+                view.elevation,
+            );
+            let world = 512. * 2f64.powf(view.zoom);
+            for row in
+                ridgeline_core::resident_cover(&self.images.keys().copied().collect::<Vec<_>>())
+            {
+                let mut ancestor = row.source.parent();
+                let mut fallback = false;
+                while let Some(id) = ancestor {
+                    if self.images.contains_key(&id) {
+                        fallback = true;
+                        break;
+                    }
+                    ancestor = id.parent();
+                }
+                let b = row.region.bounds();
+                if !fallback
+                    && selection::visible_box(
+                        matrix,
+                        [
+                            ((b[0] - view.center[0]) * world) as f32,
+                            ((view.center[1] - b[3]) * world) as f32,
+                            (-100. - view.elevation) * ppm,
+                        ],
+                        [
+                            ((b[2] - view.center[0]) * world) as f32,
+                            ((view.center[1] - b[1]) * world) as f32,
+                            (4000. - view.elevation) * ppm,
+                        ],
+                    )
+                {
+                    protected.insert(row.source);
+                }
+            }
+        }
+        if let Some((_, wanted)) = &self.demand {
+            protected.extend(
+                wanted
+                    .iter()
+                    .filter(|id| self.images.contains_key(id))
+                    .copied(),
+            );
+        }
+        (owners, protected)
+    }
+    /// Whether removing `victim` leaves every other tile's protection as it was.
+    /// Cover rows of unrelated sources do not change, and neither does the
+    /// "no resident fallback" test of any other tile, when the victim has no
+    /// resident ancestor or descendant. A victim that owns nothing drawn and
+    /// has no resident relative cannot be an ancestor or descendant of a
+    /// demanded tile either (it would then own it), so the owners stay the same.
+    fn removal_keeps_protection<T>(
+        resident: &HashMap<TileId, T>,
+        victim: TileId,
+        owners: &HashSet<TileId>,
+    ) -> bool {
+        if owners.contains(&victim) {
+            return false;
+        }
+        let mut ancestor = victim.parent();
+        while let Some(id) = ancestor {
+            if resident.contains_key(&id) {
+                return false;
+            }
+            ancestor = id.parent();
+        }
+        !resident.keys().any(|id| *id != victim && victim.contains(*id))
     }
     fn visible(
         row: &ridgeline_core::CoverRegion,
