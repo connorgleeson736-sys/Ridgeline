@@ -42,7 +42,52 @@ export const SCENES = {
   // A long Te Araroa section, its profile and notes open.
   'te-araroa': { size: [430, 932], view: '8.45/-35.2/173.5/-0.8/31', open: ['teAraroa', 'the-northland-forests'], after: '8.45/-35.2/173.5/-0.8/31' },
   'topo': { size: [430, 932], view: '12.68/-44.729/168.186/0/0', settings: { base: 'topo', threeD: false } },
+
+  // ---- Waypoints, huts and the ruler (saved waypoints are put in the browser first) ----
+  // Tongariro Alpine Crossing with waypoints along it, one's card open.
+  'waypoints-tongariro': { size: [430, 932], view: '12.4/-39.142/175.635/250/62', open: ['walk', '5ce26066-426b-4060-9b2e-077a8aeafc8c'], waypoints: 'tongariro', card: 'emerald', after: '12.6/-39.140/175.640/250/62' },
+  // Mt Aspiring via Bevan Col as a route, with camp, water and hazard waypoints.
+  'waypoints-aspiring': { size: [430, 932], view: '11.6/-44.4/168.7/10/60', route: 'mt-aspiring-via-bevan-col.gpx', waypoints: 'aspiring', after: '11.9/-44.395/168.70/20/63' },
+  // Gillespie Pass: waypoints near the walk show on its profile.
+  'profile-gillespie': { size: [430, 932], view: '10.6/-44.2/169.1/0/55', open: ['walk', '515e0210-ba1a-4750-8297-a892aba9a23e'], waypoints: 'gillespie', after: '10.5/-44.19/169.05/20/58' },
+  // A hut's page (Mueller Hut) over the 3D map.
+  'hut-mueller': { size: [430, 932], view: '13.2/-43.715/170.08/300/64', hut: ['Mueller Hut', 170.0646, -43.72111], waypoints: 'mueller', after: '12.9/-43.712/170.072/25/64' },
+  // The ruler: Mueller Hut to the Hooker Hut and on to Aoraki's summit.
+  'measure-aoraki': { size: [430, 932], view: '11.6/-43.66/170.11/330/55', ruler: [[170.0646, -43.72111], [170.09269, -43.69915], [170.14193, -43.59535]], after: '11.3/-43.668/170.103/19/52' },
+  // Angelus Hut's page, Nelson Lakes.
+  'hut-angelus': { size: [430, 932], view: '13.0/-41.885/172.75/200/62', hut: ['Angelus Hut', 172.74869, -41.88825], after: '13.0/-41.89/172.75/200/62' },
 };
+
+// Saved waypoints for the pictures (as the app's: id, name, kind 0 Camp 1 Water 2 Hazard 3 Photo 4 Flag, note, [lng, lat]).
+const W = (id, name, kind, lat, lng, note = '') => ({ id, name, kind, note, point: [lng, lat], created: Date.now() - 86400000 * 3 });
+export const WAYPOINTS = {
+  tongariro: [W('emerald', 'Emerald Lakes', 3, -39.13393, 175.65541, 'Best light early. Steep loose scree on the way down from Red Crater.'), W('blue', 'Blue Lake', 1, -39.12436, 175.66042, 'Sacred lake: look, don\'t touch. Fill up at the stream below.'),
+    W('ngau', 'Ngauruhoe side trip', 2, -39.1520, 175.6290, 'Loose rock, 2 to 3 h return. Turn back by noon.'), W('mhut', 'Mangatepopo Hut', 4, -39.14458, 175.59673)],
+  aspiring: [W('bevan', 'Bevan Col', 2, -44.39231, 168.69183, 'Steep slabs; ice axe and crampons.'), W('todd', 'Colin Todd Hut', 0, -44.37208, 168.69454, 'Bunks for 12. Camp on the moraine if full.'),
+    W('frenchw', 'Snowmelt', 1, -44.4180, 168.6960), W('summit', 'Summit view', 3, -44.38417, 168.72796)],
+  gillespie: [W('gp', 'Gillespie Pass', 3, -44.15645, 169.07060, 'Huge views of Mt Awful.'), W('crucible', 'Crucible Lake', 1, -44.17346, 169.00421),
+    W('siberia', 'Siberia Hut camp', 0, -44.20482, 169.06166), W('young', 'Young River crossing', 2, -44.1780, 169.1000, 'Impassable after heavy rain.')],
+  mueller: [W('sealy', 'Sealy Tarns', 3, -43.71353, 170.07433), W('kea', 'Kea Point', 4, -43.70331, 170.07411), W('ollivier', 'Mt Ollivier', 3, -43.72553, 170.06453)],
+};
+
+// Other angles of each scene ("<scene>~b", "~c"): the same scene from another view.
+const OPTIONS = {
+  'hero-tongariro': { b: { view: '12.1/-39.16/175.62/300/62' }, c: { view: '11.6/-39.10/175.66/200/58' } },
+  'walk-gillespie': { b: { after: '10.8/-44.22/169.05/40/60' }, c: { after: '10.1/-44.20/169.10/-60/50' } },
+  'route-aspiring': { b: { after: '12.0/-44.40/168.72/-30/66' }, c: { after: '11.2/-44.40/168.70/60/55' } },
+  'offline': { b: { after: '10.9/-41.97/172.75/-20/60' }, c: { after: '10.2/-41.955/172.745/40/45' } },
+  'region': { b: { view: '10.6/-43.62/170.15/0/0' }, c: { view: '11.2/-43.60/170.15/0/0', region: { name: 'Aoraki/Mount Cook', paper: [297, 210], zoom: 15 } } },
+  'hunting': { b: { after: '11.3/-39.25/176.05/-30/60' }, c: { after: '10.4/-39.20/176.00/80/50' } },
+  'te-araroa': { b: { after: '9.0/-35.30/173.60/20/45' }, c: { after: '8.2/-35.10/173.40/0/0' } },
+  'topo': { b: { view: '13.2/-44.730/168.180/0/0' }, c: { view: '12.6/-44.735/168.190/330/58', settings: { base: 'topo', threeD: true } } },
+  'waypoints-tongariro': { b: { after: '12.2/-39.138/175.640/60/60' }, c: { card: null, after: '12.0/-39.140/175.630/250/66' } },
+  'waypoints-aspiring': { b: { after: '12.3/-44.390/168.705/-40/65' }, c: { after: '11.4/-44.400/168.700/80/58' } },
+  'profile-gillespie': { b: { after: '10.9/-44.17/169.06/-30/60' } },
+  'hut-mueller': { b: { after: '12.7/-43.722/170.080/290/62' }, c: { after: '13.3/-43.716/170.066/340/66' } },
+  'measure-aoraki': { b: { after: '11.1/-43.660/170.120/290/55' }, c: { after: '11.2/-43.662/170.103/0/0' } },
+  'hut-angelus': { b: { after: '12.6/-41.900/172.760/30/60' } },
+};
+for (const [name, opts] of Object.entries(OPTIONS)) for (const [k, o] of Object.entries(opts)) SCENES[`${name}~${k}`] = { ...SCENES[name], ...o };
 
 // ---- The app's offline Paint tab, drawn over the map (as OfflineUi.kt and PaintedArea.kt) ----
 const PANEL_CSS = `
@@ -199,6 +244,9 @@ for (const [name, scene] of Object.entries(SCENES)) {
   const t0 = Date.now();
   await page.goto(`${SITE}/?promo#${scene.view}`, { waitUntil: 'load' });
   await ready(page);
+  if (scene.waypoints) { await page.evaluate((list) => { localStorage.setItem('bushline.waypoints', JSON.stringify(list)); window.bushlinePromo.waypoints(); }, WAYPOINTS[scene.waypoints]); }
+  if (scene.hut) { const [n, lng, lat] = scene.hut; await page.evaluate(([n, p]) => window.bushlinePromo.hut(n, p), [n, [lng, lat]]); await page.waitForTimeout(5000); }
+  if (scene.ruler) { await page.evaluate((pts) => window.bushlinePromo.ruler(pts), scene.ruler); await page.waitForTimeout(1500); }
   if (scene.hunting) {
     // Hunting areas load with the view: tap (as a person would) once they are in.
     let opened = false;
@@ -217,6 +265,8 @@ for (const [name, scene] of Object.entries(SCENES)) {
     if (scene.after) { await page.waitForTimeout(1000); await page.evaluate((v) => window.bushlinePromo.view(v), scene.after); }
     await ready(page);
   }
+  if (scene.card) { await page.evaluate((id) => window.bushlinePromo.waypoint(id), scene.card); await page.waitForTimeout(1500); }
+  if ((scene.hut || scene.ruler) && scene.after) { await page.evaluate((v) => window.bushlinePromo.view(v), scene.after); await ready(page); }
   if (scene.region) {
     const info = await regionOffline(page, scene.region);
     console.log(name, 'region:', info);

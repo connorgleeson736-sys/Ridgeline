@@ -257,6 +257,9 @@ async function main() {
   if (promo) window.bushlinePromo = {
     walk: (guid) => openWalk(ctx, guid), teAraroa: (slug = null) => openTeAraroa(ctx, slug), sheet,
     route: (gpx) => planner.promoGpx(gpx),
+    // Saved waypoints redrawn (the pictures put them in this browser's store first), one's card, a hut's page, a ruler.
+    waypoints: () => field.render(), waypoint: (id) => field.promo.show(id),
+    hut: (name, p) => openHut(ctx, name, p), ruler: (points) => field.promo.ruler(points),
     // The hunting areas at a point (as a tap there opens them); false when none are loaded there yet.
     hunting: (lng, lat) => { const areas = overlays.huntingAt({ lng, lat }); if (areas.length) openHunting(ctx, areas); return areas.length > 0; },
     // A view as in the address (zoom/lat/lng/bearing/pitch), set after a panel has framed its line.

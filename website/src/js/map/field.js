@@ -279,5 +279,10 @@ export function attach(ctx) {
     document.body.append(a); a.click(); a.remove();
   }
 
-  return { tap, newWaypoint, addAt, placeOn, near, measure, list, render, icon: menuIcon, get busy() { return !!onPlace || measuring; } };
+  // The website's pictures (?promo): a saved waypoint's card, and a ruler laid out as if tapped.
+  const promo = {
+    show: (id) => { const w = all().find((x) => x.id === id); if (w) show(w, true); },
+    ruler: (points) => { measure(points[0]); for (const p of points.slice(1)) tap({ lngLat: { lng: p[0], lat: p[1] } }); },
+  };
+  return { tap, newWaypoint, addAt, placeOn, near, measure, list, render, promo, icon: menuIcon, get busy() { return !!onPlace || measuring; } };
 }
