@@ -177,9 +177,12 @@ details p { margin: 12px 0 0; color: var(--muted); }
   .trio.four { display: flex; gap: 0; max-width: none; margin: 0; padding: 0 0 4px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
   .trio.four::-webkit-scrollbar { display: none; }
   .trio.four > figure { flex: 0 0 100%; scroll-snap-align: center; display: flex; flex-direction: column; align-items: center; }
-  .trio.four .phone picture { width: min(100%, 300px); }
-  .trio.four figcaption { max-width: 320px; text-align: center; }
-  .carousel-controls { display: flex; align-items: center; justify-content: center; gap: 18px; margin-top: 18px; }
+  /* The whole phone and the arrows under it fit the screen below the header: the
+     phone as tall as the screen allows (to 300px wide), the arrows just under it, then the words. */
+  .carousel { position: relative; --pw: min(300px, 100vw - 32px, calc((100svh - 150px) * 430 / 932)); }
+  .trio.four .phone picture { width: var(--pw); margin-bottom: 70px; }
+  .trio.four figcaption { max-width: 320px; text-align: center; padding-top: 6px; }
+  .carousel-controls { display: flex; align-items: center; justify-content: center; gap: 18px; position: absolute; left: 0; right: 0; top: calc(var(--pw) * 932 / 430 + 14px); }
   .carousel-arrow { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 26px; line-height: 1; padding: 0 0 3px; cursor: pointer; box-shadow: var(--shadow); }
   .carousel-arrow:disabled { opacity: .35; cursor: default; }
   .carousel-dots { display: flex; gap: 8px; }
