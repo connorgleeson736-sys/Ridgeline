@@ -38,7 +38,7 @@ const wide = matchMedia('(min-width: 601px)');
 for (const carousel of document.querySelectorAll('[data-carousel]')) {
   const track = carousel.querySelector('.trio'), slides = [...track.children];
   const dots = carousel.querySelector('.carousel-dots'), [prev, next] = carousel.querySelectorAll('.carousel-arrow');
-  let at = 0;
+  let at = Math.max(0, slides.findIndex((f) => f.hasAttribute("data-start"))); // the one marked data-start opens in the middle
   const n = slides.length;
   const place = () => {
     if (!carousel.classList.contains('cover')) return;
