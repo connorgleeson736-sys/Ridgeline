@@ -125,6 +125,22 @@ const PANEL_CSS = `
       .op .info{font-size:12.5px;color:#4b5550;margin:8px 0}
       .op .name{flex:1;border-bottom:1.5px solid #9aa39e;padding:10px 2px;font-size:14px}.op .dl{flex:0 0 116px;height:44px;border-radius:12px;background:#e8742c;color:#fff;font-weight:600;display:flex;align-items:center;justify-content:center}
       `;
+// The Paint page's look (NativeUi's light colours: paper, ink, muted, line, chip).
+const PAINT_CSS = `
+      .pp{position:fixed;left:0;right:0;bottom:0;z-index:50;background:#fafafa;border-radius:20px 20px 0 0;box-shadow:0 -4px 18px rgba(0,0,0,.22);padding:0 0 12px;font:14px/1.25 Inter,Roboto,system-ui,sans-serif;color:#22252a}
+      .pp .grip{position:relative;height:28px}.pp .grip i{position:absolute;left:50%;top:12px;width:32px;height:4px;margin-left:-16px;border-radius:3px;background:#8d9198}
+      .pp .grip b{position:absolute;right:0;top:0;width:46px;height:28px;display:flex;align-items:center;justify-content:center;font-size:21px;font-weight:400}
+      .pp .seg{display:flex;background:#eceef1;border-radius:11px;padding:3px}.pp .seg span{flex:1;height:34px;display:flex;align-items:center;justify-content:center;font-size:13px;border-radius:8px}
+      .pp .seg span.on{background:#22252a;color:#fff;font-weight:700}.pp .tabs{margin:0 16px 6px}
+      .pp .body{margin:0 16px}.pp .head{display:flex;align-items:center;padding:5px 0 5px 2px}.pp .head small{flex:1;font-size:11.5px;font-weight:700;color:#62676f;letter-spacing:.03em}
+      .pp .mini{width:118px;border-radius:9px}.pp .mini span{height:24px;font-size:12px}
+      .pp .cards{display:flex;gap:6px}.pp .card{flex:1;display:flex;flex-direction:column;align-items:center;padding:9px 2px 8px;background:#fff;border:1.5px solid #d8dbe0;border-radius:11px;font-size:11.5px}
+      .pp .card i{width:16px;height:16px;border-radius:50%;margin-bottom:4px}.pp .card.on{border:2.5px solid #22252a;padding:8px 1px 7px;font-weight:700}
+      .pp .tools{display:flex;gap:6px;margin-top:6px}.pp .btn{flex:1;height:40px;display:flex;align-items:center;justify-content:center;gap:5px;background:#fff;border:1px solid #d8dbe0;border-radius:7px;font-size:13px}
+      .pp .name{margin-top:2px;padding:13px 2px 9px;border-bottom:1.5px solid #8d9198;font-size:14px}
+      .pp .foot{display:flex;align-items:center;margin-top:8px}.pp .info{flex:1;font-size:12.5px;color:#22252a;line-height:1.35}.pp .info b{font-size:14.75px}
+      .pp .info em{display:inline-flex;width:13px;height:13px;margin-left:7px;border:1.3px solid #62676f;border-radius:50%;color:#62676f;font:italic 700 9px/13px Georgia,serif;justify-content:center;vertical-align:1px}
+      .pp .dl{flex:0 0 124px;height:46px;margin-left:10px;border-radius:7px;background:#22252a;color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center}`;
 const REGION_CSS = `
       .op .row .sel{flex:1;height:40px;border-bottom:1.5px solid #9aa39e;display:flex;align-items:center;justify-content:space-between;padding:0 4px;font-size:14px}.op .row .sel:after{content:'▾';color:#6b746f;font-size:12px}
       .op .name{border-bottom:1.5px solid #9aa39e;padding:10px 2px;font-size:14px;margin-top:2px}
@@ -199,14 +215,21 @@ async function paintOffline(page, spec) {
     // As the app: painted cells at 150/255, no outline.
     map.addLayer({ id: 'promo-paint', type: 'fill', source: 'promo-paint', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.59, 'fill-antialias': false } });
     const panel = document.createElement('div');
-    panel.innerHTML = `<style>${css}</style><div class="op" data-promo-panel><div class="top"><div class="tabs"><b>Paint</b><span>Region</span></div><div class="x">✕</div></div>
-      <div class="chips">${names.map((n, i) => `<div class="chip${i === 3 ? ' on' : ''}"><i style="background:${colors[i]}"></i>${n}</div>`).join('')}<div class="chip">Erase</div><div class="chip q">?</div></div>
-      <div class="row"><div class="btn">Undo</div><div class="btn">Clear</div><div class="btn" style="flex:1.4">Along route</div></div>
-      <div class="row"><div class="btn">Te Araroa…</div></div>
-      <div class="info">${info}</div>
-      <div class="row" style="align-items:center"><div class="name">${name}</div><div class="dl">Download</div></div></div>`;
+    // The app's Paint page as it is now (OfflineUi.paintPane, bottomPanel): the tabs, the
+    // brush's detail cards (Line | Brush once a line is painted), the tools, the name, the size and Download.
+    const undo = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#22252a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
+    panel.innerHTML = `<style>${css}</style><div class="pp" data-promo-panel>
+      <div class="grip"><i></i><b>×</b></div>
+      <div class="seg tabs"><span class="on">Paint</span><span>Region</span><span>Te Araroa</span></div>
+      <div class="body">
+        <div class="head"><small>BRUSH DETAIL</small><div class="seg mini"><span>Line</span><span class="on">Brush</span></div></div>
+        <div class="cards">${names.map((n, i) => `<div class="card${i === 3 ? ' on' : ''}"><i style="background:${colors[i]}"></i><span>${n}</span></div>`).join('')}</div>
+        <div class="tools"><div class="btn">${undo}Undo</div><div class="btn">Erase</div><div class="btn">Clear</div><div class="btn">Route…</div></div>
+        <div class="name">${name}</div>
+        <div class="foot"><div class="info"><b>${info[0]}</b><em>i</em><br>${info[1]}</div><div class="dl">Download</div></div>
+      </div></div>`;
     document.body.append(panel);
-  }, { features, css: PANEL_CSS, name: spec.name, info: `About ${Math.round(mb)} MB · ${files.toLocaleString('en-NZ')} files`, names: NAMES, colors: COLORS });
+  }, { features, css: PAINT_CSS, name: spec.name, info: [`About ${Math.round(mb)} MB`, `${files.toLocaleString('en-NZ')} files`], names: NAMES, colors: COLORS });
   return { cells: cells.size, files, mb };
 }
 
