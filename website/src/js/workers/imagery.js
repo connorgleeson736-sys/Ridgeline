@@ -67,16 +67,15 @@ function block(url) {
   return p;
 }
 const GAIN = Float32Array.from({ length: 256 }, (_, v) => 255 / Math.max(v, 1));
+/** The tile's part of its block ({ v, x, y }), or null where it has no shading. */
 async function blockGain({ block: url, x, y }, signal) {
   const v = await block(url);
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-  const gain = new Float32Array(SIZE * SIZE);
-  let any = false;
   for (let r = 0; r < SIZE; r++) {
     const row = (y + r) * BLOCK + x;
-    for (let c = 0; c < SIZE; c++) { const k = v[row + c]; gain[r * SIZE + c] = GAIN[k]; if (k !== 255) any = true; }
+    for (let c = 0; c < SIZE; c++) if (v[row + c] !== 255) return { v, x, y };
   }
-  return any ? gain : null;
+  return null;
 }
 
 /** The photograph with the shading taken out: the photo and its correction fetched together. */
@@ -91,9 +90,21 @@ async function deshade(photo, shade, signal) {
   g.drawImage(img, 0, 0, SIZE, SIZE);
   img.close();
   const d = g.getImageData(0, 0, SIZE, SIZE), p = d.data; // Uint8Clamped: rounds and caps at 255
-  for (let i = 0, j = 0; i < gain.length; i++, j += 4) {
-    const k = gain[i];
-    if (k !== 1) { p[j] *= k; p[j + 1] *= k; p[j + 2] *= k; }
+  if (gain instanceof Float32Array) {
+    for (let i = 0, j = 0; i < gain.length; i++, j += 4) {
+      const k = gain[i];
+      if (k !== 1) { p[j] *= k; p[j + 1] *= k; p[j + 2] *= k; }
+    }
+  } else {
+    // Read straight from the shared block (255: no shading, gain 1).
+    const { v, x, y } = gain;
+    for (let r = 0, j = 0; r < SIZE; r++) {
+      const row = (y + r) * BLOCK + x;
+      for (let c = 0; c < SIZE; c++, j += 4) {
+        const b = v[row + c];
+        if (b !== 255) { const k = GAIN[b]; p[j] *= k; p[j + 1] *= k; p[j + 2] *= k; }
+      }
+    }
   }
   g.putImageData(d, 0, 0);
   return c;
@@ -118,12 +129,18 @@ async function layerImage(l, signal) {
 }
 
 async function compose({ layers }, signal) {
-  const canvas = new OffscreenCanvas(SIZE, SIZE);
-  const g = canvas.getContext('2d');
   const settled = await Promise.allSettled(layers.map((l) => layerImage(l, signal)));
   const failed = settled.find((r) => r.status === 'rejected');
   if (failed) { for (const r of settled) r.value?.close?.(); throw failed.reason; }
   const images = settled.map((r) => r.value);
+  // One whole tile at full size, neither clipped nor cropped: drawing it into
+  // another canvas would only copy it.
+  const only = images[0];
+  if (layers.length === 1 && !layers[0].clip && !layers[0].crop && only.width === SIZE && only.height === SIZE) {
+    return only instanceof OffscreenCanvas ? only.transferToImageBitmap() : only;
+  }
+  const canvas = new OffscreenCanvas(SIZE, SIZE);
+  const g = canvas.getContext('2d');
   layers.forEach((l, i) => {
     const img = images[i];
     g.save();

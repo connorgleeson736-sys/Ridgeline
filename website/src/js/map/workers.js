@@ -33,8 +33,43 @@ function client(url, { key = false } = {}) {
       });
     },
     post(message) { start().postMessage(message); },
+    /** Calls waiting for an answer. */
+    get load() { return waiting.size; },
+  };
+}
+/**
+ * Several threads of one worker. `affinity(message)` names a key whose calls
+ * always go to the same thread (state it caches, such as a decoded image shared
+ * by neighbouring tiles); other calls go to the least busy thread. Threads start
+ * as they are first needed.
+ */
+function pool(url, size, affinity) {
+  const threads = Array.from({ length: size }, () => client(url));
+  const pick = (message) => {
+    const key = affinity?.(message);
+    if (key) {
+      let h = 0;
+      for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
+      return threads[(h >>> 0) % size];
+    }
+    return threads.reduce((a, b) => (b.load < a.load ? b : a));
+  };
+  return {
+    call(message, signal) { return pick(message).call(message, signal); },
+    post(message) { for (const t of threads) t.post(message); },
   };
 }
 export const data = client('../workers/data.js', { key: true });
 export const search = client('../workers/search.js');
-export const imagery = client('../workers/imagery.js');
+// Compositing and de-shading are CPU work per tile: spread over a few threads.
+// A tile's shade-correction block is decoded and kept by one thread, so tiles
+// in the same block go to the same one.
+const threads = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+const shadeBlock = (m) => {
+  for (const l of m.layers || []) {
+    const block = l.shade?.block || l.fallbackShade?.block;
+    if (block) return block;
+  }
+  return null;
+};
+export const imagery = pool('../workers/imagery.js', threads, shadeBlock);
