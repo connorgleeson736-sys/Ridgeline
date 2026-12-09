@@ -32,6 +32,55 @@ for (const form of document.querySelectorAll('[data-notify]')) {
   });
 }
 
+// The app previews on wider screens: one in the middle, a smaller faded one either side
+// (going round, so there is always one each side); the arrows, dots, keys or a side one move it.
+const wide = matchMedia('(min-width: 601px)');
+for (const carousel of document.querySelectorAll('[data-carousel]')) {
+  const track = carousel.querySelector('.trio'), slides = [...track.children];
+  const dots = carousel.querySelector('.carousel-dots'), [prev, next] = carousel.querySelectorAll('.carousel-arrow');
+  let at = 0;
+  const n = slides.length;
+  const place = () => {
+    if (!carousel.classList.contains('cover')) return;
+    const w = slides[0].offsetWidth;
+    slides.forEach((f, i) => {
+      let d = ((i - at) % n + n) % n; if (d > n / 2) d -= n;
+      const a = Math.abs(d);
+      // Side ones: three quarters the size, their inner edge tucked behind the middle one.
+      const scale = a === 0 ? 1 : a === 1 ? 0.78 : 0.6;
+      const x = d === 0 ? 0 : Math.sign(d) * (w * 0.5 + w * scale * 0.5 - w * 0.1 + (a - 1) * w * 0.5);
+      f.style.transform = `translateX(${x}px) scale(${scale})`;
+      f.style.transformOrigin = '50% 40%';
+      f.style.opacity = a === 0 ? 1 : a === 1 ? 0.45 : 0;
+      f.style.zIndex = String(10 - a);
+      f.style.visibility = a > 1 ? 'hidden' : 'visible';
+      f.classList.toggle('on', a === 0);
+      f.setAttribute('aria-hidden', String(a !== 0));
+    });
+    [...dots.children].forEach((d, k) => d.classList.toggle('on', k === at));
+    prev.disabled = false; next.disabled = false;
+    // The stage as tall as the middle preview with its words.
+    track.style.setProperty('--stage', `${slides[at].offsetHeight + 8}px`);
+  };
+  const go = (i) => { at = (i % n + n) % n; place(); };
+  const setup = () => {
+    carousel.classList.toggle('cover', wide.matches);
+    if (wide.matches) { track.scrollLeft = 0; place(); }
+    else slides.forEach((f) => { f.removeAttribute('style'); f.classList.remove('on'); f.removeAttribute('aria-hidden'); });
+  };
+  carousel.addEventListener('click', (e) => {
+    if (!wide.matches) return;
+    const f = e.target.closest('.trio > figure');
+    if (f && !f.classList.contains('on')) { e.preventDefault(); go(slides.indexOf(f)); return; }
+    const b = e.target.closest('.carousel-arrow');
+    if (b) { e.stopImmediatePropagation(); go(at + Number(b.dataset.dir)); return; }
+    const dot = e.target.closest('.carousel-dots span');
+    if (dot) go([...dots.children].indexOf(dot));
+  }, true);
+  track.addEventListener('keydown', (e) => { if (wide.matches && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); e.stopImmediatePropagation(); go(at + (e.key === 'ArrowRight' ? 1 : -1)); } }, true);
+  carousel._cover = { setup, place };
+}
+
 // The app previews on phones: one at a time, with arrows and dots (site.css, max-width 600px).
 for (const carousel of document.querySelectorAll('[data-carousel]')) {
   const track = carousel.querySelector('.trio');
@@ -41,6 +90,7 @@ for (const carousel of document.querySelectorAll('[data-carousel]')) {
   const [prev, next] = carousel.querySelectorAll('.carousel-arrow');
   const current = () => Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
   const show = () => {
+    if (carousel.classList.contains('cover')) return;
     const i = current();
     [...dots.children].forEach((d, k) => d.classList.toggle('on', k === i));
     prev.disabled = i <= 0; next.disabled = i >= slides.length - 1;
@@ -54,4 +104,6 @@ for (const carousel of document.querySelectorAll('[data-carousel]')) {
   track.addEventListener('scroll', show, { passive: true });
   addEventListener('resize', show);
   show();
+  const cover = carousel._cover;
+  if (cover) { cover.setup(); wide.addEventListener('change', () => { cover.setup(); show(); }); addEventListener('resize', cover.place); addEventListener('load', cover.place); }
 }
