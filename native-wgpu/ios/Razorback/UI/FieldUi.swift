@@ -542,7 +542,8 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
                 let points = self.recorder.stop().map { $0.point }
                 self.hide()
                 if points.count < 2 { Toast.show(self.terrain, "Too short to save: no distance recorded.") }
-                else { self.planner.controller.importTrack(name, DocTracks.simplify(points)); Toast.show(self.terrain, "Saved to your routes", long: false) }
+                else if !self.planner.controller.importTrack(name, points) { Toast.show(self.terrain, "Not saved: the recording has no points in New Zealand.") }
+                else { Toast.show(self.terrain, "Saved to your routes", long: false) }
             }])
     }
     private func recordingChanged() {

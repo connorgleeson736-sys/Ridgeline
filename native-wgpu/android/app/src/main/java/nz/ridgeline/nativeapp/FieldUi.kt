@@ -489,7 +489,8 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
                 val points=Recorder.stop(activity).map{it.point}
                 hide()
                 if(points.size<2)Popups.toast(activity,"Too short to save: no distance recorded.",true)
-                else{planner.controller.importTrack(name,DocTracks.simplify(points));Popups.toast(activity,"Saved to your routes")}
+                else if(!planner.controller.importTrack(name,points))Popups.toast(activity,"Not saved: the recording has no points in New Zealand.",true)
+                else Popups.toast(activity,"Saved to your routes")
             }))
     }
     private fun recordingChanged(){

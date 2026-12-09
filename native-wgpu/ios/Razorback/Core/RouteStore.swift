@@ -210,8 +210,13 @@ final class RouteController {
     }
     func importRoute(_ route: GpxCodec.Imported) { navigate { self.reset(route.points, route.name, nil, false); self.dirty = true; self.emit(.opened); self.save(0) } }
     /// A recorded track saved as a route: its points follow the line (no waypoint dots) except the ends.
-    func importTrack(_ name: String, _ points: [Coordinate]) {
+    /// Fixes outside New Zealand (a phone's first stale fix, say) are left out: a route holds
+    /// NZ points only. False (nothing saved) when fewer than two are left.
+    @discardableResult func importTrack(_ name: String, _ track: [Coordinate]) -> Bool {
+        let points = DocTracks.simplify(track.filter { $0.inNewZealand() })
+        if points.count < 2 { return false }
         navigate { self.reset(points, name, nil, false, points.indices.map { $0 != 0 && $0 != points.count - 1 }); self.dirty = true; self.emit(.opened); self.save(0) }
+        return true
     }
     func rename(_ key: String, _ value: String) throws {
         let title = value.ktrim
