@@ -234,6 +234,17 @@ final class NativeImagery {
         if let s = survey { for i in mask.indices where s[i * 4 + 3] > 0 { mask[i] = false } }
     }
 
+    /// The tile's photograph's address (what an offline region saves for it), or nil where it
+    /// comes from the app or the overview (zoom 12 and below, the bundled coarse tiles).
+    func photoUrl(_ z: Int, _ x: Int, _ y: Int) -> String? {
+        if let a = alternate(z, x, y) { return a }
+        if z <= 12 { return nil }
+        let p = plan(z, x, y)
+        if p.mode == "linz" || p.mode == "boundary" { return linz(z, x, y) }
+        if p.coarse != nil { return nil }
+        let ez = min(z, 18), f = 1 << (z - ez)
+        return esri(ez, x / f, y / f)
+    }
     /// The tile's pixels, ready to upload (256×256 RGBA).
     func loadRgba(_ z: Int, _ x: Int, _ y: Int) throws -> [UInt8] {
         precondition((0...22).contains(z))

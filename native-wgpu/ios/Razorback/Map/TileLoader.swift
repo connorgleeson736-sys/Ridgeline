@@ -27,6 +27,19 @@ final class TileLoader {
     private let lock = NSLock()
     private var jobs: [Source: Operation] = [:]
     private var failures: [Source: Date] = [:], attempts: [Source: Int] = [:]
+    /// Wanted tiles that could not load (offline, or finer than a saved region holds): the
+    /// coarser tile drawn in their place, with its rank (under the lock). Without them the map
+    /// fell back to the coarse backdrop (zoom 10 at most): a region saved at Maximum showed
+    /// zoom 10 imagery and terrain once the view wanted zoom 18 or 19.
+    private var standIns: [Source: Int] = [:]
+    /// Whether the phone holds [id]'s files (a saved region): its photo, or its elevation.
+    private func savedLocally(_ id: TileId, _ geometry: Bool) -> Bool {
+        let urls: [String]
+        if geometry { urls = DemSampling.footprint(id.z, id.x, id.y, DemSampling.terrainSourceZoom(id.z)).map { linz("elevation", $0, "png").absoluteString } }
+        else { guard let u = imagery.photoUrl(id.z, id.x, id.y) else { return false }; urls = [u] }
+        let keys = Array(Set(offline.keysOf(urls)))
+        return !keys.isEmpty && offline.existing(keys).count == keys.count
+    }
     /// Finished tiles kept in memory (RamCacheBudget's prepared share): a tile the
     /// renderer dropped, or a view returned to, is ready again with no work.
     private let ramTiles: ByteLRU<Source>
@@ -239,6 +252,13 @@ final class TileLoader {
             // Coarse backdrop first: new ground never waits on fine terrain to show.
             for id in SourceDemand.backdrop(original) { let s = Source(id: id, geometry: geometry); if seen.insert(s).inserted { out.append((s, 0)) } }
         }
+        // Stand-ins for tiles that could not load, while a wanted tile lies under them.
+        lock.lock()
+        for (s, rank) in standIns {
+            let needed = out.contains { w in w.0.geometry == s.geometry && w.0.id.z > s.id.z && s.id.contains(w.0.id) }
+            if !needed { standIns[s] = nil } else if seen.insert(s).inserted { out.append((s, rank)) }
+        }
+        lock.unlock()
         return out
     }
     private func rendererPlan(_ pose: CameraPose, _ width: Int, _ height: Int, _ budget: Int, _ target: Double, _ maxZoom: Int, _ margin: Double, focus: SurfaceFocus? = nil) -> [TileId] {
@@ -367,7 +387,8 @@ final class TileLoader {
             }
             // NZ Topo prints different maps per zoom (Topo250 out, Topo50 in): finer
             // resident tiles never stand in for a wanted coarser one.
-            if !(!source.geometry && settings.base == .TOPO) && covered(source, fallbacks.contains(source)) { continue }
+            // A stand-in is drawn sharp: the coarse backdrop under it does not count.
+            if !(!source.geometry && settings.base == .TOPO) && covered(source, fallbacks.contains(source) && standIns[source] == nil) { continue }
             if let retry = failures[source], retry > now { continue }
             schedule(source, rank < 8 ? .veryHigh : rank < 64 ? .high : .normal)
         }
@@ -448,7 +469,15 @@ final class TileLoader {
             let attempt = (attempts[source] ?? 0) + 1; attempts[source] = attempt
             let wait = TileRetryPolicy.shouldRetry(attempt, status: status) ? Double(TileRetryPolicy.delayMillis(attempt)) / 1000 : 60
             failures[source] = Date().addingTimeInterval(wait)
+            // One stand-in serves every tile under it (one lookup, not one per failing tile).
+            let rank = standIns.keys.contains { $0.geometry == source.geometry && $0.id.z < source.id.z && $0.id.contains(source.id) } ? nil : ranks[source]
             lock.unlock()
+            // Drawn meanwhile: the nearest coarser tile that can be had (a saved region's, offline).
+            if let rank = rank, let id = CachedFallback.standIn(source.id, { self.savedLocally($0, source.geometry) }) {
+                let s = Source(id: id, geometry: source.geometry)
+                lock.lock(); let added = standIns[s] == nil; if added { standIns[s] = rank }; lock.unlock()
+                if added { onReady() }
+            }
             NSLog("Razorback: tile %@ %@ failed: %@", source.geometry ? "terrain" : "image", source.id.description, "\(error)")
         }
     }

@@ -27,6 +27,23 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         fun gpu() = GpuUploadQueue.Id(z,x,y)
     }
     private data class Source(val id:Id,val geometry:Boolean)
+    /** Wanted tiles that could not load (offline, or finer than a saved region holds): the
+     * coarser tile drawn in their place, with its rank. Without them the map fell back to the
+     * coarse backdrop (zoom 10 at most): a region saved at Maximum showed zoom 10 imagery and
+     * terrain once the view wanted zoom 18 or 19. */
+    private val standIns=ConcurrentHashMap<Source,Int>()
+    /** Whether the phone holds [id]'s files (a saved region): its photo, or its elevation. */
+    private fun savedLocally(id:Id,geometry:Boolean):Boolean=runCatching{
+        val urls=if(geometry)DemSampling.footprint(id.z,id.x,id.y,DemSampling.terrainSourceZoom(id.z)).map{linz("elevation",Id(it.z,it.x,it.y),"png")}
+            else imagery.inputs(id.z,id.x,id.y).take(1)
+        val keys=offline.keysOf(urls).distinct();keys.isNotEmpty()&&offline.existing(keys).size==keys.size
+    }.getOrDefault(false)
+    private fun addStandIn(source:Source,rank:Int){
+        // One stand-in serves every tile under it (one lookup, not one per failing tile).
+        if(standIns.keys.any{it.geometry==source.geometry&&it.id.z<source.id.z&&it.id.gpu().contains(source.id.gpu())})return
+        val id=CachedFallback.standIn(source.id.gpu()){savedLocally(Id(it.z,it.x,it.y),source.geometry)}?:return
+        if(standIns.putIfAbsent(Source(Id(id.z,id.x,id.y),source.geometry),rank)==null)view.post{cameraChanged()}
+    }
     // Automatic HTTP cache is disposable. Saved regions/packs are never evicted here.
     private val preferences=context.getSharedPreferences("display",0)
     // Fixed at the defaults (the sliders left Advanced): 15 moving, 20 still, 2 background.
@@ -380,6 +397,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                     val attempt=((failures[source]?.attempts?:0)+1).coerceAtMost(1000);val delay=TileRetryPolicy.delayMillis(attempt)
                     val failure=Failure(attempt,android.os.SystemClock.elapsedRealtime()+delay)
                     failures[source]=failure
+                    // Drawn meanwhile: the nearest coarser tile that can be had (a saved region's, offline).
+                    addStandIn(source,priority)
                     if(!offlineOnly&&TileRetryPolicy.shouldWake(attempt,e))runCatching{scheduler.schedule({
                         // Only the current wanted failure may wake a stationary
                         // view; canceled/replaced work must not revive old demand.
@@ -463,7 +482,10 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         }
         // A terrain-only plan is not cached: once imagery is ready the same camera plans both.
         val plan=if(imageryOk)plans.get(key){build(true)}else build(false)
-        val ranked=plan.ranked
+        // Stand-ins for tiles that could not load, while those are still wanted.
+        val needed=if(standIns.isEmpty())emptyMap() else CachedFallback.neededStandIns(standIns,plan.ranked.keys,{it.id.gpu()},{a,b->a.geometry==b.geometry})
+        standIns.keys.retainAll(needed.keys)
+        val ranked=if(needed.isEmpty())plan.ranked else LinkedHashMap(plan.ranked).also{m->for((s,r)in needed)m.merge(s,r){a,b->minOf(a,b)}}
         val prior=previousPose
         // Publish the whole camera generation before any freed network slot
         // is reused. Only memory lookups, queue operations and async scheduling
@@ -497,7 +519,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
             for(task in jobs.values){if(task.source in wanted)task.promote(ranked[task.source]?:0)else if(task.source in warmWanted&&idleWork&&!view.gestureInProgress){}else if(task !in returning)task.cancel()else task.park()}
             for((source,priority)in ranked.entries.sortedBy{it.value}){
                 if(resident(source))continue
-                val fallback=source in fallbackSources
+                // A stand-in is drawn sharp: the coarse backdrop under it does not count.
+                val fallback=source in fallbackSources&&source !in standIns
                 // NZ Topo prints different maps per zoom (Topo250 out, Topo50 in):
                 // finer resident tiles never stand in for a wanted coarser one.
                 if(if(!source.geometry&&mapSettings.state.base==MapSettings.Base.TOPO)view.hasResidentTile(source.id.gpu(),false)else view.hasResidentCoverage(source.id.gpu(),source.geometry,!fallback))continue

@@ -137,6 +137,14 @@ enum ResidentCoverage {
 
 /// The nearest ancestor with a value (walks keys only). (CachedFallback.kt)
 enum CachedFallback {
+    /// The coarser tile to draw where [target] cannot be had (offline, or finer than a saved
+    /// region holds): the nearest ancestor [saved] says is on the phone, else the parent (one
+    /// level up; the next failure climbs again). Nil at zoom 0.
+    static func standIn(_ target: TileId, _ saved: (TileId) -> Bool) -> TileId? {
+        if target.z <= 0 { return nil }
+        var id = target.parent
+        while true { if saved(id) { return id }; if id.z == 0 { return target.parent }; id = id.parent }
+    }
     static func nearest<T>(_ target: TileId, _ lookup: (TileId) -> T?) -> (TileId, T)? {
         var id = target
         while id.z > 0 { id = id.parent; if let v = lookup(id) { return (id, v) } }
