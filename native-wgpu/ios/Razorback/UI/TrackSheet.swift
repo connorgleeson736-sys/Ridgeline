@@ -424,6 +424,12 @@ final class TrackSheet: NSObject {
     private var headerTop: NSLayoutConstraint?
     /// With Back showing (top left), the name sits a little lower, clear of the arrow.
     private func spaceBack() { let top: CGFloat = backButton.isHidden ? 0 : 8; if headerTop?.constant != top { headerTop?.constant = top } }
+    /// The track or walk shown now (not a hut or Te Araroa page): its line, and how to come
+    /// back to its page with the map left where it is. Nil when none is up.
+    func trackShown() -> ([Coordinate], () -> Void)? {
+        guard visible, !currentIsHut, !currentTa, let again = current, lineNow.count >= 2 else { return nil }
+        return (lineNow, { [weak self] in self?.restoring = true; self?.keepView = true; again() })
+    }
     /// Back (top left) to [again], outside the sheet: the route this page was opened over.
     func backTo(_ again: @escaping () -> Void) {
         stack.insert(("Route", { [weak self] in self?.restoring = false; self?.keepView = false; self?.hide(); again() }), at: 0); returnTo = nil

@@ -45,7 +45,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     /** Shows Back to [again] (the route this waypoint card was opened over) while the card is up. */
     fun backTo(again:()->Unit){if(mode!=Mode.WAYPOINT)return;detour=again;backArrow.visibility=View.VISIBLE
         // The name (raised into the grip's strip) drops below the arrow, with a little room.
-        (content.getChildAt(0)?.layoutParams as? LinearLayout.LayoutParams)?.let{it.topMargin=dp(6);content.getChildAt(0).requestLayout()}}
+        (content.getChildAt(0)?.layoutParams as? LinearLayout.LayoutParams)?.let{it.topMargin=dp(14);content.getChildAt(0).requestLayout()}}
     /** The bar closed (× , Back, or another bar opening). */
     var onHidden:()->Unit={}
     private val close=TextView(activity).apply{text="×";contentDescription="Close";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);isClickable=true;background=NativeUi.pressable(activity,null)}
@@ -104,12 +104,15 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     }
     private fun showHint(words:String,cancel:()->Unit){
         placeHint?.let{(it.parent as? ViewGroup)?.removeView(it)}
-        val view=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(9),dp(16),dp(9));elevation=dp(6).toFloat()
-            background=NativeUi.background(activity,NativeUi.ink,16)
-            addView(TextView(activity).apply{text=words;textSize=13.5f;setTypeface(null,Typeface.BOLD);setTextColor(NativeUi.onInk)})
-            addView(TextView(activity).apply{text="Cancel";textSize=13.5f;setTextColor(NativeUi.onInk);alpha=.7f;setPadding(dp(14),0,0,0)})
+        // One compact line (the words at their size), a little below the top buttons; Cancel in red.
+        val view=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(6),dp(12),dp(6));elevation=dp(6).toFloat()
+            background=NativeUi.background(activity,NativeUi.ink,14)
+            addView(TextView(activity).apply{text=words;textSize=13.5f;setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));setTextColor(NativeUi.onInk);maxLines=1;ellipsize=TextUtils.TruncateAt.END},LinearLayout.LayoutParams(0,-2,1f))
+            addView(TextView(activity).apply{text="Cancel";textSize=13.5f;setTypeface(null,Typeface.BOLD);setTextColor(NativeUi.orange);maxLines=1;setPadding(dp(10),0,0,0)})
             isClickable=true;contentDescription="$words. Cancel";setOnClickListener{cancel()}}
         placeHint=view;Popups.add(activity,view)
+        // Wider than the column between the top buttons (it sits below them), so it fits on one line.
+        (view.layoutParams as? LinearLayout.LayoutParams)?.let{it.width=-2;it.topMargin=dp(8);it.leftMargin=-dp(40);it.rightMargin=-dp(30);view.layoutParams=it}
     }
     // ---- Waypoints along a track ----
     /** Saved waypoints within [max] metres of [line]: (distance along, name, kind) for its profile. */
@@ -165,7 +168,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         top.addView(backArrow,FrameLayout.LayoutParams(-2,dp(28),Gravity.START or Gravity.CENTER_VERTICAL))
         panel.addView(top,LinearLayout.LayoutParams(-1,dp(26)))
         panel.addView(content,LinearLayout.LayoutParams(-1,-2))
-        close.setOnClickListener{val back=afterTrack;hide();back?.invoke()}
+        close.setOnClickListener{val back=afterTrack?:detour;hide();back?.invoke()}
         backArrow.setOnClickListener{val back=detour;hide();back?.invoke()}
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
         // The bar rides above the keyboard while a field in it is typed in.

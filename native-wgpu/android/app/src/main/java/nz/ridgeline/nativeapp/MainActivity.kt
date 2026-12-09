@@ -22,6 +22,8 @@ class MainActivity:Activity(){
     private lateinit var layersUi:LayersUi
     private lateinit var mapLayers:MapLayers
     private lateinit var field:FieldUi
+    /** A track kept drawn under a waypoint opened from it. */
+    private var keptTrack=false
     private lateinit var avalanche:AvalancheUi
     /** The trail is loaded: its pages can open (set up once the sheet exists). */
     private var teAraroaReady:(TeAraroa)->Unit={}
@@ -237,8 +239,13 @@ class MainActivity:Activity(){
         // A waypoint for a route keeps the route drawn; one tapped over a route has Back to it.
         // A waypoint tapped over a route (or a waypoint being added to it): the route stays open
         // and drawn, its sheet put away; × or Back (top left) returns to it.
-        field.onShown={trackSheet.hide();offlineUi.back();layersUi.dismiss();if(planner.parkRoute()&&!field.forRoute)field.backTo{}}
-        field.onHidden={planner.returnToRoute()}
+        // A waypoint tapped from a track: the track stays drawn, and × or Back returns to its page.
+        field.onShown={val track=trackSheet.trackShown()
+            trackSheet.hide();offlineUi.back();layersUi.dismiss()
+            val parked=planner.parkRoute()
+            if(track!=null){planner.highlightTrack(track.first);keptTrack=true;field.backTo{track.second()}}
+            else if(parked&&!field.forRoute)field.backTo{}}
+        field.onHidden={if(keptTrack){keptTrack=false;planner.highlightTrack(null)};planner.returnToRoute()}
         field.onCover={cover->planner.onMapCover(cover)}
         field.onInset={terrain.bottomInset=it}
         planner.savedWaypoints={box,close->field.fillWaypoints(box,close)}

@@ -17,6 +17,8 @@ final class MapViewController: UIViewController {
     private let topNotes = UIStackView()
     private var trackSheet: TrackSheet!
     private var planner: PlannerUi?
+    /// A track kept drawn under a waypoint opened from it.
+    private var keptTrack = false
     private var offlineUi: OfflineUi!
     private var field: FieldUi?
     private var avalanche: AvalancheUi!
@@ -139,12 +141,20 @@ final class MapViewController: UIViewController {
             let field = FieldUi(root, mapHost, terrain, planner); self.field = field
             // A waypoint for a route keeps the route drawn; one tapped over a route has Back to it.
             field.onShown = { [weak self, weak offline, weak field] in
-                self?.trackSheet.hide(); _ = offline?.back(); self?.layersUi.dismiss()
+                guard let self = self else { return }
+                let track = self.trackSheet.trackShown()
+                self.trackSheet.hide(); _ = offline?.back(); self.layersUi.dismiss()
                 // A waypoint tapped over a route (or one being added to it): the route stays open
-                // and drawn, its sheet put away; × or Back (top left) returns to it.
-                if self?.planner?.parkRoute() == true && field?.forRoute != true { field?.backTo {} }
+                // and drawn, its sheet put away; × or Back (top left) returns to it. One tapped
+                // from a track: the track stays drawn, and × or Back returns to its page.
+                let parked = self.planner?.parkRoute() == true
+                if let (line, again) = track { self.planner?.highlightTrack(line); self.keptTrack = true; field?.backTo(again) }
+                else if parked && field?.forRoute != true { field?.backTo {} }
             }
-            field.onHidden = { [weak self] in self?.planner?.returnToRoute() }
+            field.onHidden = { [weak self] in
+                if self?.keptTrack == true { self?.keptTrack = false; self?.planner?.highlightTrack(nil) }
+                self?.planner?.returnToRoute()
+            }
             field.onCover = { [weak self] cover in self?.mapCover(cover) }
             field.onInset = { [weak self] inset in guard let terrain = self?.terrain else { return }; terrain.bottomInset = Int(Double(inset) * terrain.pixelScaleValue) }
             planner.savedWaypoints = { [weak field] box, close in field?.fillWaypoints(box, close) }

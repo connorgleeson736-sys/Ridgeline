@@ -421,6 +421,12 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         current=again;currentIsHut=hut;currentLabel=label;currentTa=ta;taBack=false
         backButton.text="";backButton.contentDescription="Back to ${stack.lastOrNull()?.first.orEmpty()}";backButton.visibility=if(stack.isEmpty())View.GONE else View.VISIBLE;spaceBack()
     }
+    /** The track or walk shown now (not a hut or Te Araroa page): its line, and how to come
+     * back to its page with the map left where it is. Null when none is up. */
+    fun trackShown():Pair<List<Coordinate>,()->Unit>?{
+        val again=current;if(!visible||currentIsHut||currentTa||again==null||lineNow.size<2)return null
+        return lineNow to {restoring=true;keepView=true;again()}
+    }
     /** Back (top left) to [again], outside the sheet: the route this page was opened over. */
     fun backTo(again:()->Unit){
         stack.add(0,"Route" to {restoring=false;keepView=false;hide();again()});returnTo=null

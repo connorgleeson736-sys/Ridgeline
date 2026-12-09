@@ -78,7 +78,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         let notch = UIView(); notch.backgroundColor = NativeUi.grip; notch.layer.cornerRadius = 2
         grip.pin(notch, width: 32, height: 4, centerX: true); notch.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
         let x = ActionButton(type: .system); x.setTitle("×", for: .normal); x.titleLabel?.font = NativeUi.buttonFont(19); x.setTitleColor(NativeUi.ink, for: .normal)
-        x.accessibilityLabel = "Close"; x.action = { [weak self] in let back = self?.afterTrack; self?.hide(); back?() }
+        x.accessibilityLabel = "Close"; x.action = { [weak self] in let back = self?.afterTrack ?? self?.detour; self?.hide(); back?() }
         grip.pin(x, top: 0, bottom: 0, trailing: 0, width: 46)
         // Back (top left, as the track sheet's) to the route a waypoint was tapped over.
         NativeUi.back(backArrow, "", to: "route"); backArrow.isHidden = true
@@ -622,12 +622,16 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     private func showHint(_ words: String, _ cancelled: @escaping () -> Void) {
         placeHint?.removeFromSuperview()
         let view = TapRow(cancelled)
-        view.backgroundColor = NativeUi.ink; view.layer.cornerRadius = 16; view.elevate(6)
-        let row = NativeUi.row(spacing: 14); row.isUserInteractionEnabled = false; row.alignment = .center
-        row.addArrangedSubview(NativeUi.text(words, 13.5, color: NativeUi.onInk, bold: true))
-        let cancel = NativeUi.text("Cancel", 13.5, color: NativeUi.onInk); cancel.alpha = 0.7
+        // One compact line (the words at their size), a little lower; Cancel in red.
+        view.backgroundColor = NativeUi.ink; view.layer.cornerRadius = 14; view.elevate(6)
+        let row = NativeUi.row(spacing: 10); row.isUserInteractionEnabled = false; row.alignment = .center
+        let label = NativeUi.text(words, 13.5, color: NativeUi.onInk); label.font = NativeUi.buttonFont(13.5); label.numberOfLines = 1
+        row.addArrangedSubview(label)
+        let cancel = NativeUi.text("Cancel", 13.5, color: NativeUi.orange, bold: true); cancel.numberOfLines = 1
+        cancel.setContentCompressionResistancePriority(.required, for: .horizontal)
         row.addArrangedSubview(cancel)
-        view.pin(row, top: 9, leading: 16, bottom: 9, trailing: 16)
+        view.pin(row, top: 6, leading: 12, bottom: 6, trailing: 12)
+        view.transform = CGAffineTransform(translationX: 0, y: 8)
         view.isAccessibilityElement = true; view.accessibilityLabel = "\(words). Cancel"
         Popups.add(view); placeHint = view
     }
@@ -655,7 +659,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     func backTo(_ again: @escaping () -> Void) {
         if mode != .waypoint { return }; detour = again; backArrow.isHidden = false
         // The name (raised into the grip's strip) drops below the arrow, with a little room.
-        if let raised = content.arrangedSubviews.first { for c in raised.constraints where c.firstAttribute == .top && c.constant < 0 { c.constant = 6 } }
+        if let raised = content.arrangedSubviews.first { for c in raised.constraints where c.firstAttribute == .top && c.constant < 0 { c.constant = 14 } }
     }
     /// The bar closed (×, Back, or another bar opening).
     var onHidden: () -> Void = {}
