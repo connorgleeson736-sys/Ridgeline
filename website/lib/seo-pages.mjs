@@ -32,31 +32,31 @@ function climbBetween(pct, a, b) {
   for (let k = i + 1; k <= j; k++) { const d = a <= b ? pct[k] - pct[k - 1] : pct[k - 1] - pct[k]; if (d > 0) up += d; }
   return up;
 }
-/** The route as the map draws it and its plain-English summary (from data/walk-elevation.json.gz). */
+/** The route (as the map draws it) and its plain-English summary (from data/walk-elevation.json.gz). */
 function routeText(w, e, route) {
-  const [total, ascent, descent, high, low, pct] = e;
+  const [total, ascent, descent, high, , pct] = e;
   const dist = (w.distance || '').toLowerCase();
   const shape = w.shape === 'loop' || w.shape === 'circuit' || /\b(loop|circuit)\b/.test(dist) ? 'loop' : /\breturn\b/.test(dist) || w.shape === 'return' ? 'return' : 'one-way';
   const perKm = ascent / Math.max(total / 1000, 0.5);
-  const feel = perKm < 15 ? 'mostly flat' : perKm < 40 ? 'gently up and down' : perKm < 80 ? 'with some solid climbs' : 'steep';
-  const name = esc(the(w.name, true));
-  const peakAt = pct.indexOf(Math.max(...pct)), start = pct[0], end = pct[100];
-  const lines = [];
-  if (shape === 'loop') lines.push(`${name} is a ${km(total)} loop, ${feel}: it climbs about ${metresText(ascent)} in all.`);
-  else if (shape === 'return') lines.push(`${name} is ${km(total)} each way, ${feel}: about ${metresText(ascent)} of climbing on the way in and ${metresText(descent)} on the way out.`);
-  else lines.push(`${name} is ${km(total)} one way and ${feel}: from one end it climbs about ${metresText(ascent)} and descends ${metresText(descent)}.`);
+  const feel = perKm < 15 ? 'is mostly flat' : perKm < 40 ? 'is gently up and down' : perKm < 80 ? 'has some solid climbs' : 'is steep';
+  const start = pct[0], end = pct[100], peakAt = pct.indexOf(Math.max(...pct));
+  // The ends named by their heights ("the 480 m end"), where they differ.
+  const ends = metresText(start) !== metresText(end) ? [`the ${metresText(start)} end`, `the ${metresText(end)} end`] : ['one end', 'the other'];
+  // DOC's distance is in the facts; the mapped length only where DOC gives none.
+  const length = /\d\s*km/.test(dist) ? '' : shape === 'loop' ? `${km(total)} loop` : shape === 'return' ? `${km(total)} each way` : `${km(total)} one way`;
+  const lines = [`${esc(the(w.name, true))}${length ? `, ${an(length)} ${length},` : ''} ${feel}.`];
+  if (shape === 'loop') lines.push(`It starts and finishes at about ${metresText(start)} above sea level and climbs about ${metresText(ascent)} in all.`);
+  else if (shape === 'return') lines.push(`It starts at about ${metresText(start)} above sea level and ends at ${metresText(end)}: about ${metresText(ascent)} of climbing on the way in and ${metresText(descent)} on the way back.`);
+  else lines.push(`One end is at about ${metresText(start)} above sea level and the other at ${metresText(end)}. Walked from ${ends[0]} it climbs about ${metresText(ascent)} and descends ${metresText(descent)}.`);
   const highAt = (peakAt / 100) * total;
-  let heights = shape === 'loop' ? `It starts and finishes at about ${metresText(start)} above sea level` : `One end is at about ${metresText(start)} above sea level and the other at ${metresText(end)}`;
-  heights += high - Math.max(start, end) >= 30 && highAt > 300 && total - highAt > 300 ? `; the highest point, ${metresText(high)}, is ${kmIn(highAt)} from the ${shape === 'one-way' ? 'first' : 'start'}.` : `; it tops out at ${metresText(high)}.`;
-  lines.push(heights);
-  // The steepest kilometre (on routes of 3 km or more).
+  if (high - Math.max(start, end) >= 30 && highAt > 300 && total - highAt > 300) lines.push(`The highest point, ${metresText(high)}, is ${kmIn(highAt)} from ${shape === 'one-way' ? ends[0] : 'the start'}.`);
   if (total >= 3000) {
     const w1 = Math.max(1, Math.round(100000 / total));
     let best = 0;
     for (let i = 0; i + w1 <= 100; i++) best = Math.max(best, Math.abs(pct[i + w1] - pct[i]));
     if (best >= 100) lines.push(`Its steepest kilometre gains or loses about ${metresText(best)}.`);
   }
-  return { shape, text: lines.join(' '), route, pct, total };
+  return { shape, text: lines.join(' '), route, pct, total, ends };
 }
 
 // ---- Geometry (lon/lat; metres on a local flat projection) ----
@@ -228,10 +228,12 @@ export function buildSeoPages({ here, appAssets, domain, mapHtml }) {
   const hutOnWalk = (h, w) => {
     const r = w.elev; if (!r) return '';
     const d = along(r.route, h.point), i = Math.max(0, Math.min(100, Math.round((d / r.total) * 100)));
+    const [first, second] = r.ends;
+    if (r.shape === 'loop' && Math.min(d, r.total - d) < 300) return 'at the start';
     if (r.shape === 'loop') return `${kmIn(d)} round the loop (or ${kmIn(r.total - d)} the other way)`;
-    if (d < 300) return r.shape === 'return' ? 'at the start' : 'at one end';
-    if (r.total - d < 300) return r.shape === 'return' ? `at the far end, ${kmIn(r.total)} in, with about ${metresText(climbBetween(r.pct, 0, 100))} of climbing` : `at one end; the other is ${kmIn(r.total)} away, with about ${metresText(climbBetween(r.pct, 0, 100))} of climbing`;
-    return r.shape === 'return' ? `${kmIn(d)} in, with about ${metresText(climbBetween(r.pct, 0, i))} of climbing` : `${kmIn(d)} from one end (about ${metresText(climbBetween(r.pct, 0, i))} of climbing) and ${kmIn(r.total - d)} from the other (about ${metresText(climbBetween(r.pct, 100, i))})`;
+    if (d < 300) return r.shape === 'return' ? 'at the start' : `at ${first}`;
+    if (r.total - d < 300) return r.shape === 'return' ? `at the far end, ${kmIn(r.total)} in, with about ${metresText(climbBetween(r.pct, 0, 100))} of climbing` : `at ${second}, ${kmIn(r.total)} from ${first} with about ${metresText(climbBetween(r.pct, 0, 100))} of climbing`;
+    return r.shape === 'return' ? `${kmIn(d)} in, with about ${metresText(climbBetween(r.pct, 0, i))} of climbing` : `${kmIn(d)} from ${first} (about ${metresText(climbBetween(r.pct, 0, i))} of climbing) and ${kmIn(r.total - d)} from ${second} (about ${metresText(climbBetween(r.pct, 100, i))})`;
   };
   // Regions: DOC's region of the nearest hut (huts carry it; walks do not).
   const regionAt = (p) => { let best = null, d = 60000; if (!p) return ''; for (const h of huts) { if (!h.region) continue; const e = metres(p, h.point); if (e < d) { d = e; best = h.region; } } return best || ''; };
