@@ -27,7 +27,10 @@ for n in root.iter('node'):
             print(a,b,c,d) if box else print((a+c)//2,(b+d)//2);sys.exit(0)
 EOF
 }
-tapon(){ local p; for _ in 1 2 3 4 5; do p=$(find "$1" "$2"); [ -n "$p" ] && { adb shell input tap $p; return 0; }; sleep 1; done; echo "not found: $1 $2"; return 1; }
+# The emulator's own launcher sometimes stops answering on the software GPU; its
+# "isn't responding" dialog covers the app: wait for it (the app is not the one stuck).
+unstick(){ local w; [ -n "$(find contains "isn't responding")" ] && { w=$(find eq "Wait"); [ -n "$w" ] && { adb shell input tap $w; echo "dismissed a system 'not responding' dialog"; sleep 1; }; }; }
+tapon(){ local p; unstick; for _ in 1 2 3 4 5; do p=$(find "$1" "$2"); [ -n "$p" ] && { adb shell input tap $p; return 0; }; sleep 1; done; echo "not found: $1 $2"; return 1; }
 at(){ echo $(( W * $1 / 100 )) $(( H * $2 / 100 )); }
 type_text(){ adb shell input text "$(printf %s "$1" | sed 's/ /%s/g')"; }
 
