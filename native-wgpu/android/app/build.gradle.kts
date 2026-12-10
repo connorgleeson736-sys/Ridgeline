@@ -37,14 +37,19 @@ android {
   keyAlias=providers.environmentVariable("RIDGELINE_UPLOAD_KEY_ALIAS").get()
   keyPassword=providers.environmentVariable("RIDGELINE_UPLOAD_KEY_PASSWORD").orElse(providers.environmentVariable("RIDGELINE_UPLOAD_STORE_PASSWORD")).get()
  }
- // Device checkpoints: not debuggable, so ART fully optimizes app code and
- // CheckJNI stays off. Same sources, assets and native libraries as debug;
- // R8 stays off so JNI entry points and reflection are untouched.
+ // Release and device checkpoints are shrunk and obfuscated by R8 (proguard-rules.pro
+ // keeps the JNI entry points, NativeBridge's native methods, by name). The mapping
+ // for reading crash stack traces: build/outputs/mapping/<type>/mapping.txt.
+ // Checkpoints are not debuggable, so ART fully optimizes app code and CheckJNI stays off.
  buildTypes {
-  getByName("release") {if(upload!=null)signingConfig=signingConfigs.getByName("upload")}
+  getByName("release") {
+   if(upload!=null)signingConfig=signingConfigs.getByName("upload")
+   isMinifyEnabled=true; isShrinkResources=true
+   proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"),"proguard-rules.pro")
+  }
   create("performance") {
    initWith(getByName("release"))
-   isDebuggable=false; isJniDebuggable=false; isMinifyEnabled=false; isShrinkResources=false
+   isDebuggable=false; isJniDebuggable=false
    signingConfig=signingConfigs.getByName("debug")
    matchingFallbacks+=listOf("release")
   }

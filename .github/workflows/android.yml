@@ -89,6 +89,13 @@ jobs:
         with:
           name: android
           path: Razorback-Maps-*-Base.apk*
+      # R8's mapping, to read the APK's crash stack traces (obfuscated names).
+      - uses: actions/upload-artifact@v4
+        if: steps.keys.outputs.ready == 'true'
+        with:
+          name: android-r8-mapping
+          path: native-wgpu/android/app/build/outputs/mapping/performance/mapping.txt
+          if-no-files-found: warn
       - name: Play Store bundle (when asked for, with the upload key)
         if: steps.keys.outputs.ready == 'true' && inputs.play_bundle && env.ANDROID_UPLOAD_KEYSTORE != ''
         continue-on-error: true

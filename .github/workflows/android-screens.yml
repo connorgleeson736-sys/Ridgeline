@@ -12,6 +12,10 @@ on:
       - 'native-wgpu/tools/android-screens.sh'
       - '.github/workflows/android-screens.yml'
   workflow_dispatch:
+    inputs:
+      build_type:
+        description: "debug, or performance (the downloadable APK's build: R8-shrunk, not debuggable)"
+        default: debug
 concurrency:
   group: android-screens-${{ github.ref }}
   cancel-in-progress: true
@@ -41,10 +45,10 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "platforms;android-36" "build-tools;36.0.0" > /dev/null
           rustup target add x86_64-linux-android
-      - name: Emulator APK (x86_64, debug)
+      - name: Emulator APK (x86_64)
         env:
           RIDGELINE_ABIS: x86_64
-          RIDGELINE_BUILD_TYPE: debug
+          RIDGELINE_BUILD_TYPE: ${{ inputs.build_type || 'debug' }}
           RIDGELINE_SKIP_CHECKS: '1'
           RIDGELINE_TESTS_NONBLOCKING: '1'
           RIDGELINE_BUNDLE_OVERVIEWS: '0'
@@ -64,7 +68,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -skin 1206x2622
           script: |
             adb shell wm density 480
-            adb install -r -g native-wgpu/android/app/build/outputs/apk/debug/*.apk
+            adb install -r -g native-wgpu/android/app/build/outputs/apk/${{ inputs.build_type || 'debug' }}/*.apk
             adb shell pm grant nz.ridgeline.nativeapp android.permission.ACCESS_FINE_LOCATION || true
             bash native-wgpu/tools/android-screens.sh shots/UI
             adb logcat -d -b crash > shots/crash.txt || true
