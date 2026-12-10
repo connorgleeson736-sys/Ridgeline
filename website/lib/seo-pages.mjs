@@ -10,8 +10,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { hutName, named, namedOnly, pageText, HUT_METERS } from '../src/js/core/walks.js';
-import { along, length as lineLength } from '../src/js/core/geo.js';
-import { route as docRoute, stated } from '../src/js/core/docroute.js';
+import { along } from '../src/js/core/geo.js';
 import { walkQuery, walkLineQuery } from '../src/js/core/docquery.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -22,42 +21,6 @@ const list = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', 
 /** "the Routeburn Track" in a sentence; names like "Lake Waikaremoana Great Walk" too. */
 const the = (name, cap = false) => (/^the\b/i.test(name) || !/(track|walk|circuit|route|trail|loop|way|walkway|crossing|pass)$/i.test(name) ? name : `${cap ? 'The' : 'the'} ${name}`);
 const km = (m) => (m >= 10000 ? `${Math.round(m / 1000)} km` : `${(m / 1000).toFixed(1)} km`);
-// Heights and climbs, rounded as a reader would say them: to 10 m (5 m when small).
-const metresText = (m) => `${(Math.abs(m) < 100 ? Math.round(m / 5) * 5 : Math.round(m / 10) * 10).toLocaleString('en-NZ')} m`;
-const kmIn = (m) => (m < 1000 ? `${Math.max(100, Math.round(m / 100) * 100)} m` : km(m));
-/** Climbing between two points of a 101-height profile (every 1% of the route). */
-function climbBetween(pct, a, b) {
-  let up = 0;
-  const [i, j] = a <= b ? [a, b] : [b, a];
-  for (let k = i + 1; k <= j; k++) { const d = a <= b ? pct[k] - pct[k - 1] : pct[k - 1] - pct[k]; if (d > 0) up += d; }
-  return up;
-}
-/** The route as the map draws it and its plain-English summary (from data/walk-elevation.json.gz). */
-function routeText(w, e, route) {
-  const [total, ascent, descent, high, low, pct] = e;
-  const dist = (w.distance || '').toLowerCase();
-  const shape = w.shape === 'loop' || w.shape === 'circuit' || /\b(loop|circuit)\b/.test(dist) ? 'loop' : /\breturn\b/.test(dist) || w.shape === 'return' ? 'return' : 'one-way';
-  const perKm = ascent / Math.max(total / 1000, 0.5);
-  const feel = perKm < 15 ? 'mostly flat' : perKm < 40 ? 'gently up and down' : perKm < 80 ? 'with some solid climbs' : 'steep';
-  const name = esc(the(w.name, true));
-  const peakAt = pct.indexOf(Math.max(...pct)), start = pct[0], end = pct[100];
-  const lines = [];
-  if (shape === 'loop') lines.push(`${name} is a ${km(total)} loop, ${feel}: it climbs about ${metresText(ascent)} in all.`);
-  else if (shape === 'return') lines.push(`${name} is ${km(total)} each way, ${feel}: about ${metresText(ascent)} of climbing on the way in and ${metresText(descent)} on the way out.`);
-  else lines.push(`${name} is ${km(total)} one way and ${feel}: from one end it climbs about ${metresText(ascent)} and descends ${metresText(descent)}.`);
-  const highAt = (peakAt / 100) * total;
-  let heights = shape === 'loop' ? `It starts and finishes at about ${metresText(start)} above sea level` : `One end is at about ${metresText(start)} above sea level and the other at ${metresText(end)}`;
-  heights += high - Math.max(start, end) >= 30 && highAt > 300 && total - highAt > 300 ? `; the highest point, ${metresText(high)}, is ${kmIn(highAt)} from the ${shape === 'one-way' ? 'first' : 'start'}.` : `; it tops out at ${metresText(high)}.`;
-  lines.push(heights);
-  // The steepest kilometre (on routes of 3 km or more).
-  if (total >= 3000) {
-    const w1 = Math.max(1, Math.round(100000 / total));
-    let best = 0;
-    for (let i = 0; i + w1 <= 100; i++) best = Math.max(best, Math.abs(pct[i + w1] - pct[i]));
-    if (best >= 100) lines.push(`Its steepest kilometre gains or loses about ${metresText(best)}.`);
-  }
-  return { shape, text: lines.join(' '), route, pct, total };
-}
 
 // ---- Geometry (lon/lat; metres on a local flat projection) ----
 const R = 6371008.8, rad = Math.PI / 180;
@@ -153,8 +116,6 @@ export function buildSeoPages({ here, appAssets, domain, mapHtml }) {
   const facts0 = existsSync(join(here, 'data/walk-facts.json')) ? JSON.parse(readFileSync(join(here, 'data/walk-facts.json'), 'utf8')) : {};
   const compiled = JSON.parse(readFileSync(join(appAssets, 'walks/walks.json'), 'utf8')).walks;
   const ta = existsSync(join(here, 'data/te-araroa.json')) ? JSON.parse(readFileSync(join(here, 'data/te-araroa.json'), 'utf8')) : null;
-  const elevFile = join(here, 'data/walk-elevation.json.gz');
-  const elev = existsSync(elevFile) ? JSON.parse(gunzipSync(readFileSync(elevFile))) : { walks: {}, huts: {} };
   const taNotes = existsSync(join(here, 'data/te-araroa-sections.json.gz')) ? JSON.parse(gunzipSync(readFileSync(join(here, 'data/te-araroa-sections.json.gz')))) : {};
 
   // ---- Huts ----
@@ -180,7 +141,7 @@ export function buildSeoPages({ here, appAssets, domain, mapHtml }) {
     const name = o.title || w.name; if (!name) continue;
     const lines = w.lines.filter((l) => l.length > 1);
     const way = (compiled[guid]?.ways || []).find((x) => x.main) || (compiled[guid]?.ways || [])[0];
-    walks.push({ guid, name, slug: slugify(name), lines, point: w.point || lines[0]?.[0] || null, level: o.level || f[2] || w.difficulty, time: o.time || f[1] || w.time, distance: o.distance || f[0] || way?.distance || '', shape: compiled[guid]?.kind || way?.shape || '', dogs: o.dogs || f[3] || '', intro: o.intro || '', target: stated(o.distance || f[0] || ''), pageLines: docPages[guid]?.l || [], image: (o.image && o.image !== 'https://www.doc.govt.nz') ? o.image : w.thumb });
+    walks.push({ guid, name, slug: slugify(name), lines, point: w.point || lines[0]?.[0] || null, level: o.level || f[2] || w.difficulty, time: o.time || f[1] || w.time, distance: o.distance || f[0] || way?.distance || '', shape: compiled[guid]?.kind || way?.shape || '', dogs: o.dogs || f[3] || '', intro: o.intro || '', image: (o.image && o.image !== 'https://www.doc.govt.nz') ? o.image : w.thumb });
   }
   const walkSeen = new Map();
   for (const w of walks.sort((a, b) => a.name.localeCompare(b.name))) { const n = walkSeen.get(w.slug) || 0; walkSeen.set(w.slug, n + 1); if (n) w.slug = `${w.slug}-${n + 1}`; }
@@ -212,27 +173,6 @@ export function buildSeoPages({ here, appAssets, domain, mapHtml }) {
     for (const h of [...new Set(list)].sort((p, q) => along(main, p.point) - along(main, q.point))) { w.huts.push(h); h.walks.push(w); }
     w.length = length(w.lines);
   }
-  // The route (as the map and tools/walk-elevation.mjs draw it), its heights and summary;
-  // each hut on it with its distance from either end and the climbing to reach it.
-  for (const w of walks) {
-    const e = elev.walks[w.guid];
-    if (!e) continue;
-    const paths = (w.lines.length ? w.lines : w.pageLines).filter((l) => Array.isArray(l) && l.length >= 2);
-    const route = paths.length ? docRoute(paths, w.target) : [];
-    if (route.length < 2 || Math.abs(lineLength(route) - e[0]) > Math.max(50, e[0] * 0.02)) continue; // not the route measured
-    w.elev = routeText(w, e, route);
-    w.climb = e[1]; w.high = e[3];
-  }
-  const hutHeight = (h) => elev.huts[`${h.point[0]},${h.point[1]}`];
-  /** Where a hut is on a walk's route, in words. */
-  const hutOnWalk = (h, w) => {
-    const r = w.elev; if (!r) return '';
-    const d = along(r.route, h.point), i = Math.max(0, Math.min(100, Math.round((d / r.total) * 100)));
-    if (r.shape === 'loop') return `${kmIn(d)} round the loop (or ${kmIn(r.total - d)} the other way)`;
-    if (d < 300) return r.shape === 'return' ? 'at the start' : 'at one end';
-    if (r.total - d < 300) return r.shape === 'return' ? `at the far end, ${kmIn(r.total)} in, with about ${metresText(climbBetween(r.pct, 0, 100))} of climbing` : `at one end; the other is ${kmIn(r.total)} away, with about ${metresText(climbBetween(r.pct, 0, 100))} of climbing`;
-    return r.shape === 'return' ? `${kmIn(d)} in, with about ${metresText(climbBetween(r.pct, 0, i))} of climbing` : `${kmIn(d)} from one end (about ${metresText(climbBetween(r.pct, 0, i))} of climbing) and ${kmIn(r.total - d)} from the other (about ${metresText(climbBetween(r.pct, 100, i))})`;
-  };
   // Regions: DOC's region of the nearest hut (huts carry it; walks do not).
   const regionAt = (p) => { let best = null, d = 60000; if (!p) return ''; for (const h of huts) { if (!h.region) continue; const e = metres(p, h.point); if (e < d) { d = e; best = h.region; } } return best || ''; };
   for (const w of walks) w.region = w.huts.find((h) => h.region)?.region || regionAt(w.point);
@@ -294,11 +234,9 @@ export function buildSeoPages({ here, appAssets, domain, mapHtml }) {
     // (Named here; linked in the list of huts below.)
     if (w.huts.length) about += ` Huts along the way: ${list(w.huts.map((h) => esc(h.name)))}.`;
     if (secs.length) about += ` It is part of Te Araroa (${list(secs.map((s) => `<a href="${taUrl(s)}">${esc(s.name)}</a>`))}).`;
-    const desc = `${w.name}: ${[w.distance, w.time, w.elev && `${metresText(w.climb)} climb`, level].filter(Boolean).join(', ')}${w.region ? `, ${w.region}` : ''}. Map in 3D, huts along the way and the elevation profile.`;
+    const desc = `${w.name}: ${[w.distance, w.time, level].filter(Boolean).join(', ')}${w.region ? `, ${w.region}` : ''}. Map in 3D, huts along the way and the elevation profile.`;
     const doc = `https://www.doc.govt.nz/link/${w.guid.replace(/-/g, '')}.aspx`;
-    const hutLines = w.elev ? w.huts.map((h) => { const where = hutOnWalk(h, w), ht = hutHeight(h); return where ? `<li><a href="${hutUrl(h)}">${esc(h.name)}</a>: ${where}${ht != null ? `; the hut is at ${metresText(ht)}` : ''}.</li>` : ''; }).filter(Boolean) : [];
     const article = `<h3>About ${esc(the(w.name))}</h3><p>${about}</p>
-${w.elev ? `<h3>The route</h3><p>${w.elev.text}</p>${hutLines.length ? `<ul class="route-huts">${hutLines.join('')}</ul>` : ''}<p class="fine">Distances and heights measured along the track as mapped, on LINZ's elevation model.</p>` : ''}
 ${w.huts.length ? `<h3>Huts on ${esc(the(w.name))}</h3>${linkList(w.huts.map((h) => `<li><a href="${hutUrl(h)}">${esc(h.name)}</a>${h.bookable ? ' <span class="muted">bookable</span>' : ''}</li>`))}` : ''}
 ${secs.length ? `<h3>On Te Araroa</h3>${linkList(secs.map((s) => `<li><a href="${taUrl(s)}">Section ${s.n}: ${esc(s.name)}</a></li>`))}` : ''}
 ${near.length ? `<h3>Walks nearby</h3>${linkList(near.map(([v, d]) => `<li><a href="${walkUrl(v)}">${esc(v.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
@@ -310,7 +248,7 @@ ${hutsNear.length ? `<h3>Huts nearby</h3>${linkList(hutsNear.map(([h, d]) => `<l
       fetches: [`/data/{{dataVersion}}/walks/${w.guid}.json`, '/data/{{dataVersion}}/walks.json', walkQuery(w.guid), walkLineQuery(w.guid)],
       crumbs: [['Razorback Maps', '/'], ...regionCrumb(w.region), [w.name, walkUrl(w)]],
       sub: ['DOC walk', w.region].filter(Boolean).join(' · '),
-      summary: facts([['Distance', esc(w.distance)], ['Time', esc(w.time)], ['Grade', esc(level)], ['Climb', w.elev ? metresText(w.climb) : ''], ['Highest point', w.elev ? metresText(w.high) : ''], ['Huts', w.huts.length ? String(w.huts.length) : ''], ['Dogs', esc(w.dogs)]], ' place-summary'),
+      summary: facts([['Distance', esc(w.distance)], ['Time', esc(w.time)], ['Grade', esc(level)], ['Huts', w.huts.length ? String(w.huts.length) : ''], ['Dogs', esc(w.dogs)]], ' place-summary'),
       jsonld: { '@context': 'https://schema.org', '@graph': [
         { '@type': 'TouristAttraction', name: w.name, url: `${D}${walkUrl(w)}`, description: strip(about), ...(w.point ? { geo: { '@type': 'GeoCoordinates', latitude: w.point[1], longitude: w.point[0] } } : {}), ...(w.image ? { image: w.image } : {}), isAccessibleForFree: true, touristType: 'Trampers' },
         crumbList([['Razorback Maps', `${D}/`], ...regionCrumb(w.region).map(([n, u]) => [n, `${D}${u}`]), [w.name, `${D}${walkUrl(w)}`]])] } }) });
@@ -324,13 +262,11 @@ ${hutsNear.length ? `<h3>Huts nearby</h3>${linkList(hutsNear.map(([h, d]) => `<l
     const where = [h.place, h.region].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', ');
     let about = `${esc(h.name)} is a DOC hut${where ? ` in ${esc(where)}` : ''}${h.bookable ? ' and must be booked' : ''}.`;
     if (h.walks.length) about += ` It is on ${list(h.walks.map((w) => `<a href="${walkUrl(w)}">${esc(the(w.name))}</a>`))}.`;
-    const height = hutHeight(h);
-    if (height != null) about += ` It sits at about ${metresText(height)} above sea level.`;
     if (h.ta) about += ` Te Araroa passes it at km ${Math.round(h.ta.km)}, in <a href="${taUrl(h.ta.section)}">${esc(h.ta.section.name)}</a>.`;
     const desc = `${h.name}${where ? `, ${where}` : ''}: ${h.bookable ? 'bookable DOC hut' : 'DOC hut'}${h.walks.length ? ` on ${the(h.walks[0].name)}` : ''}. Location, facilities, walks to it and huts nearby, in 3D.`;
     const article = `<h3>About ${esc(h.name)}</h3><p>${about}</p>
-${facts([['Booking', h.bookable ? 'Bookable – book with DOC' : 'Not bookable (first come, first served)'], ['Facilities', esc(h.facilities)], ['Height', height != null ? `${metresText(height)} above sea level` : ''], ['Location', `${h.point[1].toFixed(5)}, ${h.point[0].toFixed(5)}`]])}
-${h.walks.length ? `<h3>Walks to the hut</h3>${linkList(h.walks.map((w) => { const where = hutOnWalk(h, w); return `<li><a href="${walkUrl(w)}">${esc(w.name)}</a>${where ? `: the hut is ${where}.` : ''}${w.time ? ` <span class="muted">${esc(w.time)}</span>` : ''}</li>`; }))}` : ''}
+${facts([['Booking', h.bookable ? 'Bookable – book with DOC' : 'Not bookable (first come, first served)'], ['Facilities', esc(h.facilities)], ['Location', `${h.point[1].toFixed(5)}, ${h.point[0].toFixed(5)}`]])}
+${h.walks.length ? `<h3>Walks to the hut</h3>${linkList(h.walks.map((w) => `<li><a href="${walkUrl(w)}">${esc(w.name)}</a>${w.time ? ` <span class="muted">${esc(w.time)}</span>` : ''}</li>`))}` : ''}
 ${near.length ? `<h3>Huts nearby</h3>${linkList(near.map(([v, d]) => `<li><a href="${hutUrl(v)}">${esc(v.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
 ${walksNear.length ? `<h3>Walks nearby</h3>${linkList(walksNear.map(([w, d]) => `<li><a href="${walkUrl(w)}">${esc(w.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
 <p class="fine">Hut details from DOC (CC BY 4.0).${h.link ? ` <a href="${esc(h.link)}" rel="noopener">DOC's page for this hut, with bookings and alerts ↗</a> ·` : ''}</p>`;
