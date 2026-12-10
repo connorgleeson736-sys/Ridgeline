@@ -28,7 +28,7 @@ export const SITE = {
   // Google Play listing and the closed test's opt-in page, once they exist.
   playUrl: process.env.PLAY_URL || '',
   betaUrl: process.env.BETA_URL || '',
-  updated: '19 November 2026',
+  updated: '10 December 2026',
 };
 
 const defaults = JSON.parse(readFileSync(join(appAssets, 'map-defaults.json'), 'utf8'));
@@ -310,13 +310,15 @@ for (const { rel, html } of buildSeoPages({ here, appAssets, domain: SITE.domain
 // ---- Hosting: headers, sitemap, robots ----
 const connect = ["'self'", 'https://basemaps.linz.govt.nz', 'https://services1.arcgis.com', ...(esri ? [esriKey ? 'https://ibasemaps-api.arcgis.com' : 'https://services.arcgisonline.com'] : [])];
 if (overviewUrl) connect.push(new URL(overviewUrl).origin);
+// Cloudflare Web Analytics: Cloudflare adds its beacon script to each page and it
+// reports page views to cloudflareinsights.com (no cookies).
 const csp = [
   "default-src 'self'",
-  "script-src 'self'",
+  "script-src 'self' https://static.cloudflareinsights.com",
   "worker-src 'self' blob:",
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' data: blob: https://www.doc.govt.nz ${connect.slice(1).join(' ')}`,
-  `connect-src ${connect.join(' ')}`,
+  `connect-src ${connect.join(' ')} https://cloudflareinsights.com`,
   "font-src 'self'",
   "frame-ancestors 'none'",
   "base-uri 'self'",

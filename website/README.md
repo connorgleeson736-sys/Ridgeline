@@ -93,7 +93,9 @@ The map uses the old website's measured MapLibre settings (tile LOD, a pixel
 budget for the drawing buffer, no antialiasing), cancels tiles that leave the
 view, loads DOC data nearest the centre first, and does routing, elevation
 and search on worker threads. Scripts, styles and imagery are cached for a
-year under content-hashed paths. Pages carry no web fonts or third-party scripts.
+year under content-hashed paths. Pages carry no web fonts or third-party scripts, except Cloudflare Web Analytics'
+beacon, which Cloudflare adds to each page (allowed in the CSP; mentioned in the
+privacy policy).
 
 ## Test copy (no domain)
 
