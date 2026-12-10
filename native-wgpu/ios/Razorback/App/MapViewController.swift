@@ -28,6 +28,7 @@ final class MapViewController: UIViewController {
 
     override func loadView() {
         FoodIcons.install()
+        DocSummaries.preload(MapViewController.assets)
         let root = RootView()
         root.backgroundColor = NativeUi.paper
         view = root

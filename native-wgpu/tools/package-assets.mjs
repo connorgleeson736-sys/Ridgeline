@@ -67,3 +67,15 @@ fs.copyFileSync(path.join(root,'public',boundaryMeta.url.replace(/^\//,'')),path
 fs.mkdirSync(path.join(out,'fonts'),{recursive:true});
 fs.copyFileSync(path.join(root,'native-wgpu/assets/fonts/OpenSans.ttf'),path.join(out,'fonts/OpenSans.ttf'));
 fs.copyFileSync(path.join(root,'native-wgpu/assets/fonts/OFL.txt'),path.join(out,'licenses/OpenSans-OFL.txt'));
+// DOC's own summaries for the track and hut sheets, offline and before DOC answers:
+// each walk's (its page's introduction, tools/walk-pages.mjs) by its id, and each hut's
+// (its page's lead, tools/hut-pages.mjs) with its point and name, as
+// {walks:{guid:text}, huts:[[lon,lat,name,text]]}. DOC content, CC BY 4.0.
+{const zlib=await import('node:zlib');const site=path.join(root,'website/data');
+ const walkPages=path.join(site,'walk-pages.json.gz'),seo=path.join(site,'seo-data.json.gz'),hutPages=path.join(site,'hut-pages.json');
+ const walks={},huts=[];
+ if(fs.existsSync(walkPages))for(const [g,p]of Object.entries(JSON.parse(zlib.gunzipSync(fs.readFileSync(walkPages)))))if(p?.o?.intro)walks[g]=p.o.intro;
+ if(fs.existsSync(seo)&&fs.existsSync(hutPages)){const pages=JSON.parse(fs.readFileSync(hutPages,'utf8'));
+  for(const h of JSON.parse(zlib.gunzipSync(fs.readFileSync(seo))).huts){const id=/\/link\/([0-9a-fA-F]{32})\./.exec(h.link||'')?.[1]?.toLowerCase();const t=id&&pages[id];
+   if(t&&Array.isArray(h.point))huts.push([+h.point[0].toFixed(5),+h.point[1].toFixed(5),h.name,t]);}}
+ fs.writeFileSync(path.join(out,'doc-summaries.json'),JSON.stringify({walks,huts}));}

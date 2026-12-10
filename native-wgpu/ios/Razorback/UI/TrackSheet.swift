@@ -528,6 +528,9 @@ final class TrackSheet: NSObject {
         // Opened from a track (its × goes back there): the track stays drawn under the hut.
         if returnTo != nil && trackLine.count >= 2 { onLine(trackLine, nil) }
         onPoint(at); onTeAraroa(id, at)
+        // DOC's summary of the hut, bundled: shown at once (and offline); its live page's lead otherwise.
+        let bundled = DocSummaries.get(loader.assets).hut(hutName, at)
+        if !bundled.isBlank { intro.text = bundled; show(intro, true) }
         loader.trackProfile([at, Coordinate(at.longitude + 0.00002, at.latitude)]) { [weak self] values, _ in
             guard let self = self, id == self.request, let h = values.first?.height else { return }
             self.stats[1].value(TrackSheet.metres(h))
@@ -594,7 +597,9 @@ final class TrackSheet: NSObject {
         } else if !w.name.isBlank && w.name.lowercased() != trackTitle.lowercased() {
             walkTitle.attributedText = nil; walkTitle.text = w.name; walkTitle.textColor = NativeUi.ink; show(walkTitle, true)
         }
-        if !w.introduction.isBlank { intro.text = w.introduction; show(intro, true) }
+        // DOC's introduction, else its page's (bundled): some walks have none in DOC's walks list.
+        let introText = w.introduction.isBlank ? DocSummaries.get(loader.assets).walk(w.guid) : w.introduction
+        if !introText.isBlank { intro.text = introText; show(intro, true) }
         if !partOf && (!w.difficulty.isBlank || !w.time.isBlank) { setSubtitle([w.difficulty, w.time].filter { !$0.isBlank }.joined(separator: " · ")) }
         if w.page.hasPrefix("https://") {
             link = w.page; show(page, true); page.action = { [weak self] in self?.open(self?.link ?? "") }

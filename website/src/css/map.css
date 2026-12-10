@@ -451,7 +451,7 @@ body.promo .maplibregl-ctrl-bottom-left, body.promo .maplibregl-ctrl-bottom-righ
 .place-text .crumbs li + li::before { content: "›"; margin-right: 6px; color: var(--muted); }
 .place-text .crumbs a { color: var(--muted); }
 .sheet-body > .place-text { position: static; z-index: auto; width: auto; max-height: none; overflow: visible; background: none; box-shadow: none; border-radius: 0; padding: 4px 0 0; display: block; border-top: 1px solid var(--line); margin-top: 14px; }
-.sheet-body > .place-text .place-close, .sheet-body > .place-text .place-sub, .sheet-body > .place-text .place-summary { display: none; }
+.sheet-body > .place-text .place-close, .sheet-body > .place-text .place-sub, .sheet-body > .place-text .place-summary, .sheet-body > .place-text > .intro { display: none; }
 .sheet-body > .place-text .crumbs ol { margin: 8px 0 2px; }
 .place-text p { margin: 4px 0 8px; }
 .place-text a { color: var(--link); }

@@ -645,6 +645,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         // Opened from a track (its × goes back there): the track stays drawn under the hut.
         if(returnTo!=null&&trackLine.size>=2)onLine(trackLine,null)
         onPoint(at);onTeAraroa(id,at)
+        // DOC's summary of the hut, bundled: shown at once (and offline); its live page's lead otherwise.
+        DocSummaries.hut(activity,hutName,at).takeIf{it.isNotBlank()}?.let{intro.text=it;intro.visibility=View.VISIBLE}
         loader.trackProfile(listOf(at,Coordinate(at.longitude+.00002,at.latitude))){values,_->
             if(id==request)values.firstOrNull()?.height?.let{stats[1].value(metres(it))}}
         var asset:DocTracks.HutAsset?=null;var hutPage:DocTracks.HutPage?=null
@@ -698,7 +700,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
             walkTitle.text=android.text.SpannableString("Part of ${w.name}"+(if(w.time.isNotBlank())" · ${w.time}" else "")+"  ›").apply{setSpan(android.text.style.ForegroundColorSpan(NativeUi.orange),0,length,0)}
             walkTitle.visibility=View.VISIBLE;walkTitle.isClickable=walkRef!=null}
         else if(w.name.isNotBlank()&&!w.name.equals(trackTitle,true)){walkTitle.text=w.name;walkTitle.visibility=View.VISIBLE;walkTitle.isClickable=false}
-        if(w.introduction.isNotBlank()){intro.text=w.introduction;intro.visibility=View.VISIBLE}
+        // DOC's introduction, else its page's (bundled): some walks have none in DOC's walks list.
+        w.introduction.ifBlank{DocSummaries.walk(activity,w.guid)}.takeIf{it.isNotBlank()}?.let{intro.text=it;intro.visibility=View.VISIBLE}
         if(!partOf&&(w.difficulty.isNotBlank()||w.time.isNotBlank()))setSubtitle(listOf(w.difficulty,w.time).filter{it.isNotBlank()}.joinToString(" · "))
         if(w.page.startsWith("https://")){link=w.page;page.visibility=View.VISIBLE;page.setOnClickListener{open(link)}
             // DOC's full page text arrives after everything else (about a second).

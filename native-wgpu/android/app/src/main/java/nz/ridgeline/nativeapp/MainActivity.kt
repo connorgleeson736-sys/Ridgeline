@@ -112,6 +112,7 @@ class MainActivity:Activity(){
         loader=TileLoader(this,terrain)
         mapLayers=MapLayers(terrain,loader)
         // Te Araroa (bundled): read once off the main thread, then drawn and opened.
+        DocSummaries.preload(applicationContext)
         Thread({runCatching{TeAraroa.parse(assets.open("te-araroa/te-araroa.json").bufferedReader().use{it.readText()})}.getOrNull()?.let{t->
             runOnUiThread{if(!isFinishing){mapLayers.teAraroa=t;teAraroaReady(t)}}}},"ridgeline-te-araroa").apply{isDaemon=true}.start()
         terrain.onCamera={loader.cameraChanged();mapLayers.refresh()};terrain.onData={loader.cameraChanged();mapLayers.refresh()}

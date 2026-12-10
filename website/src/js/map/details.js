@@ -718,6 +718,10 @@ export function openHut(ctx, name, point, { push = false } = {}) {
         ctx.sheet.setTitle(title, [asset?.category && `${asset.category} hut`, page?.place].filter(Boolean).join(' · ') || 'Hut');
         ctx.sheet.setPhoto(page?.thumbnail, title);
         if (asset?.status && !/^open$/i.test(asset.status)) body.append(el('p', { class: 'alert' }, `DOC lists this hut as ${asset.status.toLowerCase()}.`));
+        // DOC's summary of the hut (its page's lead paragraph), as the app shows it.
+        const intro = el('p', { class: 'intro', hidden: true });
+        body.append(intro);
+        doc.hutSummary(page?.page).then((t) => { if (t && alive()) { intro.textContent = t; intro.hidden = false; } });
         body.append(alertsBox(guidOf(page?.page), page?.page));
         const taHut = teAraroaHutLink(ctx, point);
         if (taHut) body.append(taHut);

@@ -112,6 +112,10 @@ for (const [guid, w] of Object.entries(walks)) {
   m[2] = w.kind || way?.shape || '';
 }
 writeFileSync(join(data, 'walks.json'), JSON.stringify(meta));
+// DOC hut pages' summaries (tools/hut-pages.mjs), by the hut's DOC link id: the hut
+// panel shows them (browsers cannot read DOC's pages).
+const hutPagesFile = join(here, 'data/hut-pages.json');
+if (existsSync(hutPagesFile)) writeFileSync(join(data, 'hut-pages.json'), JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(readFileSync(hutPagesFile, 'utf8'))).filter(([, v]) => v))));
 // Te Araroa (tools/te-araroa.mjs): the index, loaded by the map when its layer is on,
 // and each section's notes and line, one file per section, loaded when it is opened.
 if (existsSync(join(here, 'data/te-araroa.json'))) writeFileSync(join(data, 'te-araroa.json'), readFileSync(join(here, 'data/te-araroa.json')));

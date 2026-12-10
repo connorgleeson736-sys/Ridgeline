@@ -20,6 +20,14 @@ let walkList = null, facts = null;
 /** The site's compiled walk facts (/data/walks.json), fetched once:
  * by line id, [distance, time, shape, dogs, name]. */
 export const walkFacts = () => facts || (facts = fetch(dataUrl('/data/walks.json')).then((r) => (r.ok ? r.json() : {})).catch(() => ({})));
+/** DOC hut pages' summaries by DOC link id (/data/hut-pages.json), fetched once. */
+let hutSummaries = null;
+export const hutSummary = (link) => {
+  const id = /\/link\/([0-9a-fA-F]{32})\./.exec(link || '')?.[1]?.toLowerCase();
+  if (!id) return Promise.resolve('');
+  hutSummaries ||= fetch(dataUrl('/data/hut-pages.json')).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  return hutSummaries.then((all) => all[id] || '');
+};
 /** Every DOC walk (about 1,350), by line id: {guid, name, difficulty, time, page}. */
 export function walks() {
   // DOC's list lacks some walks that have a line and a page (the Great Walks among
