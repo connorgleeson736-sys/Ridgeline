@@ -20,6 +20,7 @@ import { data as dataWorker } from './workers.js';
 import { attach as attachLabels } from './labels.js';
 import { attach as attachPlanner } from './planner.js';
 import { attach as attachSearch } from './search.js';
+import { attach as attachTrackpad } from './trackpad.js';
 import { Sheet } from './sheet.js';
 import { SidePanel } from './side.js';
 import { openWalk, openTrack, openHut, openHunting, openTeAraroa, openTeAraroaPlace, openTeAraroaStop, openTeAraroaShop, pickOnTeAraroa } from './details.js';
@@ -469,6 +470,7 @@ async function main() {
   const turn = () => { needle.style.transform = `rotate(${-map.getBearing()}deg)`; };
   map.on('rotate', turn); turn();
   compass.addEventListener('click', () => map.easeTo({ bearing: 0, duration: reducedMotion ? 0 : 500 }));
+  attachTrackpad(map, { compass, toast, store });
   const views = [...document.querySelectorAll('#perspective button')];
   const showView = () => { for (const b of views) b.setAttribute('aria-pressed', String((b.dataset.view === '3d') === settings.threeD)); };
   showView();
