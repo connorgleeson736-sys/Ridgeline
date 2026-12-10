@@ -42,6 +42,19 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
      * pages put their title there: seen whether the sheet is low or raised. */
     val status=android.widget.TextView(context).apply{textSize=12f;maxLines=1;gravity=Gravity.CENTER_VERTICAL;visibility=View.GONE
         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
+    /** The route's name at the start of the grip row while the sheet is low (the name box
+     * shows it when raised). A tap on it raises the sheet, like the grip. */
+    val title=android.widget.TextView(context).apply{textSize=16f;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;gravity=Gravity.CENTER_VERTICAL;visibility=View.GONE;setTextColor(NativeUi.ink)}
+    /** Sets the low sheet's name; blank or the default shows a grey "Untitled route". */
+    fun title(name:String){
+        val untitled=name.isBlank()||name.trim()=="Untitled route"
+        val text=if(untitled)"Untitled route" else name.trim()
+        if(title.text.toString()!=text)title.text=text
+        title.setTextColor(if(untitled)NativeUi.muted else NativeUi.ink)
+        title.setTypeface(null,if(untitled)android.graphics.Typeface.NORMAL else android.graphics.Typeface.BOLD)
+        titled=true;placeHeader()
+    }
+    private var titled=false
     private var index=0
     private var startY=0f;private var startHeight=0;private var dragged=false;private var dragging=false
     private var visible=false
@@ -53,10 +66,14 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     var onInset:(Int)->Unit={}
     private fun dp(v:Int)=NativeUi.dp(context,v)
     init{
-        grip.addView(View(context).apply{background=NativeUi.background(context,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER))
-        grip.addView(NativeUi.button(context,"×"){onClose()}.apply{contentDescription="Close route";background=null;textSize=19f;setPadding(0,0,0,0)},FrameLayout.LayoutParams(dp(46),dp(GRIP_DP),Gravity.END))
+        // The handle sits at the top; the name, status and × share the row below it.
+        grip.addView(View(context).apply{background=NativeUi.background(context,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply{topMargin=dp(6)})
+        grip.addView(NativeUi.button(context,"×"){onClose()}.apply{contentDescription="Close route";background=null;textSize=19f;setPadding(0,0,0,0)},FrameLayout.LayoutParams(dp(46),dp(ROW_DP),Gravity.END or Gravity.BOTTOM))
         panel.addView(grip,LinearLayout.LayoutParams(-1,dp(GRIP_DP)))
-        grip.addView(status,FrameLayout.LayoutParams(-2,dp(GRIP_DP),Gravity.START or Gravity.CENTER_VERTICAL).apply{marginStart=dp(16)})
+        grip.addView(title,FrameLayout.LayoutParams(-1,dp(ROW_DP),Gravity.START or Gravity.BOTTOM).apply{marginStart=dp(16)})
+        grip.addView(status,FrameLayout.LayoutParams(-2,dp(ROW_DP),Gravity.START or Gravity.BOTTOM).apply{marginStart=dp(16)})
+        // The name leaves room for the status and × at the end.
+        status.addOnLayoutChangeListener{_,l,_,r,_,ol,_,orr,_->if(r-l!=orr-ol)placeHeader()}
         panel.addView(ScrollView(context).apply{isFillViewport=true;addView(content)},LinearLayout.LayoutParams(-1,0,1f))
         root.addView(panel,FrameLayout.LayoutParams(-1,dp(COMPACT_DP),Gravity.BOTTOM))
         root.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->if(visible&&!dragging)settle(index)}
@@ -105,13 +122,30 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         if(map.layoutParams.height!=-1)map.layoutParams=map.layoutParams.apply{height=-1}
         onCover(h);onInset(h)
         grip.contentDescription="Resize route panel · ${if(index==1)"expanded"else"compact"}"
+        placeHeader()
         onSnap(index==1)
+    }
+    /** Low: name at the start, status small before the ×. Raised: status at the start (the
+     * name box below has the name). */
+    private fun placeHeader(){
+        val low=titled&&index==0
+        val v=if(low)View.VISIBLE else View.GONE;if(title.visibility!=v)title.visibility=v
+        val sp=status.layoutParams as FrameLayout.LayoutParams
+        val gravity=(if(low)Gravity.END else Gravity.START) or Gravity.BOTTOM
+        val start=if(low)0 else dp(16);val end=if(low)dp(46) else 0
+        if(sp.gravity!=gravity||sp.marginStart!=start||sp.marginEnd!=end){sp.gravity=gravity;sp.marginStart=start;sp.marginEnd=end;status.layoutParams=sp}
+        val tp=title.layoutParams as FrameLayout.LayoutParams
+        val room=dp(46)+(if(status.visibility==View.VISIBLE)status.width+dp(8) else 0)
+        if(tp.marginEnd!=room){tp.marginEnd=room;title.layoutParams=tp}
+        title.contentDescription=title.text.toString()+". Tap to expand"
     }
     companion object{
         /** Compact (lowest) stop: grip, stats and tools, a little tighter (was 136 dp). */
-        const val COMPACT_DP=116
+        const val COMPACT_DP=124
         /** Top of the sheet that drags it: grip, route name and stats. */
-        const val DRAG_ZONE_DP=114
-        const val GRIP_DP=28
+        const val DRAG_ZONE_DP=122
+        /** Grip row: the handle above a [ROW_DP] row of name, status and ×. */
+        const val GRIP_DP=36
+        const val ROW_DP=28
     }
 }

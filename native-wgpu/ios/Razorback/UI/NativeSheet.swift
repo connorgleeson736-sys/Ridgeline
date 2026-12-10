@@ -5,10 +5,12 @@ import UIKit
 /// controls ride on its top edge. Drags start on the grip or the top of the sheet.
 final class NativeSheet: NSObject {
     /// Compact (lowest) stop: grip, stats and tools.
-    static let COMPACT_DP: CGFloat = 116
+    static let COMPACT_DP: CGFloat = 124
     /// Top of the sheet that drags it: grip, route name and stats.
-    static let DRAG_ZONE_DP: CGFloat = 114
-    static let GRIP_DP: CGFloat = 28
+    static let DRAG_ZONE_DP: CGFloat = 122
+    /// Grip row: the handle above a ROW_DP row of name, status and ×.
+    static let GRIP_DP: CGFloat = 36
+    static let ROW_DP: CGFloat = 28
     private unowned let root: UIView
     let panel = UIView()
     let content = NativeUi.column()
@@ -16,6 +18,11 @@ final class NativeSheet: NSObject {
     /// Small text at the start of the grip row (the route's "Saving…" / "✓ Saved"), as the offline
     /// pages put their title there: seen whether the sheet is low or raised.
     let status = NativeUi.text("", 12)
+    /// The route's name at the start of the grip row while the sheet is low (the name box
+    /// shows it when raised). A tap on it raises the sheet, like the grip.
+    private let title = NativeUi.text("", 16)
+    private var titled = false
+    private var statusStart: [NSLayoutConstraint] = [], statusEnd: [NSLayoutConstraint] = []
     private let skirt = UIView()
     private var index = 0
     private var startHeight: CGFloat = 0
@@ -38,15 +45,26 @@ final class NativeSheet: NSObject {
         panel.elevate(8); panel.isHidden = true
         skirt.backgroundColor = NativeUi.paper
         let bar = UIView(); bar.backgroundColor = NativeUi.grip; bar.layer.cornerRadius = 2
-        grip.pin(bar, width: 32, height: 4, centerX: true); bar.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
+        // The handle sits at the top; the name, status and × share the row below it.
+        grip.pin(bar, top: 6, width: 32, height: 4, centerX: true)
         let close = ActionButton(type: .system); close.setTitle("×", for: .normal); close.titleLabel?.font = NativeUi.buttonFont(19); close.setTitleColor(NativeUi.ink, for: .normal)
         close.accessibilityLabel = "Close route"; close.action = { [weak self] in self?.onClose() }
-        grip.pin(close, top: 0, bottom: 0, trailing: 0, width: 46)
+        grip.pin(close, bottom: 0, trailing: 0, width: 46, height: NativeSheet.ROW_DP)
         grip.isAccessibilityElement = true; grip.accessibilityTraits = .button
         panel.pin(grip, top: 0, leading: 0, trailing: 0, height: NativeSheet.GRIP_DP)
         status.numberOfLines = 1; status.isHidden = true; status.isUserInteractionEnabled = false
-        panel.pin(status, leading: 16); status.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
-        status.trailingAnchor.constraint(lessThanOrEqualTo: grip.centerXAnchor, constant: -24).isActive = true
+        title.numberOfLines = 1; title.lineBreakMode = .byTruncatingTail; title.isHidden = true; title.isUserInteractionEnabled = false
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        status.setContentCompressionResistancePriority(.required, for: .horizontal)
+        panel.pin(title, leading: 16); title.centerYAnchor.constraint(equalTo: close.centerYAnchor).isActive = true
+        panel.pin(status); status.centerYAnchor.constraint(equalTo: close.centerYAnchor).isActive = true
+        // Raised: status at the start. Low: the name at the start, status small before the ×.
+        statusStart = [status.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
+                       status.trailingAnchor.constraint(lessThanOrEqualTo: grip.centerXAnchor, constant: -24)]
+        statusEnd = [status.trailingAnchor.constraint(equalTo: close.leadingAnchor),
+                     title.trailingAnchor.constraint(lessThanOrEqualTo: status.leadingAnchor, constant: -8)]
+        let titleEnd = title.trailingAnchor.constraint(lessThanOrEqualTo: close.leadingAnchor); titleEnd.isActive = true
+        NSLayoutConstraint.activate(statusStart)
         let scroll = UIScrollView(); scroll.showsVerticalScrollIndicator = false
         scroll.pin(content, top: 0, leading: 16, bottom: 8, trailing: 16)
         content.widthAnchor.constraint(equalTo: scroll.widthAnchor, constant: -32).isActive = true
@@ -86,7 +104,25 @@ final class NativeSheet: NSObject {
         if visible && heightConstraint?.constant != h { heightConstraint?.constant = h }
         onCover(h); onInset(h)
         grip.accessibilityLabel = "Resize route panel · " + (index == 1 ? "expanded" : "compact")
+        placeHeader()
         onSnap(index == 1)
+    }
+    /// Sets the low sheet's name; blank or the default shows a grey "Untitled route".
+    func setTitle(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let untitled = trimmed.isEmpty || trimmed == "Untitled route"
+        let text = untitled ? "Untitled route" : trimmed
+        if title.text != text { title.text = text }
+        title.textColor = untitled ? NativeUi.muted : NativeUi.ink
+        title.font = NativeUi.font(16, bold: !untitled)
+        titled = true; placeHeader()
+    }
+    private func placeHeader() {
+        let low = titled && index == 0
+        if title.isHidden == low { title.isHidden = !low }
+        if low { NSLayoutConstraint.deactivate(statusStart); NSLayoutConstraint.activate(statusEnd) }
+        else { NSLayoutConstraint.deactivate(statusEnd); NSLayoutConstraint.activate(statusStart) }
+        grip.accessibilityLabel = low ? "\(title.text ?? ""). Resize route panel · compact" : "Resize route panel · " + (index == 1 ? "expanded" : "compact")
     }
     @objc private func tapGrip() { settle(1 - index) }
     @objc private func pan(_ g: UIPanGestureRecognizer) {

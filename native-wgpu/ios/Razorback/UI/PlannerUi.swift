@@ -36,7 +36,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         else if st.saveState == .saved { (text, color) = ("✓ Saved", PlannerUi.SAVED_GREEN) }
         else { (text, color) = ("", NativeUi.muted) }
         if saveLabel.text != text { saveLabel.text = text; if !text.isEmpty { UIAccessibility.post(notification: .announcement, argument: text) } }
-        saveLabel.textColor = color; saveLabel.font = NativeUi.font(12, bold: color == PlannerUi.SAVED_GREEN)
+        saveLabel.textColor = color; saveLabel.font = NativeUi.font(sheet.expanded() ? 12 : 11, bold: color == PlannerUi.SAVED_GREEN)
         let hidden = text.isEmpty
         if saveLabel.isHidden != hidden { saveLabel.isHidden = hidden }
     }
@@ -148,6 +148,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         sheet.onCover = { [weak self] in self?.onMapCover($0) }
         sheet.onInset = { [weak self] in self?.onMapInset($0) }
         sheet.onSnap = { [weak self] expanded in
+            self?.showSaveLabel()
             guard let self = self else { return }
             chartWrap.isHidden = !expanded; self.spacer.isHidden = expanded; self.heading.isHidden = !expanded
             self.summary.isHidden = !(expanded && self.controller.state.drawing && !(self.summary.text ?? "").isEmpty)
@@ -217,6 +218,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         routeSheetOpen = routeOpen; sheet.show(routeOpen && !parked)
         terrain.routeEditing = state.drawing; onDrawing(state.drawing)
         if title.text != state.name && !title.isFirstResponder { title.text = state.name }
+        sheet.setTitle(state.name)
         edit.setTitle(state.drawing ? "Done" : "Edit", for: .normal); edit.isEnabled = state.loaded && !state.busy
         undo.isEnabled = state.drawing && state.canUndo && !state.busy; delete.isEnabled = state.drawing && state.selected >= 0 && !state.busy
         if change != .preview && state.points != summaryPoints { summaryPoints = state.points; routeLength = NativeGeo.length(state.points) }

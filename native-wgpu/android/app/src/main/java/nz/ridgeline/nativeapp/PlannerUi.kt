@@ -61,6 +61,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         if(saveLabel.text.toString()!=text)saveLabel.text=text
         saveLabel.setTextColor(color);saveLabel.setTypeface(null,if(color==SAVED_GREEN)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
         val v=if(text.isEmpty())View.GONE else View.VISIBLE;if(saveLabel.visibility!=v)saveLabel.visibility=v
+        // Beside the name on the low sheet the status is smaller and stays on one line.
+        saveLabel.textSize=if(sheet.expanded())12f else 11f
     }
     /** Capacitor's section ends on the map: green A, orange B. */
     private val rangeBadges=listOf("A" to ElevationProfileView.START,"B" to ElevationProfileView.END).map{(label,color)->TextView(activity).apply{
@@ -239,7 +241,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         statRow.addOnLayoutChangeListener(resize);tools.addOnLayoutChangeListener(resize)
         sheet.onClose={controller.unload();onRouteClosed()}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
-        sheet.onSnap={expanded->chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;heading.visibility=if(expanded)View.VISIBLE else View.GONE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded&&chart.rangeEnds()==null)chart.clearInspection();showWaypointButton()}
+        sheet.onSnap={expanded->showSaveLabel();chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;heading.visibility=if(expanded)View.VISIBLE else View.GONE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded&&chart.rangeEnds()==null)chart.clearInspection();showWaypointButton()}
         for(badge in rangeBadges)mapHost.addView(badge,1,android.widget.FrameLayout.LayoutParams(dp(22),dp(22)))
         terrain.onRangeMarkers={points,positions->
             for((i,badge) in rangeBadges.withIndex()){
@@ -291,6 +293,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             routeSheetOpen=routeOpen;sheet.show(routeOpen&&!parked)
             terrain.routeEditing=state.drawing;onDrawing(state.drawing)
             if(title.text.toString()!=state.name&&!title.hasFocus()){changingTitle=true;title.setText(state.name);changingTitle=false}
+            sheet.title(state.name)
             show(edit,if(state.drawing)"Done"else"Edit");edit.isEnabled=state.loaded&&!state.busy
             undo.isEnabled=state.drawing&&state.canUndo&&!state.busy;delete.isEnabled=state.drawing&&state.selected>=0&&!state.busy
             if(change!=RouteController.Change.PREVIEW&&state.points!==summaryPoints){summaryPoints=state.points;routeLength=NativeGeo.length(state.points)}
