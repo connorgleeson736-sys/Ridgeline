@@ -194,10 +194,13 @@ final class PaintedArea {
             for row in 0..<n {
                 let y = floorDiv(y0 + row, per)
                 if y < 0 || y >= g { continue }
+                var lastX = -1, lastD = -1
                 for col in 0..<n {
                     let x = floorDiv(x0 + col, per)
                     if x < 0 || x >= g { continue }
-                    if let d = cells[key(x, y)], d >= 0 { let i = row * n + col; share[i] = 1; best[i] = d }
+                    // One lookup per cell along the row (a cell is [per] texels wide).
+                    if x != lastX { lastX = x; lastD = cells[key(x, y)] ?? -1 }
+                    if lastD >= 0 { let i = row * n + col; share[i] = 1; best[i] = lastD }
                 }
             }
         } else {
@@ -270,7 +273,9 @@ final class PaintedArea {
 /// from the disk cache's tiles and saved regions: red (nothing or coarse) through
 /// orange and yellow to green (detailed).
 final class CacheCoverage {
-    static let SIZE = 256
+    /// Texels per side: the renderer's COVERAGE_SIZE.
+    static let SIZE = 1024
+    private static let STEP = 4
     static let MAX_ZOOM = 19
     /// Zooms at or below this count as "not detailed" (red); [DETAILED] and finer are
     /// green; a continuous hue spectrum in between.
@@ -318,12 +323,17 @@ final class CacheCoverage {
     func grid(_ cx: Double, _ cy: Double, _ half: Double) -> [UInt8] {
         let n = CacheCoverage.SIZE
         var out = [UInt8](repeating: 0, count: n * n * 4)
-        for row in 0..<n {
-            let my = cy - half + (Double(row) + 0.5) / Double(n) * 2 * half
-            for col in 0..<n {
-                let mx = cx - half + (Double(col) + 0.5) / Double(n) * 2 * half
-                let c = CacheCoverage.color(level(mx, my)), i = (row * n + col) * 4
-                out[i] = UInt8(c >> 16 & 255); out[i + 1] = UInt8(c >> 8 & 255); out[i + 2] = UInt8(c & 255); out[i + 3] = UInt8(c >> 24)
+        // Looked up once per STEP × STEP block (as fine as the grid was), copied to each texel.
+        let step = CacheCoverage.STEP, blocks = n / step
+        for br in 0..<blocks {
+            let my = cy - half + (Double(br) + 0.5) / Double(blocks) * 2 * half
+            for bc in 0..<blocks {
+                let mx = cx - half + (Double(bc) + 0.5) / Double(blocks) * 2 * half
+                let c = CacheCoverage.color(level(mx, my))
+                for row in br * step..<(br + 1) * step { for col in bc * step..<(bc + 1) * step {
+                    let i = (row * n + col) * 4
+                    out[i] = UInt8(c >> 16 & 255); out[i + 1] = UInt8(c >> 8 & 255); out[i + 2] = UInt8(c & 255); out[i + 3] = UInt8(c >> 24)
+                } }
             }
         }
         return out

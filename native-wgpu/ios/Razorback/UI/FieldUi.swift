@@ -4,7 +4,7 @@ import UIKit
 /// Tools for being out there (FieldUi.kt): press and hold the map for a point's grid
 /// reference (Topo50 and NZTM), waypoints, a ruler with bearings, and GPS track recording.
 /// They share one compact bottom bar, sized to what it shows; one bottom bar shows at a time.
-final class FieldUi: NSObject, UIDocumentPickerDelegate {
+final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDelegate {
     private unowned let root: UIView
     private unowned let mapHost: UIView
     private unowned let terrain: TerrainView
@@ -86,8 +86,10 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         backArrow.heightAnchor.constraint(equalToConstant: 26).isActive = true
         backArrow.action = { [weak self] in let back = self?.detour; self?.hide(); back?() }
         panel.pin(grip, top: 0, leading: 0, trailing: 0, height: SheetMotion.grip)
-        // A firm drag down on the grip row closes the bar, as every bottom bar (a short one springs back).
-        grip.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragBar(_:))))
+        // A firm drag down on the grip row closes the bar, as every bottom bar (a short one springs back);
+        // vertical drags anywhere in the bar's top [DRAG_ZONE] pt move it too, as the offline bar's.
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(dragBar(_:))); pan.delegate = self
+        panel.addGestureRecognizer(pan)
         panel.pin(content, leading: 16, trailing: 16)
         content.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true
         content.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -12).isActive = true
@@ -124,6 +126,13 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     private func drawnShift() -> CGFloat { (panel.layer.presentation() ?? panel.layer).affineTransform().ty }
     private func slideBar(_ ty: CGFloat) {
         SheetMotion.slide(panel, to: ty, follower: follower, follow: { [weak self] t in self?.reportCover(t) }) { [weak self] in self?.reportCover() }
+    }
+    static let DRAG_ZONE: CGFloat = 114
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard let pan = g as? UIPanGestureRecognizer, pan.view === panel else { return true }
+        let at = pan.location(in: panel), v = pan.velocity(in: panel)
+        if at.y < SheetMotion.grip { return true }
+        return at.y < FieldUi.DRAG_ZONE && abs(v.y) > abs(v.x) * 1.2
     }
     @objc private func dragBar(_ g: UIPanGestureRecognizer) {
         if closing { return }
@@ -184,7 +193,12 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         detour = nil; backArrow.isHidden = true
         mode = .none; returnToRecording = false; afterTrack = nil; onHidden(); dropped = nil; rebuildPins()
         // Slides down off the screen, then empties (a bar opening meanwhile keeps it).
-        closing = true; reportCover(); follower.stop()
+        // The map follows it down (as the other bars'), not jumping back at once.
+        closing = true; follower.stop()
+        follower.follow(panel, for: SheetMotion.closeTime) { [weak self] ty in
+            guard let self = self, self.closing else { return }
+            let h = max(0, self.panel.bounds.height - ty); self.onCover(h); self.onInset(h)
+        }
         UIView.animate(withDuration: SheetMotion.closeTime, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
             self.panel.transform = CGAffineTransform(translationX: 0, y: self.panel.bounds.height + 12)
         }) { [weak self] _ in

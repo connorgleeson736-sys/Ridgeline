@@ -40,14 +40,19 @@ internal class CacheCoverage {
      * (cx, cy) with half-width [half]; row 0 is the north edge. */
     fun grid(cx:Double,cy:Double,half:Double):ByteArray{
         val out=ByteArray(SIZE*SIZE*4)
-        for(row in 0 until SIZE){val my=cy-half+(row+.5)/SIZE*2*half
-            for(col in 0 until SIZE){val mx=cx-half+(col+.5)/SIZE*2*half
-                val c=color(level(mx,my));val i=(row*SIZE+col)*4
-                out[i]=(c shr 16 and 255).toByte();out[i+1]=(c shr 8 and 255).toByte();out[i+2]=(c and 255).toByte();out[i+3]=(c ushr 24).toByte()}}
+        // Looked up once per STEP x STEP block (as fine as the grid was), copied to each texel.
+        val blocks=SIZE/STEP
+        for(br in 0 until blocks){val my=cy-half+(br+.5)/blocks*2*half
+            for(bc in 0 until blocks){val mx=cx-half+(bc+.5)/blocks*2*half
+                val c=color(level(mx,my))
+                for(row in br*STEP until (br+1)*STEP)for(col in bc*STEP until (bc+1)*STEP){val i=(row*SIZE+col)*4
+                    out[i]=(c shr 16 and 255).toByte();out[i+1]=(c shr 8 and 255).toByte();out[i+2]=(c and 255).toByte();out[i+3]=(c ushr 24).toByte()}}}
         return out
     }
     companion object{
-        const val SIZE=256
+        /** Texels per side: the renderer's COVERAGE_SIZE. */
+        const val SIZE=1024
+        private const val STEP=4
         const val MAX_ZOOM=19
         /** Zooms at or below this count as "not detailed" (red); [DETAILED]
          * and finer are green; a continuous hue spectrum in between. */

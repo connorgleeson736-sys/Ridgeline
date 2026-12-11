@@ -34,7 +34,31 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     var onRecordChip:(Boolean)->Unit={}
 
     // ---- The bar ----
-    private val panel=object:LinearLayout(activity){override fun performClick():Boolean{super.performClick();return true}}.apply{
+    /** Vertical drags anywhere in the top of the bar move it, as the offline bar's do (not
+     * only the thin grip row). */
+    private val panel=object:LinearLayout(activity){
+        override fun performClick():Boolean{super.performClick();return true}
+        private val slop=android.view.ViewConfiguration.get(activity).scaledTouchSlop
+        private var downX=0f;private var downY=0f;private var candidate=false;private var owning=false
+        override fun onInterceptTouchEvent(e:android.view.MotionEvent):Boolean{
+            when(e.actionMasked){
+                android.view.MotionEvent.ACTION_DOWN->{downX=e.rawX;downY=e.rawY;owning=false;candidate=e.y>=dp(SheetMotion.GRIP_DP)&&e.y<dp(DRAG_ZONE_DP)}
+                android.view.MotionEvent.ACTION_MOVE->if(candidate&&!owning){val dy=e.rawY-downY;val dx=e.rawX-downX
+                    if(abs(dy)>slop&&abs(dy)>abs(dx)){owning=true;beginDrag(downY);dragTo(e.rawY);return true}}
+                android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->candidate=false
+            }
+            return false
+        }
+        override fun onTouchEvent(e:android.view.MotionEvent):Boolean{
+            if(!owning)return super.onTouchEvent(e)
+            when(e.actionMasked){
+                android.view.MotionEvent.ACTION_MOVE->dragTo(e.rawY)
+                android.view.MotionEvent.ACTION_UP->{owning=false;endDrag(e.rawY,false)}
+                android.view.MotionEvent.ACTION_CANCEL->{owning=false;endDrag(e.rawY,true)}
+            }
+            return true
+        }
+    }.apply{
         orientation=LinearLayout.VERTICAL;visibility=View.GONE;isClickable=true
         background=GradientDrawable().apply{setColor(NativeUi.paper);val r=dpf(20f);cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)}
         clipToOutline=true;elevation=dpf(12f);clipChildren=false
@@ -249,8 +273,10 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         detour=null;backArrow.visibility=View.GONE
         mode=Mode.NONE;returnToRecording=false;afterTrack=null;onHidden();dropped=null;rebuildPins()
         // Slides down off the screen, then empties (a bar opening meanwhile keeps it).
-        closing=true;reportCover()
-        panel.animate().translationY(panel.height.toFloat()+dp(12)).setDuration(SheetMotion.CLOSE_MS).setInterpolator(SheetMotion.interpolator()).setUpdateListener(null)
+        // The map follows it down (as the other bars'), not jumping back at once.
+        closing=true
+        panel.animate().translationY(panel.height.toFloat()+dp(12)).setDuration(SheetMotion.CLOSE_MS).setInterpolator(SheetMotion.interpolator())
+            .setUpdateListener{if(closing){val h=(panel.height-panel.translationY).toInt().coerceAtLeast(0);onCover(h);onInset(h)}}
             .withEndAction{if(closing){closing=false;shift=0f;panel.visibility=View.GONE;content.removeAllViews();panel.translationY=0f;reportCover()}}.start()
     }
     fun back():Boolean{
@@ -692,6 +718,8 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     }
     fun close(){Recorder.unlisten(recorderChanged);main.removeCallbacks(tick)}
     companion object{
+        /** The top of the bar a vertical drag moves it from, as the offline bar's. */
+        const val DRAG_ZONE_DP=114
         const val PERMISSIONS=4202
         const val EXPORT_WAYPOINTS=4301
         const val ICON_ROUTE=0;const val ICON_OFFLINE=1;const val ICON_IMPORT=2

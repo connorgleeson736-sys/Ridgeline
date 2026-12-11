@@ -1,6 +1,8 @@
 package nz.ridgeline.nativeapp
 
-data class DemandPlanKey(val width:Int,val height:Int,val pose:CameraPose,val terrainDetail:Int=DetailPolicy.DEFAULT,val imageryDetail:Int=DetailPolicy.DEFAULT,val surfaceFocus:SurfaceFocus?=null)
+data class DemandPlanKey(val width:Int,val height:Int,val pose:CameraPose,val terrainDetail:Int=DetailPolicy.DEFAULT,val imageryDetail:Int=DetailPolicy.DEFAULT,val surfaceFocus:SurfaceFocus?=null,
+    /** The sheet's view shift: as a bar opens or closes, the view (and so the tiles it needs) moves. */
+    val shift:Double=CameraMath.shift)
 
 /** One immutable plan, scoped to one loader/scheduler. Residency is deliberately not cached. */
 class DemandPlanCache<K:Any,V:Any> {

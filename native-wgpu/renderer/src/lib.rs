@@ -10,8 +10,9 @@ pub static GPU_ERRORS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 pub static GPU_ERROR_REPORT: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
 
 mod adaptive;
-/// Disk-cache coverage grid size (texels per side).
-pub const COVERAGE_SIZE: u32 = 256;
+/// Coverage grid size (texels per side): the disk cache in the Advanced view, and painted
+/// areas, which keep their shape further out at this size.
+pub const COVERAGE_SIZE: u32 = 1024;
 mod label_probe;
 mod resolution;
 mod appearance;

@@ -77,6 +77,8 @@ struct DemandPlanKey: Hashable {
     var terrainDetail = DetailPolicy.DEFAULT, imageryDetail = DetailPolicy.DEFAULT
     var surfaceFocus: SurfaceFocus? = nil
     var settings: MapSettings.State? = nil
+    /// The sheet's view shift: as a bar opens or closes, the view (and so the tiles it needs) moves.
+    var shift = CameraMath.shift
 }
 
 /// One immutable plan, scoped to one loader. Residency is deliberately not cached. (DemandPlanCache.kt)

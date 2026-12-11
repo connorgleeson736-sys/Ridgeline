@@ -105,8 +105,11 @@ internal class PaintedArea {
         val share=FloatArray(n*n);val best=IntArray(n*n){-1}
         if(k<=0){val per=(1 shl -k).toLong()
             for(row in 0 until n){val y=Math.floorDiv(y0+row,per);if(y<0||y>=g)continue
+                // One lookup per cell along the row (a cell is [per] texels wide).
+                var lastX=-1L;var lastD=-1
                 for(col in 0 until n){val x=Math.floorDiv(x0+col,per);if(x<0||x>=g)continue
-                    val d=cells[key(x.toInt(),y.toInt())]?:continue;if(d>=0){val i=row*n+col;share[i]=1f;best[i]=d}}}
+                    if(x!=lastX){lastX=x;lastD=cells[key(x.toInt(),y.toInt())]?:-1}
+                    if(lastD>=0){val i=row*n+col;share[i]=1f;best[i]=lastD}}}
         }else{val per=(1 shl k).toLong();val whole=per.toFloat()*per
             for((key,d) in cells){if(d<0)continue
                 val col=Math.floorDiv((key and 0xffff).toLong(),per)-x0;val row=Math.floorDiv((key ushr 16).toLong(),per)-y0
