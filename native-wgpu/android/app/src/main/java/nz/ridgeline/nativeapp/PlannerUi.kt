@@ -44,7 +44,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private var closed=false
     private var changingTitle=false
     private var lastId:String?=null
-    val sheet=NativeSheet(root,mapHost)
+    internal val sheet=NativeSheet(root,mapHost)
     private val panel=sheet.content
     private val title=EditText(activity).apply{setSingleLine();hint="Route name";textSize=13f;setTextColor(NativeUi.ink);filters=arrayOf(android.text.InputFilter.LengthFilter(80));background=null;contentDescription="Route name"}
     private val summary=TextView(activity).apply{textSize=12f;setPadding(0,dp(2),0,dp(2))}

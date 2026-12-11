@@ -271,6 +271,8 @@ body.sheet-open .maplibregl-ctrl-bottom-left, body.sheet-open .maplibregl-ctrl-b
 /* A walk's legs wrap onto more lines: a sideways-scrolling row (its scrollbar hidden)
    left the later legs out of reach with a mouse. */
 .parts { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 8px; flex: none; }
+/* On a phone, as the app: one row that scrolls sideways under the finger. */
+@media (pointer: coarse) { .parts { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 2px 16px 8px; } .parts::-webkit-scrollbar { display: none; } .part { max-width: none; } }
 .part { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 6px 12px; border-radius: 14px; border: 0; background: var(--chip); color: var(--ink); font-size: 12.5px; cursor: pointer; white-space: nowrap; }
 .part[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
 .part-text h3 { margin: 8px 0 2px; }

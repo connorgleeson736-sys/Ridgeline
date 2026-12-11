@@ -363,6 +363,27 @@ async function main() {
       if (!/[#&]r=/.test(location.hash)) history.replaceState(null, '', `#${v.zoom}/${v.center[1]}/${v.center[0]}/${v.bearing}/${v.pitch}`);
     }, { timeout: 1000 });
   });
+  // ---- Coming back to the page ----
+  // Phones take the WebGL context from a page left in the background. MapLibre's own
+  // restore leaves the imagery dark and garbled, so once the context is lost the page
+  // reloads as soon as it is in view again: the view is kept (saved here, and in the
+  // address), as are routes. A page restored from the back-forward cache is checked too.
+  let contextLost = false;
+  const canvas = map.getCanvas();
+  canvas.addEventListener('webglcontextlost', () => { contextLost = true; });
+  const reloadIfLost = () => {
+    if (document.visibilityState !== 'visible') return;
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!contextLost && !gl?.isContextLost?.()) return;
+    contextLost = false;
+    const c = map.getCenter(), v = { center: [+c.lng.toFixed(5), +c.lat.toFixed(5)], zoom: +map.getZoom().toFixed(2), bearing: +map.getBearing().toFixed(1), pitch: +map.getPitch().toFixed(1) };
+    store.set('view', v);
+    if (!/[#&]r=/.test(location.hash)) history.replaceState(null, '', `#${v.zoom}/${v.center[1]}/${v.center[0]}/${v.bearing}/${v.pitch}`);
+    location.reload();
+  };
+  canvas.addEventListener('webglcontextrestored', reloadIfLost);
+  document.addEventListener('visibilitychange', reloadIfLost);
+  addEventListener('pageshow', (e) => { if (e.persisted) reloadIfLost(); });
   addEventListener('hashchange', () => {
     if (/[#&]r=/.test(location.hash)) { planner.openLink(location.hash); return; }
     if (openLinked(location.hash)) return;

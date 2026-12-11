@@ -193,7 +193,8 @@ export function openWalk(ctx, guid, { push = false } = {}) {
         if (line.length >= 2) { ctx.select([line]); if (!restored) ctx.fit(line); }
         const partRow = el('div', { class: 'parts', hidden: true });
         const partText = el('div', { class: 'part-text', hidden: true });
-        const intro = (o.intro || info?.introduction) ? el('p', { class: 'intro' }, o.intro || info.introduction) : null;
+        // As the app: DOC's short introduction first, else its page's lead.
+        const intro = (info?.introduction || o.intro) ? el('p', { class: 'intro' }, info?.introduction || o.intro) : null;
         let profile = null;
         const alerts = alertsBox(guid, info?.page || ctx.overlays.infos()[guid]?.page);
         if (line.length >= 2) {
