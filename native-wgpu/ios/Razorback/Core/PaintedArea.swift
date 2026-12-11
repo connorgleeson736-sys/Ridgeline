@@ -188,40 +188,44 @@ final class PaintedArea {
         let x0 = Int(floor((cx - half) / texel)), y0 = Int(floor((cy - half) / texel))
         let wx = Double(x0) * texel, wy = Double(y0) * texel, span = Double(n) * texel
         func floorDiv(_ a: Int, _ b: Int) -> Int { a >= 0 ? a / b : -((-a + b - 1) / b) }
-        var share = [Float](repeating: 0, count: n * n), best = [Int](repeating: -1, count: n * n)
-        if k <= 0 {
-            let per = 1 << -k
-            for row in 0..<n {
-                let y = floorDiv(y0 + row, per)
-                if y < 0 || y >= g { continue }
-                var lastX = -1, lastD = -1
-                for col in 0..<n {
-                    let x = floorDiv(x0 + col, per)
-                    if x < 0 || x >= g { continue }
-                    // One lookup per cell along the row (a cell is [per] texels wide).
-                    if x != lastX { lastX = x; lastD = cells[key(x, y)] ?? -1 }
-                    if lastD >= 0 { let i = row * n + col; share[i] = 1; best[i] = lastD }
+        // Work follows the painted cells, not the image (a large image redrawn texel by texel
+        // as the map panned made it stutter).
+        let a = UInt8(alpha.coerceIn(1, 255))
+        out.withUnsafeMutableBufferPointer { buffer in
+            let o = buffer
+            func put(_ i: Int, _ d: Int) {
+                let c = COLORS[d], j = i * 4
+                o[j] = UInt8(c >> 16 & 255); o[j + 1] = UInt8(c >> 8 & 255); o[j + 2] = UInt8(c & 255); o[j + 3] = a
+            }
+            if k <= 0 {
+                let per = 1 << -k
+                for (cell, d) in cells where d >= 0 {
+                    let c0 = (cell & 0xffff) * per - x0, r0 = (cell >> 16) * per - y0
+                    if c0 >= n || r0 >= n || c0 + per <= 0 || r0 + per <= 0 { continue }
+                    let ca = max(0, c0), cb = min(n, c0 + per)
+                    for row in max(0, r0)..<min(n, r0 + per) { let base = row * n; for col in ca..<cb { put(base + col, d) } }
+                }
+            } else {
+                let per = 1 << k
+                var best = [Int: Int]()
+                for (cell, d) in cells where d >= 0 {
+                    let col = floorDiv(cell & 0xffff, per) - x0, row = floorDiv(cell >> 16, per) - y0
+                    if col < 0 || col >= n || row < 0 || row >= n { continue }
+                    let i = row * n + col
+                    if let b0 = best[i], d <= b0 { continue }
+                    best[i] = d; put(i, d)
                 }
             }
-        } else {
-            let per = 1 << k, whole = Float(per) * Float(per)
-            for (cell, d) in cells where d >= 0 {
-                let col = floorDiv(cell & 0xffff, per) - x0, row = floorDiv(cell >> 16, per) - y0
-                if col < 0 || col >= n || row < 0 || row >= n { continue }
-                let i = row * n + col; share[i] += 1 / whole; if d > best[i] { best[i] = d }
-            }
-        }
-        for row in 0..<n {
-            let my = wy + (Double(row) + 0.5) * texel
-            for col in 0..<n {
-                let i = row * n + col
-                let argb: UInt32
-                if best[i] >= 0 {
-                    let a = alpha.coerceIn(0, 255)
-                    argb = (COLORS[best[i]] & 0xffffff) | UInt32(a) << 24
-                } else { argb = under?(wx + (Double(col) + 0.5) * texel, my) ?? 0 }
-                let o = i * 4
-                out[o] = UInt8(argb >> 16 & 255); out[o + 1] = UInt8(argb >> 8 & 255); out[o + 2] = UInt8(argb & 255); out[o + 3] = UInt8(argb >> 24)
+            guard let under = under else { return }
+            for row in 0..<n {
+                let my = wy + (Double(row) + 0.5) * texel
+                for col in 0..<n {
+                    let j = (row * n + col) * 4
+                    if o[j + 3] != 0 { continue }
+                    let argb = under(wx + (Double(col) + 0.5) * texel, my)
+                    if argb == 0 { continue }
+                    o[j] = UInt8(argb >> 16 & 255); o[j + 1] = UInt8(argb >> 8 & 255); o[j + 2] = UInt8(argb & 255); o[j + 3] = UInt8(argb >> 24)
+                }
             }
         }
         return (out, [wx, wy, wx + span, wy + span])

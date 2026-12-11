@@ -102,27 +102,26 @@ internal class PaintedArea {
         val texel=2.0.pow(k)/g
         val x0=floor((cx-half)/texel).toLong();val y0=floor((cy-half)/texel).toLong()
         val wx=x0*texel;val wy=y0*texel;val span=n*texel
-        val share=FloatArray(n*n);val best=IntArray(n*n){-1}
-        if(k<=0){val per=(1 shl -k).toLong()
-            for(row in 0 until n){val y=Math.floorDiv(y0+row,per);if(y<0||y>=g)continue
-                // One lookup per cell along the row (a cell is [per] texels wide).
-                var lastX=-1L;var lastD=-1
-                for(col in 0 until n){val x=Math.floorDiv(x0+col,per);if(x<0||x>=g)continue
-                    if(x!=lastX){lastX=x;lastD=cells[key(x.toInt(),y.toInt())]?:-1}
-                    if(lastD>=0){val i=row*n+col;share[i]=1f;best[i]=lastD}}}
-        }else{val per=(1 shl k).toLong();val whole=per.toFloat()*per
+        // Work follows the painted cells, not the image (a large image redrawn texel by texel
+        // as the map panned made it stutter).
+        val a=alpha.coerceIn(1,255).toByte()
+        fun put(i:Int,d:Int){val c=COLORS[d];val o=i*4;out[o]=(c shr 16 and 255).toByte();out[o+1]=(c shr 8 and 255).toByte();out[o+2]=(c and 255).toByte();out[o+3]=a}
+        if(k<=0){val per=1L shl -k
+            for((key,d) in cells){if(d<0)continue
+                val c0=(key and 0xffff)*per-x0;val r0=(key ushr 16)*per-y0
+                if(c0>=n||r0>=n||c0+per<=0||r0+per<=0)continue
+                val ca=max(0L,c0).toInt();val cb=min(n.toLong(),c0+per).toInt()
+                for(row in max(0L,r0).toInt() until min(n.toLong(),r0+per).toInt()){val base=row*n;for(col in ca until cb)put(base+col,d)}}
+        }else{val per=1L shl k;val best=HashMap<Int,Int>()
             for((key,d) in cells){if(d<0)continue
                 val col=Math.floorDiv((key and 0xffff).toLong(),per)-x0;val row=Math.floorDiv((key ushr 16).toLong(),per)-y0
                 if(col<0||col>=n||row<0||row>=n)continue
-                val i=(row*n+col).toInt();share[i]+=1f/whole;if(d>best[i])best[i]=d}
+                val i=(row*n+col).toInt();val b0=best[i];if(b0==null||d>b0){best[i]=d;put(i,d)}}
         }
-        for(row in 0 until n){val my=wy+(row+.5)*texel
-            for(col in 0 until n){val i=row*n+col
-                val argb=if(best[i]>=0)(COLORS[best[i]] and 0xffffff) or (alpha.coerceIn(0,255) shl 24)
-                    else under?.invoke(wx+(col+.5)*texel,my)?:0
-                val o=i*4
-                out[o]=(argb shr 16 and 255).toByte();out[o+1]=(argb shr 8 and 255).toByte();out[o+2]=(argb and 255).toByte();out[o+3]=(argb ushr 24).toByte()
-            }}
+        if(under!=null)for(row in 0 until n){val my=wy+(row+.5)*texel
+            for(col in 0 until n){val o=(row*n+col)*4;if(out[o+3].toInt()!=0)continue
+                val argb=under(wx+(col+.5)*texel,my);if(argb==0)continue
+                out[o]=(argb shr 16 and 255).toByte();out[o+1]=(argb shr 8 and 255).toByte();out[o+2]=(argb and 255).toByte();out[o+3]=(argb ushr 24).toByte()}}
         return out to doubleArrayOf(wx,wy,wx+span,wy+span)
     }
     /** Image tiles to download: every tile from zoom 0 to each cell's detail

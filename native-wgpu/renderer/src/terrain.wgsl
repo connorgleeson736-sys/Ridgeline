@@ -109,13 +109,17 @@ fn coverage(i:Out,c:vec4<f32>,gw:vec2<f32>)->vec4<f32>{
  return vec4<f32>(mix(c.rgb,t.rgb*c.a,t.a),c.a);
 }
 @fragment fn fs(i:Out)->@location(0) vec4<f32>{
- let dx=dpdx(i.uv)*i.image.xy;let dy=dpdy(i.uv)*i.image.xy;let gw=fwidth(i.ground.xy);
+ let dx=dpdx(i.uv)*i.image.xy;let dy=dpdy(i.uv)*i.image.xy;
+ // Only while an overlay shows (a uniform branch): the plain map does no extra work.
+ var gw=vec2<f32>(0.);if(scene.style.w>0.5){gw=fwidth(i.ground.xy);}
  var normal=vec3<f32>(0.,0.,1.);if(scene.style.x>0.5){normal=cross(dpdx(i.ground),dpdy(i.ground));}
  if(any(i.uv<i.clip.xy)||any(i.uv>i.clip.zw)){discard;}
  return coverage(i,drape(i,shade(i,dx,dy,normal),dx,dy),gw);
 }
 @fragment fn fs_unclipped(i:Out)->@location(0) vec4<f32>{
  var normal=vec3<f32>(0.,0.,1.);if(scene.style.x>0.5){normal=cross(dpdx(i.ground),dpdy(i.ground));}
- let dx=dpdx(i.uv)*i.image.xy;let dy=dpdy(i.uv)*i.image.xy;let gw=fwidth(i.ground.xy);
+ let dx=dpdx(i.uv)*i.image.xy;let dy=dpdy(i.uv)*i.image.xy;
+ // Only while an overlay shows (a uniform branch): the plain map does no extra work.
+ var gw=vec2<f32>(0.);if(scene.style.w>0.5){gw=fwidth(i.ground.xy);}
  return coverage(i,drape(i,shade(i,dx,dy,normal),dx,dy),gw);
 }
