@@ -153,10 +153,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun openDraft(d:Draft){
         val cells=PaintedArea.decode(d.cells)?:run{Popups.toast(activity,"This draft cannot be opened.",false);return}
         endEditing();closeBar()
-        topoTab=false;regionName=d.name
-        startRegion()
-        area.replace(cells);forgetLines();draftId=d.id
-        paintName?.setText(d.name);showBrush();areaChanged(true)
+        // The painting in place before the page opens (as editing a saved region does), so the
+        // map shows it and no "hold to paint" hint covers it.
+        area.replace(cells);forgetLines();topoTab=false;regionName=d.name
+        startRegion();draftId=d.id
+        showBrush();areaChanged(true)
         PaintedArea.boundsOf(cells)?.let{b->terrain.focus(listOf(Coordinate(b.west,b.south),Coordinate(b.east,b.north)),17.0,animate=true,glide=true)}
     }
     private fun dropDraft(id:String){storeDrafts(drafts().filter{it.id!=id});if(draftId==id)draftId=null;refreshRegions()}

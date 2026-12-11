@@ -179,10 +179,11 @@ final class OfflineUi: NSObject {
     private func openDraft(_ d: Draft) {
         guard let cells = PaintedArea.decode(d.cells) else { toast("This draft cannot be opened.", long: false); return }
         endEditing(); closeBar()
-        topoTab = false; regionName = d.name
-        startRegion()
-        area.replace(cells); forgetLines(); draftId = d.id
-        nameField?.text = d.name; showBrush(); areaChanged(true)
+        // The painting in place before the page opens (as editing a saved region does), so the
+        // map shows it and no "hold to paint" hint covers it.
+        area.replace(cells); forgetLines(); topoTab = false; regionName = d.name
+        startRegion(); draftId = d.id
+        showBrush(); areaChanged(true)
         if let b = PaintedArea.boundsOf(cells) { terrain.focus([Coordinate(b.west, b.south), Coordinate(b.east, b.north)], maximumZoom: 17, animate: true, glide: true) }
     }
     private func dropDraft(_ id: String) { storeDrafts(drafts().filter { $0.id != id }); if draftId == id { draftId = nil }; refreshRegions() }
