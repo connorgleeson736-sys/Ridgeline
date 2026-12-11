@@ -36,7 +36,13 @@ export const SCENES = {
       [3, 1.15, [-42.04, -41.972]],
     ] } },
   // The app's offline maps (Region tab): the page frame over the flat map and the region panel.
-  'region': { size: [430, 932], view: '10.9/-43.66/170.12/0/0', settings: { threeD: false }, region: { name: 'Aoraki/Mount Cook', paper: [210, 297], zoom: 15 } },
+  // The Hooker Valley Track and Mueller Hut on NZ Topo, as a page-shaped region.
+  'region': { size: [430, 932], view: '11.45/-43.750/170.088/0/0', settings: { threeD: false, base: 'topo' }, region: { name: 'Hooker Valley & Mueller Hut', paper: [210, 297], zoom: 15, grid: true, topo: true } },
+  // The region's PDF (PdfLayout.write): the framed map fills an A4 page with a north arrow
+  // (and magnetic north, with the grid), a scale bar and the credit; shown in a phone's viewer.
+  'pdf': { size: [430, 932], view: '11.45/-43.750/170.088/0/0', settings: { threeD: false, base: 'topo', names: false, peaks: false, roads: false, tracks: false, huts: false, teAraroa: false },
+    // bounds: the region scene's frame (it logs them).
+    pdf: { title: 'Hooker Valley & Mueller Hut.pdf', bounds: [170.05135, -43.74741, 170.12465, -43.67248], declination: 24, credit: 'LINZ · CC BY 4.0' } },
   // Hunting areas shaded over 3D terrain, one opened (its permit details).
   'hunting': { size: [430, 932], view: '10.9/-39.21/176.0/30/58', settings: { hunting: true }, hunting: [176.0, -39.2], after: '10.9/-39.2/176.0/30/58' },
   // A long Te Araroa section, its profile and notes open.
@@ -143,11 +149,11 @@ const PAINT_CSS = `
       .pp .sd{flex:0 0 96px;height:46px;margin-left:8px;border-radius:7px;background:#fff;border:1px solid #d8dbe0;box-sizing:border-box;font-size:13px;display:flex;align-items:center;justify-content:center}
       .pp .dl{flex:0 0 104px;height:46px;margin-left:8px;border-radius:7px;background:#22252a;color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center}`;
 const REGION_CSS = `
-      .op .row .sel{flex:1;height:40px;border-bottom:1.5px solid #9aa39e;display:flex;align-items:center;justify-content:space-between;padding:0 4px;font-size:14px}.op .row .sel:after{content:'▾';color:#6b746f;font-size:12px}
-      .op .name{border-bottom:1.5px solid #9aa39e;padding:10px 2px;font-size:14px;margin-top:2px}
-      .op .chk{display:flex;align-items:center;gap:10px;font-size:13px;margin:8px 0 2px}.op .chk i{width:18px;height:18px;border-radius:3px;background:#2f6b4f;color:#fff;font-style:normal;font-size:13px;display:flex;align-items:center;justify-content:center}.op .chk.off i{background:none;border:2px solid #6b746f;width:14px;height:14px}
-      .op .rg .row .btn,.op.rg .row .btn{height:44px}.op.rg .row .dl{flex:1;height:44px}
-      .op .fold{font-size:13px;color:#4b5550;margin-top:8px}
+      .pp .set{display:flex;align-items:center;min-height:43px;border-bottom:1px solid #e3e5e8;font-size:15px}.pp .set>div{flex:1}.pp .set small{display:block;font-size:11.5px;color:#62676f;margin-top:1px}
+      .pp .set em{font-style:normal;color:#62676f}.pp .set em i{font-style:normal;font-size:12px;margin-left:2px}.pp .set strong{font-weight:400;flex:2}
+      .pp .sw{width:38px;height:18px;border-radius:9px;background:#d6d8dc;position:relative;margin-right:4px}.pp .sw i{position:absolute;top:-3px;left:-2px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+      .pp .sw.on{background:#f3a99c}.pp .sw.on i{left:auto;right:-2px;background:#e0503a}
+      .pp .foot .pdf{flex:0 0 104px}
       .rgf i{position:fixed;z-index:40;background:rgba(16,40,35,.27)}.rgf b{position:fixed;z-index:41;box-sizing:border-box;border:2.5px solid #fff;box-shadow:0 0 0 1.5px rgba(18,32,35,.6),inset 0 0 0 1.5px rgba(18,32,35,.6)}
       .rgf u{position:fixed;z-index:42;width:18px;height:18px;border-radius:50%;background:#fff;box-sizing:border-box;border:2px solid #1d2a24}`;
 const DETAILS = [13, 14, 15, 17], NAMES = ['Overview', 'Standard', 'Detailed', 'Maximum'];
@@ -237,15 +243,19 @@ async function paintOffline(page, spec) {
 /** The app's Region tab over the map (OfflineUi.openTopo, RegionFrame): a page-shaped
  * frame (84% of the map above the panel) with its corner handles, and the panel. */
 async function regionOffline(page, spec) {
-  const panelHtml = `<style>${PANEL_CSS}${REGION_CSS}</style><div class="op rg" data-promo-panel><div class="top"><div class="tabs"><span>Paint</span><b>Region</b></div><div class="x">✕</div></div>
-    <div class="row"><div class="sel">A4</div><div class="sel">Portrait</div></div>
-    <div class="name">${spec.name}</div>
-    <div class="row"><div class="sel">LINZ aerial</div><div class="sel">Zoom ${spec.zoom} · detailed</div></div>
-    <div class="chk"><i>✓</i>NZ Topo &amp; overlays</div>
-    <div class="info" id="rg-info"></div>
-    <div class="chk off"><i></i>Magnetic grid on PDF</div>
-    <div class="row"><div class="btn">Save as PDF</div><div class="dl">Download</div></div>
-    <div class="fold">Coordinates ›</div></div>`;
+  // As the app's Region tab now (OfflineUi.openTopo): a settings list, each choice's value on
+  // the right; the size, Export PDF and Download at the foot.
+  const row = (label, value, sub) => `<div class="set"><div><span>${label}</span>${sub ? `<small>${sub}</small>` : ''}</div>${value}</div>`;
+  const pick = (v) => `<em>${v} <i>›</i></em>`, sw = (on) => `<u class="sw${on ? ' on' : ''}"><i></i></u>`;
+  const panelHtml = `<style>${PAINT_CSS}${REGION_CSS}</style><div class="pp" data-promo-panel>
+    <div class="grip"><i></i><b>×</b></div>
+    <div class="seg tabs"><span>Paint</span><span class="on">Region</span><span>Te Araroa</span></div>
+    <div class="body">
+      ${row('Maps', pick(spec.topo ? 'NZ Topo' : 'LINZ aerial'))}${row('Page', pick('A4 · portrait'))}
+      ${spec.topo ? row('Detail', '<em>Full detail (NZ Topo)</em>') : row('Detail', pick(spec.detail || 'Detailed')) + row('Labels, tracks &amp; huts', sw(true), 'Names, tracks and huts over the aerial')}${row('Magnetic grid on PDF', sw(spec.grid))}
+      ${row('PDF quality', pick('High'))}${row('Name', `<strong>${spec.name}</strong>`)}${row('Exact coordinates', pick('Optional'))}
+      <div class="foot"><div class="info" id="rg-info"></div><div class="sd pdf">Export PDF</div><div class="dl">Download</div></div>
+    </div></div>`;
   const box = await page.evaluate(({ html, paper }) => {
     document.body.insertAdjacentHTML('beforeend', html);
     const top = document.querySelector('[data-promo-panel]').getBoundingClientRect().top;
@@ -259,13 +269,57 @@ async function regionOffline(page, spec) {
     return [a.lng, z.lat, z.lng, a.lat];
   }, { html: panelHtml, paper: spec.paper });
   // Size and download as the app words them (regionEstimate: imagery and elevation to the detail zoom, overlays to 14).
+  console.log('region frame [west, south, east, north]:', box.map((v) => +v.toFixed(5)).join(', '));
   const [w, s, e, n] = box, km = (dx, lat) => dx * 111.32 * Math.cos((lat * Math.PI) / 180);
   const tx = (lng, z) => Math.floor(((lng + 180) / 360) * 2 ** z), ty = (lat, z) => Math.floor(((1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2) * 2 ** z);
   let tiles = 0;
   for (let z = 0; z <= spec.zoom; z++) tiles += (tx(e, z) - tx(w, z) + 1) * (ty(s, z) - ty(n, z) + 1) * (z <= 14 ? 3 : 2);
-  const info = `${km(e - w, (s + n) / 2).toFixed(1)} × ${((n - s) * 110.57).toFixed(1)} km · about ${Math.round((tiles * 30) / 1024)} MB · ${tiles.toLocaleString('en-NZ')} files`;
-  await page.evaluate((t) => { document.getElementById('rg-info').textContent = t; }, info);
+  const info = `${km(e - w, (s + n) / 2).toFixed(1)} × ${((n - s) * 110.57).toFixed(1)} km · ${tiles.toLocaleString('en-NZ')} files`;
+  await page.evaluate(([mb, t]) => { document.getElementById('rg-info').innerHTML = `<b>About ${mb} MB</b><em>i</em><br>${t}`; }, [Math.round((tiles * 30) / 1024), info]);
   return info;
+}
+
+/** The exported page as PdfLayout draws it, in points on A4 (595 × 842), over the map
+ * resized to the page: the magnetic grid (one scale bar apart), the north arrows, the
+ * scale bar and the credit. Around it, a phone's PDF viewer. */
+async function pdfPage(page, spec) {
+  await page.evaluate((spec) => {
+    const W = innerWidth, H = innerHeight, pw = W - 24, ph = pw * 842 / 595, top = Math.round(56 + (H - 56 - ph) / 2), left = 12;
+    document.body.style.background = '#dfe2e6';
+    const bar = document.createElement('div');
+    bar.style.cssText = 'position:fixed;left:0;right:0;top:0;height:56px;background:#fafafa;box-shadow:0 1px 4px rgba(0,0,0,.15);display:flex;align-items:center;padding:0 16px;font:600 16px Inter,Roboto,system-ui,sans-serif;color:#22252a;z-index:60';
+    bar.innerHTML = `<span style="font-size:22px;margin-right:14px">‹</span><span style="flex:1">${spec.title}</span><span style="font:400 13px Inter,Roboto,system-ui,sans-serif;color:#62676f">1 / 1</span>`;
+    document.body.append(bar);
+    const m = document.getElementById('map');
+    m.style.cssText = `position:fixed;left:${left}px;top:${top}px;width:${pw}px;height:${ph}px;box-shadow:0 3px 14px rgba(0,0,0,.28)`;
+    const map = window.bushlineMap; map.resize();
+    const [w, s, e, n] = spec.bounds, widthKm = (e - w) * 111.32 * Math.cos((((s + n) / 2) * Math.PI) / 180);
+    map.fitBounds([[w, s], [e, n]], { padding: 0, duration: 0, bearing: 0, pitch: 0 });
+    // PdfLayout.write, in points.
+    const wd = 595, hd = 842, metresPerPt = (widthKm * 1000) / wd;
+    const p = 10 ** Math.floor(Math.log10(widthKm / 4)), d = widthKm / 4 / p, km = p * (d >= 5 ? 5 : d >= 2 ? 2 : 1);
+    const step = (km * 1000) / metresPerPt, reach = Math.hypot(wd, hd), ink = '#233d34', blue = '#185cc4';
+    let grid = '';
+    for (let o = 0; o <= reach; o += step) for (const s of o ? [1, -1] : [1])
+      grid += `<line x1="${wd / 2 + s * o}" y1="${hd / 2 - reach}" x2="${wd / 2 + s * o}" y2="${hd / 2 + reach}"/><line x1="${wd / 2 - reach}" y1="${hd / 2 + s * o}" x2="${wd / 2 + reach}" y2="${hd / 2 + s * o}"/>`;
+    const nx = wd - 34, ny = 40;
+    const arrow = (angle, len, colour, solid) => `<path transform="rotate(${angle} ${nx} ${ny})" d="M${nx} ${ny - len}L${nx + len * 0.32} ${ny + len * 0.55}L${nx} ${ny + len * 0.28}L${nx - len * 0.32} ${ny + len * 0.55}Z" ${solid ? `fill="${colour}"` : `fill="none" stroke="${colour}" stroke-width="1.2"`}/>`;
+    const len = (km * 1000) / metresPerPt, x = 18, y = hd - 22, label = km >= 1 ? `${Math.round(km)} km` : `${Math.round(km * 1000)} m`;
+    const font = 'font-family="Helvetica,Arial,sans-serif"';
+    const cw = spec.credit.length * 3.3;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${wd} ${hd}" style="position:fixed;left:${left}px;top:${top}px;width:${pw}px;height:${ph}px;z-index:20;pointer-events:none;overflow:hidden">
+      ${spec.declination != null ? `<g transform="rotate(${spec.declination} ${wd / 2} ${hd / 2})" stroke="${blue}" stroke-width="0.6" stroke-opacity="${170 / 255}">${grid}</g>` : ''}
+      <circle cx="${nx}" cy="${ny}" r="24" fill="#fff" fill-opacity=".88"/>
+      ${spec.declination != null ? arrow(spec.declination, 15, blue, false) : ''}${arrow(0, 18, ink, true)}
+      <text x="${nx}" y="${ny - 19.5 + 3.5}" font-size="10" font-weight="700" fill="${ink}" text-anchor="middle" ${font}>N</text>
+      ${spec.declination != null ? `<text x="${nx}" y="${ny + 33 + 2.5}" font-size="7" font-weight="700" fill="${blue}" text-anchor="middle" ${font}>MN ${Math.abs(spec.declination)}° ${spec.declination >= 0 ? 'E' : 'W'}</text>` : ''}
+      <rect x="${x - 7}" y="${y - 17}" width="${len + 53}" height="25" rx="5" fill="#fff" fill-opacity=".88"/>
+      <path d="M${x} ${y}H${x + len}M${x} ${y - 5}V${y}M${x + len} ${y - 5}V${y}M${x + len / 2} ${y - 3}V${y}" stroke="${ink}" stroke-width="1.6" fill="none"/>
+      <text x="${x + len + 6}" y="${y + 1 + 3}" font-size="9" font-weight="700" fill="${ink}" ${font}>${label}</text>
+      <rect x="${wd - 14 - cw}" y="${hd - 17}" width="${cw + 8}" height="11" rx="3" fill="#fff" fill-opacity=".88"/>
+      <text x="${wd - 10}" y="${hd - 9 + 2}" font-size="6.5" fill="#464f4a" text-anchor="end" ${font}>${spec.credit}</text></svg>`;
+    document.body.insertAdjacentHTML('beforeend', svg);
+  }, spec);
 }
 
 async function ready(page, quiet = 2500, limit = 240_000) {
@@ -347,6 +401,7 @@ for (const [name, scene] of Object.entries(SCENES)) {
     console.log(name, 'region:', info);
     await ready(page);
   }
+  if (scene.pdf) { await pdfPage(page, scene.pdf); await ready(page); }
   if (scene.offline) {
     // The map framed above the panel (as the app leaves the map usable above it).
     const info = await paintOffline(page, scene.offline);
