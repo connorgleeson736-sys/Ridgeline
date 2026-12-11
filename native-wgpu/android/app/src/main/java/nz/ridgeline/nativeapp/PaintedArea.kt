@@ -93,7 +93,8 @@ internal class PaintedArea {
      * bounds (west, north, east, south). The image is locked to the cells' grid: a texel is a
      * whole number of cells (or a cell a whole number of texels) and its window starts on a texel
      * edge, so a painted shape looks the same at every zoom (sampling between cells made its edges
-     * jump). A texel part painted is drawn fainter ([alpha] when whole); [under] gives the colour
+     * jump). A texel any part of which is painted is drawn whole, at [alpha], so edges stay sharp
+     * when zoomed out (fading part-painted texels made them look soft); [under] gives the colour
      * (ARGB, 0 for none) where nothing is painted. */
     fun raster(cells:Map<Int,Int>,cx:Double,cy:Double,half:Double,n:Int,alpha:Int,under:((Double,Double)->Int)?=null):Pair<ByteArray,DoubleArray>{
         val g=GRID;val out=ByteArray(n*n*4)
@@ -114,7 +115,7 @@ internal class PaintedArea {
         }
         for(row in 0 until n){val my=wy+(row+.5)*texel
             for(col in 0 until n){val i=row*n+col
-                val argb=if(best[i]>=0)(COLORS[best[i]] and 0xffffff) or ((alpha*min(1f,share[i])).roundToInt().coerceIn(min(40,alpha),255) shl 24)
+                val argb=if(best[i]>=0)(COLORS[best[i]] and 0xffffff) or (alpha.coerceIn(0,255) shl 24)
                     else under?.invoke(wx+(col+.5)*texel,my)?:0
                 val o=i*4
                 out[o]=(argb shr 16 and 255).toByte();out[o+1]=(argb shr 8 and 255).toByte();out[o+2]=(argb and 255).toByte();out[o+3]=(argb ushr 24).toByte()

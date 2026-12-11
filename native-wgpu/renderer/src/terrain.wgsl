@@ -93,21 +93,29 @@ fn drape(i:Out,c:vec4<f32>,dx:vec2<f32>,dy:vec2<f32>)->vec4<f32>{
 // depth rejection without a discard instruction, including their skirt faces.
 // Advanced view: disk-cache coverage colours over the terrain (red: little or
 // no detail stored, through yellow, to green: detailed imagery stored).
-fn coverage(i:Out,c:vec4<f32>)->vec4<f32>{
+// Painted areas use it too. Each texel keeps a sharp edge at any zoom: between texels the
+// blend narrows to about one screen pixel (plain blending once a texel is smaller than a pixel),
+// so a painted shape does not go soft when its texels are large on screen. [gw]: fwidth of the
+// ground position, taken in uniform control flow.
+fn coverage(i:Out,c:vec4<f32>,gw:vec2<f32>)->vec4<f32>{
  if(scene.style.w<0.5){return c;}
  let uv=vec2<f32>((i.ground.x-scene.coverage.x)*scene.coverage.z,(scene.coverage.y-i.ground.y)*scene.coverage.w);
  if(any(uv<vec2<f32>(0.))||any(uv>vec2<f32>(1.))){return c;}
- let t=textureSampleLevel(coverage_tex,coverage_sampler,uv,0.);
+ let n=vec2<f32>(textureDimensions(coverage_tex));
+ let p=uv*n-0.5;let f=fract(p);
+ let w=clamp(gw*abs(scene.coverage.zw)*n,vec2<f32>(1e-4),vec2<f32>(1.));
+ let s=clamp((f-0.5)/w+0.5,vec2<f32>(0.),vec2<f32>(1.));
+ let t=textureSampleLevel(coverage_tex,coverage_sampler,(floor(p)+s+0.5)/n,0.);
  return vec4<f32>(mix(c.rgb,t.rgb*c.a,t.a),c.a);
 }
 @fragment fn fs(i:Out)->@location(0) vec4<f32>{
- let dx=dpdx(i.uv)*i.image.xy;let dy=dpdy(i.uv)*i.image.xy;
+ let dx=dpdx(i.uv)*i.image.xy;let dy=dpdy(i.uv)*i.image.xy;let gw=fwidth(i.ground.xy);
  var normal=vec3<f32>(0.,0.,1.);if(scene.style.x>0.5){normal=cross(dpdx(i.ground),dpdy(i.ground));}
  if(any(i.uv<i.clip.xy)||any(i.uv>i.clip.zw)){discard;}
- return coverage(i,drape(i,shade(i,dx,dy,normal),dx,dy));
+ return coverage(i,drape(i,shade(i,dx,dy,normal),dx,dy),gw);
 }
 @fragment fn fs_unclipped(i:Out)->@location(0) vec4<f32>{
  var normal=vec3<f32>(0.,0.,1.);if(scene.style.x>0.5){normal=cross(dpdx(i.ground),dpdy(i.ground));}
- let dx=dpdx(i.uv)*i.image.xy;let dy=dpdy(i.uv)*i.image.xy;
- return coverage(i,drape(i,shade(i,dx,dy,normal),dx,dy));
+ let dx=dpdx(i.uv)*i.image.xy;let dy=dpdy(i.uv)*i.image.xy;let gw=fwidth(i.ground.xy);
+ return coverage(i,drape(i,shade(i,dx,dy,normal),dx,dy),gw);
 }

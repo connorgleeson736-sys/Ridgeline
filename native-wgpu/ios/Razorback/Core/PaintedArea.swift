@@ -176,7 +176,8 @@ final class PaintedArea {
     /// bounds (west, north, east, south). The image is locked to the cells' grid: a texel is a
     /// whole number of cells (or a cell a whole number of texels) and its window starts on a texel
     /// edge, so a painted shape looks the same at every zoom (sampling between cells made its edges
-    /// jump). A texel part painted is drawn fainter ([alpha] when whole); [under] gives the colour
+    /// jump). A texel any part of which is painted is drawn whole, at [alpha], so edges stay sharp
+    /// when zoomed out (fading part-painted texels made them look soft); [under] gives the colour
     /// (ARGB, 0 for none) where nothing is painted.
     static func raster(_ cells: [Int: Int], _ cx: Double, _ cy: Double, _ half: Double, _ n: Int, _ alpha: Int,
                        under: ((Double, Double) -> UInt32)? = nil) -> ([UInt8], [Double]) {
@@ -213,7 +214,7 @@ final class PaintedArea {
                 let i = row * n + col
                 let argb: UInt32
                 if best[i] >= 0 {
-                    let a = Int((Float(alpha) * min(1, share[i])).rounded()).coerceIn(min(40, alpha), 255)
+                    let a = alpha.coerceIn(0, 255)
                     argb = (COLORS[best[i]] & 0xffffff) | UInt32(a) << 24
                 } else { argb = under?(wx + (Double(col) + 0.5) * texel, my) ?? 0 }
                 let o = i * 4

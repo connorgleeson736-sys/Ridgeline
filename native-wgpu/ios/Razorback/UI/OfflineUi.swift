@@ -192,10 +192,14 @@ final class OfflineUi: NSObject {
         let row = TapRow { [weak self] in close(); self?.openDraft(d) }
         row.isAccessibilityElement = true; row.accessibilityTraits = .button; row.accessibilityLabel = "\(d.name), draft"
         let line = NativeUi.row(spacing: 10)
-        let image = UIImageView(); image.contentMode = .scaleAspectFit; image.clipsToBounds = true; image.layer.cornerRadius = 8
+        let image = UIImageView(); image.contentMode = .scaleAspectFill; image.clipsToBounds = true; image.layer.cornerRadius = 8
         image.backgroundColor = NativeUi.chip; image.layer.borderWidth = 1; image.layer.borderColor = NativeUi.line.cgColor
         image.widthAnchor.constraint(equalToConstant: 50).isActive = true; image.heightAnchor.constraint(equalToConstant: 42).isActive = true
-        image.image = draftPreview(d)
+        // As a saved region's: the map with the painted cells on top.
+        if let cells = PaintedArea.decode(d.cells), let b = PaintedArea.boundsOf(cells) {
+            let base = loader.settings.base
+            mapThumbnail("draft:\(d.id):\(d.saved)", b, base, loader.printMaxZoom(base), cells) { image.image = $0 }
+        }
         line.addArrangedSubview(image)
         let details = NativeUi.column()
         let name = NativeUi.text(d.name, 13.5, bold: true); name.numberOfLines = 1; name.lineBreakMode = .byTruncatingTail
@@ -223,19 +227,6 @@ final class OfflineUi: NSObject {
         let rule = UIView(); rule.backgroundColor = NativeUi.line; rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
         view.addArrangedSubview(rule)
         return view
-    }
-    /// The draft's painted shape in its detail colours, square, for its row.
-    private func draftPreview(_ d: Draft) -> UIImage? {
-        guard let cells = PaintedArea.decode(d.cells), let b = PaintedArea.boundsOf(cells) else { return nil }
-        let x0 = (b.west + 180) / 360, x1 = (b.east + 180) / 360, y0 = CameraMath.mercatorY(b.north), y1 = CameraMath.mercatorY(b.south)
-        let n = 64
-        var (rgba, _) = PaintedArea.raster(cells, (x0 + x1) / 2, (y0 + y1) / 2, max(x1 - x0, y1 - y0) / 2 * 1.08, n, 235)
-        // Premultiplied for Core Graphics.
-        for i in stride(from: 0, to: rgba.count, by: 4) { let a = UInt16(rgba[i + 3]); for c in 0..<3 { rgba[i + c] = UInt8(UInt16(rgba[i + c]) * a / 255) } }
-        guard let provider = CGDataProvider(data: Data(rgba) as CFData),
-              let cg = CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: n * 4, space: CGColorSpaceCreateDeviceRGB(),
-                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
-        return UIImage(cgImage: cg)
     }
     /// An offline bar opening (other bottom bars close).
     var onOpened: () -> Void = {}
@@ -1207,13 +1198,17 @@ final class OfflineUi: NSObject {
     /// A small overview: the region's imagery (from its own saved tiles) with the
     /// painted cells or the region's outline on top.
     private func thumbnail(_ id: String, _ meta: OfflineStore.Metadata, _ show: @escaping (UIImage) -> Void) {
+        mapThumbnail(id, meta.bounds, MapSettings.Base(rawValue: meta.basemap) ?? .LINZ, meta.zoom, meta.cells.flatMap { PaintedArea.decode($0) }, show)
+    }
+    /// The thumbnail of a region or draft: the map's imagery over [b] (memory, disk, saved
+    /// regions or network) with [cells] shaded on top, or the whole bounds when there are none.
+    private func mapThumbnail(_ id: String, _ b: GeoBounds, _ base: MapSettings.Base, _ zoom: Int, _ cells: [Int: Int]?, _ show: @escaping (UIImage) -> Void) {
         if let cached = thumbCache[id] { show(cached); return }
         let loader = self.loader
         thumbs.async { [weak self] in
-            let b = meta.bounds, padX = (b.east - b.west) * 0.08, padY = (b.north - b.south) * 0.08
+            let padX = (b.east - b.west) * 0.08, padY = (b.north - b.south) * 0.08
             let area = GeoBounds(max(165, b.west - padX), max(-49, b.south - padY), min(180, b.east + padX), min(-33, b.north + padY))
-            let base = MapSettings.Base(rawValue: meta.basemap) ?? .LINZ
-            guard let plan = try? PrintPlan.plan(area, 160 / PrintPlan.DPI * 72, min(loader.printMaxZoom(base), meta.zoom), maxTiles: 6, maxPixels: 40_000),
+            guard let plan = try? PrintPlan.plan(area, 160 / PrintPlan.DPI * 72, min(loader.printMaxZoom(base), zoom), maxTiles: 6, maxPixels: 40_000),
                   let map = PrintRender.render(plan, { z, x, y in loader.printTile(base, z, x, y) }, [], 0, { _, _ in true }) else { return }
             func px(_ mx: Double) -> CGFloat { CGFloat((mx - plan.x0) / (plan.x1 - plan.x0) * Double(plan.width)) }
             func py(_ my: Double) -> CGFloat { CGFloat((my - plan.y0) / (plan.y1 - plan.y0) * Double(plan.height)) }
@@ -1221,9 +1216,9 @@ final class OfflineUi: NSObject {
             let image = UIGraphicsImageRenderer(size: CGSize(width: plan.width, height: plan.height), format: format).image { ctx in
                 UIImage(cgImage: map).draw(in: CGRect(x: 0, y: 0, width: plan.width, height: plan.height))
                 let c = ctx.cgContext
-                if let cells = meta.cells.flatMap({ PaintedArea.decode($0) }) {
+                if let cells = cells {
                     let n = Double(PaintedArea.GRID)
-                    for (k, d) in cells {
+                    for (k, d) in cells where d >= 0 {
                         let x = Double(k & 0xffff) / n, y = Double(k >> 16) / n
                         let rgb = PaintedArea.COLORS[d]
                         c.setFillColor(UIColor(red: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: CGFloat(0x88) / 255).cgColor)
@@ -1231,7 +1226,7 @@ final class OfflineUi: NSObject {
                     }
                 } else {
                     // A whole region: its area shaded in the detail colour it was saved at, as painted ones are.
-                    let rgb = PaintedArea.COLORS[max(0, PaintedArea.detailForZoom(meta.zoom))]
+                    let rgb = PaintedArea.COLORS[max(0, PaintedArea.detailForZoom(zoom))]
                     c.setFillColor(UIColor(red: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: CGFloat(0x88) / 255).cgColor)
                     let x0 = px((b.west + 180) / 360), y0 = py(CameraMath.mercatorY(b.north)), x1 = px((b.east + 180) / 360), y1 = py(CameraMath.mercatorY(b.south))
                     c.fill(CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0))
@@ -1450,17 +1445,7 @@ final class OfflineUi: NSObject {
         route.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true
         let toolsWrap = UIView(); toolsWrap.pin(tools, top: 6, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(toolsWrap)
         let name = field("Name (optional)", editing?.name ?? regionName); nameField = name
-        // The name, and Save draft beside it: what is painted kept to finish later (not while a
-        // saved region is being edited: Save changes is its save).
-        let nameRow = NativeUi.row(spacing: 8); nameRow.alignment = .center
-        nameRow.addArrangedSubview(name)
-        if editing == nil {
-            let save = smallButton("Save draft", height: 36) { [weak self] in self?.saveDraft(self?.nameField?.text ?? "") }
-            save.titleLabel?.font = NativeUi.buttonFont(13); save.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
-            save.setContentHuggingPriority(.required, for: .horizontal); save.setContentCompressionResistancePriority(.required, for: .horizontal)
-            nameRow.addArrangedSubview(save)
-        }
-        let nameWrap = UIView(); nameWrap.pin(nameRow, top: 2, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(nameWrap)
+        let nameWrap = UIView(); nameWrap.pin(name, top: 2, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(nameWrap)
         // The size and Download, at the bottom.
         let line = NativeUi.text("", 12.5); line.numberOfLines = 3; info = line
         onTap(line) { [weak self, weak line] in
@@ -1472,7 +1457,14 @@ final class OfflineUi: NSObject {
         line.setContentHuggingPriority(.defaultLow, for: .horizontal); line.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let download = smallButton(editing != nil ? "Save changes" : "Download", primary: true, height: 46) { [weak self] in self?.downloadPainted(name.text ?? "") }
         download.titleLabel?.font = NativeUi.font(14, bold: true); paintDownload = download
-        let footerWrap = UIView(); footerWrap.pin(footer(line, download), top: 2, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(footerWrap)
+        // Save draft beside Download: what is painted kept to finish later (not while a saved
+        // region is being edited: Save changes is its save).
+        var extra: [(UIView, CGFloat)] = []
+        if editing == nil {
+            let save = smallButton("Save draft", height: 46) { [weak self] in self?.saveDraft(self?.nameField?.text ?? "") }
+            save.titleLabel?.font = NativeUi.buttonFont(13); extra = [(save, 96)]
+        }
+        let footerWrap = UIView(); footerWrap.pin(footer(line, download, extra), top: 2, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(footerWrap)
         pane.addArrangedSubview(controls); pane.addArrangedSubview(routesTab)
         showBrush(); updatePaintInfo()
         return pane

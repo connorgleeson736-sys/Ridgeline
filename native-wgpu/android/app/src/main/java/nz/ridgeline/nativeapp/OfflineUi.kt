@@ -165,8 +165,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun draftCard(d:Draft,close:()->Unit):View{
         val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(9),0,dp(9));isClickable=true;background=NativeUi.pressable(activity,null)
             setOnClickListener{close();openDraft(d)};contentDescription="${d.name}, draft"}
-        val image=ImageView(activity).apply{scaleType=ImageView.ScaleType.FIT_CENTER;clipToOutline=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO;background=NativeUi.background(activity,NativeUi.chip,8,true);setPadding(dp(3),dp(3),dp(3),dp(3))}
-        draftPreview(d)?.let{image.setImageBitmap(it)}
+        val image=ImageView(activity).apply{scaleType=ImageView.ScaleType.CENTER_CROP;clipToOutline=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO;background=NativeUi.background(activity,NativeUi.chip,8,true)}
+        // As a saved region's: the map with the painted cells on top.
+        PaintedArea.decode(d.cells)?.let{cells->PaintedArea.boundsOf(cells)?.let{b->
+            mapThumbnail("draft:${d.id}:${d.saved}",b,paintBase,loader.printMaxZoom(paintBase),cells){image.setImageBitmap(it)}}}
         row.addView(image,LinearLayout.LayoutParams(dp(50),dp(42)))
         val details=NativeUi.column(activity)
         details.addView(NativeUi.text(activity,d.name,13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
@@ -178,14 +180,6 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                 Popups.Item("Delete",danger=true){Popups.confirm(activity,"Delete the draft ${d.name}?","Delete",danger=true){dropDraft(d.id)}}))}},LinearLayout.LayoutParams(dp(36),dp(36)))
         val view=NativeUi.column(activity);view.addView(row);view.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
         return view
-    }
-    /** The draft's painted shape in its detail colours, square, for its row. */
-    private fun draftPreview(d:Draft):android.graphics.Bitmap?{
-        val cells=PaintedArea.decode(d.cells)?:return null;val b=PaintedArea.boundsOf(cells)?:return null
-        val x0=(b.west+180)/360;val x1=(b.east+180)/360;val y0=CameraMath.mercatorY(b.north);val y1=CameraMath.mercatorY(b.south)
-        val n=64;val (rgba,_)=PaintedArea.raster(cells,(x0+x1)/2,(y0+y1)/2,max(x1-x0,y1-y0)/2*1.08,n,235)
-        val px=IntArray(n*n){i->val o=i*4;((rgba[o+3].toInt() and 255) shl 24) or ((rgba[o].toInt() and 255) shl 16) or ((rgba[o+1].toInt() and 255) shl 8) or (rgba[o+2].toInt() and 255)}
-        return android.graphics.Bitmap.createBitmap(px,n,n,android.graphics.Bitmap.Config.ARGB_8888)
     }
     /** An offline bar opening (other bottom bars close). */
     var onOpened:()->Unit={}
@@ -561,27 +555,29 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** A small overview: the region's imagery (from its own saved tiles) with
      * the painted cells or the region's outline on top. */
-    private fun thumbnail(id:String,meta:OfflineStore.Metadata,show:(android.graphics.Bitmap)->Unit){
+    private fun thumbnail(id:String,meta:OfflineStore.Metadata,show:(android.graphics.Bitmap)->Unit)=
+        mapThumbnail(id,meta.bounds,runCatching{MapSettings.Base.valueOf(meta.basemap)}.getOrDefault(MapSettings.Base.LINZ),meta.zoom,meta.cells?.let{PaintedArea.decode(it)},show)
+    /** The thumbnail of a region or draft: the map's imagery over [b] (memory, disk, saved
+     * regions or network) with [cells] shaded on top, or the whole bounds when there are none. */
+    private fun mapThumbnail(id:String,b:TileLoader.Bounds,base:MapSettings.Base,zoom:Int,cells:Map<Int,Int>?,show:(android.graphics.Bitmap)->Unit){
         thumbCache[id]?.let{show(it);return}
         runCatching{thumbs.execute{
             val bitmap=runCatching{
-                val b=meta.bounds;val padX=(b.east-b.west)*.08;val padY=(b.north-b.south)*.08
+                val padX=(b.east-b.west)*.08;val padY=(b.north-b.south)*.08
                 val area=TileLoader.Bounds(max(165.0,b.west-padX),max(-49.0,b.south-padY),min(180.0,b.east+padX),min(-33.0,b.north+padY))
-                val base=runCatching{MapSettings.Base.valueOf(meta.basemap)}.getOrDefault(MapSettings.Base.LINZ)
-                val plan=PrintMap.plan(area,160/PrintMap.DPI*72,minOf(loader.printMaxZoom(base),meta.zoom),maxTiles=6,maxPixels=40_000)
+                val plan=PrintMap.plan(area,160/PrintMap.DPI*72,minOf(loader.printMaxZoom(base),zoom),maxTiles=6,maxPixels=40_000)
                 val out=PrintMap.render(plan,{z,x,y->loader.printTile(base,z,x,y)},emptyList(),0f){_,_->true}?:return@runCatching null
                 val canvas=android.graphics.Canvas(out)
                 fun px(mx:Double)=((mx-plan.x0)/(plan.x1-plan.x0)*plan.width).toFloat()
                 fun py(my:Double)=((my-plan.y0)/(plan.y1-plan.y0)*plan.height).toFloat()
-                val cells=meta.cells?.let{PaintedArea.decode(it)}
                 if(cells!=null){
                     val fill=android.graphics.Paint();val n=PaintedArea.GRID.toDouble()
-                    for((k,d)in cells){val x=(k and 0xffff)/n;val y=(k ushr 16)/n
+                    for((k,d)in cells){if(d<0)continue;val x=(k and 0xffff)/n;val y=(k ushr 16)/n
                         fill.color=(PaintedArea.COLORS[d] and 0x00ffffff) or (0x88 shl 24)
                         canvas.drawRect(px(x),py(y),max(px(x+1/n),px(x)+1f),max(py(y+1/n),py(y)+1f),fill)}
                 }else{
                     // A whole region: its area shaded in the detail colour it was saved at, as painted ones are.
-                    val d=PaintedArea.detailForZoom(meta.zoom).coerceAtLeast(0)
+                    val d=PaintedArea.detailForZoom(zoom).coerceAtLeast(0)
                     val fill=android.graphics.Paint().apply{color=(PaintedArea.COLORS[d] and 0x00ffffff) or (0x88 shl 24)}
                     canvas.drawRect(px((b.west+180)/360),py(CameraMath.mercatorY(b.north)),px((b.east+180)/360),py(CameraMath.mercatorY(b.south)),fill)
                 }
@@ -1027,19 +1023,17 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             for((i,v)in listOf(undo,erase,clear,route).withIndex())addView(v.apply{minimumHeight=0;minHeight=0;textSize=13f;setPadding(0,0,0,0)},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})},
             LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
         val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))};paintName=name
-        // The name, and Save draft beside it: what is painted kept to finish later (not while a
-        // saved region is being edited: Save changes is its save).
-        val nameRow=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
-        nameRow.addView(name,LinearLayout.LayoutParams(0,-2,1f))
-        if(editing==null)nameRow.addView(NativeUi.button(activity,"Save draft"){saveDraft(name.text.toString())}.apply{textSize=13f;minimumHeight=0;minHeight=0;setPadding(dp(12),0,dp(12),0);contentDescription="Save draft"},LinearLayout.LayoutParams(-2,dp(36)).apply{marginStart=dp(8)})
-        controls.addView(nameRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+        controls.addView(name,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
         // The size and Download, at the bottom.
         val line=NativeUi.text(activity,"",12.5f).apply{maxLines=3};info=line
         line.setOnClickListener{val base=editing?.base?:paintBase
             infoCard(line,"Saved with the painted area",if(base==MapSettings.Base.TOPO)listOf("NZ Topo50 at each colour’s detail","DOC tracks you can tap, with their profiles")
                 else listOf("${photoName(base)} photos at each colour’s detail","NZ Topo50","DOC tracks you can tap, with their profiles","Labels and huts","Elevation for 3D and profiles"))}
         val download=NativeUi.button(activity,if(editing!=null)"Save changes" else "Download",true){downloadPainted(name.text.toString())}.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD)};paintDownload=download
-        controls.addView(footer(line,download),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+        // Save draft beside Download: what is painted kept to finish later (not while a saved
+        // region is being edited: Save changes is its save).
+        val extra=if(editing!=null)emptyArray() else arrayOf<Pair<View,Int>>(NativeUi.button(activity,"Save draft"){saveDraft(name.text.toString())}.apply{textSize=13f;minimumHeight=0;minHeight=0;setPadding(0,0,0,0);contentDescription="Save draft"} to 96)
+        controls.addView(footer(line,download,*extra),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
         pane.addView(controls);pane.addView(routesTab)
         showBrush();updatePaintInfo()
         return pane
