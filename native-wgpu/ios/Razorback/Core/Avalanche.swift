@@ -2,7 +2,7 @@ import Foundation
 
 /// The NZ Avalanche Advisory's regions and today's forecasts (avalanche.net.nz, © NZ
 /// Mountain Safety Council; the same JSON its own website reads). Parsing only: the app
-/// fetches, caches and shows them (AvalancheUi). (Avalanche.kt)
+/// fetches and caches them (AvalancheNotice). (Avalanche.kt)
 enum Avalanche {
     static let REGIONS_URL = "https://www.avalanche.net.nz/api/region"
     static let FORECASTS_URL = "https://www.avalanche.net.nz/api/forecast"

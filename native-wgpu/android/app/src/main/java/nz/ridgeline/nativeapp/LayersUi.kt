@@ -133,21 +133,7 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         check(parent,"Hunting permit areas",state.hunting,huntingKey()){v->settings.change{it.copy(hunting=v)}}
         check(parent,"Te Araroa",state.teAraroa,teAraroaKey()){v->settings.change{it.copy(teAraroa=v)}}
         check(parent,"My waypoints",state.waypoints,waypointKey()){v->settings.change{it.copy(waypoints=v)}}
-        legend(parent,"Snow & avalanche")
-        check(parent,"Slope angle (avalanche terrain)",state.slope,slopeSwatch()){v->settings.change{it.copy(slope=v)}}
-        check(parent,"Avalanche advisory (today's danger)",state.avalanche,avalancheSwatch()){v->settings.change{it.copy(avalanche=v)}}
-        note(parent,"Slopes of 30–45° are where most avalanches start. The advisory is the NZ Avalanche Advisory's (avalanche.net.nz), in season. Neither replaces training and your own judgement.")
     }
-    /** A key strip of colours (slope bands, danger ratings). */
-    private fun stripes(colours:IntArray)=object:android.graphics.drawable.Drawable(){
-        private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        override fun draw(canvas:android.graphics.Canvas){val b=bounds;val h=dp(10).toFloat();val top=b.exactCenterY()-h/2;val w=b.width().toFloat()/colours.size
-            for((i,c) in colours.withIndex()){paint.color=c;canvas.drawRect(b.left+i*w,top,b.left+(i+1)*w,top+h,paint)}}
-        override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:android.graphics.ColorFilter?){}
-        @Deprecated("Drawable API") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
-    }
-    private fun slopeSwatch()=stripes(SLOPE_COLOURS)
-    private fun avalancheSwatch()=stripes(Avalanche.COLOURS.copyOfRange(1,6))
     /** A small orange teardrop, as the waypoint pins. */
     private fun waypointKey()=object:android.graphics.drawable.Drawable(){
         private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
@@ -157,22 +143,6 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
             paint.color=android.graphics.Color.WHITE;canvas.drawCircle(cx,cy,r*.4f,paint)}
         override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:android.graphics.ColorFilter?){}
         @Deprecated("Drawable API") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
-    }
-    /** The slope bands, on the map above the scale bar while slope shading is on. */
-    private var slopeKeyView:View?=null
-    fun slopeKey(on:Boolean){
-        slopeKeyView?.let{root.removeView(it)};slopeKeyView=null
-        if(!on)return
-        val key=LinearLayout(activity).apply{
-            gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(4),dp(8),dp(4));background=NativeUi.background(activity,NativeUi.glass,12)
-            contentDescription="Slope angle: yellow 27 to 29 degrees, through orange and red, to purple and blue 46 degrees and steeper"
-            for((i,label) in listOf("27°","30°","32°","35°","46°","51°").withIndex()){
-                addView(View(activity).apply{setBackgroundColor(SLOPE_COLOURS[i])},LinearLayout.LayoutParams(dp(9),dp(9)).apply{if(i>0)marginStart=dp(5)})
-                addView(NativeUi.text(activity,label,10.5f),LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(2)})
-            }
-        }
-        root.addView(key,minOf(1,root.childCount),FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply{marginStart=dp(12);bottomMargin=dp(40)})
-        slopeKeyView=key
     }
     /** Capacitor legend keys: dashed orange track, ochre hut dot. */
     private fun trackKey()=object:android.graphics.drawable.Drawable(){
@@ -204,8 +174,6 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
     }
     /** Only what is worth changing: everything else keeps its tested default. */
     private companion object{
-        /** terrain.wgsl's slope bands: 27–29°, 30–31°, 32–34°, 35–45°, 46–50°, 51°+. */
-        val SLOPE_COLOURS=intArrayOf(0xffe8e86a.toInt(),0xfff5c842.toInt(),0xfff39a2b.toInt(),0xffe0412b.toInt(),0xff8e3fa8.toInt(),0xff2d3a8c.toInt())
     }
     /** The stored-detail colours (Little to Detailed), on the map above the scale bar while
      * Show stored map detail is on. */

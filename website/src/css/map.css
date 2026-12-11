@@ -564,17 +564,7 @@ body.promo .app-cta { display: none !important; }
 .av-notice p { margin: 0 0 4px; }
 .av-notice .av-head { display: flex; gap: 8px; align-items: center; font-size: 14px; margin-bottom: 6px; }
 .av-danger { color: var(--muted); font-size: 12.5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.av-notice a, .av-card a { color: var(--link); font-size: 12.5px; text-decoration: none; display: inline-block; margin-top: 4px; }
-.av-holder { position: fixed; top: calc(var(--top) + 52px); left: 64px; right: 54px; z-index: 7; display: grid; justify-items: center; gap: 6px; pointer-events: none; }
-.av-chip { pointer-events: auto; display: flex; align-items: center; gap: 7px; padding: 6px 12px 6px 10px; border: 0; border-radius: 16px; background: var(--glass); color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 700; box-shadow: var(--shadow-2); cursor: pointer; max-width: 100%; }
-.av-chip[hidden], .av-card[hidden] { display: none; }
-.av-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.av-card { pointer-events: auto; width: min(100%, 340px); padding: 10px 14px 12px; border-radius: 14px; background: var(--paper); box-shadow: var(--shadow-2); font-size: 13.5px; }
-.av-card p { margin: 6px 0 2px; }
-.av-card .av-title { margin: 0; font-size: 10.5px; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
-.av-band { display: grid; grid-template-columns: 1fr auto 128px; gap: 6px; align-items: center; padding-top: 5px; }
-.av-band .muted { color: var(--muted); }
-.check .key.avalanche { width: 14px; height: 10px; border: 1.5px solid #f7941e; background: repeating-linear-gradient(-45deg, rgb(247 148 30 / 45%) 0 1.5px, transparent 1.5px 4px); }
+.av-notice a { color: var(--link); font-size: 12.5px; text-decoration: none; display: inline-block; margin-top: 4px; }
 .sheet-body > .add-waypoint { margin-top: 6px; font-weight: 600; flex: none; }
 /* Narrow phones (a folded Fold, a first iPhone SE): the four figures and the route's four
    buttons shrink with the screen, so none is cut short or wraps. */

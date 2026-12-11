@@ -1320,7 +1320,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         val title=when{!snow->if(n==1)noun else "$n $plural"
             n==0->"Avalanche warning"
             else->"${n+1} ${noun.substringBefore(" alert")} and avalanche warnings"}
-        val chevron=label("▸",14f,ink,true).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+        val chevron=label("▸",19f,ink,true).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
         val heading=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;isClickable=true
             setPadding(0,0,dp(12),0);background=NativeUi.pressable(activity,null)
             contentDescription="Show ${noun.lowercase()}s"
@@ -1332,14 +1332,15 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         addSnow(items)
         for(a in list){
             val where=if(a.from!=null&&d!=null)"km ${km(a.from)}${if(a.to!=null&&a.to!=a.from)"–${km(a.to)}" else ""} SOBO" else ""
-            val startOpen=n==1
+            // Every alert starts folded (its title only), as on the website.
+            val startOpen=false
             // The text, then (DOC's) its date: "Published 3 Dec 2026."
             val text=NativeUi.column(activity).apply{visibility=if(startOpen)View.VISIBLE else View.GONE;setPadding(dp(12),0,dp(12),dp(10))}
             text.addView(label(a.text,13f,ink).apply{setLineSpacing(0f,1.3f)})
             if(d==null&&a.date.isNotBlank())text.addView(label("Published ${a.date}.",12f,ink).apply{alpha=.75f;setPadding(0,dp(4),0,0)})
             val arrow=if(startOpen)"▾" else "▸"
             val summary=android.text.SpannableStringBuilder("$arrow  ${a.title.ifBlank{"Alert"}}")
-            summary.setSpan(android.text.style.RelativeSizeSpan(.8f),0,arrow.length,0)
+            summary.setSpan(android.text.style.RelativeSizeSpan(1.25f),0,arrow.length,0)
             val meta=if(d!=null)listOf(a.status,where).filter{it.isNotBlank()}.joinToString(" · ") else ""
             val titleView=label(summary,13f,ink,true).apply{setLineSpacing(0f,1.2f)}
             val head=NativeUi.column(activity).apply{isClickable=true;setPadding(dp(12),dp(8),dp(12),dp(8));background=NativeUi.pressable(activity,null)

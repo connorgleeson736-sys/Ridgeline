@@ -107,7 +107,10 @@ internal object Popups {
         val field=EditText(a).apply{setSingleLine();setText(initial);textSize=15f;setTextColor(NativeUi.ink);filters=arrayOf(android.text.InputFilter.LengthFilter(max))
             background=NativeUi.background(a,NativeUi.surface,10);setPadding(dp(a,12),dp(a,10),dp(a,12),dp(a,10));selectAll()}
         val h=dialog(a,title,view=field,buttons=listOf(Button("Cancel"),Button("Save",Kind.PRIMARY){val t=field.text.toString().trim();if(t.isNotEmpty())save(t)}))
-        field.requestFocus();h.dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        // The box focused and its text selected, the keyboard up at once.
+        field.requestFocus();h.dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        field.postDelayed({field.requestFocus();field.selectAll()
+            (a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(field,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)},120)
     }
     /** One of [items] ([selected] marked); a tap chooses it and closes. [notes]: a line under each. */
     fun choose(a:Activity,title:String,items:List<String>,selected:Int=-1,notes:List<String>?=null,chosen:(Int)->Unit){

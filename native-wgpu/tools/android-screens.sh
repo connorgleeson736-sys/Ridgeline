@@ -108,6 +108,20 @@ if open_offline; then
   if tapon eq "Download"; then sleep 8; shot 23-region-downloading; tapon eq "Stop the download"; sleep 3; shot 24-region-stopped; fi
   tapon eq "Close offline maps"; sleep 2
 fi
+# A painted draft: hold and drag to paint, Save draft, then Drafts in the menu and the draft
+# opened again on the Paint tab.
+if open_offline; then
+  tapon eq "Paint"; sleep 2
+  read px py <<<"$(at 40 32)"
+  adb shell input motionevent DOWN $px $py; sleep 0.8
+  for i in 1 2 3 4 5 6 7 8 9 10; do adb shell input motionevent MOVE $(( px + i*W/40 )) $(( py + i*H/120 )); done
+  adb shell input motionevent UP $(( px + W/4 )) $(( py + H/12 )); sleep 4; shot 24b-draft-painted
+  tapon eq "Save draft" && { sleep 1; shot 24c-draft-saved; sleep 2; }
+  tapon eq "Close offline maps"; sleep 2
+  if tapon ends "open planner"; then sleep 2; tapon starts "Offline maps"; sleep 2; shot 24d-drafts-menu
+    if tapon ends ", draft"; then sleep 5; shot 24e-draft-reopened; tapon eq "Close offline maps"; sleep 2; else tapon eq "Close saved routes"; sleep 1; fi
+  fi
+fi
 tapon ends "open planner"; sleep 2
 if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Mueller Hut"; sleep 5; adb shell input keyevent 111; sleep 1
   tapon ends "Mueller Hut" && { sleep 8; shot 25-hut; gripdown "Expand track summary" && { sleep 2; shot 25b-hut-swiped-closed; }; }
@@ -115,8 +129,8 @@ if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Mueller H
   # The menu keeps the search; clear it so the menu shows the Tools row and routes again.
   tapon ends "open planner" && { sleep 2; tapon eq "Clear search"; adb shell input keyevent 111; sleep 1; tapon eq "Close saved routes"; sleep 1; }
 fi
-# Field tools: the point card (press and hold), a waypoint and its card, the ruler, slope
-# shading and the avalanche layer, the waypoints in the menu, then a recording and its bar.
+# Field tools: the point card (press and hold), a waypoint and its card, the ruler, the
+# layers panel, the waypoints in the menu, then a recording and its bar.
 longpress(){ adb shell input swipe $1 $2 $1 $2 900; }
 longpress $(at 50 42); sleep 4; shot 31-point-card
 if tapon eq "Add waypoint"; then sleep 2
@@ -133,9 +147,7 @@ if tapon eq "Measure distance and bearing"; then sleep 1
   shot 34-ruler; tapon eq "×"; sleep 1
 fi
 if tapon eq "Map layers"; then sleep 2
-  tapon eq "Slope angle (avalanche terrain)"; sleep 1; tapon eq "Avalanche advisory (today's danger)"; sleep 1
-  shot 35-layers-snow; adb shell input tap $(at 20 50); sleep 15; shot 36-slope-avalanche
-  tapon starts "Avalanche advisory:" && { sleep 2; shot 36b-avalanche-card; tapon starts "Avalanche advisory:"; sleep 1; }
+  shot 35-layers; adb shell input tap $(at 20 50); sleep 2
 fi
 tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; shot 37-menu-waypoints; tapon eq "Close saved routes"; sleep 1; }
 adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null; adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null

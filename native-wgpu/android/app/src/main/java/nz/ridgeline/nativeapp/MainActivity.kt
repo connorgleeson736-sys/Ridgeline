@@ -24,7 +24,6 @@ class MainActivity:Activity(){
     private lateinit var field:FieldUi
     /** A track kept drawn under a waypoint opened from it. */
     private var keptTrack=false
-    private lateinit var avalanche:AvalancheUi
     /** The trail is loaded: its pages can open (set up once the sheet exists). */
     private var teAraroaReady:(TeAraroa)->Unit={}
     private fun dp(value:Int)=(value*resources.displayMetrics.density+.5f).toInt()
@@ -236,7 +235,7 @@ class MainActivity:Activity(){
         }
         planner.onProfilePoint={terrain.inspect(it)}
         layersUi=LayersUi(this,root,terrain,loader,offlineUi){planner.newRoute()}
-        layersUi.coverageKey(loader.cacheCoverage);layersUi.slopeKey(loader.mapSettings.state.slope)
+        layersUi.coverageKey(loader.cacheCoverage)
         location=LocationUi(this,mapHost,terrain,false)
         // Press and hold for grid references, waypoints, the ruler and track recording (one bar).
         field=FieldUi(this,root,mapHost,terrain,loader,planner)
@@ -261,8 +260,6 @@ class MainActivity:Activity(){
         planner.onPlaceWaypoint={line,back->field.placeOn(line,back)}
         planner.onRouteClosed={field.cancelPlace()}
         field.onWaypoints={planner.refreshPins()}
-        avalanche=AvalancheUi(this,mapHost,terrain,loader,mapLayers)
-        field.onRecordChip={avalanche.lowered=it};avalanche.lowered=field.recordChip.visibility==View.VISIBLE
         // While drawing: a small note like the status message; tap it to finish.
         val drawingNote=TextView(this).apply{
             text="Drawing route  ·  Done";textSize=11f;setPadding(dp(10),dp(5),dp(10),dp(5))
@@ -311,8 +308,8 @@ class MainActivity:Activity(){
             scale.postDelayed(settleScale,300)
         }
         updateChrome()
-        terrain.onCamera={updateChrome();loader.cameraChanged();mapLayers.refresh();planner.cameraChanged();avalanche.refresh()}
-        loader.mapSettings.onChange={before,after->perspective.set(after.threeD);field.showWaypoints=after.waypoints;if(before.avalanche!=after.avalanche)avalanche.refresh();if(before.slope!=after.slope)layersUi.slopeKey(after.slope);terrain.maxZoom=if(after.base==MapSettings.Base.TOPO)16.0 else 19.0;if(before.threeD!=after.threeD)terrain.dimension(after.threeD);loader.changeMapStyle(before,after);mapLayers.refresh()}
+        terrain.onCamera={updateChrome();loader.cameraChanged();mapLayers.refresh();planner.cameraChanged()}
+        loader.mapSettings.onChange={before,after->perspective.set(after.threeD);field.showWaypoints=after.waypoints;terrain.maxZoom=if(after.base==MapSettings.Base.TOPO)16.0 else 19.0;if(before.threeD!=after.threeD)terrain.dimension(after.threeD);loader.changeMapStyle(before,after);mapLayers.refresh()}
         loader.externalDiagnostics={mapLayers.snapshot()}
         if(!loader.mapSettings.state.threeD)terrain.dimension(false)
         if(loader.mapSettings.state.base==MapSettings.Base.TOPO)terrain.maxZoom=16.0

@@ -36,7 +36,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         else if st.saveState == .saved { (text, color) = ("✓ Saved", PlannerUi.SAVED_GREEN) }
         else { (text, color) = ("", NativeUi.muted) }
         if saveLabel.text != text { saveLabel.text = text; if !text.isEmpty { UIAccessibility.post(notification: .announcement, argument: text) } }
-        saveLabel.textColor = color; saveLabel.font = NativeUi.font(sheet.expanded() ? 12 : 11, bold: color == PlannerUi.SAVED_GREEN)
+        saveLabel.textColor = color; saveLabel.font = NativeUi.font(11, bold: color == PlannerUi.SAVED_GREEN)
         let hidden = text.isEmpty
         if saveLabel.isHidden != hidden { saveLabel.isHidden = hidden }
         sheet.statusChanged()
@@ -111,9 +111,8 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         title.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 1)); title.leftViewMode = .always; title.returnKeyType = .done
         title.delegate = self; title.accessibilityLabel = "Route name"
         title.addTarget(self, action: #selector(nameChanged), for: .editingChanged)
-        heading.pin(title, top: 0, leading: 0, bottom: 6, trailing: 0, height: 40)
-        sheet.raisedStatus = title
-        // Low, the name on the grip row renames the route (raised, the name box does).
+        // The name and "✓ Saved" are on the grip row at both stops; a tap on the name renames
+        // the route (its box focused, the keyboard up). The old name box is not shown.
         sheet.onRename = { [weak self] in
             guard let self = self else { return }
             let now = self.controller.state.name.trimmingCharacters(in: .whitespaces)
@@ -121,7 +120,6 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
                 self?.controller.name(name); self?.controller.flush()
             }
         }
-        sheet.content.addArrangedSubview(heading)
         statRow.axis = .horizontal; statRow.distribution = .fillEqually; statRow.spacing = 8; statRow.alignment = .top
         for s in stats { s.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true; statRow.addArrangedSubview(s) }
         sheet.content.addArrangedSubview(statRow)
@@ -160,7 +158,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         sheet.onSnap = { [weak self] expanded in
             self?.showSaveLabel()
             guard let self = self else { return }
-            chartWrap.isHidden = !expanded; self.spacer.isHidden = expanded; self.heading.isHidden = !expanded
+            chartWrap.isHidden = !expanded; self.spacer.isHidden = expanded
             self.summary.isHidden = !(expanded && self.controller.state.drawing && !(self.summary.text ?? "").isEmpty)
             if !expanded && self.chart.rangeEnds() == nil { self.chart.clearInspection() }
             self.showWaypointButton()

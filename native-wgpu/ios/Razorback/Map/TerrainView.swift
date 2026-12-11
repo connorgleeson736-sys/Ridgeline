@@ -139,6 +139,7 @@ final class TerrainView: UIView {
     private var focusAnimation: CADisplayLink?
     private var focusFrom = CameraPose(), focusTo = CameraPose(), focusStart = 0.0
     private var focusDuration = 0.9, focusDip = 0.0
+    private var focusTurn: Float = 0
     /// Frames [points] (TerrainView.focus): sized to the map above a sheet; [animate]:
     /// eased there over 900 ms (MapLibre's ease curve), a touch stops it.
     /// [glide]: quicker (0.65 s), and when the target is far off the map zooms out on the way so
@@ -157,7 +158,20 @@ final class TerrainView: UIView {
         let target = pose.copy(longitude: (minLon + maxLon) / 2, latitude: CameraMath.latitude((CameraMath.mercatorY(minLat) + CameraMath.mercatorY(maxLat)) * 0.5),
                                zoom: z.coerceIn(4, maximumZoom.coerceIn(4, gestures.maxZoom)), pitch: min(pose.pitch, 45))
         if !animate || w == 0 { pose = target; return }
+        move(to: target, size: size, glide: glide)
+    }
+    /// Back to [view] (an earlier pose) with the same glide as a route or track opening.
+    func glide(to view: CameraPose) {
+        focusAnimation?.invalidate(); focusAnimation = nil
+        let (w, h) = pixelDimensions
+        if w == 0 { pose = view; return }
+        let visible = Double(max(h - bottomInset, h / 3))
+        move(to: view, size: min(Double(w) / pixelScale, visible / pixelScale) * 0.65, glide: true)
+    }
+    private func move(to target: CameraPose, size: Double, glide: Bool) {
         focusFrom = pose; focusTo = target; focusStart = CACurrentMediaTime()
+        // The bearing turns the short way round (unchanged for a focus).
+        focusTurn = Float((Double(target.bearing - pose.bearing).truncatingRemainder(dividingBy: 360) + 540).truncatingRemainder(dividingBy: 360) - 180)
         // Gliding: the zoom that shows both ends at once; below the lower of the two ends'
         // zooms, the path dips to it at the middle (a sine), so both stay in sight.
         focusDuration = glide ? 0.65 : 0.9; focusDip = 0
@@ -172,7 +186,7 @@ final class TerrainView: UIView {
         let f = min(1, (CACurrentMediaTime() - focusStart) / focusDuration), t = TerrainGestures.bezier((0.25, 0.1, 0.25, 1), f)
         let fx = (focusFrom.longitude + 180) / 360, tx = (focusTo.longitude + 180) / 360, fy = CameraMath.mercatorY(focusFrom.latitude), ty = CameraMath.mercatorY(focusTo.latitude)
         pose = pose.copy(longitude: (fx + (tx - fx) * t) * 360 - 180, latitude: CameraMath.latitude(fy + (ty - fy) * t),
-                         zoom: (focusFrom.zoom + (focusTo.zoom - focusFrom.zoom) * t - focusDip * sin(.pi * t)).coerceIn(4, gestures.maxZoom), pitch: focusFrom.pitch + (focusTo.pitch - focusFrom.pitch) * Float(t))
+                         zoom: (focusFrom.zoom + (focusTo.zoom - focusFrom.zoom) * t - focusDip * sin(.pi * t)).coerceIn(4, gestures.maxZoom), bearing: focusFrom.bearing + focusTurn * Float(t), pitch: focusFrom.pitch + (focusTo.pitch - focusFrom.pitch) * Float(t))
         if f >= 1 { focusAnimation?.invalidate(); focusAnimation = nil }
     }
     // ---- Terrain tint (stored detail, painted areas) ----
@@ -540,7 +554,7 @@ final class TerrainView: UIView {
         withUnsafeBytes(of: s.relief.bitPattern.littleEndian) { out.append(contentsOf: $0) }
         // The clear sky by day, the night gradient in dark mode (the website's colours).
         i32(s.sky >> 24 == 0 ? (traitCollection.userInterfaceStyle == .dark ? NIGHT_SKY : CLEAR_SKY) : s.sky); i32(s.threeD ? 1 : 0)
-        i32(s.slope ? 1 : 0)
+        i32(0)
         return out
     }
     /// The wanted tiles as the renderer's demand packet: counts, then (z, x, y) for terrain then imagery.

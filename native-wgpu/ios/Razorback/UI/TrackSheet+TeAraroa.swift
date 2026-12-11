@@ -414,7 +414,7 @@ extension TrackSheet {
         let plural = noun.hasPrefix("DOC") ? "DOC alerts" : "\(noun.lowercased())s"
         let titleText = !snow ? (n == 1 ? noun : "\(n) \(plural)")
             : n == 0 ? "Avalanche warning" : "\(n + 1) \(noun.replacingOccurrences(of: " alert", with: "")) and avalanche warnings"
-        let chevron = label("▸", 14, ink, bold: true); chevron.isAccessibilityElement = false
+        let chevron = label("▸", 19, ink, bold: true); chevron.isAccessibilityElement = false
         weak var headingRef: TapRow?
         let heading = TapRow { [weak items, weak chevron] in
             guard let items = items else { return }
@@ -431,7 +431,8 @@ extension TrackSheet {
         addSnow(items)
         for a in list {
             let whereText = a.from != nil && d != nil ? "km \(km(a.from!))" + (a.to != nil && a.to != a.from ? "–\(km(a.to!))" : "") + " SOBO" : ""
-            let startOpen = n == 1
+            // Every alert starts folded (its title only), as on the website.
+            let startOpen = false
             // The text, then (DOC's) its date: "Published 3 Dec 2026."
             let textCol = NativeUi.column(); textCol.spacing = 4
             textCol.addArrangedSubview(label(a.text, 13, ink))
@@ -441,7 +442,7 @@ extension TrackSheet {
             let titleLabel = label("", 13, ink, bold: true)
             func setTitle(_ open: Bool) {
                 let s = NSMutableAttributedString(string: (open ? "▾" : "▸") + "  " + title, attributes: [.font: NativeUi.font(13, bold: true), .foregroundColor: ink])
-                s.addAttribute(.font, value: NativeUi.font(10.5, bold: true), range: NSRange(location: 0, length: 1))
+                s.addAttribute(.font, value: NativeUi.font(16, bold: true), range: NSRange(location: 0, length: 1))
                 titleLabel.attributedText = s
             }
             setTitle(startOpen)

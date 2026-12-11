@@ -24,14 +24,10 @@ final class MapSettings {
         var teAraroa = true
         /// The map zoom where NZ Topo changes from Topo250 to Topo50 (NaN: LINZ's own; TopoLayers).
         var topoSwitch: Float = .nan
-        /// Slope-angle shading in avalanche bands (from the terrain's own heights).
-        var slope = false
-        /// Today's avalanche danger by region (avalanche.net.nz), with its chip.
-        var avalanche = false
         /// The user's own waypoints as pins on the map.
         var waypoints = true
 
-        func needsElevation() -> Bool { threeD || hillshade && base != .TOPO || slope }
+        func needsElevation() -> Bool { threeD || hillshade && base != .TOPO }
         func overlays() -> Bool { base != .TOPO && (names || peaks || roads || tracks || huts || contours) }
         func enabled(_ group: String) -> Bool {
             switch group { case "names": return names; case "peaks": return peaks; case "roads": return roads; case "tracks": return tracks
@@ -43,13 +39,13 @@ final class MapSettings {
             return a.base == b.base && a.natural == b.natural && a.names == b.names && a.peaks == b.peaks && a.roads == b.roads && a.tracks == b.tracks
                 && a.huts == b.huts && a.contours == b.contours && a.borders == b.borders && a.hillshade == b.hillshade && same(a.relief, b.relief)
                 && a.sky == b.sky && a.threeD == b.threeD && a.lastPhoto == b.lastPhoto && a.hunting == b.hunting && a.teAraroa == b.teAraroa
-                && same(a.topoSwitch, b.topoSwitch) && a.slope == b.slope && a.avalanche == b.avalanche && a.waypoints == b.waypoints
+                && same(a.topoSwitch, b.topoSwitch) && a.waypoints == b.waypoints
         }
         /// Consistent with [==] (NaN hashes as NaN).
         func hash(into h: inout Hasher) {
             func f(_ x: Float) -> UInt32 { x.isNaN ? Float.nan.bitPattern : (x == 0 ? 0 : x.bitPattern) }
             h.combine(base); h.combine(natural); h.combine(names); h.combine(peaks); h.combine(roads); h.combine(tracks); h.combine(huts); h.combine(contours)
-            h.combine(borders); h.combine(hillshade); h.combine(f(relief)); h.combine(sky); h.combine(threeD); h.combine(lastPhoto); h.combine(hunting); h.combine(teAraroa); h.combine(f(topoSwitch)); h.combine(slope); h.combine(avalanche); h.combine(waypoints)
+            h.combine(borders); h.combine(hillshade); h.combine(f(relief)); h.combine(sky); h.combine(threeD); h.combine(lastPhoto); h.combine(hunting); h.combine(teAraroa); h.combine(f(topoSwitch)); h.combine(waypoints)
         }
     }
     private let prefs: UserDefaults
@@ -82,7 +78,7 @@ final class MapSettings {
             threeD: bool("threeD", pitch > 1), lastPhoto: base("lastPhoto") == .TOPO ? .LINZ : base("lastPhoto"),
             hunting: bool("hunting", false), teAraroa: bool("teAraroa", true),
             topoSwitch: topo.isFinite ? topo.coerceIn(TopoLayers.MIN_SWITCH, TopoLayers.MAX_SWITCH) : .nan,
-            slope: bool("slope", false), avalanche: bool("avalanche", false), waypoints: bool("waypoints", true))
+            waypoints: bool("waypoints", true))
         if s.base == .TOPO { s.threeD = false }
         // Natural colour, no soft shading and the clear sky (night in dark mode: TerrainView)
         // are fixed; peak names follow the place names switch.
@@ -104,7 +100,8 @@ final class MapSettings {
         for (k, v) in [("natural", after.natural), ("names", after.names), ("peaks", after.peaks), ("roads", after.roads), ("tracks", after.tracks),
                        ("huts", after.huts), ("contours", after.contours), ("hunting", after.hunting), ("teAraroa", after.teAraroa),
                        ("borders", after.borders), ("hillshade", after.hillshade), ("threeD", after.threeD),
-                       ("slope", after.slope), ("avalanche", after.avalanche), ("waypoints", after.waypoints)] { prefs.set(v, forKey: k) }
+                       ("waypoints", after.waypoints)] { prefs.set(v, forKey: k) }
+        prefs.removeObject(forKey: "slope"); prefs.removeObject(forKey: "avalanche")
         prefs.set(after.topoSwitch, forKey: "topoSwitch")
         prefs.set(after.relief, forKey: "relief")
         prefs.set(Int(after.sky), forKey: "sky")

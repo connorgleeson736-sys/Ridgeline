@@ -6,8 +6,6 @@ import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -42,11 +40,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private var restoring=false
     private var restoreId:String?=null
     private var closed=false
-    private var changingTitle=false
     private var lastId:String?=null
     internal val sheet=NativeSheet(root,mapHost)
     private val panel=sheet.content
-    private val title=EditText(activity).apply{setSingleLine();hint="Route name";textSize=13f;setTextColor(NativeUi.ink);filters=arrayOf(android.text.InputFilter.LengthFilter(80));background=null;contentDescription="Route name"}
     private val summary=TextView(activity).apply{textSize=12f;setPadding(0,dp(2),0,dp(2))}
     /** At the start of the sheet's grip row: "Saving…" while a change is stored, then "✓ Saved". */
     private val saveLabel get()=sheet.status
@@ -62,7 +58,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         saveLabel.setTextColor(color);saveLabel.setTypeface(null,if(color==SAVED_GREEN)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
         val v=if(text.isEmpty())View.GONE else View.VISIBLE;if(saveLabel.visibility!=v)saveLabel.visibility=v
         // Beside the name on the low sheet the status is smaller and stays on one line.
-        saveLabel.textSize=if(sheet.expanded())12f else 11f
+        saveLabel.textSize=11f
     }
     /** Capacitor's section ends on the map: green A, orange B. */
     private val rangeBadges=listOf("A" to ElevationProfileView.START,"B" to ElevationProfileView.END).map{(label,color)->TextView(activity).apply{
@@ -209,17 +205,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     init {
         // Capacitor route sheet: name field, stats, a chart that fills the
         // expanded sheet, then Edit / Undo / Export GPX / Delete point.
-        val heading=LinearLayout(activity)
-        // The name box ("Saving…" / "✓ Saved" is on the grip row above, low or raised).
-        val nameBox=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
-            background=android.graphics.drawable.GradientDrawable().apply{setColor(NativeUi.surface);cornerRadius=dp(4).toFloat();setStroke(dp(1),NativeUi.line)}}
-        title.background=null;title.setTextColor(NativeUi.ink);title.setPadding(dp(8),0,dp(6),0);title.textSize=16f;title.ellipsize=android.text.TextUtils.TruncateAt.END
-        nameBox.addView(title,LinearLayout.LayoutParams(0,-1,1f))
-        heading.addView(nameBox,LinearLayout.LayoutParams(0,dp(40),1f))
-        panel.addView(heading,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
-        // Raised, "✓ Saved" sits inside the name box, at its right end.
-        sheet.raisedStatus=nameBox
-        // Low, the name on the grip row renames the route (raised, the name box does).
+        // The name and "✓ Saved" are on the grip row at both stops; a tap on the name renames
+        // the route (its box focused, the keyboard up).
         sheet.onRename={val now=controller.state.name.trim().takeUnless{it=="Untitled route"}?:""
             Popups.input(activity,"Rename route",now,80){name->controller.name(name);controller.flush()}}
         // Same columns as the tool buttons below (equal widths, 8 dp gaps), centred.
@@ -246,7 +233,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         statRow.addOnLayoutChangeListener(resize);tools.addOnLayoutChangeListener(resize)
         sheet.onClose={controller.unload();onRouteClosed()}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
-        sheet.onSnap={expanded->showSaveLabel();chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;heading.visibility=if(expanded)View.VISIBLE else View.GONE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded&&chart.rangeEnds()==null)chart.clearInspection();showWaypointButton()}
+        sheet.onSnap={expanded->showSaveLabel();chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded&&chart.rangeEnds()==null)chart.clearInspection();showWaypointButton()}
         for(badge in rangeBadges)mapHost.addView(badge,1,android.widget.FrameLayout.LayoutParams(dp(22),dp(22)))
         terrain.onRangeMarkers={points,positions->
             for((i,badge) in rangeBadges.withIndex()){
@@ -255,12 +242,6 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
                 if(visible){badge.translationX=positions[i*3]-dp(11);badge.translationY=positions[i*3+1]-dp(11)}
             }
         }
-        title.addTextChangedListener(object:TextWatcher{
-            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
-            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){if(!changingTitle)controller.name(s.toString())}
-            override fun afterTextChanged(s:Editable?){}
-        })
-        title.setOnFocusChangeListener{_,focused->if(!focused)controller.flush();showSaveLabel()}
         // The chart draws its own readout; the map shows one cursor, or A and B
         // for a dragged section (Capacitor hides the cursor while selecting).
         chart.onInspect={p,_->if(chart.rangeEnds()==null)onProfilePoint(p.point)}
@@ -297,7 +278,6 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             if(!routeOpen)parked=false
             routeSheetOpen=routeOpen;sheet.show(routeOpen&&!parked)
             terrain.routeEditing=state.drawing;onDrawing(state.drawing)
-            if(title.text.toString()!=state.name&&!title.hasFocus()){changingTitle=true;title.setText(state.name);changingTitle=false}
             sheet.title(state.name)
             show(edit,if(state.drawing)"Done"else"Edit");edit.isEnabled=state.loaded&&!state.busy
             undo.isEnabled=state.drawing&&state.canUndo&&!state.busy;delete.isEnabled=state.drawing&&state.selected>=0&&!state.busy

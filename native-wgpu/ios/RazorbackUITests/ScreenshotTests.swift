@@ -215,17 +215,10 @@ final class ScreenshotTests: XCTestCase {
             keep("34-ruler", app)
             if app.buttons["Close"].exists { app.buttons["Close"].tap(); sleep(1) }
         }
-        // Slope shading and the avalanche layer, from the layers panel.
+        // The layers panel.
         app.buttons["Map layers"].tap(); sleep(2)
-        for label in ["Slope angle (avalanche terrain)", "Avalanche advisory (today's danger)"] {
-            let box = app.buttons[label]
-            if box.waitForExistence(timeout: 3) { if !box.isHittable { app.swipeUp() }; box.tap(); sleep(1) }
-        }
-        keep("35-layers-snow", app)
-        map.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap(); sleep(15)
-        keep("36-slope-avalanche", app)
-        let chip = element(app, "BEGINSWITH", "Avalanche advisory:")
-        if chip.waitForExistence(timeout: 5) { chip.tap(); sleep(2); keep("36b-avalanche-card", app); chip.tap(); sleep(1) }
+        keep("35-layers", app)
+        map.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap(); sleep(2)
         // The waypoint in the routes menu.
         let kea = app.buttons["Razorback Maps — open planner"]
         kea.tap(); sleep(2)

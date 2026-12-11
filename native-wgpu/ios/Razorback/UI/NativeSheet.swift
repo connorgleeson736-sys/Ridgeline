@@ -6,24 +6,21 @@ import UIKit
 /// and the map's controls ride its top edge.
 final class NativeSheet: NSObject {
     /// Compact stop: grip, stats and tools.
-    static let COMPACT_DP: CGFloat = 124
+    static let COMPACT_DP: CGFloat = 132
     /// Top of the sheet that drags it: grip, route name and stats.
-    static let DRAG_ZONE_DP: CGFloat = 122
+    static let DRAG_ZONE_DP: CGFloat = 130
+    /// The handle sits as far down as on every bar (centred in their 28 pt grip row).
+    static let HANDLE_TOP: CGFloat = 12
     /// Grip row: the handle above a ROW_DP row of name, status and ×.
-    static let GRIP_DP: CGFloat = 36
+    static let GRIP_DP: CGFloat = 44
     static let ROW_DP: CGFloat = 28
     private unowned let root: UIView
     let panel = UIView()
     let content = NativeUi.column()
     private let grip = UIView()
     private let close = ActionButton(type: .system)
-    /// The route's "Saving…" / "✓ Saved": small, before the × while the bar is low; at the right
-    /// end of the name box ([raisedStatus]) when it is raised.
+    /// The route's "Saving…" / "✓ Saved": small, before the × on the grip row.
     let status = NativeUi.text("", 12)
-    /// Holds [status] inside the name box (its right view) while raised.
-    private let statusBox = UIView()
-    /// The name box [status] moves into while the bar is raised.
-    weak var raisedStatus: UITextField? { didSet { placeHeader() } }
     private let backArrow = ActionButton(type: .custom)
     private var titleStart: NSLayoutConstraint?
     private var onBack: (() -> Void)?
@@ -33,8 +30,7 @@ final class NativeSheet: NSObject {
         backArrow.isHidden = onBack == nil
         titleStart?.constant = onBack == nil ? 16 : 44
     }
-    /// The route's name at the start of the grip row while the sheet is low (the name box
-    /// shows it when raised). A tap on it raises the sheet, like the grip.
+    /// The route's name at the start of the grip row, at both stops. A tap on it renames.
     private let title = NativeUi.text("", 16)
     private var titled = false
     private var lowConstraints: [NSLayoutConstraint] = []
@@ -63,7 +59,7 @@ final class NativeSheet: NSObject {
         skirt.backgroundColor = NativeUi.paper
         let bar = UIView(); bar.backgroundColor = NativeUi.grip; bar.layer.cornerRadius = 2
         // The handle sits at the top; the name, status and × share the row below it.
-        grip.pin(bar, top: 6, width: 32, height: 4, centerX: true)
+        grip.pin(bar, top: NativeSheet.HANDLE_TOP, width: 32, height: 4, centerX: true)
         close.setTitle("×", for: .normal); close.titleLabel?.font = NativeUi.buttonFont(19); close.setTitleColor(NativeUi.ink, for: .normal)
         close.accessibilityLabel = "Close route"; close.action = { [weak self] in self?.onClose() }
         grip.pin(close, bottom: 0, trailing: 0, width: 46, height: NativeSheet.ROW_DP)
@@ -162,7 +158,7 @@ final class NativeSheet: NSObject {
     /// Tapping the low sheet's name: renames the route.
     var onRename: (() -> Void)?
     @objc private func tapGrip(_ g: UITapGestureRecognizer) {
-        // A tap on the low name (pencil included) renames; elsewhere on the grip row it resizes.
+        // A tap on the name renames; elsewhere on the grip row it resizes.
         if let rename = onRename, !title.isHidden {
             let p = g.location(in: panel), f = title.frame
             let used = min(f.width, title.intrinsicContentSize.width)
@@ -192,34 +188,21 @@ final class NativeSheet: NSObject {
     }
     /// The status changed (its width): the header makes room again.
     func statusChanged() { placeHeader() }
-    /// Low (compact): name at the start, status small before the ×. Raised: the
-    /// status at the right end of the name box (the name box has the name).
+    /// The same at both stops: name at the start, status small before the ×.
     private func placeHeader() {
-        let low = titled && level < 1
-        if title.isHidden == low { title.isHidden = !low }
-        if !low, let box = raisedStatus {
-            NSLayoutConstraint.deactivate(lowConstraints); lowConstraints = []
-            if status.superview !== statusBox { status.removeFromSuperview(); status.translatesAutoresizingMaskIntoConstraints = true; statusBox.addSubview(status) }
-            let size = status.isHidden ? .zero : status.sizeThatFits(CGSize(width: 200, height: 40))
-            statusBox.frame = CGRect(x: 0, y: 0, width: status.isHidden ? 0 : size.width + 16, height: 40)
-            status.frame = CGRect(x: 6, y: (40 - size.height) / 2, width: size.width, height: size.height)
-            if box.rightView !== statusBox { box.rightView = statusBox; box.rightViewMode = .always } else { box.setNeedsLayout() }
-        } else {
-            raisedStatus?.rightView = nil
-            if status.superview !== panel || lowConstraints.isEmpty {
-                status.removeFromSuperview(); panel.pin(status)
-                NSLayoutConstraint.deactivate(lowConstraints)
-                lowConstraints = [status.centerYAnchor.constraint(equalTo: close.centerYAnchor),
-                                  status.trailingAnchor.constraint(equalTo: close.leadingAnchor),
-                                  title.trailingAnchor.constraint(lessThanOrEqualTo: status.leadingAnchor, constant: -8)]
-                NSLayoutConstraint.activate(lowConstraints)
-            }
+        if title.isHidden == titled { title.isHidden = !titled }
+        if status.superview !== panel || lowConstraints.isEmpty {
+            status.removeFromSuperview(); panel.pin(status)
+            NSLayoutConstraint.deactivate(lowConstraints)
+            lowConstraints = [status.centerYAnchor.constraint(equalTo: close.centerYAnchor),
+                              status.trailingAnchor.constraint(equalTo: close.leadingAnchor),
+                              title.trailingAnchor.constraint(lessThanOrEqualTo: status.leadingAnchor, constant: -8)]
+            NSLayoutConstraint.activate(lowConstraints)
         }
-        grip.accessibilityLabel = low ? "\(titleName ?? ""). Resize route panel · compact" : "Resize route panel · " + (level == 1 ? "expanded" : "compact")
+        grip.accessibilityLabel = (titled ? "\(titleName ?? ""). " : "") + "Resize route panel · " + (level == 1 ? "expanded" : "compact")
     }
     private var titleName: String?
-    /// Sets the low sheet's name, with a pencil to show a tap renames it; blank or the
-    /// default shows a grey "Untitled route".
+    /// Sets the name; blank or the default shows a grey "Untitled route".
     func setTitle(_ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let untitled = trimmed.isEmpty || trimmed == "Untitled route"
@@ -227,7 +210,6 @@ final class NativeSheet: NSObject {
         if titleName != text {
             titleName = text
             let s = NSMutableAttributedString(string: text, attributes: [.font: NativeUi.font(16, bold: !untitled), .foregroundColor: untitled ? NativeUi.muted : NativeUi.ink])
-            s.append(NSAttributedString(string: "  ✎", attributes: [.font: NativeUi.font(16), .foregroundColor: NativeUi.muted]))
             title.attributedText = s
         }
         titled = true; placeHeader()

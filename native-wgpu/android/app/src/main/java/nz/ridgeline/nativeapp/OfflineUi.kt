@@ -109,8 +109,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     fun detour():(()->Unit)?{
         if(bar==null)return null
         val again=reopen?:run{back();return null}
+        // The map is glided back to where it was on the page, as a route or track opening glides.
+        val view=terrain.cameraPose
         closeBar(endEdit=false);parked=again
-        return {if(parked===again){reopening=true;try{again()}finally{reopening=false;parked=null}}}
+        return {if(parked===again){reopening=true;try{again()}finally{reopening=false;parked=null};root.post{terrain.glideTo(view)}}}
     }
     /** What a page put away kept, dropped (its bar went another way). */
     fun dropParked(){if(parked!=null&&bar==null){parked=null;endEditing();discardDraft();regionName="";paintName=null}}
@@ -119,8 +121,70 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun discardDraft(){
         root.removeCallbacks(draftRun)
         if(!area.isEmpty())area.replace(emptyMap())
-        forgetLines()
+        forgetLines();draftId=null
         runCatching{draftWriter.execute{prefs.edit().remove("cells").apply()}}
+    }
+
+    // ---- Drafts: a painting saved to finish later (Save draft on the Paint tab) ----
+    private class Draft(val id:String,val name:String,val cells:String,val saved:Long)
+    private val draftPrefs=activity.getSharedPreferences("offline-drafts",0)
+    /** The draft the Paint tab is showing (saved again in its place), or null. */
+    private var draftId:String?=null
+    private fun drafts():List<Draft> = runCatching{
+        val a=org.json.JSONArray(draftPrefs.getString("list","[]"))
+        (0 until a.length()).map{val o=a.getJSONObject(it);Draft(o.getString("id"),o.getString("name"),o.getString("cells"),o.getLong("saved"))}
+    }.getOrDefault(emptyList()).sortedByDescending{it.saved}
+    private fun storeDrafts(list:List<Draft>){
+        val a=org.json.JSONArray()
+        for(d in list)a.put(org.json.JSONObject().put("id",d.id).put("name",d.name).put("cells",d.cells).put("saved",d.saved))
+        draftPrefs.edit().putString("list",a.toString()).apply()
+    }
+    /** Keeps what is painted (and its name) as a draft, in the menu under Drafts. */
+    private fun saveDraft(name:String){
+        if(area.isEmpty()){Popups.toast(activity,"Paint the area you want first.",false);return}
+        val all=drafts();val id=draftId?:java.util.UUID.randomUUID().toString()
+        val title=name.trim().ifBlank{all.firstOrNull{it.id==id}?.name?:("Draft "+java.text.SimpleDateFormat("d MMM",java.util.Locale.getDefault()).format(java.util.Date()))}
+        storeDrafts(listOf(Draft(id,title,area.encode(),System.currentTimeMillis()))+all.filter{it.id!=id})
+        draftId=id;regionName=name.trim()
+        Popups.toast(activity,"Draft saved: $title",false)
+        refreshRegions()
+    }
+    /** A draft back on the Paint tab, as it was saved, the map glided over it. */
+    private fun openDraft(d:Draft){
+        val cells=PaintedArea.decode(d.cells)?:run{Popups.toast(activity,"This draft cannot be opened.",false);return}
+        endEditing();closeBar()
+        topoTab=false;regionName=d.name
+        startRegion()
+        area.replace(cells);forgetLines();draftId=d.id
+        paintName?.setText(d.name);showBrush();areaChanged(true)
+        PaintedArea.boundsOf(cells)?.let{b->terrain.focus(listOf(Coordinate(b.west,b.south),Coordinate(b.east,b.north)),17.0,animate=true,glide=true)}
+    }
+    private fun dropDraft(id:String){storeDrafts(drafts().filter{it.id!=id});if(draftId==id)draftId=null;refreshRegions()}
+    /** A draft in the menu: its painted shape, name and when it was saved; tap to paint on, ⋯ for the rest. */
+    private fun draftCard(d:Draft,close:()->Unit):View{
+        val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(9),0,dp(9));isClickable=true;background=NativeUi.pressable(activity,null)
+            setOnClickListener{close();openDraft(d)};contentDescription="${d.name}, draft"}
+        val image=ImageView(activity).apply{scaleType=ImageView.ScaleType.FIT_CENTER;clipToOutline=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO;background=NativeUi.background(activity,NativeUi.chip,8,true);setPadding(dp(3),dp(3),dp(3),dp(3))}
+        draftPreview(d)?.let{image.setImageBitmap(it)}
+        row.addView(image,LinearLayout.LayoutParams(dp(50),dp(42)))
+        val details=NativeUi.column(activity)
+        details.addView(NativeUi.text(activity,d.name,13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+        details.addView(NativeUi.text(activity,"Draft · saved ${NativeUi.ago(d.saved)}",11.5f).apply{setTextColor(NativeUi.detail)})
+        row.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(10)})
+        row.addView(TextView(activity).apply{text="⋯";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="More for ${d.name}"
+            setOnClickListener{Popups.menu(this,listOf(
+                Popups.Item("Rename"){Popups.input(activity,"Rename draft",d.name,60){name->storeDrafts(drafts().map{if(it.id==d.id)Draft(it.id,name,it.cells,it.saved) else it});refreshRegions()}},
+                Popups.Item("Delete",danger=true){Popups.confirm(activity,"Delete the draft ${d.name}?","Delete",danger=true){dropDraft(d.id)}}))}},LinearLayout.LayoutParams(dp(36),dp(36)))
+        val view=NativeUi.column(activity);view.addView(row);view.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
+        return view
+    }
+    /** The draft's painted shape in its detail colours, square, for its row. */
+    private fun draftPreview(d:Draft):android.graphics.Bitmap?{
+        val cells=PaintedArea.decode(d.cells)?:return null;val b=PaintedArea.boundsOf(cells)?:return null
+        val x0=(b.west+180)/360;val x1=(b.east+180)/360;val y0=CameraMath.mercatorY(b.north);val y1=CameraMath.mercatorY(b.south)
+        val n=64;val (rgba,_)=PaintedArea.raster(cells,(x0+x1)/2,(y0+y1)/2,max(x1-x0,y1-y0)/2*1.08,n,235)
+        val px=IntArray(n*n){i->val o=i*4;((rgba[o+3].toInt() and 255) shl 24) or ((rgba[o].toInt() and 255) shl 16) or ((rgba[o+1].toInt() and 255) shl 8) or (rgba[o+2].toInt() and 255)}
+        return android.graphics.Bitmap.createBitmap(px,n,n,android.graphics.Bitmap.Config.ARGB_8888)
     }
     /** An offline bar opening (other bottom bars close). */
     var onOpened:()->Unit={}
@@ -433,6 +497,12 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             list.removeAllViews()
             // Unfinished (stopped, interrupted or failed part way): flagged in the sidebar.
             onUnfinished(rows.count{unfinished(it)})
+            // Drafts first: paintings saved to finish later.
+            val saved=drafts()
+            if(saved.isNotEmpty()){
+                list.addView(NativeUi.text(activity,"Drafts",17f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setPadding(0,dp(16),0,dp(2))})
+                for(d in saved)list.addView(draftCard(d,close))
+            }
             if(rows.isEmpty())return@regions
             list.addView(NativeUi.text(activity,"Saved regions",17f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setPadding(0,dp(16),0,dp(2))})
             for(region in rows)list.addView(regionCard(region,close))
@@ -956,7 +1026,12 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             for((i,v)in listOf(undo,erase,clear,route).withIndex())addView(v.apply{minimumHeight=0;minHeight=0;textSize=13f;setPadding(0,0,0,0)},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})},
             LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
         val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))};paintName=name
-        controls.addView(name,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+        // The name, and Save draft beside it: what is painted kept to finish later (not while a
+        // saved region is being edited: Save changes is its save).
+        val nameRow=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
+        nameRow.addView(name,LinearLayout.LayoutParams(0,-2,1f))
+        if(editing==null)nameRow.addView(NativeUi.button(activity,"Save draft"){saveDraft(name.text.toString())}.apply{textSize=13f;minimumHeight=0;minHeight=0;setPadding(dp(12),0,dp(12),0);contentDescription="Save draft"},LinearLayout.LayoutParams(-2,dp(36)).apply{marginStart=dp(8)})
+        controls.addView(nameRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
         // The size and Download, at the bottom.
         val line=NativeUi.text(activity,"",12.5f).apply{maxLines=3};info=line
         line.setOnClickListener{val base=editing?.base?:paintBase
@@ -1075,7 +1150,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                 endEditing();tabsAfterEdit()
                 Popups.toast(activity,"Saving changes to ${edit.name}",false)
             }else{
-                // The painting is now a saved region: clear it (Undo brings it back).
+                // The painting is now a saved region: clear it (Undo brings it back), and the
+                // draft it came from is done with.
+                draftId?.let{id->storeDrafts(drafts().filter{it.id!=id});draftId=null;refreshRegions()}
                 area.clear();forgetLines();showBrush();areaChanged(true)
             }
         }catch(e:Exception){downloading=false;currentReplaces=null;showProgress();info?.let{it.setTextColor(NativeUi.orange);it.text=e.message?:"Could not start the download."}}

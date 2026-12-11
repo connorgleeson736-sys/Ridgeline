@@ -21,7 +21,6 @@ final class MapViewController: UIViewController {
     private var keptTrack = false
     private var offlineUi: OfflineUi!
     private var field: FieldUi?
-    private var avalanche: AvalancheUi!
     private var trackLine: [Coordinate]?, trackPart: [Coordinate]?
     private var scaleAt = 0.0
     private var settleScale: DispatchWorkItem?
@@ -43,7 +42,6 @@ final class MapViewController: UIViewController {
         terrain.isAccessibilityElement = true; terrain.accessibilityLabel = "Map"; terrain.accessibilityTraits = .allowsDirectInteraction
         layersUi = LayersUi(root, terrain)
         layersUi.coverageKey(terrain.loader.cacheCoverage)
-        layersUi.slopeKey(terrain.loader.mapSettings.state.slope)
         root.touchDown = { [weak self] p in self?.layersUi.touchDown(p) }
         location = LocationUi(terrain)
 
@@ -176,19 +174,12 @@ final class MapViewController: UIViewController {
             // While a track records: a chip under Locate (time and distance) that opens its bar.
             mapHost.pin(field.recordChip, top: 118, leading: 10, height: 36)
         }
-        avalanche = AvalancheUi(mapHost, terrain)
-        field?.onRecordChip = { [weak self] shown in self?.avalanche?.lowered = shown }
-        avalanche?.lowered = field?.recordChip.isHidden == false
-        var lastStyle = settings.state
         terrain.onStyle = { [weak self] after in
             guard let self = self else { return }
-            let before = lastStyle; lastStyle = after
             self.perspective.set(after.threeD)
             self.field?.showWaypoints = after.waypoints
-            if before.avalanche != after.avalanche { self.avalanche.refresh() }
-            if before.slope != after.slope { self.layersUi.slopeKey(after.slope) }
         }
-        terrain.onCamera = { [weak self] in self?.updateChrome(); self?.planner?.cameraChanged(); self?.avalanche.refresh() }
+        terrain.onCamera = { [weak self] in self?.updateChrome(); self?.planner?.cameraChanged() }
         updateChrome()
     }
     private func wirePlanner(_ planner: PlannerUi, status: UIView) {

@@ -110,8 +110,6 @@ export function want() {
   return loading;
 }
 const regionAt = (d, p) => d.regions.find((r) => contains(r, p)) || null;
-/** Today's rating for a region (0 when none is current). */
-const rating = (d, r) => { const f = d.forecasts.get(r.id); return current(f) ? f.rating : 0; };
 const issued = (f) => `Issued ${new Date(f.edited).toLocaleString('en-NZ', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}`;
 const dot = (r) => el('span', { class: 'av-dot', style: `background:${colour(r)}` });
 
@@ -136,73 +134,4 @@ export function notice(d, line, high) {
     el('p', {}, `${region.title}${where ? ` · ${where}` : ''}.${reach}${within}`),
     f.dangers[0] ? el('p', { class: 'av-danger' }, f.dangers[0].split('\n')[0]) : null,
     el('a', { href: region.page, target: '_blank', rel: 'noopener' }, `${issued(f)} · Full advisory ›`));
-}
-
-/** The diagonal hatching in a danger colour (the app's avalanche regions). */
-function hatchIn(colour, pixelRatio = 2) {
-  const size = Math.round(12 * pixelRatio);
-  const c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(size, size) : Object.assign(document.createElement('canvas'), { width: size, height: size });
-  const g = c.getContext('2d');
-  g.strokeStyle = colour; g.globalAlpha = 0.45; g.lineWidth = 1.6 * pixelRatio;
-  g.beginPath();
-  for (const o of [-size, 0, size]) { g.moveTo(o, size); g.lineTo(o + size, 0); }
-  g.stroke();
-  return { image: g.getImageData(0, 0, size, size), pixelRatio };
-}
-export function addImages(map) {
-  COLOURS.forEach((c, i) => { const id = `av-hatch-${i}`; if (!map.hasImage(id)) { const h = hatchIn(c); map.addImage(id, h.image, { pixelRatio: h.pixelRatio }); } });
-}
-/** The layers (under the routes and names: before [beforeId]). */
-export function layers() {
-  return [
-    { id: 'avalanche-fill', type: 'fill', source: 'avalanche', layout: { visibility: 'none' }, paint: { 'fill-pattern': ['concat', 'av-hatch-', ['to-string', ['get', 'rating']]] } },
-    { id: 'avalanche-line', type: 'line', source: 'avalanche', layout: { visibility: 'none', 'line-join': 'round' }, paint: { 'line-color': ['get', 'colour'], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 1.2, 12, 2.6], 'line-opacity': 0.9 } },
-  ];
-}
-
-/** The layer on the map and its chip: the region at the map's centre, its bands on a tap. */
-export function attach(map, { enabled, host }) {
-  const label = el('span', { class: 'av-label' });
-  const chipDot = el('span', { class: 'av-dot' });
-  const card = el('div', { class: 'av-card', hidden: true });
-  const chip = el('button', { type: 'button', class: 'av-chip', hidden: true, onclick: () => { card.hidden = !card.hidden; if (!card.hidden) fill(); } }, chipDot, label);
-  const box = el('div', { class: 'av-holder' }, chip, card);
-  host.append(box);
-  let region = null, shownKey = '';
-  function fill() {
-    const d = feed(), r = region;
-    if (!d || !r) return;
-    const f = d.forecasts.get(r.id);
-    const rows = !current(f) ? [el('p', {}, 'No forecast is current for this region. Forecasts are issued in the snow season.')]
-      : f.bands.map((b, i) => el('div', { class: 'av-band' }, el('span', {}, bandLabel(b, i)), b.rating > 0 ? dot(b.rating) : null, el('span', { class: b.rating ? '' : 'muted' }, b.rating > 0 ? `${b.rating} ${name(b.rating)}` : /snow/i.test(b.description) ? 'No snow' : 'No rating')));
-    card.replaceChildren(el('p', { class: 'av-title' }, `Avalanche advisory · ${r.title}`), ...rows,
-      current(f) && f.dangers[0] ? el('p', { class: 'av-danger' }, f.dangers[0].split('\n')[0]) : null,
-      el('a', { href: r.page, target: '_blank', rel: 'noopener' }, `${f ? `${issued(f)} · ` : ''}avalanche.net.nz ›`));
-  }
-  function refresh() {
-    const on = enabled();
-    for (const id of ['avalanche-fill', 'avalanche-line']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-    if (on) want();
-    const d = feed();
-    const key = on && d ? d.regions.map((r) => `${r.id}:${rating(d, r)}`).join() : '';
-    if (key !== shownKey && map.getSource('avalanche')) {
-      shownKey = key;
-      map.getSource('avalanche').setData({ type: 'FeatureCollection', features: key ? d.regions.map((r) => ({ type: 'Feature', properties: { id: r.id, rating: rating(d, r), colour: colour(rating(d, r)) }, geometry: { type: 'MultiPolygon', coordinates: r.polygons } })) : [] });
-    }
-    const c = map.getCenter();
-    const r = on && d ? regionAt(d, [c.lng, c.lat]) : null;
-    if (!r) { chip.hidden = true; card.hidden = true; region = null; return; }
-    if (region?.id !== r.id) card.hidden = true;
-    region = r;
-    const n = rating(d, r);
-    chipDot.style.background = colour(n);
-    label.textContent = `${r.title} · ${n > 0 ? name(n) : 'No current forecast'}`;
-    chip.setAttribute('aria-label', `Avalanche advisory: ${label.textContent}. Show altitude bands.`);
-    chip.hidden = false;
-    if (!card.hidden) fill();
-  }
-  listen(refresh);
-  map.on('moveend', refresh);
-  map.on('load', refresh);
-  return { refresh };
 }

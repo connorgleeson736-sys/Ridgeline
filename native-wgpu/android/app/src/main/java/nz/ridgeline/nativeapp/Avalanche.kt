@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 /** The NZ Avalanche Advisory's regions and today's forecasts (avalanche.net.nz, © NZ
  * Mountain Safety Council; the same JSON its own website reads). Parsing only: the app
- * fetches, caches and shows them (AvalancheUi). */
+ * fetches and caches them (AvalancheNotice). */
 internal object Avalanche {
     const val REGIONS_URL="https://www.avalanche.net.nz/api/region"
     const val FORECASTS_URL="https://www.avalanche.net.nz/api/forecast"

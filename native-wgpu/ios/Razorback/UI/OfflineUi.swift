@@ -129,11 +129,14 @@ final class OfflineUi: NSObject {
     func detour() -> (() -> Void)? {
         if bar == nil { return nil }
         guard let again = reopen else { _ = back(); return nil }
+        // The map is glided back to where it was on the page, as a route or track opening glides.
+        let view = terrain.pose
         closeBar(endEdit: false)
         parkCount += 1; let token = parkCount; parked = token
         return { [weak self] in
             guard let self = self, self.parked == token else { return }
             self.reopening = true; again(); self.reopening = false; self.parked = nil
+            DispatchQueue.main.async { [weak self] in self?.terrain.glide(to: view) }
         }
     }
     /// What a page put away kept, dropped (its bar went another way).
@@ -146,8 +149,92 @@ final class OfflineUi: NSObject {
     private func discardDraft() {
         draftWork?.cancel(); draftWork = nil
         if !area.isEmpty() { area.replace([:]) }
-        forgetLines()
+        forgetLines(); draftId = nil
         prefs.removeObject(forKey: "cells")
+    }
+
+    // ---- Drafts: a painting saved to finish later (Save draft on the Paint tab) ----
+    private struct Draft: Codable { let id: String; var name: String; let cells: String; let saved: Int64 }
+    private let draftPrefs = UserDefaults(suiteName: "offline-drafts") ?? .standard
+    /// The draft the Paint tab is showing (saved again in its place), or nil.
+    private var draftId: String?
+    private func drafts() -> [Draft] {
+        guard let data = draftPrefs.data(forKey: "list"), let list = try? JSONDecoder().decode([Draft].self, from: data) else { return [] }
+        return list.sorted { $0.saved > $1.saved }
+    }
+    private func storeDrafts(_ list: [Draft]) { if let data = try? JSONEncoder().encode(list) { draftPrefs.set(data, forKey: "list") } }
+    /// Keeps what is painted (and its name) as a draft, in the menu under Drafts.
+    private func saveDraft(_ name: String) {
+        if area.isEmpty() { toast("Paint the area you want first.", long: false); return }
+        let all = drafts(), id = draftId ?? UUID().uuidString
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let f = DateFormatter(); f.dateFormat = "d MMM"
+        let title = !trimmed.isEmpty ? trimmed : all.first { $0.id == id }?.name ?? "Draft " + f.string(from: Date())
+        storeDrafts([Draft(id: id, name: title, cells: area.encode(), saved: Int64(Date().timeIntervalSince1970 * 1000))] + all.filter { $0.id != id })
+        draftId = id; regionName = trimmed
+        toast("Draft saved: \(title)", long: false)
+        refreshRegions()
+    }
+    /// A draft back on the Paint tab, as it was saved, the map glided over it.
+    private func openDraft(_ d: Draft) {
+        guard let cells = PaintedArea.decode(d.cells) else { toast("This draft cannot be opened.", long: false); return }
+        endEditing(); closeBar()
+        topoTab = false; regionName = d.name
+        startRegion()
+        area.replace(cells); forgetLines(); draftId = d.id
+        nameField?.text = d.name; showBrush(); areaChanged(true)
+        if let b = PaintedArea.boundsOf(cells) { terrain.focus([Coordinate(b.west, b.south), Coordinate(b.east, b.north)], maximumZoom: 17, animate: true, glide: true) }
+    }
+    private func dropDraft(_ id: String) { storeDrafts(drafts().filter { $0.id != id }); if draftId == id { draftId = nil }; refreshRegions() }
+    /// A draft in the menu: its painted shape, name and when it was saved; tap to paint on, ⋯ for the rest.
+    private func draftCard(_ d: Draft, _ close: @escaping () -> Void) -> UIView {
+        let row = TapRow { [weak self] in close(); self?.openDraft(d) }
+        row.isAccessibilityElement = true; row.accessibilityTraits = .button; row.accessibilityLabel = "\(d.name), draft"
+        let line = NativeUi.row(spacing: 10)
+        let image = UIImageView(); image.contentMode = .scaleAspectFit; image.clipsToBounds = true; image.layer.cornerRadius = 8
+        image.backgroundColor = NativeUi.chip; image.layer.borderWidth = 1; image.layer.borderColor = NativeUi.line.cgColor
+        image.widthAnchor.constraint(equalToConstant: 50).isActive = true; image.heightAnchor.constraint(equalToConstant: 42).isActive = true
+        image.image = draftPreview(d)
+        line.addArrangedSubview(image)
+        let details = NativeUi.column()
+        let name = NativeUi.text(d.name, 13.5, bold: true); name.numberOfLines = 1; name.lineBreakMode = .byTruncatingTail
+        details.addArrangedSubview(name)
+        details.addArrangedSubview(NativeUi.text("Draft · saved \(NativeUi.ago(d.saved))", 11.5, color: NativeUi.detail))
+        details.setContentHuggingPriority(.defaultLow, for: .horizontal); details.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        line.addArrangedSubview(details)
+        let more = ActionButton(type: .custom); more.setTitle("⋯", for: .normal)
+        more.titleLabel?.font = NativeUi.font(19); more.setTitleColor(NativeUi.muted, for: .normal); more.accessibilityLabel = "More for \(d.name)"
+        more.widthAnchor.constraint(equalToConstant: 36).isActive = true; more.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        more.action = { [weak self, weak more] in
+            guard let anchor = more else { return }
+            Popups.menu(anchor, [
+                Popups.Item("Rename") { [weak self] in
+                    Popups.input("Rename draft", d.name, max: 60) { [weak self] n in
+                        guard let self = self else { return }
+                        self.storeDrafts(self.drafts().map { var x = $0; if x.id == d.id { x.name = n }; return x }); self.refreshRegions()
+                    }
+                },
+                Popups.Item("Delete", danger: true) { [weak self] in self?.confirm("Delete the draft \(d.name)?", "Delete", destructive: true) { self?.dropDraft(d.id) } }])
+        }
+        line.addArrangedSubview(more)
+        row.pin(line, top: 9, leading: 0, bottom: 9, trailing: 0)
+        let view = NativeUi.column(); view.addArrangedSubview(row)
+        let rule = UIView(); rule.backgroundColor = NativeUi.line; rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        view.addArrangedSubview(rule)
+        return view
+    }
+    /// The draft's painted shape in its detail colours, square, for its row.
+    private func draftPreview(_ d: Draft) -> UIImage? {
+        guard let cells = PaintedArea.decode(d.cells), let b = PaintedArea.boundsOf(cells) else { return nil }
+        let x0 = (b.west + 180) / 360, x1 = (b.east + 180) / 360, y0 = CameraMath.mercatorY(b.north), y1 = CameraMath.mercatorY(b.south)
+        let n = 64
+        var (rgba, _) = PaintedArea.raster(cells, (x0 + x1) / 2, (y0 + y1) / 2, max(x1 - x0, y1 - y0) / 2 * 1.08, n, 235)
+        // Premultiplied for Core Graphics.
+        for i in stride(from: 0, to: rgba.count, by: 4) { let a = UInt16(rgba[i + 3]); for c in 0..<3 { rgba[i + c] = UInt8(UInt16(rgba[i + c]) * a / 255) } }
+        guard let provider = CGDataProvider(data: Data(rgba) as CFData),
+              let cg = CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: n * 4, space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+        return UIImage(cgImage: cg)
     }
     /// An offline bar opening (other bottom bars close).
     var onOpened: () -> Void = {}
@@ -855,6 +942,13 @@ final class OfflineUi: NSObject {
             list.arrangedSubviews.forEach { $0.removeFromSuperview() }
             // Unfinished (stopped, interrupted or failed part way): flagged in the sidebar.
             self.onUnfinished(rows.filter { self.unfinished($0) }.count)
+            // Drafts first: paintings saved to finish later.
+            let saved = self.drafts()
+            if !saved.isEmpty {
+                let heading = NativeUi.text("Drafts", 17, bold: true)
+                let wrap = UIView(); wrap.pin(heading, top: 16, leading: 0, bottom: 2, trailing: 0); list.addArrangedSubview(wrap)
+                for d in saved { list.addArrangedSubview(self.draftCard(d, close)) }
+            }
             if rows.isEmpty { return }
             let heading = NativeUi.text("Saved regions", 17, bold: true)
             let wrap = UIView(); wrap.pin(heading, top: 16, leading: 0, bottom: 2, trailing: 0); list.addArrangedSubview(wrap)
@@ -1355,7 +1449,17 @@ final class OfflineUi: NSObject {
         route.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true
         let toolsWrap = UIView(); toolsWrap.pin(tools, top: 6, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(toolsWrap)
         let name = field("Name (optional)", editing?.name ?? regionName); nameField = name
-        let nameWrap = UIView(); nameWrap.pin(name, top: 2, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(nameWrap)
+        // The name, and Save draft beside it: what is painted kept to finish later (not while a
+        // saved region is being edited: Save changes is its save).
+        let nameRow = NativeUi.row(spacing: 8); nameRow.alignment = .center
+        nameRow.addArrangedSubview(name)
+        if editing == nil {
+            let save = smallButton("Save draft", height: 36) { [weak self] in self?.saveDraft(self?.nameField?.text ?? "") }
+            save.titleLabel?.font = NativeUi.buttonFont(13); save.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+            save.setContentHuggingPriority(.required, for: .horizontal); save.setContentCompressionResistancePriority(.required, for: .horizontal)
+            nameRow.addArrangedSubview(save)
+        }
+        let nameWrap = UIView(); nameWrap.pin(nameRow, top: 2, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(nameWrap)
         // The size and Download, at the bottom.
         let line = NativeUi.text("", 12.5); line.numberOfLines = 3; info = line
         onTap(line) { [weak self, weak line] in
@@ -1495,7 +1599,9 @@ final class OfflineUi: NSObject {
                 endEditing(); if bar != nil { startRegion() }
                 toast("Saving changes to \(edit.name)", long: false)
             } else {
-                // The painting is now a saved region: clear it (Undo brings it back).
+                // The painting is now a saved region: clear it (Undo brings it back), and the
+                // draft it came from is done with.
+                if let id = draftId { storeDrafts(drafts().filter { $0.id != id }); draftId = nil; refreshRegions() }
                 area.clear(); forgetLines(); showBrush(); areaChanged(true)
             }
         } catch {

@@ -563,7 +563,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         val state=loader.mapSettings.state
         if(state!=displayState){displayState=state;lastKey=null;schedulePublication()}
         // Overlays off and already cleared: no selection, fetching or publishing.
-        if(current.isEmpty()&&tiles.isEmpty()&&leases.isEmpty()&&mask(state).isEmpty()&&!(state.borders&&state.base==MapSettings.Base.LINZ)&&!state.hunting&&huntingTiles.isEmpty()&&!farTracks(state,view.planningPose.zoom)&&!(state.teAraroa&&teAraroa!=null)&&taWanted.isEmpty()&&!(state.avalanche&&avalancheRegions.isNotEmpty())&&avWanted.isEmpty())return@execute
+        if(current.isEmpty()&&tiles.isEmpty()&&leases.isEmpty()&&mask(state).isEmpty()&&!(state.borders&&state.base==MapSettings.Base.LINZ)&&!state.hunting&&huntingTiles.isEmpty()&&!farTracks(state,view.planningPose.zoom)&&!(state.teAraroa&&teAraroa!=null)&&taWanted.isEmpty())return@execute
         // Leading-edge throttle (was a 180 ms debounce that every camera frame
         // restarted, so tiles for new ground were not even selected until the
         // finger paused). A pending selection already reads the latest camera.
@@ -580,8 +580,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         val hunting=state.hunting&&pose.zoom>=HuntingAreas.MIN_ZOOM
         val farTracks=farTracks(state,pose.zoom)
         val trail=state.teAraroa&&teAraroa!=null
-        val avalanche=state.avalanche&&avalancheRegions.isNotEmpty()
-        if(mask(state).isEmpty()&&!(state.borders&&state.base==MapSettings.Base.LINZ&&pose.zoom>=8)&&!hunting&&!farTracks&&!trail&&!avalanche){releaseAll();current=emptyList();tiles.clear();huntingWanted=emptyList();taWanted=emptyList();avWanted=emptyList();lastKey=null;schedulePublication();return}
+        if(mask(state).isEmpty()&&!(state.borders&&state.base==MapSettings.Base.LINZ&&pose.zoom>=8)&&!hunting&&!farTracks&&!trail){releaseAll();current=emptyList();tiles.clear();huntingWanted=emptyList();taWanted=emptyList();lastKey=null;schedulePublication();return}
         val flat=if(!state.threeD)FlatSelection.plan((view.width/view.pixelScale).roundToInt(),(view.height/view.pixelScale).roundToInt(),pose,512.0,24,VECTOR_MAX_ZOOM)else null
         val wanted=if(flat!=null)flat.map{GpuUploadQueue.Id(it.z,it.x,it.y)}else{
             plan.rewind();val focus=view.surfaceFocusFor(pose)
@@ -594,9 +593,6 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         updateHunting(if(hunting)HuntingAreas.dataZoom(pose.zoom)else -1,wanted)
         val trailWanted=if(trail){val z=taZoom(pose.zoom);wanted.map{id->if(id.z>=z)GpuUploadQueue.Id(z,id.x shr(id.z-z),id.y shr(id.z-z))else id}.distinct().take(96)}else emptyList()
         if(trailWanted!=taWanted){taWanted=trailWanted;lastKey=null}
-        // Avalanche regions: large areas, painted on tiles no finer than zoom 11.
-        val avalancheWanted=if(avalanche){val z=(floor(pose.zoom).toInt()-1).coerceIn(5,11);wanted.map{id->if(id.z>=z)GpuUploadQueue.Id(z,id.x shr(id.z-z),id.y shr(id.z-z))else id}.distinct().take(96)}else emptyList()
-        if(avalancheWanted!=avWanted){avWanted=avalancheWanted;lastKey=null}
         updateDocWalks(state.tracks&&state.overlays()&&pose.zoom>=DocWalks.MIN_ZOOM||farTracks,wanted)
         schedulePublication();pump()
     }
@@ -725,12 +721,6 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         }
         main.post{if(!closed)view.mapLayers(batch)}
     }
-    // ---- Avalanche advisory regions (AvalancheUi sets them with their colours) ----
-    /** Each region's outline and today's danger colour. */
-    @Volatile var avalancheRegions:List<Pair<HuntingAreas.Area,Int>> = emptyList()
-        set(v){field=v;runCatching{worker.execute{avGroups.clear();avRevision++;lastKey=null;refresh()}}}
-    private var avWanted=emptyList<GpuUploadQueue.Id>();private var avRevision=0L
-    private val avGroups=HashMap<GpuUploadQueue.Id,LineGroup>()
     private val taGroups=HashMap<GpuUploadQueue.Id,LineGroup>()
     /** The trail's lines in Mercator (main or option), simplified for a tile zoom. */
     private val taCache=HashMap<Int,List<Pair<Boolean,List<VectorTile.Point>>>>()
@@ -850,7 +840,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         val ordered=current.sortedWith(compareBy<GpuUploadQueue.Id>{it.z}.thenBy{it.x}.thenBy{it.y})
         val painted=if(state.teAraroa)teAraroa?.let{paintedNames(it,pose)}else null
         if(painted==null)nameHits=emptyList()
-        val key=listOf(state,ordered,tiles.mapValues{it.value.body.stamp?.fingerprint?:it.value.body.bytes.hashCode()},zoom,huntingRevision,huntingWanted,docRevision,taWanted,taRevision,painted,avWanted,avRevision)
+        val key=listOf(state,ordered,tiles.mapValues{it.value.body.stamp?.fingerprint?:it.value.body.bytes.hashCode()},zoom,huntingRevision,huntingWanted,docRevision,taWanted,taRevision,painted)
         if(key==lastKey)return;lastKey=key
         // Like MapLibre's buckets: each source tile is decoded, styled, clipped and
         // packed once per styling; a publication only concatenates cached groups,
@@ -933,21 +923,6 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
                     labels.add(TopographyStyle.Label(p,area.name,11f,HUNTING_TEXT,140.0,key=style.labelKey("hunting",area.name,p)))}
             }
         }else huntingGroups.clear()
-        // Avalanche advisory regions: hatched in today's danger colour inside a solid outline.
-        val regions=avalancheRegions
-        if(state.avalanche&&regions.isNotEmpty()){
-            avGroups.keys.retainAll(avWanted.toSet())
-            for(id in avWanted)groups.add(avGroups.getOrPut(id){
-                val b=id.bounds;val lines=ArrayList<TopographyStyle.Line>()
-                val spacing=HuntingAreas.hatchSpacing(id.z)*1.5
-                for((area,colour) in regions){val ab=area.bounds;if(ab[0]>b[2]||ab[2]<b[0]||ab[1]>b[3]||ab[3]<b[1])continue
-                    for(part in HuntingAreas.hatch(area,b,spacing))lines.add(TopographyStyle.Line(part,(colour and 0x00ffffff) or (0x99 shl 24),1.6f,0f,0f,Int.MAX_VALUE-3))
-                    for(ring in area.rings)for(part in clip(ring,b))if(part.size>=2){
-                        lines.add(TopographyStyle.Line(part,0xCC1B1B1B.toInt(),4.2f,0f,0f,Int.MAX_VALUE-3))
-                        lines.add(TopographyStyle.Line(part,colour or (0xff shl 24),2.6f,0f,0f,Int.MAX_VALUE-2))}}
-                group(id.z+320,id.x,id.y,b,lines)
-            })
-        }else avGroups.clear()
         // Te Araroa: its line and bypasses, then its food stops, shops and places to stay
         // as dots (names closer in), and the trail's name once on each island.
         val trail=teAraroa

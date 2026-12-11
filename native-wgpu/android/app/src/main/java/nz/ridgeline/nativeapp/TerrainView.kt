@@ -175,7 +175,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
 
     /** The map is in 3D (lower resolution while moving applies only then). */
     @Volatile private var threeDNow=true
-    internal fun configure(value:MapSettings.State,resetGeometry:Boolean=false){threeDNow=value.threeD;val previous=stylePacket;val bytes=ByteBuffer.allocateDirect(28).order(ByteOrder.LITTLE_ENDIAN).apply{putInt(value.base.ordinal);putInt(if(value.natural)1 else 0);putInt(if(value.hillshade)1 else 0);putFloat(value.relief);putInt(if(value.sky ushr 24==0)(if(NativeUi.dark)NIGHT_SKY else CLEAR_SKY)else value.sky);putInt(if(value.threeD)1 else 0);putInt(if(value.slope)1 else 0);rewind()};stylePacket=StylePacket(bytes,resetGeometry||(previous?.resetGeometry==true&&previous!==appliedStyle),!value.needsElevation());requestFrame()}
+    internal fun configure(value:MapSettings.State,resetGeometry:Boolean=false){threeDNow=value.threeD;val previous=stylePacket;val bytes=ByteBuffer.allocateDirect(28).order(ByteOrder.LITTLE_ENDIAN).apply{putInt(value.base.ordinal);putInt(if(value.natural)1 else 0);putInt(if(value.hillshade)1 else 0);putFloat(value.relief);putInt(if(value.sky ushr 24==0)(if(NativeUi.dark)NIGHT_SKY else CLEAR_SKY)else value.sky);putInt(if(value.threeD)1 else 0);putInt(0);rewind()};stylePacket=StylePacket(bytes,resetGeometry||(previous?.resetGeometry==true&&previous!==appliedStyle),!value.needsElevation());requestFrame()}
     internal fun clearGeometry(){uploads.clearGeometry();gpu.post{if(handle!=0L){NativeBridge.clearGeometry(handle);refreshResidency()};safetyPose=null;post{onData()};requestFrame()}}
     internal fun clearImages(){uploads.clearImages();gpu.post{if(handle!=0L){NativeBridge.clearImages(handle);refreshResidency()};post{onData()};requestFrame()}}
     @Volatile private var demandPacket:ByteBuffer?=null
@@ -236,18 +236,33 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         val from=cameraPose
         val still=abs(target.longitude-from.longitude)<1e-9&&abs(target.latitude-from.latitude)<1e-9&&abs(target.zoom-from.zoom)<1e-6&&target.pitch==from.pitch
         if(!animate||still||width==0||!active){cameraPose=target;changed();return}
+        moveTo(target,size,glide)
+    }
+    /** Back to [view] (an earlier [cameraPose]) with the same glide as a route or track opening. */
+    fun glideTo(view:CameraPose){
+        focusAnimation?.let{focusAnimation=null;it.removeAllListeners();it.cancel()}
+        val from=cameraPose
+        val still=abs(view.longitude-from.longitude)<1e-9&&abs(view.latitude-from.latitude)<1e-9&&abs(view.zoom-from.zoom)<1e-6&&view.pitch==from.pitch&&view.bearing==from.bearing
+        if(still)return
+        if(width==0||!active){cameraPose=view;changed();return}
+        moveTo(view,min(width/pixelScale,visibleHeight()/pixelScale)*.65,true)
+    }
+    private fun moveTo(target:CameraPose,size:Double,glide:Boolean){
+        val from=cameraPose
         stopMotion()
         // Centre in Mercator, zoom and tilt eased together (MapLibre's ease curve).
         val fx=(from.longitude+180)/360;val tx=(target.longitude+180)/360;val fy=CameraMath.mercatorY(from.latitude);val ty=CameraMath.mercatorY(target.latitude)
         // Gliding: the zoom that shows both ends at once; below the lower of the two ends'
         // zooms, the path dips to it at the middle (a sine), so both stay in sight.
         val dip=if(glide){val apart=max(abs(tx-fx),abs(ty-fy));if(apart>0){val both=ln(size*.9/(512*apart))/ln(2.0);(min(from.zoom,target.zoom)-both).coerceIn(0.0,6.0)}else 0.0}else 0.0
+        // The bearing turns the short way round (unchanged for a focus).
+        val turn=((target.bearing-from.bearing)%360f+540f)%360f-180f
         focusAnimation=android.animation.ValueAnimator.ofFloat(0f,1f).apply{
             duration=if(glide)650 else 900;interpolator=android.view.animation.PathInterpolator(.25f,.1f,.25f,1f)
             addUpdateListener{if(focusAnimation!==it)return@addUpdateListener
                 val t=(it.animatedValue as Float).toDouble()
                 val z=from.zoom+(target.zoom-from.zoom)*t-dip*sin(PI*t)
-                cameraPose=cameraPose.copy(longitude=(fx+(tx-fx)*t)*360-180,latitude=CameraMath.latitude(fy+(ty-fy)*t),zoom=z.coerceIn(4.0,maxZoom),pitch=(from.pitch+(target.pitch-from.pitch)*t).toFloat());changed()}
+                cameraPose=cameraPose.copy(longitude=(fx+(tx-fx)*t)*360-180,latitude=CameraMath.latitude(fy+(ty-fy)*t),zoom=z.coerceIn(4.0,maxZoom),pitch=(from.pitch+(target.pitch-from.pitch)*t).toFloat(),bearing=from.bearing+turn*t.toFloat());changed()}
             addListener(object:android.animation.AnimatorListenerAdapter(){override fun onAnimationEnd(animation:android.animation.Animator){if(focusAnimation===animation)focusAnimation=null}})
             start()
         }
