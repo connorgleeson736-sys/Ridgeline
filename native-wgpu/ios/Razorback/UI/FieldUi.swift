@@ -78,14 +78,18 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         let notch = UIView(); notch.backgroundColor = NativeUi.grip; notch.layer.cornerRadius = 2
         grip.pin(notch, width: 32, height: 4, centerX: true); notch.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
         let x = ActionButton(type: .system); x.setTitle("×", for: .normal); x.titleLabel?.font = NativeUi.buttonFont(19); x.setTitleColor(NativeUi.ink, for: .normal)
-        x.accessibilityLabel = "Close"; x.action = { [weak self] in let back = self?.afterTrack ?? self?.detour; self?.hide(); back?() }
+        x.accessibilityLabel = "Close"; x.action = { [weak self] in self?.closeTapped() }
         grip.pin(x, top: 0, bottom: 0, trailing: 0, width: 46)
         // Back to the route (or track) a waypoint was tapped over: an arrow just before the name.
         NativeUi.back(backArrow, "", to: "route"); backArrow.isHidden = true
         backArrow.contentEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
         backArrow.heightAnchor.constraint(equalToConstant: 26).isActive = true
         backArrow.action = { [weak self] in let back = self?.detour; self?.hide(); back?() }
-        panel.pin(grip, top: 0, leading: 0, trailing: 0, height: 28)
+        panel.pin(grip, top: 0, leading: 0, trailing: 0, height: SheetMotion.tab)
+        // The grip row drags the bar down to the tab (only this row showing) and, past it,
+        // closes it, as every bottom bar; a tap brings the tab back up.
+        grip.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragBar(_:))))
+        grip.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapBar)))
         panel.pin(content, leading: 16, trailing: 16)
         content.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true
         content.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -12).isActive = true
@@ -109,9 +113,40 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     }
     deinit { recorder.unlisten(recorderListener); tick?.invalidate() }
 
-    private func reportCover() {
-        let h = panel.isHidden ? 0 : panel.bounds.height
+    private func reportCover() { reportCover(drawnShift()) }
+    private func reportCover(_ ty: CGFloat) {
+        let h = panel.isHidden || closing ? 0 : max(0, panel.bounds.height - ty)
         onCover(h); onInset(h)
+    }
+    // ---- Moving the bar (SheetMotion, as every bottom bar): open, or the tab ----
+    private var closing = false
+    private var dragStart: CGFloat = 0
+    private let follower = SlideFollower()
+    private func closeTapped() { let back = afterTrack ?? detour; hide(); back?() }
+    private func drawnShift() -> CGFloat { (panel.layer.presentation() ?? panel.layer).affineTransform().ty }
+    private var tabShift: CGFloat { max(0, panel.bounds.height - SheetMotion.tab - panel.safeAreaInsets.bottom) }
+    private func slideBar(_ ty: CGFloat) {
+        SheetMotion.slide(panel, to: ty, follower: follower, follow: { [weak self] t in self?.reportCover(t) }) { [weak self] in self?.reportCover() }
+    }
+    @objc private func tapBar() { if !closing && panel.transform.ty > 1 { slideBar(0) } }
+    @objc private func dragBar(_ g: UIPanGestureRecognizer) {
+        if closing { return }
+        switch g.state {
+        case .began:
+            let drawn = drawnShift(); follower.stop(); panel.layer.removeAllAnimations()
+            panel.transform = CGAffineTransform(translationX: 0, y: drawn); dragStart = drawn
+        case .changed:
+            let ty = (dragStart + g.translation(in: root).y).coerceIn(0, panel.bounds.height)
+            panel.transform = CGAffineTransform(translationX: 0, y: ty); reportCover(ty)
+        case .ended, .cancelled, .failed:
+            let atTab = dragStart > tabShift / 2
+            if g.state != .ended { slideBar(atTab ? tabShift : 0); return }
+            let h = panel.bounds.height
+            let i = SheetMotion.release([h - tabShift, h], shown: h - panel.transform.ty, speed: -g.velocity(in: root).y,
+                                        moved: -g.translation(in: root).y, level: atTab ? 0 : 1, closable: true)
+            if i < 0 { closeTapped() } else { slideBar(i == 0 ? tabShift : 0) }
+        default: break
+        }
     }
     /// The bar rides above the keyboard while a field in it is typed in.
     @objc private func keyboardChanged(_ note: Notification) {
@@ -124,9 +159,19 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         UIView.animate(withDuration: duration) { self.root.layoutIfNeeded() }
     }
     private func open(_ next: Mode) {
-        let wasOpen = !panel.isHidden
+        let wasOpen = !panel.isHidden && !closing
         if next != .measure && mode == .measure { endMeasure() }
+        // From closed (or closing), the bar slides up from below the screen; lowered, it comes back up.
+        let rising = !wasOpen
+        if closing { closing = false; panel.layer.removeAllAnimations() }
         mode = next; panel.isHidden = false; onPlace = nil
+        if rising {
+            panel.transform = CGAffineTransform(translationX: 0, y: 600)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, !self.closing else { return }
+                self.root.layoutIfNeeded(); self.panel.transform = CGAffineTransform(translationX: 0, y: self.panel.bounds.height); self.slideBar(0)
+            }
+        } else if panel.transform.ty > 0 { slideBar(0) }
         if next != .waypoint { detour = nil }
         backArrow.isHidden = detour == nil
         root.bringSubviewToFront(panel)
@@ -138,15 +183,23 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     /// Closes the bar (a recording carries on; the ruler is cleared).
     func hide() {
         endPlace(); onPlace = nil; snapLine = nil
-        if mode == .none && panel.isHidden { return }
+        if mode == .none && (panel.isHidden || closing) { return }
         if mode == .measure { endMeasure() }
         root.endEditing(true)
         detour = nil; backArrow.isHidden = true
-        mode = .none; returnToRecording = false; afterTrack = nil; onHidden(); dropped = nil; panel.isHidden = true; clear(); rebuildPins(); panelBottom.constant = 0; reportCover()
+        mode = .none; returnToRecording = false; afterTrack = nil; onHidden(); dropped = nil; rebuildPins()
+        // Slides down off the screen, then empties (a bar opening meanwhile keeps it).
+        closing = true; reportCover(); follower.stop()
+        UIView.animate(withDuration: SheetMotion.closeTime, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+            self.panel.transform = CGAffineTransform(translationX: 0, y: self.panel.bounds.height + 12)
+        }) { [weak self] _ in
+            guard let self = self, self.closing else { return }
+            self.closing = false; self.panel.isHidden = true; self.clear(); self.panel.transform = .identity; self.panelBottom.constant = 0; self.reportCover()
+        }
     }
-    var isShown: Bool { !panel.isHidden }
+    var isShown: Bool { !panel.isHidden && !closing }
     func back() -> Bool {
-        if panel.isHidden { return false }
+        if panel.isHidden || closing { return false }
         if mode == .edit && returnToRecording { showRecording(); return true }
         if mode == .edit, let back = afterTrack { root.endEditing(true); hide(); back(); return true }
         if let back = detour { hide(); back(); return true }

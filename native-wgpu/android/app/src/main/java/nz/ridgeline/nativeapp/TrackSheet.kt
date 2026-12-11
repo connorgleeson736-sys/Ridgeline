@@ -224,8 +224,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     }
 
     var visible=false;private set
-    /** 0 compact (title and stats), 1 middle (the chart too; the map stays
-     * usable above), 2 full. */
+    /** -1 the tab (only the grip row), 0 compact (title and stats), 1 middle (the chart
+     * too; the map stays usable above), 2 full. */
     private var level=0
     private var dragging=false;private var startY=0f;private var startShift=0f
     private fun inner()=(root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:activity.resources.displayMetrics.heightPixels
@@ -234,7 +234,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private fun compact()=dp(28)+(header.height.takeIf{it>0}?:dp(64))+(if(statsRow.visibility==View.VISIBLE)(statsRow.height.takeIf{it>0}?:dp(44))+dp(10) else 0)
     /** Middle: the chart and the section chips below it, with the map still usable above. */
     private fun middle()=max(compact()+dp(300),(inner()*.55f).toInt()).coerceAtMost(full())
-    private fun stop(l:Int)=when(l){0->compact();1->middle();else->full()}
+    private fun stop(l:Int)=when(l){-1->dp(SheetMotion.TAB_DP);0->compact();1->middle();else->full()}
     /** Where the sheet is sliding to (NaN: not sliding). */
     private var slidingTo=Float.NaN
     /** The map is never resized for the sheet (that made the renderer reload and the
@@ -260,27 +260,16 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         }else{panel.translationY=target;cover()}
         grip.contentDescription=if(level==2)"Collapse track summary" else "Expand track summary"
     }
-    private fun settle(l:Int){level=l.coerceIn(0,2);if(level==0)bodyScroll.smoothScrollTo(0,0);place(true)}
-    /** Recent finger positions (time, rawY) for the fling's speed, over the last tenth of a second. */
-    private val trail=ArrayDeque<Pair<Long,Float>>()
-    private fun record(rawY:Float){val now=android.os.SystemClock.uptimeMillis();trail.addLast(now to rawY);while(trail.size>2&&now-trail.first().first>100)trail.removeFirst()}
-    /** Upward speed in pixels a second (negative: down). */
-    private fun speed():Float{val a=trail.firstOrNull()?:return 0f;val b=trail.last();val dt=b.first-a.first;return if(dt<8)0f else (a.second-b.second)*1000f/dt}
-    private fun begin(rawY:Float){dragging=true;startY=rawY;panel.animate().cancel();slidingTo=Float.NaN;startShift=panel.translationY;trail.clear();record(rawY)}
-    private fun drag(rawY:Float){if(dragging){record(rawY);panel.translationY=(startShift+rawY-startY).coerceIn(0f,full().toFloat());cover()}}
+    private fun settle(l:Int){level=l.coerceIn(-1,2);if(level<=0)bodyScroll.smoothScrollTo(0,0);place(true)}
+    private val tracker=SheetMotion.Tracker()
+    private fun begin(rawY:Float){dragging=true;startY=rawY;panel.animate().cancel();slidingTo=Float.NaN;startShift=panel.translationY;tracker.clear();tracker.add(rawY)}
+    // Below the tab too: let go there and the bar closes.
+    private fun drag(rawY:Float){if(dragging){tracker.add(rawY);panel.translationY=(startShift+rawY-startY).coerceIn(0f,full().toFloat());cover()}}
     private fun finish(rawY:Float){
         if(!dragging)return;dragging=false
-        val shown=full()-panel.translationY
-        val nearest=(0..2).minByOrNull{abs(stop(it)-shown)}!!
-        val moved=startY-rawY
-        record(rawY)
-        // A fling is projected to where it would coast to (as iOS sheets do: the speed times a
-        // short deceleration); a hard, long one that lands past the middle skips it.
-        val v=speed();val projected=shown+v*.3f
-        val far=(0..2).minByOrNull{abs(stop(it)-projected)}!!
-        val hard=abs(v)>dp(2200)
-        settle(when{hard&&abs(far-level)==2&&(far>level)==(v>0)->far
-            moved>dp(32)&&nearest<=level->level+1;moved< -dp(32)&&nearest>=level->level-1;else->nearest})
+        tracker.add(rawY)
+        val i=SheetMotion.release(intArrayOf(stop(-1),stop(0),stop(1),stop(2)),full()-panel.translationY,tracker.speed(),startY-rawY,level+1,dpf(1f),true)
+        if(i<0)closeOrReturn() else settle(i-1)
     }
 
     private var request=0L
@@ -449,7 +438,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         visible=false;request++;loader.cancelTrackProfile();onLine(null,null);onPoint(null);onRange(emptyList());chart.clearInspection()
         if(map.layoutParams.height!=-1)map.layoutParams=map.layoutParams.apply{height=-1}
         onInset(0);onClosed();slidingTo=Float.NaN
-        panel.animate().translationY(full().toFloat()).setDuration(160).setUpdateListener{onCover((full()-panel.translationY).toInt().coerceAtLeast(0))}.withEndAction{if(!visible)panel.visibility=View.GONE;onCover(0);onClosed()}.start()
+        panel.animate().translationY(full().toFloat()).setDuration(SheetMotion.CLOSE_MS).setUpdateListener{onCover((full()-panel.translationY).toInt().coerceAtLeast(0))}.withEndAction{if(!visible)panel.visibility=View.GONE;onCover(0);onClosed()}.start()
     }
     fun back():Boolean{if(!visible)return false;if(level>0)settle(level-1)else if(stack.isNotEmpty())goBack()else closeOrReturn();return true}
 

@@ -39,6 +39,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         saveLabel.textColor = color; saveLabel.font = NativeUi.font(sheet.expanded() ? 12 : 11, bold: color == PlannerUi.SAVED_GREEN)
         let hidden = text.isEmpty
         if saveLabel.isHidden != hidden { saveLabel.isHidden = hidden }
+        sheet.statusChanged()
     }
     private let chart = ElevationProfileView()
     private let tools = UIStackView()
@@ -105,12 +106,13 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         sheet.attach()
         // The route sheet: name, stats, a chart filling the expanded sheet, then the tools.
         title.placeholder = "Route name"; title.font = NativeUi.font(16); title.textColor = NativeUi.ink
-        // The name box ("Saving…" / "✓ Saved" is on the grip row above, low or raised).
+        // The name box ("Saving…" / "✓ Saved" sits at its right end while the bar is raised).
         title.backgroundColor = NativeUi.surface; title.layer.cornerRadius = 4; title.layer.borderWidth = 1; title.layer.borderColor = NativeUi.line.cgColor
         title.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 1)); title.leftViewMode = .always; title.returnKeyType = .done
         title.delegate = self; title.accessibilityLabel = "Route name"
         title.addTarget(self, action: #selector(nameChanged), for: .editingChanged)
         heading.pin(title, top: 0, leading: 0, bottom: 6, trailing: 0, height: 40)
+        sheet.raisedStatus = title
         sheet.content.addArrangedSubview(heading)
         statRow.axis = .horizontal; statRow.distribution = .fillEqually; statRow.spacing = 8; statRow.alignment = .top
         for s in stats { s.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true; statRow.addArrangedSubview(s) }
@@ -232,7 +234,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         passive = passive.filter { keep.contains($0.key) }
         syncRoutes()
         if change == .opened && !state.points.isEmpty {
-            if state.id != restoreId { if fitOpenedPending { fitOpened() } else { terrain.focus(state.points) } }
+            if state.id != restoreId { if fitOpenedPending { fitOpened() } else { terrain.focus(state.points, animate: true, glide: true) } }
             restoreId = nil
         }
         if state.dragging { if change == .preview { loader.cancelProfile(); onProfilePoint(nil); profileDirty = true } }
@@ -291,7 +293,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         let state = controller.state
         var all = state.points
         for id in state.opened where id != state.id { if let p = passive[id] { all += p } }
-        terrain.focus(all)
+        terrain.focus(all, animate: true, glide: true)
         fitOpenedPending = state.opened.contains { $0 != state.id && passive[$0] == nil }
     }
     private func report(_ result: RouteEditor.Result) {

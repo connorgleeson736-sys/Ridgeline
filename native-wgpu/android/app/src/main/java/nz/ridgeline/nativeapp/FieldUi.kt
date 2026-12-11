@@ -53,7 +53,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         head.addView(backArrow,0,LinearLayout.LayoutParams(-2,dp(26)))}
     /** The bar closed (× , Back, or another bar opening). */
     var onHidden:()->Unit={}
-    private val close=TextView(activity).apply{text="×";contentDescription="Close";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);isClickable=true;background=NativeUi.pressable(activity,null)}
+    private val close=NativeUi.button(activity,"×"){}.apply{contentDescription="Close";background=null;textSize=19f;setPadding(0,0,0,0)}
     // Not clipped: a waypoint's name rises into the grip row above it.
     private val content=NativeUi.column(activity).apply{setPadding(dp(16),0,dp(16),dp(12));clipChildren=false;clipToPadding=false}
     private enum class Mode{NONE,POINT,WAYPOINT,EDIT,MEASURE,RECORD}
@@ -168,10 +168,17 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private val recorderChanged:()->Unit={recordingChanged()}
 
     init{
-        val top=FrameLayout(activity)
+        // The grip row as every bottom bar's: the handle, × at the end; it drags the bar
+        // down to the tab (only this row showing) and, past it, closes it.
+        val top=FrameLayout(activity).apply{isClickable=true;contentDescription="Move the panel"}
         top.addView(View(activity).apply{background=NativeUi.background(activity,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER))
-        top.addView(close,FrameLayout.LayoutParams(dp(44),dp(28),Gravity.END or Gravity.CENTER_VERTICAL))
-        panel.addView(top,LinearLayout.LayoutParams(-1,dp(26)))
+        top.addView(close,FrameLayout.LayoutParams(dp(46),dp(SheetMotion.TAB_DP),Gravity.END))
+        panel.addView(top,LinearLayout.LayoutParams(-1,dp(SheetMotion.TAB_DP)))
+        top.setOnTouchListener{_,e->when(e.actionMasked){
+            android.view.MotionEvent.ACTION_DOWN->{beginDrag(e.rawY);true}
+            android.view.MotionEvent.ACTION_MOVE->{dragTo(e.rawY);true}
+            android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->{endDrag(e.rawY,e.actionMasked==android.view.MotionEvent.ACTION_CANCEL);true}
+            else->true}}
         panel.addView(content,LinearLayout.LayoutParams(-1,-2))
         close.setOnClickListener{val back=afterTrack?:detour;hide();back?.invoke()}
         backArrow.setOnClickListener{val back=detour;hide();back?.invoke()}
@@ -179,7 +186,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         // The bar rides above the keyboard while a field in it is typed in.
         panel.setOnApplyWindowInsetsListener{v,insets->
             if(android.os.Build.VERSION.SDK_INT>=30){val ime=insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom
-                v.translationY=-max(0,ime-bars).toFloat()}
+                imeLift=max(0,ime-bars).toFloat();if(!closing)v.translationY=shift-imeLift}
             insets}
         panel.addOnLayoutChangeListener{_,_,top2,_,bottom,_,oldTop,_,oldBottom->if(panel.visibility==View.VISIBLE&&bottom-top2!=oldBottom-oldTop)reportCover()}
         terrain.onPins={points,positions->place(points,positions)}
@@ -191,11 +198,46 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         recordingChanged()
         rebuildPins()
     }
-    private fun reportCover(){val h=if(panel.visibility==View.VISIBLE)panel.height else 0;onCover(h);onInset(h)}
+    private fun reportCover(){val h=if(panel.visibility==View.VISIBLE&&!closing)(panel.height-shift).toInt().coerceAtLeast(0) else 0;onCover(h);onInset(h)}
+    // ---- Moving the bar (SheetMotion, as every bottom bar): open, or the tab ----
+    /** How far the bar is slid down (0 open; at the tab, all but the grip row). */
+    private var shift=0f
+    /** How far the keyboard lifts the bar. */
+    private var imeLift=0f
+    private var closing=false
+    private var dragStartY=0f;private var dragStartShift=0f;private var dragMoved=false
+    private val tracker=SheetMotion.Tracker()
+    private fun tabShift()=(panel.height-dp(SheetMotion.TAB_DP)).coerceAtLeast(0).toFloat()
+    private fun applyShift(){panel.translationY=shift-imeLift;reportCover()}
+    private fun beginDrag(rawY:Float){if(closing)return;slider?.cancel();panel.animate().cancel();dragStartY=rawY;dragStartShift=shift;dragMoved=false;tracker.clear();tracker.add(rawY)}
+    private fun dragTo(rawY:Float){if(closing)return;tracker.add(rawY);val dy=rawY-dragStartY;if(abs(dy)>dp(4))dragMoved=true;shift=(dragStartShift+dy).coerceIn(0f,panel.height.toFloat());applyShift()}
+    private fun endDrag(rawY:Float,cancel:Boolean){
+        if(closing)return
+        tracker.add(rawY)
+        val atTab=dragStartShift>tabShift()/2
+        // A tap on the grip row: the tab comes back up; open, nothing.
+        val target=if(cancel)(if(atTab)0 else 1)
+            else if(!dragMoved)1
+            else SheetMotion.release(intArrayOf(dp(SheetMotion.TAB_DP),panel.height),panel.height-shift,tracker.speed(),dragStartY-rawY,if(atTab)0 else 1,dp(1).toFloat(),true)
+        if(target<0){close.performClick();return}
+        slideTo(if(target==0)tabShift() else 0f)
+    }
+    private var slider:android.animation.ValueAnimator?=null
+    private fun slideTo(to:Float){
+        slider?.cancel()
+        val from=shift
+        slider=android.animation.ValueAnimator.ofFloat(from,to).apply{duration=SheetMotion.SLIDE_MS;interpolator=SheetMotion.interpolator()
+            addUpdateListener{if(!closing){shift=it.animatedValue as Float;applyShift()}}}
+        slider?.start()
+    }
     private fun open(next:Mode){
         val wasOpen=panel.visibility==View.VISIBLE
         if(next!=Mode.MEASURE&&mode==Mode.MEASURE)endMeasure()
+        // From closed (or closing), the bar slides up from below the screen.
+        val rising=!wasOpen||closing
+        if(closing){closing=false;panel.animate().cancel()};slider?.cancel()
         mode=next;panel.visibility=View.VISIBLE;onPlace=null
+        if(rising){shift=0f;panel.translationY=dp(400).toFloat();panel.post{if(!closing){shift=panel.height.toFloat();applyShift();slideTo(0f)}}}else if(shift!=0f)slideTo(0f)
         if(next!=Mode.WAYPOINT)detour=null
         backArrow.visibility=if(detour!=null)View.VISIBLE else View.GONE
         if(!wasOpen)onShown()
@@ -204,14 +246,18 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     /** Closes the bar (a recording carries on; the ruler is cleared). */
     fun hide(){
         endPlace();onPlace=null;snapLine=null
-        if(mode==Mode.NONE&&panel.visibility!=View.VISIBLE)return
+        if(mode==Mode.NONE&&(panel.visibility!=View.VISIBLE||closing))return
         if(mode==Mode.MEASURE)endMeasure()
         if(mode==Mode.EDIT)hideKeyboard()
         detour=null;backArrow.visibility=View.GONE
-        mode=Mode.NONE;returnToRecording=false;afterTrack=null;onHidden();dropped=null;panel.visibility=View.GONE;content.removeAllViews();rebuildPins();reportCover()
+        mode=Mode.NONE;returnToRecording=false;afterTrack=null;onHidden();dropped=null;rebuildPins()
+        // Slides down off the screen, then empties (a bar opening meanwhile keeps it).
+        closing=true;reportCover()
+        panel.animate().translationY(panel.height.toFloat()+dp(12)).setDuration(SheetMotion.CLOSE_MS).setInterpolator(SheetMotion.interpolator()).setUpdateListener(null)
+            .withEndAction{if(closing){closing=false;shift=0f;panel.visibility=View.GONE;content.removeAllViews();panel.translationY=0f;reportCover()}}.start()
     }
     fun back():Boolean{
-        if(panel.visibility!=View.VISIBLE)return false
+        if(panel.visibility!=View.VISIBLE||closing)return false
         if(mode==Mode.EDIT&&returnToRecording){showRecording();return true}
         if(mode==Mode.EDIT&&afterTrack!=null){val back=afterTrack!!;hideKeyboard();hide();back();return true}
         detour?.let{back->hide();back();return true}

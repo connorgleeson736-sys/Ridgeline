@@ -32,6 +32,8 @@ EOF
 unstick(){ local w; [ -n "$(find contains "isn't responding")" ] && { w=$(find eq "Wait"); [ -n "$w" ] && { adb shell input tap $w; echo "dismissed a system 'not responding' dialog"; sleep 1; }; }; }
 tapon(){ local p; unstick; for _ in 1 2 3 4 5; do p=$(find "$1" "$2"); [ -n "$p" ] && { adb shell input tap $p; return 0; }; sleep 1; done; echo "not found: $1 $2"; return 1; }
 at(){ echo $(( W * $1 / 100 )) $(( H * $2 / 100 )); }
+# gripdown NAME: an unhurried drag down from a bar's grip row (found by its description).
+gripdown(){ local p x y; unstick; p=$(find starts "$1"); [ -z "$p" ] && { echo "not found: grip $1"; return 1; }; read x y <<<"$p"; local e=$(( y + H / 5 )); [ $e -gt $(( H - 2 )) ] && e=$(( H - 2 )); adb shell input swipe $x $y $x $e 600; }
 type_text(){ adb shell input text "$(printf %s "$1" | sed 's/ /%s/g')"; }
 
 adb logcat -c
@@ -91,6 +93,10 @@ if tapon contains "Create new"; then sleep 2; tapon eq "Route"; sleep 2
     adb shell input motionevent UP $ex $cy; sleep 3; shot 16-chart-section
     adb shell input tap $(( x1 + w/2 )) $cy; sleep 3; shot 17-chart-cleared
   fi
+  # Pulled down a stop at a time: compact, then the tab (only the grip row), then closed.
+  gripdown "Resize route panel" && { sleep 2; shot 17b-route-compact; }
+  gripdown "Resize route panel" && { sleep 2; shot 17c-route-tab; }
+  gripdown "Resize route panel" && { sleep 2; shot 17d-route-swiped-closed; }
   tapon eq "Close route"; sleep 2
 fi
 if open_offline; then
@@ -105,7 +111,7 @@ if open_offline; then
 fi
 tapon ends "open planner"; sleep 2
 if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Mueller Hut"; sleep 5; adb shell input keyevent 111; sleep 1
-  tapon ends "Mueller Hut" && { sleep 8; shot 25-hut; }
+  tapon ends "Mueller Hut" && { sleep 8; shot 25-hut; gripdown "Expand track summary" && { sleep 2; shot 25b-hut-tab; tapon eq "Expand track summary"; sleep 2; }; }
   tapon eq "Close track summary"; sleep 2
   # The menu keeps the search; clear it so the menu shows the Tools row and routes again.
   tapon ends "open planner" && { sleep 2; tapon eq "Clear search"; adb shell input keyevent 111; sleep 1; tapon eq "Close saved routes"; sleep 1; }

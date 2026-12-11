@@ -219,8 +219,10 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
             CameraMath.anchored(pose,a,w,h,pixelScale,w*.5,oldh*.5)?.let{if(it!=pose){cameraPose=it;changed()}}
         }
     }
-    /** Frames [points]; [animate]: eased there over 900 ms (as the website's fit), a touch stops it. */
-    fun focus(points:List<Coordinate>,maximumZoom:Double=14.0,animate:Boolean=false){
+    /** Frames [points]; [animate]: eased there over 900 ms (as the website's fit), a touch stops it.
+     * [glide]: quicker (650 ms), and when the target is far off the map zooms out on the way so
+     * the move reads as a pan across, not a blur (opening a route). */
+    fun focus(points:List<Coordinate>,maximumZoom:Double=14.0,animate:Boolean=false,glide:Boolean=false){
         if(points.isEmpty())return
         focusAnimation?.let{focusAnimation=null;it.removeAllListeners();it.cancel()}
         val minLon=points.minOf{it.longitude};val maxLon=points.maxOf{it.longitude}
@@ -237,11 +239,15 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         stopMotion()
         // Centre in Mercator, zoom and tilt eased together (MapLibre's ease curve).
         val fx=(from.longitude+180)/360;val tx=(target.longitude+180)/360;val fy=CameraMath.mercatorY(from.latitude);val ty=CameraMath.mercatorY(target.latitude)
+        // Gliding: the zoom that shows both ends at once; below the lower of the two ends'
+        // zooms, the path dips to it at the middle (a sine), so both stay in sight.
+        val dip=if(glide){val apart=max(abs(tx-fx),abs(ty-fy));if(apart>0){val both=ln(size*.9/(512*apart))/ln(2.0);(min(from.zoom,target.zoom)-both).coerceIn(0.0,6.0)}else 0.0}else 0.0
         focusAnimation=android.animation.ValueAnimator.ofFloat(0f,1f).apply{
-            duration=900;interpolator=android.view.animation.PathInterpolator(.25f,.1f,.25f,1f)
+            duration=if(glide)650 else 900;interpolator=android.view.animation.PathInterpolator(.25f,.1f,.25f,1f)
             addUpdateListener{if(focusAnimation!==it)return@addUpdateListener
                 val t=(it.animatedValue as Float).toDouble()
-                cameraPose=cameraPose.copy(longitude=(fx+(tx-fx)*t)*360-180,latitude=CameraMath.latitude(fy+(ty-fy)*t),zoom=from.zoom+(target.zoom-from.zoom)*t,pitch=(from.pitch+(target.pitch-from.pitch)*t).toFloat());changed()}
+                val z=from.zoom+(target.zoom-from.zoom)*t-dip*sin(PI*t)
+                cameraPose=cameraPose.copy(longitude=(fx+(tx-fx)*t)*360-180,latitude=CameraMath.latitude(fy+(ty-fy)*t),zoom=z.coerceIn(4.0,maxZoom),pitch=(from.pitch+(target.pitch-from.pitch)*t).toFloat());changed()}
             addListener(object:android.animation.AnimatorListenerAdapter(){override fun onAnimationEnd(animation:android.animation.Animator){if(focusAnimation===animation)focusAnimation=null}})
             start()
         }

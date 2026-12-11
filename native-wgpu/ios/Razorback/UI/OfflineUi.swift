@@ -136,7 +136,14 @@ final class OfflineUi: NSObject {
         if endEdit { regionName = ""; nameField = nil }
         stopPainting(); removeFrame(); hintView?.removeFromSuperview(); hintView = nil; mapKey?.removeFromSuperview(); mapKey = nil
         if bar != nil { onCover(0); onInset(0) }
-        bar?.removeFromSuperview(); bar = nil; footers.removeAll()
+        // Closed, the bar slides down off the screen (a page opening in its place removes it at once).
+        if let v = bar {
+            leaving = v; v.isUserInteractionEnabled = false
+            UIView.animate(withDuration: SheetMotion.closeTime, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+                v.transform = CGAffineTransform(translationX: 0, y: v.bounds.height + 12)
+            }) { [weak self] _ in if self?.leaving === v { self?.leaving = nil }; v.removeFromSuperview() }
+        }
+        bar = nil; footers.removeAll()
         tintSource = nil; tintTimer?.invalidate(); tintTimer = nil
         tick?.invalidate(); tick = nil
         restoreStyle(); loader.coverageOverride = false
@@ -366,6 +373,9 @@ final class OfflineUi: NSObject {
     private func bottomPanel(_ heading: UILabel?, _ closeLabel: String, _ maxFraction: CGFloat, _ close: @escaping () -> Void, _ content: UIStackView, back: (() -> Void)? = nil, backLabel: String = "Back", under: UIView? = nil,
                              tallFraction: CGFloat? = nil, onTall: @escaping (Bool) -> Void = { _ in }) -> UIView {
         onOpened()
+        // A page replacing another takes its place at once; from closed, it slides up.
+        let replacing = leaving != nil
+        leaving?.layer.removeAllAnimations(); leaving?.removeFromSuperview(); leaving = nil
         let panel = UIView(); panel.backgroundColor = NativeUi.paper
         panel.layer.cornerRadius = 20; panel.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]; panel.elevate(12)
         panel.tag = OfflineUi.BAR
@@ -407,6 +417,7 @@ final class OfflineUi: NSObject {
         let tall = tallFraction.map { scroll.heightAnchor.constraint(lessThanOrEqualTo: root.heightAnchor, multiplier: $0) }
         // Drags: on the grip row anywhere, and vertical drags in the bar's top [DRAG_ZONE] pt.
         let drag = PanelDrag(panel, grip: grip); panelDrag = drag
+        drag.close = close
         // The map keeps to the space above the bar, as with the route and track bars.
         drag.onMove = { [weak self, weak panel, weak drag] in
             guard let self = self, let p = panel, self.bar === p else { return }
@@ -419,8 +430,16 @@ final class OfflineUi: NSObject {
         // Under the menus (the layers panel and the routes drawer stay in front).
         root.bringSubviewToFront(panel)
         for v in root.subviews where v is PassThroughView || v.tag == NativeSheet.FRONT { root.bringSubviewToFront(v) }
+        // From closed it slides up into place, as every bottom bar.
+        if !replacing {
+            root.layoutIfNeeded()
+            panel.transform = CGAffineTransform(translationX: 0, y: panel.bounds.height)
+            drag.slideIn()
+        }
         return panel
     }
+    /// A closed bar sliding away.
+    private var leaving: UIView?
     static let GRIP: CGFloat = 28
     static let DRAG_ZONE: CGFloat = 114
     /// The Te Araroa page's tall stop: its content up to this much of the screen.
@@ -444,8 +463,12 @@ final class OfflineUi: NSObject {
             watch = panel.observe(\.bounds, options: [.new]) { [weak self] _, _ in self?.onMove() }
         }
         private func tallStop(_ on: Bool) { guard tall != on, let set = setTall else { return }; tall = on; set(on) }
-        /// No lower stop: the bar sits open (and on Te Araroa can go tall); a drag down springs back.
-        private var tucked: CGFloat { 0 }
+        /// Pulled down past the tab: closes the bar (its ×).
+        var close: (() -> Void)?
+        /// The tab: only the grip row showing, as every bottom bar (SheetMotion); pulled down past
+        /// it the bar closes.
+        private var tucked: CGFloat { guard let p = panel else { return 0 }; return max(0, p.bounds.height - OfflineUi.GRIP - p.safeAreaInsets.bottom) }
+        func slideIn() { settle(0) }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let pan = g as? UIPanGestureRecognizer, let p = panel else { return false }
             let at = pan.location(in: p), v = pan.velocity(in: p)
@@ -453,15 +476,16 @@ final class OfflineUi: NSObject {
             return at.y < OfflineUi.DRAG_ZONE && abs(v.y) > abs(v.x) * 1.2
         }
         private func settle(_ y: CGFloat) {
-            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: { self.panel?.transform = CGAffineTransform(translationX: 0, y: y) }) { _ in self.slideTy = nil; self.onMove() }
+            UIView.animate(withDuration: SheetMotion.slideTime, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: { self.panel?.transform = CGAffineTransform(translationX: 0, y: y) }) { _ in self.slideTy = nil; self.onMove() }
             // The map follows the bar as it springs to its stop, as on Android.
             guard let p = panel else { return }
-            slide.follow(p, for: 0.25) { [weak self] ty in self?.slideTy = ty; self?.onMove(); self?.slideTy = nil }
+            slide.follow(p, for: SheetMotion.slideTime) { [weak self] ty in self?.slideTy = ty; self?.onMove(); self?.slideTy = nil }
         }
         @objc func tap() {
             guard let p = panel else { return }
-            // Open ⇄ tall (where there is a tall stop).
-            _ = p; if setTall != nil { tallStop(!tall) }; settle(0)
+            // The tab → open; open ⇄ tall (where there is a tall stop).
+            if p.transform.ty > tucked / 2 { settle(0); return }
+            if setTall != nil { tallStop(!tall) }; settle(0)
         }
         @objc func pan(_ g: UIPanGestureRecognizer) {
             guard let p = panel else { return }
@@ -470,13 +494,19 @@ final class OfflineUi: NSObject {
                 // Caught mid-slide: it stays where it is drawn.
                 let drawn = (p.layer.presentation() ?? p.layer).affineTransform().ty
                 slide.stop(); p.layer.removeAllAnimations(); p.transform = CGAffineTransform(translationX: 0, y: drawn); start = drawn
-            case .changed: p.transform = CGAffineTransform(translationX: 0, y: min(max(0, start + g.translation(in: p.superview).y), tucked)); onMove()
+            case .changed: p.transform = CGAffineTransform(translationX: 0, y: min(max(0, start + g.translation(in: p.superview).y), p.bounds.height)); onMove()
             case .ended, .cancelled, .failed:
-                let v = g.velocity(in: p.superview).y, y = p.transform.ty, dy = g.translation(in: p.superview).y
+                let v = g.velocity(in: p.superview).y, dy = g.translation(in: p.superview).y
+                let atTab = start > tucked / 2
+                if g.state != .ended { settle(atTab ? tucked : 0); return }
                 // Pulled up from open: the tall stop; pulled down from it: open.
-                if setTall != nil && !tall && start < 1 && (dy < -30 || v < -300) { tallStop(true); settle(0); return }
+                if setTall != nil && !tall && !atTab && (dy < -30 || v < -300) { tallStop(true); settle(0); return }
                 if tall && (dy > 30 || v > 300) { tallStop(false); settle(0); return }
-                settle(v > 300 ? tucked : v < -300 ? 0 : (y > tucked / 2 ? tucked : 0))
+                // The tab and open, as every bar settles (a fling carries on; past the tab it closes).
+                let h = p.bounds.height
+                let i = SheetMotion.release([h - tucked, h], shown: h - p.transform.ty, speed: -v, moved: -dy, level: atTab ? 0 : 1, closable: close != nil)
+                if i < 0 { close?(); return }
+                settle(i == 0 ? tucked : 0)
             default: break
             }
         }

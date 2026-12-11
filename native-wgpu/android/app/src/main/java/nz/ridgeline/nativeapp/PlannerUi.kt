@@ -217,6 +217,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         nameBox.addView(title,LinearLayout.LayoutParams(0,-1,1f))
         heading.addView(nameBox,LinearLayout.LayoutParams(0,dp(40),1f))
         panel.addView(heading,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
+        // Raised, "✓ Saved" sits inside the name box, at its right end.
+        sheet.raisedStatus=nameBox
         // Same columns as the tool buttons below (equal widths, 8 dp gaps), centred.
         // Stats size to their text (two lines, larger phone fonts too) and line up by their tops.
         val statRow=LinearLayout(activity)
@@ -304,7 +306,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             if(state.id!=null)passive[state.id]=state.points
             passive.keys.retainAll(state.records.map{it.id}.toSet()+state.opened)
             syncRoutes()
-            if(change==RouteController.Change.OPENED&&state.points.isNotEmpty()){if(state.id!=restoreId){if(fitOpenedPending)fitOpened()else terrain.focus(state.points)};restoreId=null}
+            if(change==RouteController.Change.OPENED&&state.points.isNotEmpty()){if(state.id!=restoreId){if(fitOpenedPending)fitOpened()else terrain.focus(state.points,animate=true,glide=true)};restoreId=null}
             if(state.dragging){if(change==RouteController.Change.PREVIEW){loader.cancelProfile();onProfilePoint(null);profileDirty=true}}
             else if(state.points!=profilePoints||profileDirty){
                 profileDirty=false;profilePoints=state.points;profileValues=emptyList();chart.data(emptyList());chart.markers=emptyList();chart.pins=emptyList();onProfilePoint(null);terrain.rangeMarkers(emptyList())
@@ -353,7 +355,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun fitOpened(){
         val state=controller.state;val all=ArrayList<Coordinate>();all.addAll(state.points)
         for(id in state.opened)if(id!=state.id)passive[id]?.let(all::addAll)
-        terrain.focus(all);fitOpenedPending=state.opened.any{it!=state.id&&passive[it]==null}
+        terrain.focus(all,animate=true,glide=true);fitOpenedPending=state.opened.any{it!=state.id&&passive[it]==null}
     }
     private fun report(result:RouteEditor.Result){
         when(result){RouteEditor.Result.TOO_CLOSE->toast("Place the next point at least 5 m away.");RouteEditor.Result.OUTSIDE_NZ->toast("Choose a point in New Zealand.");RouteEditor.Result.LIMIT->toast("This route has reached 2,000 points.");else->{}}
@@ -684,7 +686,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** Makes an open (blue) route the one shown, the map left where it is. */
     fun switchTo(key:String){parked=false;if(controller.state.drawing)controller.drawing(false);restoreId=key;controller.open(key)}
-    fun back():Boolean{if(dismissDrawer())return true;if(controller.state.drawing){controller.drawing(false);return true};if(controller.state.id!=null||controller.state.points.isNotEmpty()){controller.unload();return true};return false}
+    fun back():Boolean{if(dismissDrawer())return true;if(sheet.lower())return true;if(controller.state.drawing){controller.drawing(false);return true};if(controller.state.id!=null||controller.state.points.isNotEmpty()){controller.unload();return true};return false}
     fun pause(){controller.cancelDrag();controller.flush();loader.cancelProfile();profileDirty=true}
     fun resume(){if(profileDirty)controller.drawing(controller.state.drawing)}
     override fun close(){closed=true;dragWork.shutdownNow();main.removeCallbacks(settle);loader.cancelProfile();controller.close();files.shutdown()}

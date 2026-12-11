@@ -111,6 +111,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     var onCover:(Int)->Unit={}
     var onInset:(Int)->Unit={}
     private var tick:Runnable?=null
+    /** A closed bar sliding away. */
+    private var leaving:View?=null
     /** A saved region's detail key, on the map above its bar. */
     private var mapKey:View?=null
     private fun closeBar(endEdit:Boolean=true){
@@ -119,7 +121,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(endEdit){regionName="";paintName=null}
         stopPainting();removeFrame();root.removeCallbacks(hideHint);hintView?.let{detach(it)};hintView=null;mapKey?.let{detach(it)};mapKey=null
         if(bar!=null){onCover(0);onInset(0)}
-        bar?.let{root.removeView(it)};bar=null;footers.clear()
+        // Closed, the bar slides down off the screen (a page opening in its place removes it at once).
+        bar?.let{v->leaving=v;v.isEnabled=false;SheetMotion.slide(v,v.height.toFloat()+dp(12),SheetMotion.CLOSE_MS,{}){if(leaving===v)leaving=null;root.removeView(v)}};bar=null;footers.clear()
         tick?.let{root.removeCallbacks(it)};tick=null
         restoreStyle();loader.coverageOverride=false
         if(taBarOpen){taBarOpen=false;onHighlight(null);terrain.coverage(null,null)}
@@ -700,28 +703,38 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                             /** A third, taller stop (a fraction of the screen for the content); [onTall] when it changes. */
                             tallFraction:Float?=null,onTall:(Boolean)->Unit={}):LinearLayout{
         onOpened()
+        // A page replacing another takes its place at once; from closed, it slides up.
+        val replacing=leaving!=null;leaving?.let{it.animate().cancel();root.removeView(it)};leaving=null
         var tall=false
         val grip=FrameLayout(activity).apply{contentDescription="Move the panel";isClickable=true}
         var startY=0f;var startT=0f;var moved=false
         lateinit var panelRef:LinearLayout
-        // No lower stop: the bar sits open (and on Te Araroa can go tall); a drag down springs back.
-        fun tucked()=0f
-        fun begin(rawY:Float){startY=rawY;startT=panelRef.translationY;moved=false;panelRef.animate().cancel()}
+        val tracker=SheetMotion.Tracker()
+        // Stops: open (and on Te Araroa tall) and the tab, only the grip row showing; pulled
+        // down past the tab the bar closes, as every bottom bar.
+        fun tucked()=(panelRef.height-dp(GRIP_DP)-panelRef.paddingBottom).coerceAtLeast(0).toFloat()
+        fun begin(rawY:Float){startY=rawY;startT=panelRef.translationY;moved=false;panelRef.animate().cancel();tracker.clear();tracker.add(rawY)}
         // The map keeps to the space above the bar, as with the route and track bars.
         fun report(){if(bar===panelRef){val shown=(panelRef.height-panelRef.translationY).toInt().coerceAtLeast(0);onCover(shown);onInset(shown)}}
-        fun drag(rawY:Float){val dy=rawY-startY;if(abs(dy)>dp(4))moved=true;panelRef.translationY=(startT+dy).coerceIn(0f,tucked());report()}
+        fun drag(rawY:Float){tracker.add(rawY);val dy=rawY-startY;if(abs(dy)>dp(4))moved=true;panelRef.translationY=(startT+dy).coerceIn(0f,panelRef.height.toFloat());report()}
         fun setTall(value:Boolean){if(tall==value)return;tall=value;onTall(value);panelRef.requestLayout()}
         fun finish(fromBody:Boolean,rawY:Float){
-            val end=tucked();val t=panelRef.translationY;val dy=rawY-startY
+            tracker.add(rawY)
+            val end=tucked();val dy=rawY-startY;val h=panelRef.height
+            val atTab=startT>end/2
             val target=when{
-                // A tap on the grip row: open ⇄ tall (where there is a tall stop).
-                !moved&&!fromBody->{if(tallFraction!=null)setTall(!tall);0f}
+                // A tap on the grip row: the tab → open; open ⇄ tall (where there is a tall stop).
+                !moved&&!fromBody->{if(atTab)0f else{if(tallFraction!=null)setTall(!tall);0f}}
                 // Pulled up from open: the tall stop.
-                tallFraction!=null&&!tall&&startT<1f&&dy< -dp(30)->{setTall(true);0f}
+                tallFraction!=null&&!tall&&!atTab&&dy< -dp(30)->{setTall(true);0f}
                 // Pulled down from the tall stop: open.
                 tall&&dy>dp(30)->{setTall(false);0f}
-                else->if(t>end/2)end else 0f}
-            panelRef.animate().translationY(target).setDuration(180).setUpdateListener{report()}.withEndAction{report()}.start()
+                else->{
+                    // The tab and open, as every bar settles (a fling carries on; past the tab it closes).
+                    val i=SheetMotion.release(intArrayOf(h-end.toInt(),h),h-panelRef.translationY,tracker.speed(),-dy,if(atTab)0 else 1,dp(1).toFloat(),true)
+                    if(i<0){close();return}
+                    if(i==0)end else 0f}}
+            SheetMotion.slide(panelRef,target,update={report()})
         }
         val panel=object:LinearLayout(activity){
             private val slop=android.view.ViewConfiguration.get(context).scaledTouchSlop
@@ -766,6 +779,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val limit={((root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)*(if(tall)tallFraction?:maxFraction else maxFraction)}
         panel.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->report()}
         panel.addView(object:ScrollView(activity){override fun onMeasure(w:Int,h:Int){super.onMeasure(w,MeasureSpec.makeMeasureSpec(limit().toInt(),MeasureSpec.AT_MOST))}}.apply{addView(content)},LinearLayout.LayoutParams(-1,-2).apply{marginStart=dp(16);marginEnd=dp(16)})
+        // From closed it slides up into place, as every bottom bar.
+        if(!replacing)panel.viewTreeObserver.addOnPreDrawListener(object:android.view.ViewTreeObserver.OnPreDrawListener{
+            override fun onPreDraw():Boolean{panel.viewTreeObserver.removeOnPreDrawListener(this)
+                if(panel.height>0){panel.translationY=panel.height.toFloat();SheetMotion.slide(panel,0f,update={report()})};return true}})
         return panel
     }
     /** A small heading above a group (BRUSH DETAIL), with optional links on the right. */

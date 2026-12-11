@@ -138,9 +138,12 @@ final class TerrainView: UIView {
     }
     private var focusAnimation: CADisplayLink?
     private var focusFrom = CameraPose(), focusTo = CameraPose(), focusStart = 0.0
+    private var focusDuration = 0.9, focusDip = 0.0
     /// Frames [points] (TerrainView.focus): sized to the map above a sheet; [animate]:
     /// eased there over 900 ms (MapLibre's ease curve), a touch stops it.
-    func focus(_ points: [Coordinate], maximumZoom: Double = 14, animate: Bool = false) {
+    /// [glide]: quicker (0.65 s), and when the target is far off the map zooms out on the way so
+    /// the move reads as a pan across, not a blur (opening a route).
+    func focus(_ points: [Coordinate], maximumZoom: Double = 14, animate: Bool = false, glide: Bool = false) {
         guard !points.isEmpty else { return }
         focusAnimation?.invalidate(); focusAnimation = nil
         let lons = points.map { $0.longitude }, lats = points.map { $0.latitude }
@@ -155,14 +158,21 @@ final class TerrainView: UIView {
                                zoom: z.coerceIn(4, maximumZoom.coerceIn(4, gestures.maxZoom)), pitch: min(pose.pitch, 45))
         if !animate || w == 0 { pose = target; return }
         focusFrom = pose; focusTo = target; focusStart = CACurrentMediaTime()
+        // Gliding: the zoom that shows both ends at once; below the lower of the two ends'
+        // zooms, the path dips to it at the middle (a sine), so both stay in sight.
+        focusDuration = glide ? 0.65 : 0.9; focusDip = 0
+        if glide {
+            let apart = max(abs((target.longitude - pose.longitude) / 360), abs(CameraMath.mercatorY(target.latitude) - CameraMath.mercatorY(pose.latitude)))
+            if apart > 0 { focusDip = (min(pose.zoom, target.zoom) - log(size * 0.9 / (512 * apart)) / log(2.0)).coerceIn(0, 6) }
+        }
         let link = CADisplayLink(target: self, selector: #selector(focusStep)); link.add(to: .main, forMode: .common); focusAnimation = link
     }
     @objc private func focusStep() {
         if gestures.active { focusAnimation?.invalidate(); focusAnimation = nil; return }
-        let f = min(1, (CACurrentMediaTime() - focusStart) / 0.9), t = TerrainGestures.bezier((0.25, 0.1, 0.25, 1), f)
+        let f = min(1, (CACurrentMediaTime() - focusStart) / focusDuration), t = TerrainGestures.bezier((0.25, 0.1, 0.25, 1), f)
         let fx = (focusFrom.longitude + 180) / 360, tx = (focusTo.longitude + 180) / 360, fy = CameraMath.mercatorY(focusFrom.latitude), ty = CameraMath.mercatorY(focusTo.latitude)
         pose = pose.copy(longitude: (fx + (tx - fx) * t) * 360 - 180, latitude: CameraMath.latitude(fy + (ty - fy) * t),
-                         zoom: focusFrom.zoom + (focusTo.zoom - focusFrom.zoom) * t, pitch: focusFrom.pitch + (focusTo.pitch - focusFrom.pitch) * Float(t))
+                         zoom: (focusFrom.zoom + (focusTo.zoom - focusFrom.zoom) * t - focusDip * sin(.pi * t)).coerceIn(4, gestures.maxZoom), pitch: focusFrom.pitch + (focusTo.pitch - focusFrom.pitch) * Float(t))
         if f >= 1 { focusAnimation?.invalidate(); focusAnimation = nil }
     }
     // ---- Terrain tint (stored detail, painted areas) ----
