@@ -349,7 +349,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;showProgress()
         loader.coverageOverride=true
         terrain.coverage(null,null)
-        terrain.focus(listOf(Coordinate(b.west,b.south),Coordinate(b.east,b.north)),17.0)
+        terrain.focus(listOf(Coordinate(b.west,b.south),Coordinate(b.east,b.north)),17.0,animate=true,glide=true)
         runCatching{overlayWorker.execute{
             val rect=(PaintedArea.COLORS[whole.coerceAtLeast(0)] and 0xffffff) or (120 shl 24)
             val (out,bounds)=PaintedArea.raster(cells?:emptyMap(),cx,cy,half,CacheCoverage.SIZE,120,
@@ -379,7 +379,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             lineCells+=line;lineMode=true;erasing=false
             lineDetail=line.groupingBy{cells[it]!!}.eachCount().maxByOrNull{it.value}!!.key}
         startRegion();scheduleEstimate()
-        terrain.focus(listOf(Coordinate(meta.bounds.west,meta.bounds.south),Coordinate(meta.bounds.east,meta.bounds.north)),17.0)
+        terrain.focus(listOf(Coordinate(meta.bounds.west,meta.bounds.south),Coordinate(meta.bounds.east,meta.bounds.north)),17.0,animate=true,glide=true)
     }
     /** A rectangular region as painted cells, at the paint detail that keeps its zoom (zoom 16 becomes Maximum). */
     private fun rectangleCells(meta:OfflineStore.Metadata):Map<Int,Int>{
@@ -1089,7 +1089,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         fun back(){pane.visibility=View.GONE;pane.removeAllViews();paintControls?.visibility=View.VISIBLE}
         fun along(points:List<Coordinate>,label:String){back();addLine(points,erasing)
             Popups.toast(activity,(if(erasing)"Erased along " else "Painted along ")+label,false)
-            if(points.isNotEmpty())terrain.focus(points,15.0)}
+            if(points.isNotEmpty())terrain.focus(points,15.0,animate=true,glide=true)}
         pane.removeAllViews()
         val heading=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
         // The same back arrow as every bar's.

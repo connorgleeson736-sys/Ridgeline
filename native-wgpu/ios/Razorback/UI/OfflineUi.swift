@@ -1026,7 +1026,7 @@ final class OfflineUi: NSObject {
         bar = panel; showProgress()
         loader.coverageOverride = true
         terrain.coverage(nil, nil)
-        terrain.focus([Coordinate(b.west, b.south), Coordinate(b.east, b.north)], maximumZoom: 17)
+        terrain.focus([Coordinate(b.west, b.south), Coordinate(b.east, b.north)], maximumZoom: 17, animate: true, glide: true)
         overlayWorker.async { [weak self] in
             let rect = (PaintedArea.COLORS[max(0, whole)] & 0xffffff) | UInt32(120) << 24
             let (out, bounds) = PaintedArea.raster(cells ?? [:], cx, cy, half, CacheCoverage.SIZE, 120,
@@ -1062,7 +1062,7 @@ final class OfflineUi: NSObject {
             lineDetail = tally.max { $0.value < $1.value }!.key
         }
         startRegion(); scheduleEstimate()
-        terrain.focus([Coordinate(meta.bounds.west, meta.bounds.south), Coordinate(meta.bounds.east, meta.bounds.north)], maximumZoom: 17)
+        terrain.focus([Coordinate(meta.bounds.west, meta.bounds.south), Coordinate(meta.bounds.east, meta.bounds.north)], maximumZoom: 17, animate: true, glide: true)
     }
     /// A rectangular region as painted cells, at the paint detail that keeps its zoom (zoom 16 becomes Maximum).
     private func rectangleCells(_ meta: OfflineStore.Metadata) -> [Int: Int] {
@@ -1507,7 +1507,7 @@ final class OfflineUi: NSObject {
             back()
             self.addLine(points, self.erasing)
             self.toast((self.erasing ? "Erased along " : "Painted along ") + label, long: false)
-            if !points.isEmpty { self.terrain.focus(points, maximumZoom: 15) }
+            if !points.isEmpty { self.terrain.focus(points, maximumZoom: 15, animate: true, glide: true) }
         }
         pane.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let heading = NativeUi.row(spacing: 10)
