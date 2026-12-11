@@ -268,7 +268,13 @@ export function attach(ctx) {
       keep: ((id) => () => route?.id === id)(route.id),
       render(body) {
         // As the app's route sheet: name, stats, chart, then Edit / Undo / Share / Delete point.
-        const name = el('input', { class: 'route-name', value: route.name, 'aria-label': 'Route name', placeholder: 'Route name', maxlength: 80, oninput: (e) => { route.name = e.target.value.trim() || 'Untitled route'; persist(); } });
+        // The name, at every stop (as the app's route sheet): a tap renames it in a popup.
+        const name = el('button', { class: 'route-name', type: 'button', 'aria-label': `Rename ${route.name || 'route'}`, onclick: async () => {
+          const next = await ask('Rename route', route.name);
+          if (!next || !route) return;
+          route.name = next.slice(0, 80); persist();
+          name.textContent = route.name; name.setAttribute('aria-label', `Rename ${route.name}`);
+        } }, route.name || 'Untitled route');
         // The stats drag the sheet too (as the app's route sheet: grip, name and stats).
         statsBox = el('div', { class: 'stats', 'data-drag': '' }, stat('Distance', 'distance'), stat('Ascent', 'ascent'), stat('Descent', 'descent'), stat('Highest', 'high'));
         const canvas = el('canvas', { class: 'chart', role: 'img', 'aria-label': 'Elevation profile' });

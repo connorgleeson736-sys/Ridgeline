@@ -140,7 +140,8 @@ const PAINT_CSS = `
       .pp .name{margin-top:2px;padding:13px 2px 9px;border-bottom:1.5px solid #8d9198;font-size:14px}
       .pp .foot{display:flex;align-items:center;margin-top:8px}.pp .info{flex:1;font-size:12.5px;color:#22252a;line-height:1.35}.pp .info b{font-size:14.75px}
       .pp .info em{display:inline-flex;width:13px;height:13px;margin-left:7px;border:1.3px solid #62676f;border-radius:50%;color:#62676f;font:italic 700 9px/13px Georgia,serif;justify-content:center;vertical-align:1px}
-      .pp .dl{flex:0 0 124px;height:46px;margin-left:10px;border-radius:7px;background:#22252a;color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center}`;
+      .pp .sd{flex:0 0 96px;height:46px;margin-left:8px;border-radius:7px;background:#fff;border:1px solid #d8dbe0;box-sizing:border-box;font-size:13px;display:flex;align-items:center;justify-content:center}
+      .pp .dl{flex:0 0 104px;height:46px;margin-left:8px;border-radius:7px;background:#22252a;color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center}`;
 const REGION_CSS = `
       .op .row .sel{flex:1;height:40px;border-bottom:1.5px solid #9aa39e;display:flex;align-items:center;justify-content:space-between;padding:0 4px;font-size:14px}.op .row .sel:after{content:'▾';color:#6b746f;font-size:12px}
       .op .name{border-bottom:1.5px solid #9aa39e;padding:10px 2px;font-size:14px;margin-top:2px}
@@ -216,17 +217,17 @@ async function paintOffline(page, spec) {
     map.addLayer({ id: 'promo-paint', type: 'fill', source: 'promo-paint', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.59, 'fill-antialias': false } });
     const panel = document.createElement('div');
     // The app's Paint page as it is now (OfflineUi.paintPane, bottomPanel): the tabs, the
-    // brush's detail cards (Line | Brush once a line is painted), the tools, the name, the size and Download.
+    // brush's detail cards, the tools, the name, the size, Save draft and Download.
     const undo = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#22252a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
     panel.innerHTML = `<style>${css}</style><div class="pp" data-promo-panel>
       <div class="grip"><i></i><b>×</b></div>
       <div class="seg tabs"><span class="on">Paint</span><span>Region</span><span>Te Araroa</span></div>
       <div class="body">
-        <div class="head"><small>BRUSH DETAIL</small><div class="seg mini"><span>Line</span><span class="on">Brush</span></div></div>
+        <div class="head"><small>BRUSH DETAIL</small></div>
         <div class="cards">${names.map((n, i) => `<div class="card${i === 3 ? ' on' : ''}"><i style="background:${colors[i]}"></i><span>${n}</span></div>`).join('')}</div>
         <div class="tools"><div class="btn">${undo}Undo</div><div class="btn">Erase</div><div class="btn">Clear</div><div class="btn">Route…</div></div>
         <div class="name">${name}</div>
-        <div class="foot"><div class="info"><b>${info[0]}</b><em>i</em><br>${info[1]}</div><div class="dl">Download</div></div>
+        <div class="foot"><div class="info"><b>${info[0]}</b><em>i</em><br>${info[1]}</div><div class="sd">Save draft</div><div class="dl">Download</div></div>
       </div></div>`;
     document.body.append(panel);
   }, { features, css: PAINT_CSS, name: spec.name, info: [`About ${Math.round(mb)} MB`, `${files.toLocaleString('en-NZ')} files`], names: NAMES, colors: COLORS });
