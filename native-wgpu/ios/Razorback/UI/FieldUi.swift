@@ -595,6 +595,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
                 else if !self.planner.controller.importTrack(name, points) { Toast.show(self.terrain, "Not saved: the recording has no points in New Zealand.") }
                 else { Toast.show(self.terrain, "Saved to your routes", long: false) }
             }])
+        DispatchQueue.main.async { field.becomeFirstResponder(); field.selectAll(nil) }
     }
     private func recordingChanged() {
         redrawButtons()

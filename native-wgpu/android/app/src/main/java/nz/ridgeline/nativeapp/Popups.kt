@@ -107,7 +107,10 @@ internal object Popups {
         val field=EditText(a).apply{setSingleLine();setText(initial);textSize=15f;setTextColor(NativeUi.ink);filters=arrayOf(android.text.InputFilter.LengthFilter(max))
             background=NativeUi.background(a,NativeUi.surface,10);setPadding(dp(a,12),dp(a,10),dp(a,12),dp(a,10));selectAll()}
         val h=dialog(a,title,view=field,buttons=listOf(Button("Cancel"),Button("Save",Kind.PRIMARY){val t=field.text.toString().trim();if(t.isNotEmpty())save(t)}))
-        // The box focused and its text selected, the keyboard up at once.
+        keyboard(a,h,field)
+    }
+    /** A popup's name box focused with its text selected, the keyboard up at once. */
+    fun keyboard(a:Activity,h:Handle,field:EditText){
         field.requestFocus();h.dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         field.postDelayed({field.requestFocus();field.selectAll()
             (a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(field,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)},120)

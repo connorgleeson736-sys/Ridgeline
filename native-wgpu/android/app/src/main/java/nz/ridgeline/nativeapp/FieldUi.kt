@@ -537,7 +537,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         val field=EditText(activity).apply{setSingleLine();setText(Recorder.defaultName());textSize=15f;setTextColor(NativeUi.ink);filters=arrayOf(android.text.InputFilter.LengthFilter(80))
             background=NativeUi.background(activity,NativeUi.surface,10);setPadding(dp(12),dp(10),dp(12),dp(10));selectAll()}
         val summary="${FieldGeo.distance(Recorder.distance)} · ${FieldGeo.duration(Recorder.elapsed())} · ${FieldGeo.height(Recorder.ascent)} up"
-        Popups.dialog(activity,"Save recording",summary,view=field,buttons=listOf(
+        val h=Popups.dialog(activity,"Save recording",summary,view=field,buttons=listOf(
             Popups.Button("Discard",Popups.Kind.DANGER){Popups.confirm(activity,"Discard this recording? It cannot be recovered.","Discard",danger=true){Recorder.stop(activity);hide()}},
             Popups.Button("Keep recording"),
             Popups.Button("Save",Popups.Kind.PRIMARY){
@@ -548,6 +548,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
                 else if(!planner.controller.importTrack(name,points))Popups.toast(activity,"Not saved: the recording has no points in New Zealand.",true)
                 else Popups.toast(activity,"Saved to your routes")
             }))
+        Popups.keyboard(activity,h,field)
     }
     private fun recordingChanged(){
         updateRecordButton()
