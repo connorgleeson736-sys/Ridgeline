@@ -417,16 +417,32 @@ extension TrackSheet {
         heading.pin(headLine, top: 0, leading: 0, bottom: 0, trailing: 0); heading.heightAnchor.constraint(equalToConstant: 30).isActive = true
         box.addArrangedSubview(heading); box.addArrangedSubview(items)
         addSnow(items)
+        // As on the website: each alert is a row of its own (a line above it, ▸ before its
+        // title) that opens to its text; one alert alone starts open.
         for a in list {
             let whereText = a.from != nil && d != nil ? "km \(km(a.from!))" + (a.to != nil && a.to != a.from ? "–\(km(a.to!))" : "") + " SOBO" : ""
-            let text = label(a.text, 13, ink); text.isHidden = list.count != 1
-            let head = TapRow { [weak text] in text?.isHidden.toggle() }
+            let startOpen = list.count == 1
+            let text = label(a.text, 13, ink); text.isHidden = !startOpen
+            let textWrap = UIView(); textWrap.pin(text, top: 0, leading: 18, bottom: 6, trailing: 0); textWrap.isHidden = !startOpen
+            let arrow = label(startOpen ? "▾" : "▸", 12, ink, bold: true); arrow.isAccessibilityElement = false
+            let title = a.title
+            weak var headRef: TapRow?
+            let head = TapRow { [weak textWrap, weak text, weak arrow] in
+                guard let textWrap = textWrap else { return }
+                textWrap.isHidden.toggle(); text?.isHidden = textWrap.isHidden
+                arrow?.text = textWrap.isHidden ? "▸" : "▾"
+                headRef?.accessibilityLabel = (textWrap.isHidden ? "Show " : "Hide ") + title
+            }
+            headRef = head
+            head.isAccessibilityElement = true; head.accessibilityLabel = (startOpen ? "Hide " : "Show ") + title
             let headCol = NativeUi.column()
             headCol.addArrangedSubview(label(a.title, 13.5, ink, bold: true))
             let meta = [a.status, a.date, whereText].filter { !$0.isBlank }.joined(separator: " · ")
             if !meta.isEmpty { let m = label(meta, 12, ink); m.alpha = 0.8; headCol.addArrangedSubview(m) }
-            head.pin(headCol, top: 8, leading: 0, bottom: 4, trailing: 0)
-            items.addArrangedSubview(head); items.addArrangedSubview(text)
+            head.pin(arrow, top: 9, leading: 0, width: 18)
+            head.pin(headCol, top: 8, leading: 18, bottom: 8, trailing: 0)
+            let line = UIView(); line.backgroundColor = ink.withAlphaComponent(0.18); line.heightAnchor.constraint(equalToConstant: 1).isActive = true
+            items.addArrangedSubview(line); items.addArrangedSubview(head); items.addArrangedSubview(textWrap)
         }
         show(box, true)
     }

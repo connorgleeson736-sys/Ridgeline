@@ -1329,13 +1329,25 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         heading.addView(chevron)
         box.addView(heading,LinearLayout.LayoutParams(-1,dp(30)));box.addView(items)
         addSnow(items)
+        // As on the website: each alert is a row of its own (a line above it, ▸ before its
+        // title) that opens to its text; one alert alone starts open.
         for(a in list){
             val where=if(a.from!=null&&d!=null)"km ${km(a.from)}${if(a.to!=null&&a.to!=a.from)"–${km(a.to)}" else ""} SOBO" else ""
-            val text=label(a.text,13f,ink).apply{visibility=if(list.size==1)View.VISIBLE else View.GONE}
-            val head=NativeUi.column(activity).apply{isClickable=true;setPadding(0,dp(8),0,dp(4));setOnClickListener{text.visibility=if(text.visibility==View.VISIBLE)View.GONE else View.VISIBLE}}
-            head.addView(label(a.title,13.5f,ink,true))
-            listOf(a.status,a.date,where).filter{it.isNotBlank()}.joinToString(" · ").takeIf{it.isNotEmpty()}?.let{head.addView(label(it,12f,ink).apply{alpha=.8f})}
-            items.addView(head);items.addView(text,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(4)})
+            val startOpen=list.size==1
+            val text=label(a.text,13f,ink).apply{visibility=if(startOpen)View.VISIBLE else View.GONE;setPadding(dp(18),0,0,dp(6))}
+            val arrow=label(if(startOpen)"▾" else "▸",12f,ink,true).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+            val titles=NativeUi.column(activity)
+            titles.addView(label(a.title,13.5f,ink,true))
+            listOf(a.status,a.date,where).filter{it.isNotBlank()}.joinToString(" · ").takeIf{it.isNotEmpty()}?.let{titles.addView(label(it,12f,ink).apply{alpha=.8f})}
+            val head=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL;isClickable=true;setPadding(0,dp(8),0,dp(8))
+                background=NativeUi.pressable(activity,null)
+                contentDescription=(if(startOpen)"Hide " else "Show ")+a.title
+                setOnClickListener{val open=text.visibility!=View.VISIBLE;text.visibility=if(open)View.VISIBLE else View.GONE
+                    arrow.text=if(open)"▾" else "▸";contentDescription=(if(open)"Hide " else "Show ")+a.title}}
+            head.addView(arrow,LinearLayout.LayoutParams(dp(18),-2).apply{topMargin=dp(1)})
+            head.addView(titles,LinearLayout.LayoutParams(0,-2,1f))
+            items.addView(View(activity).apply{setBackgroundColor(Color.argb(46,Color.red(ink),Color.green(ink),Color.blue(ink)))},LinearLayout.LayoutParams(-1,dp(1)))
+            items.addView(head);items.addView(text)
         }
         box.visibility=View.VISIBLE
     }
