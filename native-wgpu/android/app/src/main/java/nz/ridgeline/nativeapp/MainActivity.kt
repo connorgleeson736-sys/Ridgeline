@@ -137,8 +137,12 @@ class MainActivity:Activity(){
         offlineUi.onOpened={trackSheet.hide();planner.closeRoute();if(::field.isInitialized)field.hide()}
         // A track or hut tapped over an open route: the route stays open and drawn; the
         // track's × (or Back, top left) returns to it.
-        trackSheet.onShown={offlineUi.back();if(::field.isInitialized)field.hide();if(planner.parkRoute())trackSheet.backTo{}}
-        planner.onRouteSheet={trackSheet.hide();offlineUi.back();if(::field.isInitialized)field.hide()}
+        // One opened over an offline page (a track, waypoint or route tapped by mistake): Back
+        // (top left) returns to the page with what was painted still there.
+        trackSheet.onShown={val offline=offlineUi.detour();if(::field.isInitialized)field.hide()
+            if(offline!=null)trackSheet.backTo("Offline maps",offline) else if(planner.parkRoute())trackSheet.backTo{}}
+        planner.onRouteSheet={trackSheet.hide();val offline=offlineUi.detour();if(::field.isInitialized)field.hide()
+            if(offline!=null)planner.sheet.backTo(offline)}
         loader.powerSaving=terrain.powerSaving
         trackSheet.onLine={line,part->planner.highlightTrack(line,part)}
         trackSheet.onClosed={planner.returnToRoute();planner.relayout()}
@@ -242,9 +246,10 @@ class MainActivity:Activity(){
         // and drawn, its sheet put away; × or Back (top left) returns to it.
         // A waypoint tapped from a track: the track stays drawn, and × or Back returns to its page.
         field.onShown={val track=trackSheet.trackShown()
-            trackSheet.hide();offlineUi.back();layersUi.dismiss()
+            trackSheet.hide();val offline=offlineUi.detour();layersUi.dismiss()
             val parked=planner.parkRoute()
-            if(track!=null){planner.highlightTrack(track.first);keptTrack=true;field.backTo{track.second()}}
+            if(offline!=null){if(!field.backTo(offline))offlineUi.dropParked()}
+            else if(track!=null){planner.highlightTrack(track.first);keptTrack=true;field.backTo{track.second()}}
             else if(parked&&!field.forRoute)field.backTo{}}
         field.onHidden={if(keptTrack){keptTrack=false;planner.highlightTrack(null)};planner.returnToRoute()}
         field.onCover={cover->planner.onMapCover(cover)}

@@ -21,7 +21,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private var restoring = false, restoreId: String?
     private var closed = false
     private var lastId: String?
-    private let sheet: NativeSheet
+    let sheet: NativeSheet
     private let title = UITextField()
     private let summary = NativeUi.text("", 12)
     /// At the start of the sheet's grip row: "Saving…" while a change is stored, then "✓ Saved".
@@ -113,6 +113,14 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         title.addTarget(self, action: #selector(nameChanged), for: .editingChanged)
         heading.pin(title, top: 0, leading: 0, bottom: 6, trailing: 0, height: 40)
         sheet.raisedStatus = title
+        // Low, the name on the grip row renames the route (raised, the name box does).
+        sheet.onRename = { [weak self] in
+            guard let self = self else { return }
+            let now = self.controller.state.name.trimmingCharacters(in: .whitespaces)
+            Popups.input("Rename route", now == "Untitled route" ? "" : now, max: 80) { [weak self] name in
+                self?.controller.name(name); self?.controller.flush()
+            }
+        }
         sheet.content.addArrangedSubview(heading)
         statRow.axis = .horizontal; statRow.distribution = .fillEqually; statRow.spacing = 8; statRow.alignment = .top
         for s in stats { s.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true; statRow.addArrangedSubview(s) }

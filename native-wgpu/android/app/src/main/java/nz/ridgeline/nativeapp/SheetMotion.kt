@@ -4,14 +4,14 @@ import android.view.View
 import kotlin.math.abs
 
 /** How every bottom bar moves (track, route, offline and tool bars): the finger's speed,
- * where a release settles, the slide to a stop, and a swipe down past the lowest stop
- * (the tab: only the grip row showing) that closes the bar. */
+ * where a release settles, the slide to a stop, and a firm swipe down from the lowest stop
+ * that closes the bar. */
 internal object SheetMotion {
     /** The slide to a stop: as the track bar always did. */
     const val SLIDE_MS=220L
     const val CLOSE_MS=180L
-    /** The grip row every bar starts with, and the lowest stop (the tab). */
-    const val TAB_DP=28
+    /** The grip row every bar starts with. */
+    const val GRIP_DP=28
     fun interpolator()=android.view.animation.DecelerateInterpolator(1.6f)
 
     /** Recent finger positions (time, rawY), for the release speed over the last tenth of a second. */
@@ -28,11 +28,12 @@ internal object SheetMotion {
      * [moved]: how far the finger went up (px, negative down); [level]: the stop the drag
      * began at; [dp]: one dp in px. A fling is projected to where it would coast to (the
      * speed times a short deceleration); a hard one can skip a stop; a pull of 32 dp moves
-     * at least one stop. Below the tab, or flung down from it, the bar closes. */
+     * at least one stop. From the lowest stop, pulled down 48 dp (or flung down, or let go
+     * below 60% of it) the bar closes. */
     fun release(stops:IntArray,shown:Float,speed:Float,moved:Float,level:Int,dp:Float,closable:Boolean):Int{
         if(stops.isEmpty())return -1
         val last=stops.size-1
-        if(closable&&(shown<stops[0]*.6f||(level==0&&moved< -16*dp&&shown<=stops[0]+8*dp)||(level==0&&speed< -900*dp&&moved<0)))return -1
+        if(closable&&(shown<stops[0]*.6f||(level==0&&moved< -48*dp)||(level==0&&speed< -900*dp&&moved< -16*dp)))return -1
         fun nearestTo(h:Float)=stops.indices.minByOrNull{abs(stops[it]-h)}!!
         val nearest=nearestTo(shown)
         val far=nearestTo(shown+speed*.3f)

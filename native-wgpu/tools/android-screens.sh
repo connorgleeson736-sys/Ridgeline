@@ -93,10 +93,9 @@ if tapon contains "Create new"; then sleep 2; tapon eq "Route"; sleep 2
     adb shell input motionevent UP $ex $cy; sleep 3; shot 16-chart-section
     adb shell input tap $(( x1 + w/2 )) $cy; sleep 3; shot 17-chart-cleared
   fi
-  # Pulled down a stop at a time: compact, then the tab (only the grip row), then closed.
+  # Pulled down a stop at a time: compact, then closed.
   gripdown "Resize route panel" && { sleep 2; shot 17b-route-compact; }
-  gripdown "Resize route panel" && { sleep 2; shot 17c-route-tab; }
-  gripdown "Resize route panel" && { sleep 2; shot 17d-route-swiped-closed; }
+  gripdown "Resize route panel" && { sleep 2; shot 17c-route-swiped-closed; }
   tapon eq "Close route"; sleep 2
 fi
 if open_offline; then
@@ -111,7 +110,7 @@ if open_offline; then
 fi
 tapon ends "open planner"; sleep 2
 if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Mueller Hut"; sleep 5; adb shell input keyevent 111; sleep 1
-  tapon ends "Mueller Hut" && { sleep 8; shot 25-hut; gripdown "Expand track summary" && { sleep 2; shot 25b-hut-tab; tapon eq "Expand track summary"; sleep 2; }; }
+  tapon ends "Mueller Hut" && { sleep 8; shot 25-hut; gripdown "Expand track summary" && { sleep 2; shot 25b-hut-swiped-closed; }; }
   tapon eq "Close track summary"; sleep 2
   # The menu keeps the search; clear it so the menu shows the Tools row and routes again.
   tapon ends "open planner" && { sleep 2; tapon eq "Clear search"; adb shell input keyevent 111; sleep 1; tapon eq "Close saved routes"; sleep 1; }

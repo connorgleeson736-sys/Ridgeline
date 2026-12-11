@@ -4,10 +4,10 @@ import android.view.*
 import android.widget.*
 import kotlin.math.*
 
-/** The route bar. Three stops, as every bottom bar moves (SheetMotion): the tab (only the
- * grip row), compact (stats and tools) and expanded (the chart too). It slides to a stop,
- * a fling carries it on, and pulled down past the tab it closes. The map keeps its size:
- * the bar lies over it and the map's controls ride its top edge. */
+/** The route bar. Two stops, as every bottom bar moves (SheetMotion): compact (stats and
+ * tools) and expanded (the chart too). It slides to a stop, a fling carries it on, and
+ * pulled down firmly from compact it closes. The map keeps its size: the bar lies over it
+ * and the map's controls ride its top edge. */
 internal class NativeSheet(private val root:FrameLayout,private val map:FrameLayout) {
     private val context=root.context
     /** Vertical drags that start on the top of the sheet (grip, route name and
@@ -50,17 +50,31 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     /** The route's name at the start of the grip row while the sheet is low (the name box
      * shows it when raised). A tap on it raises the sheet, like the grip. */
     val title=android.widget.TextView(context).apply{textSize=16f;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;gravity=Gravity.CENTER_VERTICAL;visibility=View.GONE;setTextColor(NativeUi.ink)}
-    /** Sets the low sheet's name; blank or the default shows a grey "Untitled route". */
+    /** Tapping the low sheet's name: renames the route. */
+    var onRename:(()->Unit)?=null
+    private var titleName=""
+    /** Sets the low sheet's name, with a pencil to show a tap renames it; blank or the
+     * default shows a grey "Untitled route". */
     fun title(name:String){
         val untitled=name.isBlank()||name.trim()=="Untitled route"
         val text=if(untitled)"Untitled route" else name.trim()
-        if(title.text.toString()!=text)title.text=text
+        if(titleName!=text){titleName=text
+            title.text=android.text.SpannableString("$text  ✎").apply{setSpan(android.text.style.ForegroundColorSpan(NativeUi.muted),text.length,length,0)}}
         title.setTextColor(if(untitled)NativeUi.muted else NativeUi.ink)
         title.setTypeface(null,if(untitled)android.graphics.Typeface.NORMAL else android.graphics.Typeface.BOLD)
         titled=true;placeHeader()
     }
     private var titled=false
-    /** -1 the tab, 0 compact, 1 expanded. */
+    /** Back (top left of the grip row) to the offline page this route was opened over. */
+    private val backArrow=NativeUi.backLabel(context,""){val back=onBack;onBack=null;placeBack();back?.invoke()}.apply{visibility=View.GONE;contentDescription="Back to offline maps"}
+    private var onBack:(()->Unit)?=null
+    /** Shows Back to [again] while this route is up (cleared when the sheet closes). */
+    fun backTo(again:()->Unit){onBack=again;placeBack()}
+    private fun placeBack(){
+        val v=if(onBack!=null)View.VISIBLE else View.GONE
+        if(backArrow.visibility!=v){backArrow.visibility=v;placeHeader()}
+    }
+    /** 0 compact, 1 expanded. */
     private var level=0
     private var startY=0f;private var startLevel=0;private var dragging=false;private var sliding=false
     private val tracker=SheetMotion.Tracker()
@@ -78,17 +92,18 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         grip.addView(NativeUi.button(context,"×"){onClose()}.apply{contentDescription="Close route";background=null;textSize=19f;setPadding(0,0,0,0)},FrameLayout.LayoutParams(dp(46),dp(ROW_DP),Gravity.END or Gravity.BOTTOM))
         panel.addView(grip,LinearLayout.LayoutParams(-1,dp(GRIP_DP)))
         grip.addView(title,FrameLayout.LayoutParams(-1,dp(ROW_DP),Gravity.START or Gravity.BOTTOM).apply{marginStart=dp(16)})
+        grip.addView(backArrow,FrameLayout.LayoutParams(-2,dp(ROW_DP),Gravity.START or Gravity.BOTTOM))
         grip.addView(status,FrameLayout.LayoutParams(-2,dp(ROW_DP),Gravity.END or Gravity.BOTTOM).apply{marginEnd=dp(46)})
         // The name leaves room for the status and × at the end.
         status.addOnLayoutChangeListener{_,l,_,r,_,ol,_,orr,_->if(r-l!=orr-ol)placeHeader()}
         panel.addView(ScrollView(context).apply{isFillViewport=true;addView(content)},LinearLayout.LayoutParams(-1,0,1f))
         root.addView(panel,FrameLayout.LayoutParams(-1,dp(COMPACT_DP),Gravity.BOTTOM))
         root.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->if(visible&&!dragging&&!sliding)settle(level,false)}
-        // A tap on the grip row: tab → compact → expanded → compact.
-        grip.setOnClickListener{settle(if(level<1)level+1 else 0)}
+        // A tap on the grip row: compact ⇄ expanded.
+        grip.setOnClickListener{settle(1-level)}
         grip.setOnKeyListener{_,key,event->if(event.action==KeyEvent.ACTION_UP&&key in listOf(KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN)){settle(if(key==KeyEvent.KEYCODE_DPAD_UP)level+1 else level-1);true}else false}
         grip.setOnTouchListener{_,event->when(event.actionMasked){
-            MotionEvent.ACTION_DOWN->{begin(event.rawY);true}
+            MotionEvent.ACTION_DOWN->{downOnTitle=onTitle(event.x,event.y);begin(event.rawY);true}
             MotionEvent.ACTION_MOVE->{drag(event.rawY);true}
             MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{finish(event.rawY,event.actionMasked==MotionEvent.ACTION_CANCEL,false);true}
             else->true
@@ -104,13 +119,13 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         panel.animate().cancel();sliding=false
         val now=shown();startY=rawY;startLevel=level;dragging=true;tracker.clear();tracker.add(rawY)
         // Laid out at the tallest stop while dragged, slid down to where it was.
-        val top=stops()[2];height(top);panel.translationY=top-now
+        val top=stops()[1];height(top);panel.translationY=top-now
     }
     private fun drag(rawY:Float){
         if(!dragging)return
         tracker.add(rawY)
-        val top=stops()[2]
-        panel.translationY=(top-(stops()[startLevel+1]+startY-rawY)).coerceIn(0f,top.toFloat());cover()
+        val top=stops()[1]
+        panel.translationY=(top-(stops()[startLevel]+startY-rawY)).coerceIn(0f,top.toFloat());cover()
     }
     /** [moved]: a drag from the sheet body (always a drag, never a tap). */
     private fun finish(rawY:Float,cancel:Boolean,moved:Boolean){
@@ -119,17 +134,24 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         val dy=startY-rawY
         if(cancel){settle(level);return}
         // A tap on the grip (no movement) works as a click.
-        if(!moved&&abs(dy)<dp(4)){grip.performClick();return}
-        val i=SheetMotion.release(stops(),shown(),tracker.speed(),dy,startLevel+1,NativeUi.dp(context,1).toFloat(),true)
-        if(i<0)onClose() else settle(i-1)
+        if(!moved&&abs(dy)<dp(4)){val rename=onRename;if(downOnTitle&&rename!=null)rename() else grip.performClick();return}
+        val i=SheetMotion.release(stops(),shown(),tracker.speed(),dy,startLevel,NativeUi.dp(context,1).toFloat(),true)
+        if(i<0)onClose() else settle(i)
+    }
+    /** The grip takes every touch (to drag); a tap on the low name, pencil included, renames. */
+    private var downOnTitle=false
+    private fun onTitle(x:Float,y:Float):Boolean{
+        if(title.visibility!=View.VISIBLE||onRename==null||y<title.top)return false
+        val end=title.left+title.paddingLeft+title.layout.let{l->if(l==null||l.lineCount==0)title.width.toFloat() else l.getLineWidth(0)}+dp(12)
+        return x>=title.left-dp(8)&&x<=end
     }
     /** Height the compact stop must show below the grip (stats and tools), when known. */
     var compactContent:()->Int={0}
-    /** Heights shown at the tab, compact and expanded stops. */
+    /** Heights shown at the compact and expanded stops. */
     private fun stops():IntArray{val h=(root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:context.resources.displayMetrics.heightPixels
         // At least the stats and tools as laid out (larger phone fonts), at most half the screen.
         val compact=min(max(dp(COMPACT_DP),dp(GRIP_DP)+compactContent()),(h*.5).toInt())
-        return intArrayOf(dp(GRIP_DP),compact,min(h-dp(80),max(compact+dp(80),(h*.64).toInt())))}
+        return intArrayOf(compact,min(h-dp(80),max(compact+dp(80),(h*.64).toInt())))}
     fun expanded()=level==1
     /** Applies the current stop again (map size and cover). */
     fun refresh()=settle(level,false)
@@ -141,20 +163,21 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         if(value){
             // Slides up from below the screen to compact.
             panel.animate().cancel();level=0
-            val st=stops();height(st[1]);panel.translationY=st[1].toFloat();panel.visibility=View.VISIBLE
+            val st=stops();height(st[0]);panel.translationY=st[0].toFloat();panel.visibility=View.VISIBLE
             onSnap(false);placeHeader();settle(0)
         }else{
+            onBack=null;placeBack()
             onInset(0);sliding=true
             SheetMotion.slide(panel,laidOut().toFloat(),SheetMotion.CLOSE_MS,{cover()}){sliding=false;if(!visible){panel.visibility=View.GONE;onCover(0)}}
         }
     }
     fun settle(next:Int,animate:Boolean=true){
-        level=next.coerceIn(-1,1)
+        level=next.coerceIn(0,1)
         if(!visible)return
-        val st=stops();val target=st[level+1].toFloat();val from=shown()
+        val st=stops();val target=st[level].toFloat();val from=shown()
         if(map.layoutParams.height!=-1)map.layoutParams=map.layoutParams.apply{height=-1}
         onInset(target.toInt())
-        grip.contentDescription="Resize route panel · ${when(level){1->"expanded";0->"compact";else->"lowered"}}"
+        grip.contentDescription="Resize route panel · ${if(level==1)"expanded" else "compact"}"
         placeHeader()
         fun go(translation:Float,end:()->Unit={}){
             if(!animate){panel.animate().cancel();sliding=false;panel.translationY=translation;cover();end();return}
@@ -162,16 +185,16 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         }
         if(level==1){
             // Up to expanded: laid out tall at once (the chart shows), slid up from where it was.
-            height(st[2]);onSnap(true);panel.translationY=st[2]-from;go(0f)
-        }else if(laidOut()>st[1]&&from>st[1]+1){
+            height(st[1]);onSnap(true);panel.translationY=st[1]-from;go(0f)
+        }else if(laidOut()>st[0]&&from>st[0]+1){
             // Down from expanded: slid down while still tall, then laid out compact.
-            go(laidOut()-target){if(!dragging&&level<1){height(st[1]);panel.translationY=st[1]-target;onSnap(false);cover()}}
+            go(laidOut()-target){if(!dragging&&level<1){height(st[0]);panel.translationY=0f;onSnap(false);cover()}}
         }else{
-            // Compact and the tab: laid out compact, slid down to the tab.
-            height(st[1]);onSnap(false);panel.translationY=st[1]-from;go(st[1]-target)
+            // Compact: laid out compact, slid into place.
+            height(st[0]);onSnap(false);panel.translationY=st[0]-from;go(0f)
         }
     }
-    /** Low (compact or the tab): name at the start, status small before the ×. Raised: the
+    /** Low (compact): name at the start, status small before the ×. Raised: the
      * status beside the name box (the name box has the name). */
     private fun placeHeader(){
         val low=titled&&level<1
@@ -183,17 +206,18 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
             else home.addView(status,LinearLayout.LayoutParams(-2,-1).apply{marginStart=dp(6);marginEnd=dp(10)})
         }
         val tp=title.layoutParams as FrameLayout.LayoutParams
+        val start=if(backArrow.visibility==View.VISIBLE)dp(44) else dp(16)
+        if(tp.marginStart!=start){tp.marginStart=start;title.layoutParams=tp}
         val room=dp(46)+(if(status.parent===grip&&status.visibility==View.VISIBLE)status.width+dp(8) else 0)
         if(tp.marginEnd!=room){tp.marginEnd=room;title.layoutParams=tp}
-        title.contentDescription=title.text.toString()+". Tap to expand"
+        title.contentDescription="$titleName. Rename route"
     }
     companion object{
         /** Compact stop: grip, stats and tools, a little tighter (was 136 dp). */
         const val COMPACT_DP=124
         /** Top of the sheet that drags it: grip, route name and stats. */
         const val DRAG_ZONE_DP=122
-        /** Grip row: the handle above a [ROW_DP] row of name, status and ×. It is also
-         * the tab, the lowest stop. */
+        /** Grip row: the handle above a [ROW_DP] row of name, status and ×. */
         const val GRIP_DP=36
         const val ROW_DP=28
     }

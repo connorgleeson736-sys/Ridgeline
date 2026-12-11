@@ -224,8 +224,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     }
 
     var visible=false;private set
-    /** -1 the tab (only the grip row), 0 compact (title and stats), 1 middle (the chart
-     * too; the map stays usable above), 2 full. */
+    /** 0 compact (title and stats), 1 middle (the chart too; the map stays
+     * usable above), 2 full. */
     private var level=0
     private var dragging=false;private var startY=0f;private var startShift=0f
     private fun inner()=(root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:activity.resources.displayMetrics.heightPixels
@@ -234,7 +234,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private fun compact()=dp(28)+(header.height.takeIf{it>0}?:dp(64))+(if(statsRow.visibility==View.VISIBLE)(statsRow.height.takeIf{it>0}?:dp(44))+dp(10) else 0)
     /** Middle: the chart and the section chips below it, with the map still usable above. */
     private fun middle()=max(compact()+dp(300),(inner()*.55f).toInt()).coerceAtMost(full())
-    private fun stop(l:Int)=when(l){-1->dp(SheetMotion.TAB_DP);0->compact();1->middle();else->full()}
+    private fun stop(l:Int)=when(l){0->compact();1->middle();else->full()}
     /** Where the sheet is sliding to (NaN: not sliding). */
     private var slidingTo=Float.NaN
     /** The map is never resized for the sheet (that made the renderer reload and the
@@ -260,16 +260,16 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         }else{panel.translationY=target;cover()}
         grip.contentDescription=if(level==2)"Collapse track summary" else "Expand track summary"
     }
-    private fun settle(l:Int){level=l.coerceIn(-1,2);if(level<=0)bodyScroll.smoothScrollTo(0,0);place(true)}
+    private fun settle(l:Int){level=l.coerceIn(0,2);if(level==0)bodyScroll.smoothScrollTo(0,0);place(true)}
     private val tracker=SheetMotion.Tracker()
     private fun begin(rawY:Float){dragging=true;startY=rawY;panel.animate().cancel();slidingTo=Float.NaN;startShift=panel.translationY;tracker.clear();tracker.add(rawY)}
-    // Below the tab too: let go there and the bar closes.
+    // Below compact too: pulled down from there the bar closes.
     private fun drag(rawY:Float){if(dragging){tracker.add(rawY);panel.translationY=(startShift+rawY-startY).coerceIn(0f,full().toFloat());cover()}}
     private fun finish(rawY:Float){
         if(!dragging)return;dragging=false
         tracker.add(rawY)
-        val i=SheetMotion.release(intArrayOf(stop(-1),stop(0),stop(1),stop(2)),full()-panel.translationY,tracker.speed(),startY-rawY,level+1,dpf(1f),true)
-        if(i<0)closeOrReturn() else settle(i-1)
+        val i=SheetMotion.release(intArrayOf(stop(0),stop(1),stop(2)),full()-panel.translationY,tracker.speed(),startY-rawY,level,dpf(1f),true)
+        if(i<0)closeOrReturn() else settle(i)
     }
 
     private var request=0L
@@ -416,9 +416,9 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         val again=current;if(!visible||currentIsHut||currentTa||again==null||lineNow.size<2)return null
         return lineNow to {restoring=true;keepView=true;again()}
     }
-    /** Back (top left) to [again], outside the sheet: the route this page was opened over. */
-    fun backTo(again:()->Unit){
-        stack.add(0,"Route" to {restoring=false;keepView=false;hide();again()});returnTo=null
+    /** Back (top left) to [again], outside the sheet: the route or offline page this page was opened over. */
+    fun backTo(label:String="Route",again:()->Unit){
+        stack.add(0,label to {restoring=false;keepView=false;hide();again()});returnTo=null
         backButton.contentDescription="Back to ${stack.last().first}";backButton.visibility=View.VISIBLE;spaceBack()
     }
     /** With Back showing (top left), the name sits a little lower, clear of the arrow. */
@@ -1291,51 +1291,64 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     init{avalanche.onChange={warningsChanged()}}
     /** The avalanche warning joins the alerts box (one fold: "2 DOC and avalanche warnings"). */
     private fun warningsChanged(){lastAlerts?.invoke()?:alerts(docAlerts,emptyList(),"DOC alert","","",null,remember=false)}
+    /** DOC's or the Trust's alerts as the website draws them (map.css .doc-alerts): an amber box
+     * folded to one line (⚠, the count, ▸); opened, the avalanche notice and then each alert as a
+     * row of its own under a thin line (▸ and its title, the Trust's status and place in small
+     * type), opening to its text (DOC's with its date). One alert alone starts open. */
     private fun alerts(box:LinearLayout,list:List<TeAraroa.Alert>?,noun:String,failed:String,page:String,d:TeAraroa?,saved:Long?=null,remember:Boolean=true){
         if(remember)lastAlerts={alerts(box,list,noun,failed,page,d,saved,false)}
         box.removeAllViews();(avalanche.view.parent as? ViewGroup)?.removeView(avalanche.view)
         val snow=avalanche.shown
-        fun addSnow(to:LinearLayout){if(snow)to.addView(avalanche.view,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6);bottomMargin=dp(4)})}
+        fun addSnow(to:LinearLayout){if(snow)to.addView(avalanche.view,LinearLayout.LayoutParams(-1,-2).apply{marginStart=dp(12);marginEnd=dp(12);bottomMargin=dp(8)})}
         if(list!=null&&list.isEmpty()&&saved==null&&!snow){box.visibility=View.GONE;return}
-        box.background=NativeUi.background(activity,if(NativeUi.dark)Color.rgb(70,44,30)else Color.rgb(253,236,224),12);box.setPadding(dp(12),dp(10),dp(12),dp(10))
-        val ink=if(NativeUi.dark)Color.rgb(255,214,190)else Color.rgb(110,48,16)
-        if(list==null){box.addView(links("⚠  $failed  ","Check them ↗" to {open(page)}).apply{setTextColor(ink)});addSnow(box);box.visibility=View.VISIBLE;return}
+        // The website's colours: amber, as DOC marks them.
+        box.background=NativeUi.background(activity,if(NativeUi.dark)Color.rgb(71,48,30)else Color.rgb(253,236,217),10);box.setPadding(0,0,0,0);box.clipToOutline=true
+        val ink=if(NativeUi.dark)Color.rgb(250,214,180)else Color.rgb(92,45,12)
+        val rule=if(NativeUi.dark)Color.argb(46,250,214,180)else Color.argb(46,122,60,18)
+        fun head(text:CharSequence)=label(text,13f,ink,true).apply{setPadding(dp(12),dp(9),dp(12),dp(7))}
+        if(list==null){
+            val link=if(noun.startsWith("DOC"))"Check them on DOC ↗" else "Check them ↗"
+            box.addView(links("⚠  $failed ",link to {open(page)}).apply{setTextColor(ink);textSize=13f;setTypeface(null,Typeface.BOLD);setPadding(dp(12),dp(9),dp(12),dp(7))})
+            addSnow(box);box.visibility=View.VISIBLE;return}
         if(saved!=null){val date=java.text.SimpleDateFormat("d MMM, h:mm a",java.util.Locale.getDefault()).format(java.util.Date(saved))
-            box.addView(label("Offline · ${noun.lowercase()}s as saved $date",12f,ink).apply{alpha=.85f})
-            if(list.isEmpty()){box.addView(label("None then.",13f,ink));addSnow(box);box.visibility=View.VISIBLE;return}}
-        // Collapsed to one line (the count); tapping it shows the alerts.
+            box.addView(label("Offline · ${noun.lowercase()}s as saved $date",12f,ink).apply{alpha=.85f;setPadding(dp(12),dp(8),dp(12),0)})
+            if(list.isEmpty()){box.addView(label("None then.",13f,ink).apply{setPadding(dp(12),dp(4),dp(12),dp(9))});addSnow(box);box.visibility=View.VISIBLE;return}}
+        // Folded to one line (the count); tapping it shows the alerts.
         val items=NativeUi.column(activity).apply{visibility=View.GONE}
-        val chevron=label("▸",14f,ink,true)
+        val plural=if(noun.startsWith("DOC"))"DOC alerts" else "${noun.lowercase()}s"
+        val n=list.size
+        val title=when{!snow->if(n==1)noun else "$n $plural"
+            n==0->"Avalanche warning"
+            else->"${n+1} ${noun.substringBefore(" alert")} and avalanche warnings"}
+        val chevron=label("▸",14f,ink,true).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
         val heading=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;isClickable=true
+            setPadding(0,0,dp(12),0);background=NativeUi.pressable(activity,null)
             contentDescription="Show ${noun.lowercase()}s"
             setOnClickListener{val open=items.visibility!=View.VISIBLE;items.visibility=if(open)View.VISIBLE else View.GONE
                 chevron.text=if(open)"▾" else "▸";contentDescription=(if(open)"Hide " else "Show ")+"${noun.lowercase()}s"}}
-        val count=list.size+(if(snow)1 else 0)
-        val title=when{!snow->if(list.size==1)noun else "${list.size} ${noun}s"
-            list.isEmpty()->"Avalanche warning"
-            else->"$count ${noun.substringBefore(" alert")} and avalanche warnings"}
-        heading.addView(label("⚠  $title",14f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
+        heading.addView(head("⚠  $title"),LinearLayout.LayoutParams(0,-2,1f))
         heading.addView(chevron)
-        box.addView(heading,LinearLayout.LayoutParams(-1,dp(30)));box.addView(items)
+        box.addView(heading,LinearLayout.LayoutParams(-1,-2));box.addView(items)
         addSnow(items)
-        // As on the website: each alert is a row of its own (a line above it, ▸ before its
-        // title) that opens to its text; one alert alone starts open.
         for(a in list){
             val where=if(a.from!=null&&d!=null)"km ${km(a.from)}${if(a.to!=null&&a.to!=a.from)"–${km(a.to)}" else ""} SOBO" else ""
-            val startOpen=list.size==1
-            val text=label(a.text,13f,ink).apply{visibility=if(startOpen)View.VISIBLE else View.GONE;setPadding(dp(18),0,0,dp(6))}
-            val arrow=label(if(startOpen)"▾" else "▸",12f,ink,true).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
-            val titles=NativeUi.column(activity)
-            titles.addView(label(a.title,13.5f,ink,true))
-            listOf(a.status,a.date,where).filter{it.isNotBlank()}.joinToString(" · ").takeIf{it.isNotEmpty()}?.let{titles.addView(label(it,12f,ink).apply{alpha=.8f})}
-            val head=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL;isClickable=true;setPadding(0,dp(8),0,dp(8))
-                background=NativeUi.pressable(activity,null)
+            val startOpen=n==1
+            // The text, then (DOC's) its date: "Published 3 Dec 2026."
+            val text=NativeUi.column(activity).apply{visibility=if(startOpen)View.VISIBLE else View.GONE;setPadding(dp(12),0,dp(12),dp(10))}
+            text.addView(label(a.text,13f,ink).apply{setLineSpacing(0f,1.3f)})
+            if(d==null&&a.date.isNotBlank())text.addView(label("Published ${a.date}.",12f,ink).apply{alpha=.75f;setPadding(0,dp(4),0,0)})
+            val arrow=if(startOpen)"▾" else "▸"
+            val summary=android.text.SpannableStringBuilder("$arrow  ${a.title.ifBlank{"Alert"}}")
+            summary.setSpan(android.text.style.RelativeSizeSpan(.8f),0,arrow.length,0)
+            val meta=if(d!=null)listOf(a.status,where).filter{it.isNotBlank()}.joinToString(" · ") else ""
+            val titleView=label(summary,13f,ink,true).apply{setLineSpacing(0f,1.2f)}
+            val head=NativeUi.column(activity).apply{isClickable=true;setPadding(dp(12),dp(8),dp(12),dp(8));background=NativeUi.pressable(activity,null)
                 contentDescription=(if(startOpen)"Hide " else "Show ")+a.title
                 setOnClickListener{val open=text.visibility!=View.VISIBLE;text.visibility=if(open)View.VISIBLE else View.GONE
-                    arrow.text=if(open)"▾" else "▸";contentDescription=(if(open)"Hide " else "Show ")+a.title}}
-            head.addView(arrow,LinearLayout.LayoutParams(dp(18),-2).apply{topMargin=dp(1)})
-            head.addView(titles,LinearLayout.LayoutParams(0,-2,1f))
-            items.addView(View(activity).apply{setBackgroundColor(Color.argb(46,Color.red(ink),Color.green(ink),Color.blue(ink)))},LinearLayout.LayoutParams(-1,dp(1)))
+                    summary.replace(0,1,if(open)"▾" else "▸");titleView.text=summary;contentDescription=(if(open)"Hide " else "Show ")+a.title}}
+            head.addView(titleView)
+            if(meta.isNotEmpty())head.addView(label(meta,11.5f,ink).apply{alpha=.8f;setPadding(0,dp(2),0,0)})
+            items.addView(View(activity).apply{setBackgroundColor(rule)},LinearLayout.LayoutParams(-1,dp(1)))
             items.addView(head);items.addView(text)
         }
         box.visibility=View.VISIBLE

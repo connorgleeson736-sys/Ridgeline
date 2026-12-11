@@ -44,7 +44,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private var closed=false
     private var changingTitle=false
     private var lastId:String?=null
-    private val sheet=NativeSheet(root,mapHost)
+    val sheet=NativeSheet(root,mapHost)
     private val panel=sheet.content
     private val title=EditText(activity).apply{setSingleLine();hint="Route name";textSize=13f;setTextColor(NativeUi.ink);filters=arrayOf(android.text.InputFilter.LengthFilter(80));background=null;contentDescription="Route name"}
     private val summary=TextView(activity).apply{textSize=12f;setPadding(0,dp(2),0,dp(2))}
@@ -219,6 +219,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         panel.addView(heading,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
         // Raised, "✓ Saved" sits inside the name box, at its right end.
         sheet.raisedStatus=nameBox
+        // Low, the name on the grip row renames the route (raised, the name box does).
+        sheet.onRename={val now=controller.state.name.trim().takeUnless{it=="Untitled route"}?:""
+            Popups.input(activity,"Rename route",now,80){name->controller.name(name);controller.flush()}}
         // Same columns as the tool buttons below (equal widths, 8 dp gaps), centred.
         // Stats size to their text (two lines, larger phone fonts too) and line up by their tops.
         val statRow=LinearLayout(activity)

@@ -85,11 +85,9 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         backArrow.contentEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
         backArrow.heightAnchor.constraint(equalToConstant: 26).isActive = true
         backArrow.action = { [weak self] in let back = self?.detour; self?.hide(); back?() }
-        panel.pin(grip, top: 0, leading: 0, trailing: 0, height: SheetMotion.tab)
-        // The grip row drags the bar down to the tab (only this row showing) and, past it,
-        // closes it, as every bottom bar; a tap brings the tab back up.
+        panel.pin(grip, top: 0, leading: 0, trailing: 0, height: SheetMotion.grip)
+        // A firm drag down on the grip row closes the bar, as every bottom bar (a short one springs back).
         grip.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragBar(_:))))
-        grip.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapBar)))
         panel.pin(content, leading: 16, trailing: 16)
         content.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true
         content.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -12).isActive = true
@@ -118,17 +116,15 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
         let h = panel.isHidden || closing ? 0 : max(0, panel.bounds.height - ty)
         onCover(h); onInset(h)
     }
-    // ---- Moving the bar (SheetMotion, as every bottom bar): open, or the tab ----
+    // ---- Moving the bar (SheetMotion, as every bottom bar): open; dragged down, it closes ----
     private var closing = false
     private var dragStart: CGFloat = 0
     private let follower = SlideFollower()
     private func closeTapped() { let back = afterTrack ?? detour; hide(); back?() }
     private func drawnShift() -> CGFloat { (panel.layer.presentation() ?? panel.layer).affineTransform().ty }
-    private var tabShift: CGFloat { max(0, panel.bounds.height - SheetMotion.tab - panel.safeAreaInsets.bottom) }
     private func slideBar(_ ty: CGFloat) {
         SheetMotion.slide(panel, to: ty, follower: follower, follow: { [weak self] t in self?.reportCover(t) }) { [weak self] in self?.reportCover() }
     }
-    @objc private func tapBar() { if !closing && panel.transform.ty > 1 { slideBar(0) } }
     @objc private func dragBar(_ g: UIPanGestureRecognizer) {
         if closing { return }
         switch g.state {
@@ -139,12 +135,11 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
             let ty = (dragStart + g.translation(in: root).y).coerceIn(0, panel.bounds.height)
             panel.transform = CGAffineTransform(translationX: 0, y: ty); reportCover(ty)
         case .ended, .cancelled, .failed:
-            let atTab = dragStart > tabShift / 2
-            if g.state != .ended { slideBar(atTab ? tabShift : 0); return }
+            if g.state != .ended { slideBar(0); return }
             let h = panel.bounds.height
-            let i = SheetMotion.release([h - tabShift, h], shown: h - panel.transform.ty, speed: -g.velocity(in: root).y,
-                                        moved: -g.translation(in: root).y, level: atTab ? 0 : 1, closable: true)
-            if i < 0 { closeTapped() } else { slideBar(i == 0 ? tabShift : 0) }
+            let i = SheetMotion.release([h], shown: h - panel.transform.ty, speed: -g.velocity(in: root).y,
+                                        moved: -g.translation(in: root).y, level: 0, closable: true)
+            if i < 0 { closeTapped() } else { slideBar(0) }
         default: break
         }
     }
@@ -711,9 +706,11 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate {
     private let backArrow = ActionButton(type: .custom)
     private var detour: (() -> Void)?
     /// Shows Back to [again] (the route this waypoint card was opened over) while the card is up.
-    func backTo(_ again: @escaping () -> Void) {
-        if mode != .waypoint { return }; detour = again
+    @discardableResult
+    func backTo(_ again: @escaping () -> Void) -> Bool {
+        if mode != .waypoint { return false }; detour = again
         if let head = content.arrangedSubviews.first?.subviews.first as? UIStackView { placeBack(head) }
+        return true
     }
     /// The arrow leads the waypoint's name row (on the name's line, the name kept where it was).
     private func placeBack(_ head: UIStackView) {

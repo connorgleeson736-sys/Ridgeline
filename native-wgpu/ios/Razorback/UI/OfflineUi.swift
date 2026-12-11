@@ -116,6 +116,31 @@ final class OfflineUi: NSObject {
     private var topoPane: UIStackView?
     /// Closes the offline bar (Android's back).
     func back() -> Bool { if bar == nil { return false }; closeBar(); discardDraft(); return true }
+    /// How to open the page shown now again, as it is (set by each page).
+    private var reopen: (() -> Void)?
+    /// A page put away for a track, waypoint or route tapped over it (its token).
+    private var parked: Int?
+    private var parkCount = 0
+    private var reopening = false
+    /// A track, waypoint or route opening over an offline page: the page goes away keeping
+    /// what was painted (and a region being edited), and the call returned brings it back as
+    /// it was (that bar's Back). Nil when no offline page is open. Any other offline page
+    /// opening first drops what was kept, as closing the page does.
+    func detour() -> (() -> Void)? {
+        if bar == nil { return nil }
+        guard let again = reopen else { _ = back(); return nil }
+        closeBar(endEdit: false)
+        parkCount += 1; let token = parkCount; parked = token
+        return { [weak self] in
+            guard let self = self, self.parked == token else { return }
+            self.reopening = true; again(); self.reopening = false; self.parked = nil
+        }
+    }
+    /// What a page put away kept, dropped (its bar went another way).
+    func dropParked() {
+        guard parked != nil, bar == nil else { return }
+        parked = nil; endEditing(); discardDraft(); regionName = ""; nameField = nil
+    }
     /// Closing the offline page drops what was painted and not downloaded: it does not come
     /// back the next time the page opens.
     private func discardDraft() {
@@ -131,6 +156,8 @@ final class OfflineUi: NSObject {
     var onInset: (CGFloat) -> Void = { _ in }
     var isOpen: Bool { bar != nil }
     private func closeBar(endEdit: Bool = true) {
+        if !reopening { dropParked() }
+        reopen = nil
         if endEdit { endEditing(); discardDraft() }
         // A closed page forgets its name: the next download starts without one.
         if endEdit { regionName = ""; nameField = nil }
@@ -174,7 +201,7 @@ final class OfflineUi: NSObject {
         }
         let title = editing.map { NativeUi.text("Editing \($0.name)") }
         let panel = bottomPanel(title, "Close offline maps", 0.5, { [weak self] in self?.closeBar(); self?.discardDraft() }, content, under: tabs)
-        bar = panel
+        bar = panel; reopen = { [weak self] in self?.startRegion() }
         loader.coverageOverride = true
         select(topoTab)
         tick = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
@@ -362,7 +389,7 @@ final class OfflineUi: NSObject {
             listHeight.constant = 230 + (on ? (OfflineUi.TALL_FRACTION - 0.62) * screen : 0)
         }
         panelRef = panel
-        bar = panel; taBarOpen = true
+        bar = panel; taBarOpen = true; reopen = { [weak self] in self?.openTeAraroa(sectionSlug, backLabel: backLabel, back: back) }
         loader.coverageOverride = true
         fillList(); refreshEstimate(); showProgress()
         showOnMap(chosen(), true)
@@ -445,7 +472,7 @@ final class OfflineUi: NSObject {
     /// The Te Araroa page's tall stop: its content up to this much of the screen.
     static let TALL_FRACTION: CGFloat = 0.86
     private var panelDrag: PanelDrag?
-    /// Moves an offline bar between open and tucked (only its grip row showing).
+    /// Moves an offline bar: open, tall, or pulled down to close.
     private final class PanelDrag: NSObject, UIGestureRecognizerDelegate {
         weak var panel: UIView?; weak var grip: UIView?
         private var start: CGFloat = 0
@@ -454,7 +481,7 @@ final class OfflineUi: NSObject {
         /// The bar's slide as drawn, while it animates to a stop (nil: as set).
         var slideTy: CGFloat?
         private let slide = SlideFollower()
-        /// The third, tall stop (nil: only open and tucked).
+        /// The tall stop (nil: only open).
         var setTall: ((Bool) -> Void)?
         private var tall = false
         private var watch: NSKeyValueObservation?
@@ -465,9 +492,6 @@ final class OfflineUi: NSObject {
         private func tallStop(_ on: Bool) { guard tall != on, let set = setTall else { return }; tall = on; set(on) }
         /// Pulled down past the tab: closes the bar (its ×).
         var close: (() -> Void)?
-        /// The tab: only the grip row showing, as every bottom bar (SheetMotion); pulled down past
-        /// it the bar closes.
-        private var tucked: CGFloat { guard let p = panel else { return 0 }; return max(0, p.bounds.height - OfflineUi.GRIP - p.safeAreaInsets.bottom) }
         func slideIn() { settle(0) }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let pan = g as? UIPanGestureRecognizer, let p = panel else { return false }
@@ -483,9 +507,8 @@ final class OfflineUi: NSObject {
         }
         @objc func tap() {
             guard let p = panel else { return }
-            // The tab → open; open ⇄ tall (where there is a tall stop).
-            if p.transform.ty > tucked / 2 { settle(0); return }
-            if setTall != nil { tallStop(!tall) }; settle(0)
+            // Open ⇄ tall (where there is a tall stop).
+            _ = p; if setTall != nil { tallStop(!tall) }; settle(0)
         }
         @objc func pan(_ g: UIPanGestureRecognizer) {
             guard let p = panel else { return }
@@ -497,16 +520,15 @@ final class OfflineUi: NSObject {
             case .changed: p.transform = CGAffineTransform(translationX: 0, y: min(max(0, start + g.translation(in: p.superview).y), p.bounds.height)); onMove()
             case .ended, .cancelled, .failed:
                 let v = g.velocity(in: p.superview).y, dy = g.translation(in: p.superview).y
-                let atTab = start > tucked / 2
-                if g.state != .ended { settle(atTab ? tucked : 0); return }
+                if g.state != .ended { settle(0); return }
                 // Pulled up from open: the tall stop; pulled down from it: open.
-                if setTall != nil && !tall && !atTab && (dy < -30 || v < -300) { tallStop(true); settle(0); return }
+                if setTall != nil && !tall && (dy < -30 || v < -300) { tallStop(true); settle(0); return }
                 if tall && (dy > 30 || v > 300) { tallStop(false); settle(0); return }
-                // The tab and open, as every bar settles (a fling carries on; past the tab it closes).
+                // As every bar: pulled down firmly it closes; otherwise it springs back open.
                 let h = p.bounds.height
-                let i = SheetMotion.release([h - tucked, h], shown: h - p.transform.ty, speed: -v, moved: -dy, level: atTab ? 0 : 1, closable: close != nil)
+                let i = SheetMotion.release([h], shown: h - p.transform.ty, speed: -v, moved: -dy, level: 0, closable: close != nil)
                 if i < 0 { close?(); return }
-                settle(i == 0 ? tucked : 0)
+                settle(0)
             default: break
             }
         }
@@ -1023,7 +1045,7 @@ final class OfflineUi: NSObject {
         root.insertSubview(card, belowSubview: panel)
         NSLayoutConstraint.activate([card.leadingAnchor.constraint(equalTo: root.safeAreaLayoutGuide.leadingAnchor, constant: 12), card.bottomAnchor.constraint(equalTo: panel.topAnchor, constant: -12)])
         mapKey = card
-        bar = panel; showProgress()
+        bar = panel; reopen = { [weak self] in self?.viewRegion(region, meta) }; showProgress()
         loader.coverageOverride = true
         terrain.coverage(nil, nil)
         terrain.focus([Coordinate(b.west, b.south), Coordinate(b.east, b.north)], maximumZoom: 17, animate: true, glide: true)

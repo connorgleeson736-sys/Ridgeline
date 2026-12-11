@@ -217,8 +217,7 @@ final class TrackSheet: NSObject {
 
     // ---- Stops ----
     private(set) var visible = false
-    /// -1 the tab (only the grip row), 0 compact (title and stats), 1 middle (the chart too;
-    /// the map usable above), 2 full.
+    /// 0 compact (title and stats), 1 middle (the chart too; the map usable above), 2 full.
     private var level = 0
     var levelIsCompact: Bool { level == 0 }
     private var dragging = false, startShift: CGFloat = 0
@@ -232,7 +231,7 @@ final class TrackSheet: NSObject {
     }
     /// Middle: the chart and the chips below it, with the map still usable above.
     private func middle() -> CGFloat { min(max(compact() + 300, (inner() * 0.55).rounded()), full()) }
-    private func stop(_ l: Int) -> CGFloat { l < 0 ? SheetMotion.tab : l == 0 ? compact() : l == 1 ? middle() : full() }
+    private func stop(_ l: Int) -> CGFloat { l == 0 ? compact() : l == 1 ? middle() : full() }
     private func cover() { cover(panel.transform.ty) }
     /// The map's cover with the sheet slid down by [ty] (as drawn while it animates).
     private func cover(_ ty: CGFloat) { onCover(visible && !panel.isHidden ? max(0, full() - ty) : 0) }
@@ -253,7 +252,7 @@ final class TrackSheet: NSObject {
         } else { slide.stop(); panel.transform = CGAffineTransform(translationX: 0, y: target); cover() }
         grip.accessibilityLabel = level == 2 ? "Collapse track summary" : "Expand track summary"
     }
-    func settle(_ l: Int) { level = l.coerceIn(-1, 2); if level <= 0 { bodyScroll.setContentOffset(.zero, animated: true) }; place(true) }
+    func settle(_ l: Int) { level = l.coerceIn(0, 2); if level == 0 { bodyScroll.setContentOffset(.zero, animated: true) }; place(true) }
     @objc private func tapTop() { settle(level < 2 ? level + 1 : 1) }
     @objc private func pan(_ g: UIPanGestureRecognizer) {
         switch g.state {
@@ -269,10 +268,10 @@ final class TrackSheet: NSObject {
             if !dragging { return }
             dragging = false
             if g.state != .ended { settle(level); return }
-            // As every bottom bar (SheetMotion): a fling carries on; past the tab it closes.
-            let i = SheetMotion.release((-1...2).map { stop($0) }, shown: full() - panel.transform.ty, speed: -g.velocity(in: root).y,
-                                        moved: -g.translation(in: root).y, level: level + 1, closable: true)
-            if i < 0 { closeOrReturn() } else { settle(i - 1) }
+            // As every bottom bar (SheetMotion): a fling carries on; pulled firmly down from compact it closes.
+            let i = SheetMotion.release((0...2).map { stop($0) }, shown: full() - panel.transform.ty, speed: -g.velocity(in: root).y,
+                                        moved: -g.translation(in: root).y, level: level, closable: true)
+            if i < 0 { closeOrReturn() } else { settle(i) }
         default: break
         }
     }
@@ -428,8 +427,8 @@ final class TrackSheet: NSObject {
         return (lineNow, { [weak self] in self?.restoring = true; self?.keepView = true; again() })
     }
     /// Back (top left) to [again], outside the sheet: the route this page was opened over.
-    func backTo(_ again: @escaping () -> Void) {
-        stack.insert(("Route", { [weak self] in self?.restoring = false; self?.keepView = false; self?.hide(); again() }), at: 0); returnTo = nil
+    func backTo(_ label: String = "Route", _ again: @escaping () -> Void) {
+        stack.insert((label, { [weak self] in self?.restoring = false; self?.keepView = false; self?.hide(); again() }), at: 0); returnTo = nil
         NativeUi.back(backButton, "", to: stack.last?.0 ?? ""); backButton.isHidden = false; spaceBack()
     }
     private func goBack() { guard let (_, again) = stack.popLast() else { return }; restoring = true; keepView = true; again() }

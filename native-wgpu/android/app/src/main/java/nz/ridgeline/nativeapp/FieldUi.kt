@@ -43,8 +43,9 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private val backArrow=NativeUi.backLabel(activity,""){}.apply{visibility=View.GONE;contentDescription="Back to route"
         compoundDrawablePadding=0;setPadding(0,0,dp(8),0)}
     private var detour:(()->Unit)?=null
-    /** Shows Back to [again] (the route this waypoint card was opened over) while the card is up. */
-    fun backTo(again:()->Unit){if(mode!=Mode.WAYPOINT)return;detour=again;(content.getChildAt(0) as? LinearLayout)?.let(::placeBack)}
+    /** Shows Back to [again] (the route or offline page this waypoint card was opened over)
+     * while the card is up; false when the bar is not a waypoint card. */
+    fun backTo(again:()->Unit):Boolean{if(mode!=Mode.WAYPOINT)return false;detour=again;(content.getChildAt(0) as? LinearLayout)?.let(::placeBack);return true}
     /** The arrow leads the waypoint's name row (on the name's line, the name kept where it was). */
     private fun placeBack(head:LinearLayout){
         (backArrow.parent as? ViewGroup)?.removeView(backArrow)
@@ -168,12 +169,12 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private val recorderChanged:()->Unit={recordingChanged()}
 
     init{
-        // The grip row as every bottom bar's: the handle, × at the end; it drags the bar
-        // down to the tab (only this row showing) and, past it, closes it.
+        // The grip row as every bottom bar's: the handle, × at the end; a firm drag down
+        // closes the bar (a short one springs back).
         val top=FrameLayout(activity).apply{isClickable=true;contentDescription="Move the panel"}
         top.addView(View(activity).apply{background=NativeUi.background(activity,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER))
-        top.addView(close,FrameLayout.LayoutParams(dp(46),dp(SheetMotion.TAB_DP),Gravity.END))
-        panel.addView(top,LinearLayout.LayoutParams(-1,dp(SheetMotion.TAB_DP)))
+        top.addView(close,FrameLayout.LayoutParams(dp(46),dp(SheetMotion.GRIP_DP),Gravity.END))
+        panel.addView(top,LinearLayout.LayoutParams(-1,dp(SheetMotion.GRIP_DP)))
         top.setOnTouchListener{_,e->when(e.actionMasked){
             android.view.MotionEvent.ACTION_DOWN->{beginDrag(e.rawY);true}
             android.view.MotionEvent.ACTION_MOVE->{dragTo(e.rawY);true}
@@ -199,28 +200,24 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         rebuildPins()
     }
     private fun reportCover(){val h=if(panel.visibility==View.VISIBLE&&!closing)(panel.height-shift).toInt().coerceAtLeast(0) else 0;onCover(h);onInset(h)}
-    // ---- Moving the bar (SheetMotion, as every bottom bar): open, or the tab ----
-    /** How far the bar is slid down (0 open; at the tab, all but the grip row). */
+    // ---- Moving the bar (SheetMotion, as every bottom bar): open; dragged down, it closes ----
+    /** How far the bar is slid down while dragged (0 open). */
     private var shift=0f
     /** How far the keyboard lifts the bar. */
     private var imeLift=0f
     private var closing=false
     private var dragStartY=0f;private var dragStartShift=0f;private var dragMoved=false
     private val tracker=SheetMotion.Tracker()
-    private fun tabShift()=(panel.height-dp(SheetMotion.TAB_DP)).coerceAtLeast(0).toFloat()
     private fun applyShift(){panel.translationY=shift-imeLift;reportCover()}
     private fun beginDrag(rawY:Float){if(closing)return;slider?.cancel();panel.animate().cancel();dragStartY=rawY;dragStartShift=shift;dragMoved=false;tracker.clear();tracker.add(rawY)}
     private fun dragTo(rawY:Float){if(closing)return;tracker.add(rawY);val dy=rawY-dragStartY;if(abs(dy)>dp(4))dragMoved=true;shift=(dragStartShift+dy).coerceIn(0f,panel.height.toFloat());applyShift()}
     private fun endDrag(rawY:Float,cancel:Boolean){
         if(closing)return
         tracker.add(rawY)
-        val atTab=dragStartShift>tabShift()/2
-        // A tap on the grip row: the tab comes back up; open, nothing.
-        val target=if(cancel)(if(atTab)0 else 1)
-            else if(!dragMoved)1
-            else SheetMotion.release(intArrayOf(dp(SheetMotion.TAB_DP),panel.height),panel.height-shift,tracker.speed(),dragStartY-rawY,if(atTab)0 else 1,dp(1).toFloat(),true)
+        val target=if(cancel||!dragMoved)0
+            else SheetMotion.release(intArrayOf(panel.height),panel.height-shift,tracker.speed(),dragStartY-rawY,0,dp(1).toFloat(),true)
         if(target<0){close.performClick();return}
-        slideTo(if(target==0)tabShift() else 0f)
+        slideTo(0f)
     }
     private var slider:android.animation.ValueAnimator?=null
     private fun slideTo(to:Float){

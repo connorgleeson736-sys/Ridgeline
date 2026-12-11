@@ -97,6 +97,23 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** Back closes the offline bar. */
     fun back():Boolean{if(bar==null)return false;closeBar();discardDraft();return true}
+    /** How to open the page shown now again, as it is (set by each page). */
+    private var reopen:(()->Unit)?=null
+    /** A page put away for a track, waypoint or route tapped over it, and how to bring it back. */
+    private var parked:(()->Unit)?=null
+    private var reopening=false
+    /** A track, waypoint or route opening over an offline page: the page goes away keeping
+     * what was painted (and a region being edited), and the call returned brings it back as
+     * it was (that bar's Back). Null when no offline page is open. Any other offline page
+     * opening first drops what was kept, as closing the page does. */
+    fun detour():(()->Unit)?{
+        if(bar==null)return null
+        val again=reopen?:run{back();return null}
+        closeBar(endEdit=false);parked=again
+        return {if(parked===again){reopening=true;try{again()}finally{reopening=false;parked=null}}}
+    }
+    /** What a page put away kept, dropped (its bar went another way). */
+    fun dropParked(){if(parked!=null&&bar==null){parked=null;endEditing();discardDraft();regionName="";paintName=null}}
     /** Closing the offline page drops what was painted and not downloaded: it does not come
      * back the next time the page opens. */
     private fun discardDraft(){
@@ -116,6 +133,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** A saved region's detail key, on the map above its bar. */
     private var mapKey:View?=null
     private fun closeBar(endEdit:Boolean=true){
+        if(!reopening)dropParked()
+        reopen=null
         if(endEdit){endEditing();discardDraft()}
         // A closed page forgets its name: the next download starts without one.
         if(endEdit){regionName="";paintName=null}
@@ -250,7 +269,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             tallFraction=TALL_FRACTION,onTall={on->val screen=(root.height.takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)
                 legsScroll.layoutParams=legsScroll.layoutParams.apply{height=dp(230)+if(on)((TALL_FRACTION-.62f)*screen).toInt() else 0}})
         panelRef[0]=panel
-        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;taBarOpen=true
+        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;taBarOpen=true;reopen={openTeAraroa(sectionSlug,backLabel,back)}
         loader.coverageOverride=true
         fillList();refreshEstimate();showProgress()
         showOnMap(chosen(),true)
@@ -275,7 +294,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             when(i){0->if(topoTab)select(false);1->if(!topoTab)select(true);else->root.post{openTeAraroa(null,"Offline maps"){startRegion()}}}}
         val heading=if(e!=null)NativeUi.text(activity,"Editing ${e.name}",13.5f) else null
         val panel=bottomPanel(heading,"Close offline maps",.5f,{closeBar();discardDraft()},content,under=tabs)
-        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel
+        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;reopen={startRegion()}
         loader.coverageOverride=true
         panel.addOnLayoutChangeListener{_,_,top,_,bottom,_,_,_,_->val h=bottom-top;frame?.let{f->if(h>0&&f.bottomInset!=h){f.bottomInset=h;if(pageSize==CUSTOM)f.custom()else f.page(pageSize,landscape);refreshTopoInfo()}}}
         select(topoTab)
@@ -346,7 +365,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val keyParams=FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply{marginStart=dp(12)}
         root.addView(key,keyParams);mapKey=key
         panel.addOnLayoutChangeListener{_,_,top,_,bottom,_,_,_,_->val m=bottom-top+dp(12)-panel.translationY.toInt();if(keyParams.bottomMargin!=m){keyParams.bottomMargin=m;key.layoutParams=keyParams}}
-        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;showProgress()
+        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;reopen={viewRegion(region,meta)};showProgress()
         loader.coverageOverride=true
         terrain.coverage(null,null)
         terrain.focus(listOf(Coordinate(b.west,b.south),Coordinate(b.east,b.north)),17.0,animate=true,glide=true)
@@ -710,9 +729,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         var startY=0f;var startT=0f;var moved=false
         lateinit var panelRef:LinearLayout
         val tracker=SheetMotion.Tracker()
-        // Stops: open (and on Te Araroa tall) and the tab, only the grip row showing; pulled
-        // down past the tab the bar closes, as every bottom bar.
-        fun tucked()=(panelRef.height-dp(GRIP_DP)-panelRef.paddingBottom).coerceAtLeast(0).toFloat()
+        // Stops: open (and on Te Araroa tall); a firm pull down closes the bar, as every bottom bar.
         fun begin(rawY:Float){startY=rawY;startT=panelRef.translationY;moved=false;panelRef.animate().cancel();tracker.clear();tracker.add(rawY)}
         // The map keeps to the space above the bar, as with the route and track bars.
         fun report(){if(bar===panelRef){val shown=(panelRef.height-panelRef.translationY).toInt().coerceAtLeast(0);onCover(shown);onInset(shown)}}
@@ -720,20 +737,19 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         fun setTall(value:Boolean){if(tall==value)return;tall=value;onTall(value);panelRef.requestLayout()}
         fun finish(fromBody:Boolean,rawY:Float){
             tracker.add(rawY)
-            val end=tucked();val dy=rawY-startY;val h=panelRef.height
-            val atTab=startT>end/2
+            val dy=rawY-startY;val h=panelRef.height
             val target=when{
-                // A tap on the grip row: the tab → open; open ⇄ tall (where there is a tall stop).
-                !moved&&!fromBody->{if(atTab)0f else{if(tallFraction!=null)setTall(!tall);0f}}
+                // A tap on the grip row: open ⇄ tall (where there is a tall stop).
+                !moved&&!fromBody->{if(tallFraction!=null)setTall(!tall);0f}
                 // Pulled up from open: the tall stop.
-                tallFraction!=null&&!tall&&!atTab&&dy< -dp(30)->{setTall(true);0f}
+                tallFraction!=null&&!tall&&dy< -dp(30)->{setTall(true);0f}
                 // Pulled down from the tall stop: open.
                 tall&&dy>dp(30)->{setTall(false);0f}
                 else->{
-                    // The tab and open, as every bar settles (a fling carries on; past the tab it closes).
-                    val i=SheetMotion.release(intArrayOf(h-end.toInt(),h),h-panelRef.translationY,tracker.speed(),-dy,if(atTab)0 else 1,dp(1).toFloat(),true)
+                    // As every bar: pulled down firmly it closes; otherwise it springs back open.
+                    val i=SheetMotion.release(intArrayOf(h),h-panelRef.translationY,tracker.speed(),-dy,0,dp(1).toFloat(),true)
                     if(i<0){close();return}
-                    if(i==0)end else 0f}}
+                    0f}}
             SheetMotion.slide(panelRef,target,update={report()})
         }
         val panel=object:LinearLayout(activity){

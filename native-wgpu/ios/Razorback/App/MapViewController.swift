@@ -125,11 +125,17 @@ final class MapViewController: UIViewController {
         // A track or hut tapped over an open route: Back (top left) returns to the route.
         // A track or hut tapped over an open route: the route stays open and drawn; the
         // track's × (or Back, top left) returns to it.
+        // One opened over an offline page (a track, waypoint or route tapped by mistake): Back
+        // (top left) returns to the page with what was painted still there.
         trackSheet.onShown = { [weak self, weak offline] in
-            _ = offline?.back(); self?.field?.hide()
-            if self?.planner?.parkRoute() == true { self?.trackSheet.backTo {} }
+            let back = offline?.detour(); self?.field?.hide()
+            if let back = back { self?.trackSheet.backTo("Offline maps", back) }
+            else if self?.planner?.parkRoute() == true { self?.trackSheet.backTo {} }
         }
-        planner?.onRouteSheet = { [weak self, weak offline] in self?.trackSheet.hide(); _ = offline?.back(); self?.field?.hide() }
+        planner?.onRouteSheet = { [weak self, weak offline] in
+            self?.trackSheet.hide(); let back = offline?.detour(); self?.field?.hide()
+            if let back = back { self?.planner?.sheet.backTo(back) }
+        }
         trackSheet.onOfflineDownload = { [weak offline] title, cells, base, extra, profiles, progress, done in
             try offline?.startCorridor(title, cells, base, extra, profiles, progress, done) ?? false
         }
@@ -144,12 +150,13 @@ final class MapViewController: UIViewController {
             field.onShown = { [weak self, weak offline, weak field] in
                 guard let self = self else { return }
                 let track = self.trackSheet.trackShown()
-                self.trackSheet.hide(); _ = offline?.back(); self.layersUi.dismiss()
+                self.trackSheet.hide(); let back = offline?.detour(); self.layersUi.dismiss()
                 // A waypoint tapped over a route (or one being added to it): the route stays open
                 // and drawn, its sheet put away; × or Back (top left) returns to it. One tapped
                 // from a track: the track stays drawn, and × or Back returns to its page.
                 let parked = self.planner?.parkRoute() == true
-                if let (line, again) = track { self.planner?.highlightTrack(line); self.keptTrack = true; field?.backTo(again) }
+                if let back = back { if field?.backTo(back) != true { offline?.dropParked() } }
+                else if let (line, again) = track { self.planner?.highlightTrack(line); self.keptTrack = true; field?.backTo(again) }
                 else if parked && field?.forRoute != true { field?.backTo {} }
             }
             field.onHidden = { [weak self] in
