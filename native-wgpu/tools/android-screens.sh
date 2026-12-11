@@ -36,11 +36,18 @@ at(){ echo $(( W * $1 / 100 )) $(( H * $2 / 100 )); }
 gripdown(){ local p x y; unstick; p=$(find starts "$1"); [ -z "$p" ] && { echo "not found: grip $1"; return 1; }; read x y <<<"$p"; local e=$(( y + H / 5 )); [ $e -gt $(( H - 2 )) ] && e=$(( H - 2 )); adb shell input swipe $x $y $x $e 600; }
 type_text(){ adb shell input text "$(printf %s "$1" | sed 's/ /%s/g')"; }
 
+# Only some groups of screens (faster previews): SCREENS="drafts route" (first, route, offline,
+# drafts, hut, field, dark), or "[screens: drafts route]" in the commit message. All by default.
+[ -z "${SCREENS:-}" ] && SCREENS=$(printf %s "${COMMIT_MESSAGE:-}" | grep -o '\[screens: [a-z ]*\]' | head -1 | sed 's/^\[screens: //;s/\]$//')
+want(){ [ -z "${SCREENS:-}" ] || [[ " $SCREENS " == *" $1 "* ]]; }
+[ -n "${SCREENS:-}" ] && echo "Screens: $SCREENS"
+
 adb logcat -c
 adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity"
 for t in 2 5 10 20; do sleep 2; adb shell pidof "$PKG" >/dev/null && echo "running after ~${t}s" || { echo "::error::the app is not running"; break; }; done
 sleep 20; shot 01-map-20s
-sleep 25; shot 02-map-45s
+want first && { sleep 25; shot 02-map-45s; }
+if want first; then
 # The layers panel; Advanced; a tap outside closes it.
 tapon eq "Map layers" && { sleep 2; shot 05-layers; tapon eq "Advanced" && { sleep 1; shot 06-layers-advanced; }; adb shell input tap $(at 20 50); sleep 2; shot 07-layers-closed; }
 adb shell input tap $(at 50 45); sleep 10; shot 08-map-tap
@@ -73,6 +80,7 @@ if tapon contains "Create new"; then sleep 2; shot 13b-create-new; tapon eq "Rou
   adb shell input tap $(at 35 35); sleep 3; adb shell input tap $(at 60 45); sleep 10; shot 14-route-drawing
 fi
 
+fi
 # More pages, on a fresh launch (as the iOS testMorePages): the route sheet and its chart
 # (a section with A and B on the map, then a tap that clears it), the Region page's pickers,
 # size card, keyboard and a started download, a hut, then the main pages in dark.
@@ -80,6 +88,7 @@ cancel(){ tapon eq "Cancel" >/dev/null && sleep 1; }
 open_offline(){ tapon ends "open planner" || return 1; sleep 2; tapon starts "Offline maps"; sleep 1; tapon contains "Create new" && sleep 1; tapon eq "Create a new offline download" || return 1; sleep 4; }
 adb shell am force-stop "$PKG"; sleep 2
 adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 20
+if want route; then
 tapon ends "open planner"; sleep 2
 tapon eq "Routes"; sleep 1
 if tapon contains "Create new"; then sleep 2; tapon eq "Route"; sleep 2
@@ -98,6 +107,8 @@ if tapon contains "Create new"; then sleep 2; tapon eq "Route"; sleep 2
   gripdown "Resize route panel" && { sleep 2; shot 17c-route-swiped-closed; }
   tapon eq "Close route"; sleep 2
 fi
+fi
+if want offline; then
 if open_offline; then
   tapon eq "Region"; sleep 4
   tapon eq "Maps" && { sleep 2; shot 18-region-maps; cancel; }
@@ -108,6 +119,8 @@ if open_offline; then
   if tapon eq "Download"; then sleep 8; shot 23-region-downloading; tapon eq "Stop the download"; sleep 3; shot 24-region-stopped; fi
   tapon eq "Close offline maps"; sleep 2
 fi
+fi
+if want drafts; then
 # A painted draft: hold and drag to paint, Save draft, then Drafts in the menu and the draft
 # opened again on the Paint tab.
 if open_offline; then
@@ -122,6 +135,8 @@ if open_offline; then
     if tapon ends ", draft"; then sleep 5; shot 24e-draft-reopened; tapon eq "Close offline maps"; sleep 2; else tapon eq "Close saved routes"; sleep 1; fi
   fi
 fi
+fi
+if want hut; then
 tapon ends "open planner"; sleep 2
 if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Mueller Hut"; sleep 5; adb shell input keyevent 111; sleep 1
   tapon ends "Mueller Hut" && { sleep 8; shot 25-hut; gripdown "Expand track summary" && { sleep 2; shot 25b-hut-swiped-closed; }; }
@@ -129,6 +144,8 @@ if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Mueller H
   # The menu keeps the search; clear it so the menu shows the Tools row and routes again.
   tapon ends "open planner" && { sleep 2; tapon eq "Clear search"; adb shell input keyevent 111; sleep 1; tapon eq "Close saved routes"; sleep 1; }
 fi
+fi
+if want field; then
 # Field tools: the point card (press and hold), a waypoint and its card, the ruler, the
 # layers panel, the waypoints in the menu, then a recording and its bar.
 longpress(){ adb shell input swipe $1 $2 $1 $2 900; }
@@ -171,6 +188,8 @@ if tapon eq "Record a GPS track"; then sleep 3
     adb shell pidof "$PKG" >/dev/null && echo "running after discarding a recording" || echo "::error::the app closed after discarding a recording"
   fi
 fi
+fi
+if want dark; then
 # Dark: Layers > Advanced > Dark (the app restarts in dark).
 tapon eq "Map layers"; sleep 2
 [ -n "$(find eq "Dark")" ] || { tapon eq "Advanced"; sleep 1; }
@@ -179,5 +198,6 @@ if tapon eq "Dark"; then sleep 12
   shot 27-dark-map
   tapon ends "open planner" && { sleep 2; shot 28-dark-menu; tapon eq "Close saved routes"; sleep 1; }
   if open_offline; then shot 29-dark-paint; tapon eq "Region" && { sleep 4; shot 30-dark-region; }; tapon eq "Close offline maps"; sleep 2; fi
+fi
 fi
 rm -f "$OUT/.ui.xml"
