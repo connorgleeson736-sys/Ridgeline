@@ -552,15 +552,17 @@ final class TileLoader {
         // A saved region's file: kept until the region is deleted; looked at again weekly.
         let region = Thread.current.threadDictionary[TileLoader.REGION] as? RegionBatch
         // On a region download's thread a stored file joins that region (an edit or resume reuses it, nothing fetched).
+        if let body = region?.fetched(text) { return (body, 200) }
         if let stored = offline.read(text) { region?.join(text); note(TileLoader.millis() + 7 * 86_400_000); return (stored, 200) }
         var request = URLRequest(url: url)
         if offlineOnly && region == nil { request.cachePolicy = .returnCacheDataDontLoad }
-        // A region download keeps under the map server's request limit.
-        if region != nil { downloadState.pace() }
+        let hadCached = session.configuration.urlCache?.cachedResponse(for: request) != nil
+        // A region download keeps under the map server's request limit (its network requests:
+        // a file already in the HTTP cache does not count, as Android's networkStarts).
+        if region != nil && !hadCached { downloadState.pace() }
         let done = DispatchSemaphore(value: 0)
         var result: (Data, Int)?, failure: Error?, headers: [String: String] = [:]
         let fetchStarted = CACurrentMediaTime()
-        let hadCached = session.configuration.urlCache?.cachedResponse(for: request) != nil
         let task = session.dataTask(with: request) { data, response, error in
             if let e = error { failure = e } else {
                 let http = response as? HTTPURLResponse

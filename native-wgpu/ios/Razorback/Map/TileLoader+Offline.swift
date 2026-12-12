@@ -24,15 +24,22 @@ extension TileLoader {
         let region: String
         private unowned let store: OfflineStore
         private var rows: [(String, Data)] = []
+        /// Bodies fetched for this region and not yet written (the prefetch's, for the tile's own steps).
+        private var pending: [String: Data] = [:]
         /// Stored files joining this region without being written again.
         private var joined: [String] = []
         private let lock = NSLock()
         init(_ region: String, _ store: OfflineStore) { self.region = region; self.store = store }
         /// From the download thread and its prefetch thread.
         func add(_ url: String, _ body: Data) {
-            lock.lock(); rows.append((url, body)); let full = rows.count >= TileLoader.KEEP_BATCH; lock.unlock()
+            lock.lock()
+            if pending[url] != nil { lock.unlock(); return }
+            rows.append((url, body)); pending[url] = body; let full = rows.count >= TileLoader.KEEP_BATCH
+            lock.unlock()
             if full { flush() }
         }
+        /// A body this region fetched and has not written yet.
+        func fetched(_ url: String) -> Data? { lock.lock(); defer { lock.unlock() }; return pending[url] }
         /// A file the phone already has (an edit, a resume, an area another region holds): it joins this region.
         func join(_ url: String) {
             lock.lock(); joined.append(url); let full = joined.count >= TileLoader.KEEP_BATCH * 8; lock.unlock()
@@ -41,6 +48,8 @@ extension TileLoader {
         func flush() {
             lock.lock(); let out = rows, keys = joined; rows.removeAll(); joined.removeAll(); lock.unlock()
             store.join(region, store.keysOf(keys)); store.keepAll(region, out)
+            // Written: read from the store from now on.
+            lock.lock(); for (url, _) in out { pending[url] = nil }; lock.unlock()
         }
     }
     struct DownloadError: Error, CustomStringConvertible { let description: String }
@@ -197,7 +206,7 @@ extension TileLoader {
             func stage(_ name: String, _ done: Int, _ total: Int) { say("\(name) · \(TileLoader.grouped(done)) / \(TileLoader.grouped(max(total, 1)))") }
             var savedPercent = -1
             var status = "Ready"
-            let prefetchQueue = DispatchQueue(label: "RazorbackRegionPrefetch", qos: .utility)
+            let prefetchQueue = DispatchQueue(label: "RazorbackRegionPrefetch", qos: .utility, attributes: .concurrent)
             let prefetching = DispatchGroup()
             do {
                 // The walker's extras first (small): usable offline even if the map stops part way.
@@ -244,24 +253,43 @@ extension TileLoader {
                     }
                 } }
                 var index = 0, waits = 0
-                // The next tile's sources overlap this one's work (OfflinePrefetch.kt): one
-                // tile ahead, on a second thread, within the same pace; a tile whose
-                // prefetch is still running is waited for, never fetched twice.
-                var prefetched = -1
+                // Every file of this tile and the next is fetched at once (OfflinePrefetch.kt):
+                // imagery of each map, labels, NZ Topo and the elevation around it, each on its own
+                // thread within the same pace. The tile's own steps below then find them stored or
+                // cached, rather than waiting for one request after another (a dozen round trips
+                // a tile). A tile's files are waited for before its steps; none is fetched twice.
+                var warmed: [Int: DispatchGroup] = [:]
+                var warmedDem = Set<TileId>()
+                func warm(_ i: Int) {
+                    if warmed[i] != nil || i >= tiles.count || state.cancelled { return }
+                    let t = tiles[i], group = DispatchGroup()
+                    warmed[i] = group
+                    var jobs: [() -> Void] = [{ _ = try? downloadImagery.loadRgba(t.z, t.x, t.y) }]
+                    for more in extras { jobs.append { _ = try? more.loadRgba(t.z, t.x, t.y) } }
+                    if overlays && t.z >= 7 && t.z <= 15 { let u = self.vectorUrl(t.z, t.x, t.y); jobs.append { _ = try? get(u) } }
+                    if topoRaster && t.z <= TOPO_MAX_ZOOM { let u = topoUrl(t); jobs.append { _ = try? get(u) } }
+                    let dz = min(t.z, 18), f = 1 << (t.z - dz), n = 1 << dz
+                    if base != .TOPO { for dy in -1...1 { for dx in -1...1 {
+                        let d = TileId(dz, ((t.x / f + dx) % n + n) % n, (t.y / f + dy).coerceIn(0, n - 1))
+                        if demDone.contains(d) || !warmedDem.insert(d).inserted { continue }
+                        let u = self.linz("elevation", d, "png").absoluteString; jobs.append { _ = try? get(u) }
+                    } } }
+                    for job in jobs {
+                        group.enter(); prefetching.enter()
+                        prefetchQueue.async {
+                            Thread.current.threadDictionary[TileLoader.REGION] = batch
+                            job()
+                            Thread.current.threadDictionary[TileLoader.REGION] = nil
+                            group.leave(); prefetching.leave()
+                        }
+                    }
+                }
                 while index < tiles.count {
                     let id = tiles[index]
                     try active()
-                    if prefetched == index { prefetching.wait() }
-                    if index + 1 < tiles.count && prefetched < index + 1 && !state.cancelled {
-                        let next = tiles[index + 1]; prefetched = index + 1
-                        prefetching.enter()
-                        prefetchQueue.async {
-                            Thread.current.threadDictionary[TileLoader.REGION] = batch
-                            _ = try? downloadImagery.loadRgba(next.z, next.x, next.y)
-                            Thread.current.threadDictionary[TileLoader.REGION] = nil
-                            prefetching.leave()
-                        }
-                    }
+                    warm(index); warm(index + 1)
+                    warmed[index]?.wait()
+                    warmed[index - 1] = nil
                     do {
                         _ = try downloadImagery.loadRgba(id.z, id.x, id.y)
                         for more in extras { _ = try more.loadRgba(id.z, id.x, id.y) }
