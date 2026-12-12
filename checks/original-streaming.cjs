@@ -37,5 +37,5 @@ const P=require('../public/performance.js'),{createCache,networkURL}=require('..
  const t=tile();await source.loadTile(t);assert.equal(t.state,'loaded');const netBefore=network;const revisit=tile();await source.loadTile(revisit);assert.equal(revisit.state,'loaded');assert.equal(network,netBefore);assert.equal(protocolReads,2);assert.equal(handed,2);assert.equal(decoded[0].options.colorSpaceConversion,'none','DEM data must never be colour managed');assert.deepEqual([...decoded[0].bytes],[1,2,3,4]);removeProtocol('ridge');
  cache.clear();bounded.clear();errorCache.clear();noStore.clear();stale.clear();
  const result={engine:'MapLibre 6.14.0',scope:'Original only',repeatPanLoads:200,uniquePanNetworkRequests:20,cancellationIsolation:'passed',quickReversalReuse:'passed',transferSafety:'passed',boundedCache:'passed',expiryAndErrors:'passed',nativeDEMProtocolHandoff:'passed',nativeLOD:cases,caveat:'Native CPU/source path with mock bitmap decode; no browser pixels or device FPS measured'};
- fs.writeFileSync('ORIGINAL_STREAMING_VALIDATION.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));
+ fs.writeFileSync('docs/history/ORIGINAL_STREAMING_VALIDATION.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));
 })().catch(e=>{console.error(e);process.exitCode=1});

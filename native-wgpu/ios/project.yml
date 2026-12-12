@@ -1,0 +1,109 @@
+# XcodeGen project for the iOS app (generated into Razorback.xcodeproj on the build
+# machine: `xcodegen generate`). The renderer is linked as a static library built by
+# cargo (see .github/workflows/ios.yml); the bundled data is Android's assets folder.
+name: Razorback
+options:
+  bundleIdPrefix: nz.razorbackmaps
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+targets:
+  Razorback:
+    type: application
+    platform: iOS
+    sources:
+      - path: Razorback
+        excludes: ["PrivacyInfo.xcprivacy"]
+      # Apple's privacy manifest, copied into the app (no tracking, no data collected).
+      - path: Razorback/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: ../android/app/src/main/assets
+        type: folder
+        buildPhase: resources
+    info:
+      path: Razorback/Info.plist
+      properties:
+        CFBundleDisplayName: Razorback Maps
+        CFBundleName: Razorback
+        # From the build settings: the TestFlight workflow sets both (Android's version, its run number).
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: ""
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIRequiresFullScreen: true
+        NSLocationWhenInUseUsageDescription: Razorback Maps shows where you are on the map and records your GPS track, including while the phone is locked during a recording.
+        UIBackgroundModes: [location]
+        ITSAppUsesNonExemptEncryption: false
+        # Roboto, Android's typeface (Razorback/Fonts, SIL Open Font License 1.1).
+        UIAppFonts: [Roboto-Regular.ttf, Roboto-Medium.ttf, Roboto-Bold.ttf]
+        # From the build environment (xcodebuild exposes LINZ_API_KEY as a build setting).
+        LINZApiKey: $(LINZ_API_KEY)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: nz.razorbackmaps.app
+        # The kea on its sky (branding/razorback-logo-2048.png), as Android's launcher icon.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_OBJC_BRIDGING_HEADER: Razorback/Bridge/Razorback-Bridging-Header.h
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/../target/aarch64-apple-ios-sim/release
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/../target/aarch64-apple-ios/release
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        OTHER_LDFLAGS:
+          - -lridgeline_renderer
+          - -lsqlite3
+          - -framework
+          - Metal
+          - -framework
+          - QuartzCore
+  RazorbackTests:
+    type: bundle.unit-test
+    platform: iOS
+    # Without the app as host: the core logic (also run on Linux, Package.swift) and
+    # the renderer's C calls are compiled into the test bundle, so these tests run
+    # whether or not the app starts.
+    sources:
+      - RazorbackTests
+      - CoreTests
+      - path: Razorback/Core
+      - path: Razorback/Bridge
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) CORE_IN_TESTS
+        SWIFT_OBJC_BRIDGING_HEADER: Razorback/Bridge/Razorback-Bridging-Header.h
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/../target/aarch64-apple-ios-sim/release
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/../target/aarch64-apple-ios/release
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        OTHER_LDFLAGS:
+          - -lridgeline_renderer
+          - -framework
+          - Metal
+          - -framework
+          - QuartzCore
+  RazorbackUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [RazorbackUITests]
+    dependencies:
+      - target: Razorback
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+schemes:
+  Razorback:
+    build:
+      targets:
+        Razorback: all
+    test:
+      targets:
+        - RazorbackTests
+        - RazorbackUITests

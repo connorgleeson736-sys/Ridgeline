@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# Drives the app on an Android emulator through the same screens as the iOS
+# ScreenshotTests (RazorbackUITests) and saves a PNG of each in $1 (default shots).
+# Elements are found by their accessibility text, as the iOS test finds them.
+set -uo pipefail
+OUT="${1:-shots}"; mkdir -p "$OUT"
+PKG="${RIDGELINE_PACKAGE:-nz.ridgeline.nativeapp}"
+W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1); H=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f2)
+shot(){ adb exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; }
+dump(){ adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/.ui.xml" >/dev/null 2>&1; }
+# find MODE VALUE [box]: centre "x y" (or with box, its bounds "x1 y1 x2 y2") of the first node
+# whose text or content-desc matches (MODE: eq, starts, ends, contains; field: an empty
+# text field by its hint), or nothing.
+find(){ dump; python3 -I - "$OUT/.ui.xml" "$1" "$2" "${3:-}" <<'EOF'
+import sys,re,xml.etree.ElementTree as T
+path,mode,want,box=sys.argv[1:5]
+try: root=T.parse(path).getroot()
+except Exception: sys.exit(0)
+ok={'eq':lambda s:s==want,'starts':lambda s:s.startswith(want),'ends':lambda s:s.endswith(want),'contains':lambda s:want in s,'field':lambda s:s==want}[mode]
+for n in root.iter('node'):
+    edit=(n.get('class') or '').endswith('EditText')  # a field's typed text is not a target
+    if mode=='field': texts=(n.get('hint') or '',n.get('text') or '') if edit else ()
+    else: texts=(n.get('content-desc') or '','' if edit else n.get('text') or '')
+    for s in texts:
+        if s and ok(s):
+            a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
+            print(a,b,c,d) if box else print((a+c)//2,(b+d)//2);sys.exit(0)
+EOF
+}
+# The emulator's own launcher sometimes stops answering on the software GPU; its
+# "isn't responding" dialog covers the app: wait for it (the app is not the one stuck).
+unstick(){ local w; [ -n "$(find contains "isn't responding")" ] && { w=$(find eq "Wait"); [ -n "$w" ] && { adb shell input tap $w; echo "dismissed a system 'not responding' dialog"; sleep 1; }; }; }
+tapon(){ local p; unstick; for _ in 1 2 3 4 5; do p=$(find "$1" "$2"); [ -n "$p" ] && { adb shell input tap $p; return 0; }; sleep 1; done; echo "not found: $1 $2"; return 1; }
+at(){ echo $(( W * $1 / 100 )) $(( H * $2 / 100 )); }
+# gripdown NAME: an unhurried drag down from a bar's grip row (found by its description).
+gripdown(){ local p x y; unstick; p=$(find starts "$1"); [ -z "$p" ] && { echo "not found: grip $1"; return 1; }; read x y <<<"$p"; local e=$(( y + H / 5 )); [ $e -gt $(( H - 2 )) ] && e=$(( H - 2 )); adb shell input swipe $x $y $x $e 600; }
+type_text(){ adb shell input text "$(printf %s "$1" | sed 's/ /%s/g')"; }
+
+# Only some groups of screens (faster previews): SCREENS="drafts route" (first, route, offline,
+# drafts, hut, field, dark), or "[screens: drafts route]" in the commit message. All by default.
+[ -z "${SCREENS:-}" ] && SCREENS=$(printf %s "${COMMIT_MESSAGE:-}" | grep -o '\[screens: [a-z ]*\]' | head -1 | sed 's/^\[screens: //;s/\]$//')
+want(){ [ -z "${SCREENS:-}" ] || [[ " $SCREENS " == *" $1 "* ]]; }
+[ -n "${SCREENS:-}" ] && echo "Screens: $SCREENS"
+
+adb logcat -c
+adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity"
+for t in 2 5 10 20; do sleep 2; adb shell pidof "$PKG" >/dev/null && echo "running after ~${t}s" || { echo "::error::the app is not running"; break; }; done
+sleep 20; shot 01-map-20s
+want first && { sleep 25; shot 02-map-45s; }
+if want first; then
+# The layers panel; Advanced; a tap outside closes it.
+tapon eq "Map layers" && { sleep 2; shot 05-layers; tapon eq "Advanced" && { sleep 1; shot 06-layers-advanced; }; adb shell input tap $(at 20 50); sleep 2; shot 07-layers-closed; }
+adb shell input tap $(at 50 45); sleep 10; shot 08-map-tap
+# The routes menu: search, then the Offline maps tab and its Create new.
+tapon ends "open planner" && { sleep 2; shot 09-routes-menu; }
+if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Mueller Hut"; sleep 6; shot 10-search; tapon eq "Clear search"; adb shell input keyevent 111; sleep 1; fi
+tapon starts "Offline maps" && { sleep 1; shot 10b-offline-tab; }
+tapon contains "Create new" && sleep 1
+if tapon eq "Create a new offline download"; then
+  sleep 4; shot 11-offline-paint
+  # Hold, then drag: a painted stroke.
+  read x1 y1 <<<"$(at 30 30)"; read x2 y2 <<<"$(at 65 45)"
+  adb shell input motionevent DOWN $x1 $y1; sleep 0.7
+  for i in 1 2 3 4 5 6 7 8; do adb shell input motionevent MOVE $(( x1 + (x2-x1)*i/8 )) $(( y1 + (y2-y1)*i/8 )); done
+  adb shell input motionevent UP $x2 $y2; sleep 4; shot 11b-offline-painted
+  tapon eq "Region" && { sleep 6; shot 12-offline-region; }
+  tapon eq "Close offline maps"; sleep 2
+fi
+# Te Araroa from search.
+tapon ends "open planner"; sleep 2
+if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Te Araroa"; sleep 4; adb shell input keyevent 111; sleep 1
+  tapon ends "Te Araroa" && { sleep 8; shot 13-te-araroa; }
+  tapon eq "Close track summary"; sleep 2
+fi
+# A new route: two taps on the map, then the route sheet.
+tapon ends "open planner"; sleep 2
+tapon eq "Clear search"; adb shell input keyevent 111; sleep 1
+tapon eq "Routes"; sleep 1
+if tapon contains "Create new"; then sleep 2; shot 13b-create-new; tapon eq "Route"; sleep 2
+  adb shell input tap $(at 35 35); sleep 3; adb shell input tap $(at 60 45); sleep 10; shot 14-route-drawing
+fi
+
+fi
+# More pages, on a fresh launch (as the iOS testMorePages): the route sheet and its chart
+# (a section with A and B on the map, then a tap that clears it), the Region page's pickers,
+# size card, keyboard and a started download, a hut, then the main pages in dark.
+cancel(){ tapon eq "Cancel" >/dev/null && sleep 1; }
+open_offline(){ tapon ends "open planner" || return 1; sleep 2; tapon starts "Offline maps"; sleep 1; tapon contains "Create new" && sleep 1; tapon eq "Create a new offline download" || return 1; sleep 4; }
+adb shell am force-stop "$PKG"; sleep 2
+adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 20
+if want route; then
+tapon ends "open planner"; sleep 2
+tapon eq "Routes"; sleep 1
+if tapon contains "Create new"; then sleep 2; tapon eq "Route"; sleep 2
+  adb shell input tap $(at 35 35); sleep 3; adb shell input tap $(at 60 45); sleep 10
+  tapon starts "Resize route panel" && { sleep 3; shot 15-route-expanded; }
+  read x1 y1 x2 y2 <<<"$(find starts "Route elevation profile" box)"
+  if [ -n "${x2:-}" ]; then
+    cy=$(( (y1+y2)/2 )); w=$(( x2-x1 )); sx=$(( x1 + w/4 )); ex=$(( x1 + w*7/10 ))
+    adb shell input motionevent DOWN $sx $cy
+    for i in 1 2 3 4 5 6 7 8; do adb shell input motionevent MOVE $(( sx + (ex-sx)*i/8 )) $cy; done
+    adb shell input motionevent UP $ex $cy; sleep 3; shot 16-chart-section
+    adb shell input tap $(( x1 + w/2 )) $cy; sleep 3; shot 17-chart-cleared
+  fi
+  # Pulled down a stop at a time: compact, then closed.
+  gripdown "Resize route panel" && { sleep 2; shot 17b-route-compact; }
+  gripdown "Resize route panel" && { sleep 2; shot 17c-route-swiped-closed; }
+  tapon eq "Close route"; sleep 2
+fi
+fi
+if want offline; then
+if open_offline; then
+  tapon eq "Region"; sleep 4
+  tapon eq "Maps" && { sleep 2; shot 18-region-maps; cancel; }
+  tapon eq "Page" && { sleep 2; shot 19-region-page; cancel; }
+  tapon eq "Detail" && { sleep 2; shot 20-region-detail; cancel; }
+  tapon starts "About" && { sleep 2; shot 21-region-info; adb shell input tap $(at 50 15); sleep 1; }
+  tapon field "Region name" && { sleep 2; shot 22-region-keyboard; adb shell input keyevent 111; sleep 1; }
+  if tapon eq "Download"; then sleep 8; shot 23-region-downloading; tapon eq "Stop the download"; sleep 3; shot 24-region-stopped; fi
+  tapon eq "Close offline maps"; sleep 2
+fi
+fi
+if want drafts; then
+# A painted draft: hold and drag to paint, Save draft, then Drafts in the menu and the draft
+# opened again on the Paint tab.
+if open_offline; then
+  tapon eq "Paint"; sleep 2
+  read px py <<<"$(at 40 32)"
+  adb shell input motionevent DOWN $px $py; sleep 0.8
+  for i in 1 2 3 4 5 6 7 8 9 10; do adb shell input motionevent MOVE $(( px + i*W/40 )) $(( py + i*H/120 )); done
+  adb shell input motionevent UP $(( px + W/4 )) $(( py + H/12 )); sleep 4; shot 24b-draft-painted
+  tapon eq "Save draft" && { sleep 1; shot 24c-draft-saved; sleep 2; }
+  tapon eq "Close offline maps"; sleep 2
+  if tapon ends "open planner"; then sleep 2; tapon starts "Offline maps"; sleep 2; shot 24d-drafts-menu
+    if tapon ends ", draft"; then sleep 5; shot 24e-draft-reopened; tapon eq "Close offline maps"; sleep 2; else tapon eq "Close saved routes"; sleep 1; fi
+  fi
+fi
+fi
+if want hut; then
+tapon ends "open planner"; sleep 2
+if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Mueller Hut"; sleep 5; adb shell input keyevent 111; sleep 1
+  tapon ends "Mueller Hut" && { sleep 8; shot 25-hut; gripdown "Expand track summary" && { sleep 2; shot 25b-hut-swiped-closed; }; }
+  tapon eq "Close track summary"; sleep 2
+  # The menu keeps the search; clear it so the menu shows the Tools row and routes again.
+  tapon ends "open planner" && { sleep 2; tapon eq "Clear search"; adb shell input keyevent 111; sleep 1; tapon eq "Close saved routes"; sleep 1; }
+fi
+fi
+if want field; then
+# Field tools: the point card (press and hold), a waypoint and its card, the ruler, the
+# layers panel, the waypoints in the menu, then a recording and its bar.
+longpress(){ adb shell input swipe $1 $2 $1 $2 900; }
+longpress $(at 50 42); sleep 4; shot 31-point-card
+if tapon eq "Add waypoint"; then sleep 2
+  tapon eq "Waypoint name" && { sleep 1; type_text "Camp spot"; sleep 1; }
+  shot 32-waypoint-editor
+  adb shell input keyevent 111; sleep 1
+  tapon eq "Water"; tapon eq "Save" && sleep 3
+  shot 33-waypoint-card
+  tapon eq "×"; sleep 1
+fi
+tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
+if tapon eq "Measure distance and bearing"; then sleep 1
+  adb shell input tap $(at 30 30); sleep 2; adb shell input tap $(at 60 38); sleep 2; adb shell input tap $(at 55 60); sleep 6
+  shot 34-ruler; tapon eq "×"; sleep 1
+fi
+if tapon eq "Map layers"; then sleep 2
+  shot 35-layers; adb shell input tap $(at 20 50); sleep 2
+fi
+tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; shot 37-menu-waypoints; tapon eq "Close saved routes"; sleep 1; }
+adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null; adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null
+tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
+if tapon eq "Record a GPS track"; then sleep 3
+  tapon eq "Not now"; sleep 6; shot 38-recording
+  tapon eq "Close"; sleep 2; shot 38b-recording-chip; tapon starts "Recording"; sleep 2
+  # GPS fixes along a short line (the emulator's location), a waypoint on the way, then Save.
+  for i in 0 1 2 3 4 5 6 7; do adb emu geo fix $(python3 -c "print(170.10+$i*0.0004, -43.72-$i*0.0003)") 900 >/dev/null 2>&1; sleep 3; done
+  sleep 2; shot 38c-recording-fixes
+  if tapon eq "Waypoint"; then sleep 2; tapon eq "Save" && sleep 2; shot 38d-after-waypoint; fi
+  { tapon eq "Stop & save" || adb shell input tap $(at 81 96); } && { sleep 2; shot 39-recording-save; tapon eq "Save" && { sleep 6; shot 39b-recording-saved; }; }
+  adb shell pidof "$PKG" >/dev/null && echo "running after saving a recording" || echo "::error::the app closed after saving a recording"
+  adb logcat -d -b crash > "$OUT/../crash-record.txt" 2>/dev/null || true
+  adb shell pidof "$PKG" >/dev/null || { adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 20; }
+  # A second recording, discarded.
+  tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
+  if tapon eq "Record a GPS track"; then sleep 4
+    adb emu geo fix 170.11 -43.73 900 >/dev/null 2>&1; sleep 3
+    tapon eq "Stop & save" && { sleep 2; tapon eq "Discard" && { sleep 1; tapon eq "Discard"; sleep 4; }; }
+    adb shell pidof "$PKG" >/dev/null && echo "running after discarding a recording" || echo "::error::the app closed after discarding a recording"
+  fi
+fi
+fi
+if want dark; then
+# Dark: Layers > Advanced > Dark (the app restarts in dark).
+tapon eq "Map layers"; sleep 2
+[ -n "$(find eq "Dark")" ] || { tapon eq "Advanced"; sleep 1; }
+if tapon eq "Dark"; then sleep 12
+  tapon eq "Map layers" && { sleep 2; shot 26-dark-layers; adb shell input tap $(at 20 50); sleep 2; }
+  shot 27-dark-map
+  tapon ends "open planner" && { sleep 2; shot 28-dark-menu; tapon eq "Close saved routes"; sleep 1; }
+  if open_offline; then shot 29-dark-paint; tapon eq "Region" && { sleep 4; shot 30-dark-region; }; tapon eq "Close offline maps"; sleep 2; fi
+fi
+fi
+rm -f "$OUT/.ui.xml"

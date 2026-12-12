@@ -1,0 +1,257 @@
+# The iOS app, built and tested on GitHub's Mac machines (no Mac needed locally):
+# the Rust renderer as static libraries, the app (XcodeGen), its unit tests and UI
+# tests in the iPhone Simulator, whose screenshots are kept as an artifact.
+name: iOS
+on:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths:
+      - 'native-wgpu/ios/**'
+      - 'native-wgpu/renderer/**'
+      - 'native-wgpu/core/**'
+      - 'native-wgpu/Cargo.toml'
+      - 'native-wgpu/Cargo.lock'
+      - 'native-wgpu/android/app/src/main/assets/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  app:
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - uses: actions/cache/restore@v4
+        id: rust-cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native-wgpu/target
+          key: rust-ios-${{ hashFiles('native-wgpu/Cargo.lock') }}-${{ hashFiles('native-wgpu/renderer/**', 'native-wgpu/core/**') }}
+          restore-keys: rust-ios-${{ hashFiles('native-wgpu/Cargo.lock') }}-
+      - name: The iOS bridge matches the engine calls
+        working-directory: native-wgpu
+        run: |
+          python3 tools/ios-bridge.py
+          git diff --exit-code renderer/src/ios_calls.rs ios/Razorback/Bridge/ridgeline.h
+      - name: Renderer (static libraries for iPhone and the Simulator)
+        working-directory: native-wgpu
+        run: |
+          for t in aarch64-apple-ios-sim aarch64-apple-ios; do
+            cargo rustc --locked -p ridgeline-renderer --lib --release --target $t --crate-type staticlib
+          done
+          ls -la target/aarch64-apple-ios*/release/libridgeline_renderer.a
+      - uses: actions/cache/save@v4
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native-wgpu/target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: The app's data (as the Android build packages it)
+        run: |
+          RIDGELINE_BUNDLE_OVERVIEWS=0 node native-wgpu/tools/package-assets.mjs
+          git checkout -- native-wgpu/android/app/src/main/assets/imagery-boundary.geojson
+          ls native-wgpu/android/app/src/main/assets
+      - name: Project
+        working-directory: native-wgpu/ios
+        run: |
+          brew install xcodegen >/dev/null
+          xcodegen generate
+      - name: Build (app and tests, for the Simulator)
+        working-directory: native-wgpu/ios
+        timeout-minutes: 30
+        env:
+          LINZ_API_KEY: ${{ secrets.LINZ_API_KEY }}
+        run: |
+          set -o pipefail
+          DEVICE=$(xcrun simctl list devices available | grep -E "iPhone 17 Pro \(" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
+          echo "Simulator: $DEVICE"
+          xcrun simctl boot "$DEVICE" || true
+          xcodebuild build-for-testing -project Razorback.xcodeproj -scheme Razorback \
+            -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" \
+            2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|\*\* (BUILD|TEST)" || true
+          grep -q "\*\* TEST BUILD SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
+          # The key's shape only (never its value): what the secret holds, what reached the
+          # app's Info.plist, and LINZ's answer to one tile with it (the status code).
+          python3 - <<'PY'
+          import os, re
+          k = os.environ.get("LINZ_API_KEY", "")
+          s = k.strip()
+          print(f"LINZ_API_KEY secret: {len(k)} characters, {len(s)} trimmed, form {'ok' if re.fullmatch(r'[A-Za-z0-9_-]+', s) else 'unexpected'}")
+          PY
+          if [ -z "$(printf %s "$LINZ_API_KEY" | tr -d '[:space:]')" ]; then
+            echo "::warning title=LINZ key missing::The LINZ_API_KEY repository secret is empty or not set: LINZ aerial and elevation tiles cannot load in this build (Settings > Secrets and variables > Actions)."
+          fi
+          PLIST="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Razorback.app/Info.plist"
+          echo "Info.plist LINZApiKey: $(/usr/libexec/PlistBuddy -c 'Print :LINZApiKey' "$PLIST" 2>/dev/null | tr -d '\n' | wc -c | tr -d ' ') characters"
+          # The app icon (compiled into Assets.car) and Apple's privacy manifest are in the app.
+          APPDIR="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Razorback.app"
+          echo "App icon: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$APPDIR/Info.plist" 2>/dev/null || echo missing) · Assets.car $( [ -f "$APPDIR/Assets.car" ] && echo present || echo missing)"
+          echo "Privacy manifest: $( [ -f "$APPDIR/PrivacyInfo.xcprivacy" ] && plutil -lint "$APPDIR/PrivacyInfo.xcprivacy" || echo missing)"
+          echo "LINZ answer for one aerial tile: $(curl -s -o /dev/null -w '%{http_code}' "https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/10/1007/641.webp?api=$(printf %s "$LINZ_API_KEY" | tr -d '[:space:]')")"
+      # The Simulator build as a download: GitHub zips it again, so unzip once and
+      # upload the Razorback-for-Appetize.zip inside (to Appetize.io, which streams it to a
+      # browser, or a Mac's Simulator: unzip and drag onto it). Not for iPhones.
+      - name: Simulator app (zip)
+        run: |
+          cd "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator"
+          ditto -c -k --sequesterRsrc --keepParent Razorback.app "$RUNNER_TEMP/Razorback-for-Appetize.zip"
+          ls -la "$RUNNER_TEMP/Razorback-for-Appetize.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Razorback-simulator
+          retention-days: 14
+          compression-level: 0
+          path: ${{ runner.temp }}/Razorback-for-Appetize.zip
+      # With the APPETIZE_API_TOKEN secret, the build also goes to Appetize.io: the
+      # app named by the APPETIZE_PUBLIC_KEY variable is replaced (its link stays the
+      # same), or without it a new app is made and its link printed here.
+      - name: Upload to Appetize
+        env:
+          APPETIZE_API_TOKEN: ${{ secrets.APPETIZE_API_TOKEN }}
+          APPETIZE_PUBLIC_KEY: ${{ vars.APPETIZE_PUBLIC_KEY }}
+        run: |
+          if [ -z "$APPETIZE_API_TOKEN" ]; then echo "No APPETIZE_API_TOKEN secret: skipped"; exit 0; fi
+          URL=https://api.appetize.io/v1/apps${APPETIZE_PUBLIC_KEY:+/$APPETIZE_PUBLIC_KEY}
+          curl -sS --fail-with-body -X POST "$URL" -H "X-API-KEY: $APPETIZE_API_TOKEN" \
+            -F "file=@$RUNNER_TEMP/Razorback-for-Appetize.zip" -F platform=ios -o "$RUNNER_TEMP/appetize.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("Appetize app:", d.get("publicURL") or d.get("appURL") or d.get("publicKey"))' "$RUNNER_TEMP/appetize.json"
+      - name: Unit tests (core parity and renderer)
+        working-directory: native-wgpu/ios
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project Razorback.xcodeproj -scheme Razorback \
+            -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:RazorbackTests \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+            -resultBundlePath "$RUNNER_TEMP/Unit.xcresult" \
+            2>&1 | tee -a "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|\*\* TEST|Test Case .*(passed|failed)|Executed" || true
+          grep -q "\*\* TEST EXECUTE SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
+      - name: Launch the app (screenshots and its log)
+        if: always()
+        timeout-minutes: 10
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          # Each simulator call has its own limit (perl's alarm: macOS has no timeout), so a
+          # stalled boot, install or launch still leaves screenshots and logs to read.
+          limit() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
+          # A new simulator of the same model and runtime for the launch and the UI tests:
+          # after the unit tests, runs 17 and 20 left theirs unable to launch apps or take
+          # screenshots, even after a shutdown and a fresh boot.
+          limit 60 xcrun simctl shutdown "$DEVICE" || true
+          RUNTIME=$(xcrun simctl list devices -j | python3 -c 'import json,sys; d=sys.argv[1]; print(next(r for r,l in json.load(sys.stdin)["devices"].items() for x in l if x["udid"]==d))' "$DEVICE")
+          TYPE=$(xcrun simctl list devices -j | python3 -c 'import json,sys; d=sys.argv[1]; print(next(x.get("deviceTypeIdentifier","") for l in json.load(sys.stdin)["devices"].values() for x in l if x["udid"]==d))' "$DEVICE")
+          echo "create: $(date +%T) $TYPE $RUNTIME"
+          FRESH=$(limit 90 xcrun simctl create "Razorback UI" "$TYPE" "$RUNTIME") || FRESH="$DEVICE"
+          echo "UI_DEVICE=$FRESH" >> "$GITHUB_ENV"; DEVICE="$FRESH"; echo "Simulator: $DEVICE"
+          echo "boot: $(date +%T)"; limit 240 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
+          APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Razorback.app"
+          echo "install: $(date +%T)"; limit 90 xcrun simctl install "$DEVICE" "$APP" || echo "install did not finish"
+          echo "launch: $(date +%T)"; limit 60 xcrun simctl launch "$DEVICE" nz.razorbackmaps.app > "$RUNNER_TEMP/launch.log" 2>&1 || { echo "launch did not finish"; cat "$RUNNER_TEMP/launch.log"; }
+          sleep 25; limit 30 xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/shots/launch-25s.png" || true
+          sleep 35; limit 30 xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/shots/launch-60s.png" || true
+          limit 30 xcrun simctl terminate "$DEVICE" nz.razorbackmaps.app || true
+          {
+            echo "== console"; tail -100 "$RUNNER_TEMP/launch.log"
+            echo "== refusals (servers' 4xx/5xx answers, the key masked by the app)"
+            limit 60 xcrun simctl spawn "$DEVICE" log show --last 3m --style compact --predicate 'eventMessage CONTAINS "Razorback: HTTP"' | head -40
+            echo "== log"; limit 60 xcrun simctl spawn "$DEVICE" log show --last 3m --style compact --predicate 'eventMessage CONTAINS "Razorback" OR process == "Razorback"' | tail -100
+            echo "== crash reports"
+            for f in ~/Library/Logs/DiagnosticReports/Razorback*; do [ -f "$f" ] && head -150 "$f"; done
+          } > "$RUNNER_TEMP/launch-summary.txt" 2>&1 || true
+          cat "$RUNNER_TEMP/launch-summary.txt"
+      - name: UI tests (screenshots)
+        if: always()
+        working-directory: native-wgpu/ios
+        timeout-minutes: 28
+        run: |
+          # The launch step's new simulator, booted again for the UI tests.
+          limit() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
+          DEVICE="${UI_DEVICE:-$DEVICE}"; echo "Simulator: $DEVICE"
+          # Runs 30 and 32 stalled after "Testing started" with no test begun (the runner
+          # never came up): a run that has not started a test within 4 minutes is stopped
+          # and tried once more on a fresh boot.
+          attempt() {
+            limit 60 xcrun simctl shutdown "$DEVICE" || true
+            limit 240 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
+            rm -rf "$RUNNER_TEMP/UI.xcresult"
+            xcodebuild test-without-building -project Razorback.xcodeproj -scheme Razorback \
+              -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:RazorbackUITests \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+              -resultBundlePath "$RUNNER_TEMP/UI.xcresult" > "$RUNNER_TEMP/ui.log" 2>&1 &
+            local pid=$!
+            for i in $(seq 1 48); do
+              sleep 5
+              grep -q "Test Case .*started" "$RUNNER_TEMP/ui.log" && break
+              kill -0 $pid 2>/dev/null || break
+            done
+            if ! grep -q "Test Case .*started" "$RUNNER_TEMP/ui.log" && kill -0 $pid 2>/dev/null; then
+              echo "UI tests had not started after 4 minutes: stopping this attempt"
+              kill $pid; sleep 5; kill -9 $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
+              cat "$RUNNER_TEMP/ui.log" >> "$RUNNER_TEMP/xcodebuild.log"
+              return 2
+            fi
+            wait $pid || true
+          }
+          attempt || { echo "retry: $(date +%T)"; attempt || true; }
+          grep -E "error:|\*\* TEST|Test Case .*(passed|failed)|Executed|t = " "$RUNNER_TEMP/ui.log" | head -200 || true
+          cat "$RUNNER_TEMP/ui.log" >> "$RUNNER_TEMP/xcodebuild.log"
+          grep -q "\*\* TEST EXECUTE SUCCEEDED \*\*" "$RUNNER_TEMP/ui.log"
+      - name: Summary (errors and test results)
+        if: always()
+        run: |
+          {
+            echo "== errors"; grep -E "error:" "$RUNNER_TEMP/xcodebuild.log" | sed -E 's#^.*/native-wgpu/##' | sort -u | head -80
+            echo "== warnings (Swift)"; grep -E "\.swift:[0-9]+:[0-9]+: warning:" "$RUNNER_TEMP/xcodebuild.log" | sed -E 's#^.*/native-wgpu/##' | sort -u | head -40
+            echo "== tests"; grep -E "Test Case .*(passed|failed)|error: -\[|XCTAssert|Executed" "$RUNNER_TEMP/xcodebuild.log" | head -60
+            echo "== result"; grep -E "\*\* [A-Z ]+ \*\*" "$RUNNER_TEMP/xcodebuild.log" | tail -5
+            echo "== refusals (UI tests)"; xcrun simctl spawn "${UI_DEVICE:-$DEVICE}" log show --last 15m --style compact --predicate 'eventMessage CONTAINS "Razorback: HTTP"' 2>/dev/null | head -40
+                        echo "== app log (simulator)"; xcrun simctl spawn "${UI_DEVICE:-$DEVICE}" log show --last 15m --style compact --predicate 'process == "Razorback"' 2>/dev/null | tail -60
+          } > "$RUNNER_TEMP/summary.txt" 2>/dev/null || true
+          cat "$RUNNER_TEMP/summary.txt"
+      - name: Screenshots
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          for r in Unit UI; do
+            if [ -d "$RUNNER_TEMP/$r.xcresult" ]; then
+              mkdir -p "$RUNNER_TEMP/shots/$r"
+              xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$r.xcresult" --output-path "$RUNNER_TEMP/shots/$r" || true
+              # Name each screenshot after the test's attachment ("01-map-20s.png").
+              python3 - "$RUNNER_TEMP/shots/$r" <<'PY' || true
+          import json, os, re, sys
+          d = sys.argv[1]
+          for t in json.load(open(os.path.join(d, "manifest.json"))):
+              for a in t.get("attachments", []):
+                  src = os.path.join(d, a["exportedFileName"])
+                  if not os.path.exists(src): continue
+                  # Only screenshots keep a readable name; characters the upload refuses are replaced.
+                  name = re.sub(r'[^A-Za-z0-9 ._-]', '-', a.get("suggestedHumanReadableName", "").split("_")[0]).strip()
+                  if src.endswith(".png") and name: os.rename(src, os.path.join(d, name + ".png"))
+          PY
+            fi
+          done
+          ls -la "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-results
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/summary.txt
+            ${{ runner.temp }}/launch-summary.txt
+            ${{ runner.temp }}/xcodebuild.log

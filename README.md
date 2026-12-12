@@ -1,42 +1,31 @@
-> Startup viewer: **Original MapLibre**. Three.js GPU terrain remains an optional renderer. See [BASE_VIEWER_STATUS.md](BASE_VIEWER_STATUS.md) and [THREE_VIEWER_STATUS.md](THREE_VIEWER_STATUS.md).
+# Razorback Maps
 
-# Ridgeline
+3D topographic maps and route planning for New Zealand: an Android and iOS app on one
+shared Rust renderer, and the website at [razorbackmaps.co.nz](https://razorbackmaps.co.nz).
 
-The active website is the main New Zealand map and route planner. On 2026-10-15
-the user retired all custom terrain meshes, the Alpine Model, comparison pages
-and the LiDAR pilot. Do not restore those viewers or regenerate their assets as
-part of ordinary maintenance.
+## What is where
 
-Read [BASE_VIEWER_STATUS.md](BASE_VIEWER_STATUS.md) for the current architecture,
-validation, publishing and recovery instructions. Earlier terrain-processing
-documents are historical records. Processing checkpoints remain recoverable.
+| Folder | What it is |
+|---|---|
+| [`native-wgpu/`](native-wgpu/README.md) | The app. `renderer/` is the shared Rust (wgpu) renderer; `android/` the Android app (Kotlin); `ios/` the iOS app (Swift); `tools/` build and data tools; `checkpoints/` the latest Android test builds to download. |
+| [`website/`](website/README.md) | razorbackmaps.co.nz: the web map, the walk, hut and Te Araroa pages, and its deploy tools. |
+| `docs/history/` | Status reports, validation records and audits from earlier stages, kept for reference. |
+| `.github/workflows/ios.yml` | Builds and tests the iOS app on GitHub's Macs, with screenshots. |
 
-## Native Android app
+### Older apps (kept for their data)
 
-The Kotlin / Jetpack Compose app is in [`android/`](android/README.md). It uses one
-MapLibre Native imagery/hillshade renderer, with route planning, GPX, foreground
-GPS, elevation profiles, and explicit offline region downloads. See its README
-for building, installing, provider setup, and validation limitations.
+The first versions of Ridgeline live on in `public/`, `capacitor/`, `android/`, `app/`,
+`lib/`, `build/`, `checks/`, `scripts/`, `tools/` and `vendor/`: a MapLibre website, the
+Capacitor "Ridgeline 3D" app and an earlier native Android app. They are no longer
+developed, but the current app's build still reads some of their data (for example
+`public/imagery-boundary-data.js` and `capacitor/overview-catalog.json`, in
+`native-wgpu/tools/package-assets.mjs`), so they stay until that data moves.
 
-## Capacitor Android app with original 3D terrain
+## Building
 
-The current 3D mobile version is in [`capacitor/`](capacitor/README.md). It packages
-the website's **Original + Direct** renderer and interface, omits Cook reference
-imagery changes, and adds persistent Android offline regions, foreground GPS and
-native GPX file dialogs. Layers keeps terrain and imagery detail accessible, with
-other tuning under Advanced. It installs as **Ridgeline 3D**, alongside the earlier
-native app. See [validation results](capacitor/VALIDATION.md) before field use.
+- **Android:** `native-wgpu/tools/build-android.sh` (Rust renderer, unit tests, lint, APK).
+- **iOS:** pushed commits build on GitHub (`ios.yml`); the iOS core tests also run on
+  Linux with `swift test` in `native-wgpu/ios`.
+- **Website:** `node build.mjs` and `npm test` in `website/`.
 
-Version 0.3.0 adds verified South Island overview data packs (six ZIP imports), a
-centred GPS SVG and a dedicated sharpness policy for printed Topo maps. The website
-source shares the Topo fix; deployment to the original live Site is separate.
-
-Version 0.4.0 bundles the complete verified zoom 0–12 overview imagery in one
-full APK, with native range reads directly from uncompressed APK assets. No
-separate imagery imports or first-launch extraction are needed.
-
-Version 0.6.0 adds draggable bottom sheets with compact route metrics, larger elevation profiles, saved regions in the logo sidebar and resizable region rectangles. The smaller base APK supports optional import of the six prepared overview ZIPs.
-
-Version 0.7.0 refines sheet and selection performance, supports multiple open routes and combining them, adds maximum-detail offline Topo/PDF atlases, and samples actual tile sizes for download estimates.
-
-Version 0.8.0 exports full-detail Topo maps as one continuous PDF page, restores route summaries with previews and sidebar renaming, and uses a viewport-anchored region frame with map pan/zoom underneath.
+Project notes for coding agents are in [AGENTS.md](AGENTS.md).
