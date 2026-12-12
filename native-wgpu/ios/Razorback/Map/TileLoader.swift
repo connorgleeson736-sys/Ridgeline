@@ -166,7 +166,11 @@ final class TileLoader {
         warm.removeAll(); warmFor = nil
     }
 
-    static let imageLimit = 96, geometryLimit = 48
+    /// Tiles a view may want at once, as Android's (memoryClass / 2, at most 128, and half
+    /// that of terrain): 128 and 64 on every phone with 3 GB or more (an iPhone 8's 2 GB:
+    /// 96 and 48). Fewer made a zoomed-in or tilted view plan coarser tiles to fit.
+    static let imageLimit = ProcessInfo.processInfo.physicalMemory >= 3 << 30 ? 128 : 96
+    static let geometryLimit = imageLimit / 2
     init(_ assets: AssetSource) {
         self.assets = assets
         let defaults = assets.data("map-defaults.json").flatMap { try? JSONObject(String(decoding: $0, as: UTF8.self)) }
