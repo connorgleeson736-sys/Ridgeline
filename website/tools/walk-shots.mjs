@@ -83,8 +83,7 @@ await ready();
 await page.evaluate(() => {
   const m = window.bushlineMap;
   m.setPaintProperty('selection-halo', 'line-width', 8);
-  // The sea past the imagery's edge as the sea, not the map's pale ground.
-  m.setPaintProperty('background', 'background-color', '#7a979b'); m.setPaintProperty('selection-line', 'line-width', 4.5);
+  m.setPaintProperty('selection-line', 'line-width', 4.5);
 });
 
 let n = 0;
