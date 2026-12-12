@@ -1,0 +1,142 @@
+# The iOS app for iPhones, signed and uploaded to TestFlight (App Store Connect).
+# Runs on a push to the development branch whose commit message contains [testflight]
+# (or by hand, once this file is on the default branch). Every run is a new build number.
+#
+# Signing is automatic (Xcode's cloud-managed certificate and profile), done with an
+# App Store Connect API key, so no certificate or profile is kept in the repository.
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   APPLE_TEAM_ID         the 10-character Team ID (developer.apple.com > Membership)
+#   ASC_KEY_ID            the API key's Key ID
+#   ASC_ISSUER_ID         the Issuer ID shown above the keys list
+#   ASC_PRIVATE_KEY       the whole AuthKey_<KeyID>.p8 file, BEGIN and END lines included
+#   LINZ_API_KEY          as for the other builds
+# The API key needs the Admin role, which is what allows cloud-managed signing.
+name: TestFlight
+on:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+  workflow_dispatch:
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+jobs:
+  upload:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[testflight]')
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Secrets are set
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          LINZ_API_KEY: ${{ secrets.LINZ_API_KEY }}
+        run: |
+          missing=0
+          for n in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY LINZ_API_KEY; do
+            if [ -z "$(printenv $n | tr -d '[:space:]')" ]; then echo "::error title=Missing secret::$n is not set"; missing=1; fi
+          done
+          printenv ASC_PRIVATE_KEY | grep -q "BEGIN PRIVATE KEY" || { echo "::error title=ASC_PRIVATE_KEY::should be the whole .p8 file, BEGIN PRIVATE KEY line included"; missing=1; }
+          exit $missing
+      - name: Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
+          rustup target add aarch64-apple-ios
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native-wgpu/target
+          key: rust-ios-${{ hashFiles('native-wgpu/Cargo.lock') }}-${{ hashFiles('native-wgpu/renderer/**', 'native-wgpu/core/**') }}
+          restore-keys: rust-ios-${{ hashFiles('native-wgpu/Cargo.lock') }}-
+      - name: Renderer (static library for iPhone)
+        working-directory: native-wgpu
+        run: cargo rustc --locked -p ridgeline-renderer --lib --release --target aarch64-apple-ios --crate-type staticlib
+      - name: The app's data (as the Android build packages it)
+        run: |
+          RIDGELINE_BUNDLE_OVERVIEWS=0 node native-wgpu/tools/package-assets.mjs
+          git checkout -- native-wgpu/android/app/src/main/assets/imagery-boundary.geojson
+      - name: Project
+        working-directory: native-wgpu/ios
+        run: |
+          brew install xcodegen >/dev/null
+          xcodegen generate
+      - name: API key
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          K="$RUNNER_TEMP/AuthKey_$(printf %s "$ASC_KEY_ID" | tr -d '[:space:]').p8"
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$K"; chmod 600 "$K"
+          echo "ASC_KEY_PATH=$K" >> "$GITHUB_ENV"
+      - name: Archive (Release, signed)
+        working-directory: native-wgpu/ios
+        timeout-minutes: 40
+        env:
+          LINZ_API_KEY: ${{ secrets.LINZ_API_KEY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          # The version is Android's (0.1.117); the build number this workflow's run number.
+          VERSION=$(grep -o 'versionName="[^"]*"' ../android/app/build.gradle.kts | cut -d'"' -f2 | sed 's/-razorback//')
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Version $VERSION, build ${{ github.run_number }}"
+          xcodebuild archive -project Razorback.xcodeproj -scheme Razorback -configuration Release \
+            -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Razorback.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$(printf %s "$ASC_KEY_ID" | tr -d '[:space:]')" \
+            -authenticationKeyIssuerID "$(printf %s "$ASC_ISSUER_ID" | tr -d '[:space:]')" \
+            DEVELOPMENT_TEAM="$(printf %s "$APPLE_TEAM_ID" | tr -d '[:space:]')" CODE_SIGN_STYLE=Automatic \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            LINZ_API_KEY="$(printf %s "$LINZ_API_KEY" | tr -d '[:space:]')" \
+            2>&1 | tee "$RUNNER_TEMP/archive.log" | grep -E "error:|warning: .*(sign|provision)|\*\* ARCHIVE" || true
+          grep -q "\*\* ARCHIVE SUCCEEDED \*\*" "$RUNNER_TEMP/archive.log"
+      - name: Export and upload to TestFlight
+        working-directory: native-wgpu/ios
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          cat > "$RUNNER_TEMP/export.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$(printf %s "$APPLE_TEAM_ID" | tr -d '[:space:]')</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+            <key>testFlightInternalTestingOnly</key><false/>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Razorback.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$(printf %s "$ASC_KEY_ID" | tr -d '[:space:]')" \
+            -authenticationKeyIssuerID "$(printf %s "$ASC_ISSUER_ID" | tr -d '[:space:]')" \
+            2>&1 | tee "$RUNNER_TEMP/export.log" | grep -vE "^\s*$" | tail -40
+          grep -qE "\*\* EXPORT SUCCEEDED \*\*|Upload succeeded" "$RUNNER_TEMP/export.log"
+          echo "::notice title=TestFlight::Razorback Maps $VERSION (${{ github.run_number }}) uploaded. It appears in App Store Connect > TestFlight once Apple has processed it (usually 5-30 minutes)."
+      - name: Remove the API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: testflight-logs
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/archive.log
+            ${{ runner.temp }}/export.log
