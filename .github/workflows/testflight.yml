@@ -11,6 +11,8 @@
 #   ASC_PRIVATE_KEY       the whole AuthKey_<KeyID>.p8 file, BEGIN and END lines included
 #   LINZ_API_KEY          as for the other builds
 # The API key needs the Admin role, which is what allows cloud-managed signing.
+# After an upload: App Store Connect > TestFlight > Internal Testing adds testers, who
+# install it with Apple's TestFlight app.
 name: TestFlight
 on:
   push:
