@@ -43,6 +43,9 @@ final class TileLoader {
     /// Finished tiles kept in memory (RamCacheBudget's prepared share): a tile the
     /// renderer dropped, or a view returned to, is ready again with no work.
     private let ramTiles: ByteLRU<Source>
+    /// Counts style changes of each kind (terrain, imagery): a tile begun before one is
+    /// the old map's, so it is neither kept nor shown (Sources do not name the layer).
+    private var generations: [Bool: Int] = [true: 0, false: 0]
     /// Elevation rasters kept decoded (RamCacheBudget's decoded share, 256 KiB each).
     private var decodedLimit = 96
     /// Concurrent downloads (Layers > Advanced): while moving, while still, and out of view.
@@ -447,10 +450,19 @@ final class TileLoader {
         }
     }
     private func load(_ source: Source, _ op: Operation) {
+        lock.lock(); let generation = generations[source.geometry]!; lock.unlock()
         do {
             let bytes = source.geometry ? try geometry(source.id, op) : try image(source.id)
+            lock.lock()
+            if generations[source.geometry]! != generation {
+                // Made for the map before a style change: dropped.
+                if jobs[source] === op { jobs[source] = nil }
+                lock.unlock()
+                if source.geometry { releaseInterior(source.id, withdraw: true) }
+                return
+            }
             ramTiles.put(source, bytes)
-            lock.lock(); jobs[source] = nil; failures[source] = nil; attempts[source] = nil
+            jobs[source] = nil; failures[source] = nil; attempts[source] = nil
             // A prediction waits in the RAM cache until the view wants it.
             let prediction = predicted.remove(source) != nil
             if !op.isCancelled && !prediction { ready.append(Ready(source: source, bytes: bytes)) }
@@ -495,6 +507,10 @@ final class TileLoader {
         let images = before.base != after.base || before.natural != after.natural || (after.base == .TOPO && before.topoSwitch.bitPattern != after.topoSwitch.bitPattern)
         lock.lock()
         for (source, op) in jobs where source.geometry ? geometry : images { op.cancel(); jobs[source] = nil }
+        if geometry { generations[true]! += 1 }
+        if images { generations[false]! += 1 }
+        // The RAM tile cache holds the old map's tiles under the same names.
+        if geometry || images { ramTiles.removeAll { $0.geometry ? geometry : images } }
         warm = warm.filter { !($0.geometry ? geometry : images) }; warmFor = nil
         ready.removeAll { $0.source.geometry ? geometry : images }
         failures.removeAll()

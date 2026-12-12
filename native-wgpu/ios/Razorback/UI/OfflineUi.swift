@@ -241,13 +241,22 @@ final class OfflineUi: NSObject {
         // A closed page forgets its name: the next download starts without one.
         if endEdit { regionName = ""; nameField = nil }
         stopPainting(); removeFrame(); hintView?.removeFromSuperview(); hintView = nil; mapKey?.removeFromSuperview(); mapKey = nil
-        if bar != nil { onCover(0); onInset(0) }
+        if bar != nil { onInset(0) }
         // Closed, the bar slides down off the screen (a page opening in its place removes it at once).
+        // The map follows it down, as the other bars', rather than jumping back at once.
         if let v = bar {
             leaving = v; v.isUserInteractionEnabled = false
-            UIView.animate(withDuration: SheetMotion.closeTime, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+            let start = v.bounds.height - (v.layer.presentation() ?? v.layer).affineTransform().ty
+            closeFollower.follow(v, for: SheetMotion.closeTime) { [weak self, weak v] ty in
+                guard let self = self, let v = v, self.leaving === v, self.bar == nil else { return }
+                self.onCover(max(0, min(start, v.bounds.height - ty)))
+            }
+            SheetMotion.animate(SheetMotion.closeTime, {
                 v.transform = CGAffineTransform(translationX: 0, y: v.bounds.height + 12)
-            }) { [weak self] _ in if self?.leaving === v { self?.leaving = nil }; v.removeFromSuperview() }
+            }) { [weak self] _ in
+                if self?.leaving === v { self?.leaving = nil; if self?.bar == nil { self?.onCover(0) } }
+                v.removeFromSuperview()
+            }
         }
         bar = nil; footers.removeAll()
         tintSource = nil; tintTimer?.invalidate(); tintTimer = nil
@@ -546,6 +555,7 @@ final class OfflineUi: NSObject {
     }
     /// A closed bar sliding away.
     private var leaving: UIView?
+    private let closeFollower = SlideFollower()
     static let GRIP: CGFloat = 28
     static let DRAG_ZONE: CGFloat = 114
     /// The Te Araroa page's tall stop: its content up to this much of the screen.
@@ -579,7 +589,7 @@ final class OfflineUi: NSObject {
             return at.y < OfflineUi.DRAG_ZONE && abs(v.y) > abs(v.x) * 1.2
         }
         private func settle(_ y: CGFloat) {
-            UIView.animate(withDuration: SheetMotion.slideTime, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: { self.panel?.transform = CGAffineTransform(translationX: 0, y: y) }) { _ in self.slideTy = nil; self.onMove() }
+            SheetMotion.animate({ self.panel?.transform = CGAffineTransform(translationX: 0, y: y) }) { _ in self.slideTy = nil; self.onMove() }
             // The map follows the bar as it springs to its stop, as on Android.
             guard let p = panel else { return }
             slide.follow(p, for: SheetMotion.slideTime) { [weak self] ty in self?.slideTy = ty; self?.onMove(); self?.slideTy = nil }

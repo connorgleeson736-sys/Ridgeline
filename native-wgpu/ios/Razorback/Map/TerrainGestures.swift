@@ -16,6 +16,9 @@ final class TerrainGestures {
     private var tilting = false
     private var coast: (start: CFTimeInterval, coast: GestureMotion.Coast, x: Double, y: Double, zoom: Double, bearing: Float, pitch: Float, curve: (Double, Double, Double, Double))?
     private var lastTap: (time: CFTimeInterval, x: Double, y: Double)?
+    /// Two fingers lifting one after the other (Android's MultiRelease): the pinch's own
+    /// coast, kept for the last finger if it lifts within 60 ms.
+    private var multiRelease: (time: CFTimeInterval, coast: GestureMotion.Coast, anchor: CameraMath.Anchor, x: Double, y: Double, zoom: Double, bearing: Float, pitch: Float)?
     private var downAt: (time: CFTimeInterval, x: Double, y: Double)?
     var maxZoom = 19.0
     /// A single tap, once no second tap followed (pixels; Android's onSingleTapConfirmed).
@@ -65,9 +68,12 @@ final class TerrainGestures {
     private func now() -> Int64 { Int64(CACurrentMediaTime() * 1000) }
     private func record() { motion.record(.init(time: now(), x: touchX / scale, y: touchY / scale, zoom: touchZoom, bearing: Double(touchBearing), pitch: Double(touchPitch))) }
 
-    private func begin(_ x: Double, _ y: Double, keepMotion: Bool = false) {
-        coast = nil
-        if !keepMotion { motion.clear() }
+    /// A new gesture from the fingers now down. The motion samples start again, as on
+    /// Android: samples from before a finger went down or lifted would read the jump
+    /// from the old focus to the new one as a fling.
+    private func begin(_ x: Double, _ y: Double) {
+        coast = nil; multiRelease = nil
+        motion.clear()
         active = true
         let pose = view.pose
         touchX = x; touchY = y; touchZoom = pose.zoom; touchBearing = pose.bearing; touchPitch = pose.pitch
@@ -116,7 +122,7 @@ final class TerrainGestures {
             begin(x, y)
         } else if touches.count >= 2 {
             tilting = false; downAt = nil; pendingTap?.cancel(); pendingTap = nil
-            let f = focus(); begin(f.0, f.1, keepMotion: true)
+            let f = focus(); begin(f.0, f.1)
             let a = pixels(touches[0]), b = pixels(touches[1])
             twoFingers.start(a.0 / scale, a.1 / scale, b.0 / scale, b.1 / scale)
         }
@@ -206,12 +212,24 @@ final class TerrainGestures {
                 pendingTap?.cancel(); pendingTap = tap
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: tap)
             }
+            if let m = multiRelease, CACurrentMediaTime() - m.time <= 0.06 {
+                // The second finger of a pinch, just after the first: the pinch's coast.
+                multiRelease = nil; anchor = m.anchor
+                touchX = m.x; touchY = m.y; touchZoom = m.zoom; touchBearing = m.bearing; touchPitch = m.pitch
+                startCoast(m.coast, inertia: true); return
+            }
+            multiRelease = nil
             if let c = motion.finish(now()) { startCoast(c, inertia: true) } else { end() }
             return
         }
+        let release: (time: CFTimeInterval, coast: GestureMotion.Coast, anchor: CameraMath.Anchor, x: Double, y: Double, zoom: Double, bearing: Float, pitch: Float)?
+        if touches.count == 2, !cancelled, let c = motion.finish(now()), let a = anchor {
+            release = (CACurrentMediaTime(), c, a, touchX, touchY, touchZoom, touchBearing, touchPitch)
+        } else { release = nil }
         touches = remaining
         // A finger lifted: carry on from the others as if they had just gone down.
-        let f = focus(); begin(f.0, f.1, keepMotion: true)
+        let f = focus(); begin(f.0, f.1)
+        multiRelease = release
         if touches.count >= 2 { let a = pixels(touches[0]), b = pixels(touches[1]); twoFingers.start(a.0 / scale, a.1 / scale, b.0 / scale, b.1 / scale) }
     }
     private func end() { active = false; anchor = nil; view.gestureEnded() }

@@ -199,7 +199,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
             guard let self = self, self.closing else { return }
             let h = max(0, self.panel.bounds.height - ty); self.onCover(h); self.onInset(h)
         }
-        UIView.animate(withDuration: SheetMotion.closeTime, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+        SheetMotion.animate(SheetMotion.closeTime, {
             self.panel.transform = CGAffineTransform(translationX: 0, y: self.panel.bounds.height + 12)
         }) { [weak self] _ in
             guard let self = self, self.closing else { return }

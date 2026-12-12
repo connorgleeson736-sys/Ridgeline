@@ -30,11 +30,18 @@ enum SheetMotion {
         return next.coerceIn(0, stops.count - 1)
     }
 
+    /// Every bar's slide: Android's DecelerateInterpolator(1.6), fast at once and easing
+    /// into the stop (UIKit's ease-out starts too gently, so a bar seemed to lag the finger).
+    /// Property animations are additive: a slide that interrupts another carries its speed on.
+    static func animate(_ duration: TimeInterval = slideTime, _ animations: @escaping () -> Void, completion: ((Bool) -> Void)? = nil) {
+        let a = UIViewPropertyAnimator(duration: duration, controlPoint1: CGPoint(x: 0.33, y: 1), controlPoint2: CGPoint(x: 0.68, y: 1), animations: animations)
+        a.isUserInteractionEnabled = true
+        a.addCompletion { position in completion?(position == .end) }
+        a.startAnimation()
+    }
     /// Slides [view] to a vertical shift of [ty]; [follow] each frame as drawn, [end] once there.
     static func slide(_ view: UIView, to ty: CGFloat, duration: TimeInterval = slideTime, follower: SlideFollower, follow: @escaping (CGFloat) -> Void, end: (() -> Void)? = nil) {
-        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
-            view.transform = CGAffineTransform(translationX: 0, y: ty)
-        }) { _ in end?() }
+        animate(duration, { view.transform = CGAffineTransform(translationX: 0, y: ty) }) { _ in end?() }
         follower.follow(view, for: duration, follow)
     }
 }

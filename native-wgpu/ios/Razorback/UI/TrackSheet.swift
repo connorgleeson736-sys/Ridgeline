@@ -33,7 +33,10 @@ final class TrackSheet: NSObject {
     // ---- Views ----
     let panel = UIView()
     private let skirt = UIView()
-    private let top = UIView()
+    private let top = LayoutWatch()
+    /// The compact stop last placed at: the header or the figures growing (a subtitle,
+    /// two-line figures, a larger font) places the sheet again, as Android's layout listener.
+    private var placedCompact: CGFloat = 0
     private let grip = UIView()
     let header = NativeUi.column()
     let photo = UIImageView()
@@ -153,7 +156,7 @@ final class TrackSheet: NSObject {
         for s in stats { s.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true; statsRow.addArrangedSubview(s) }
         // The page below the name: figures, chart, parts, text, huts, sections, links.
         func spaced(_ v: UIView, _ topGap: CGFloat, _ height: CGFloat? = nil) {
-            let wrap = UIView(); wrap.pin(v, top: topGap, leading: 0, bottom: 0, trailing: 0)
+            let wrap = v === statsRow ? LayoutWatch() : UIView(); wrap.pin(v, top: topGap, leading: 0, bottom: 0, trailing: 0)
             if let h = height { v.heightAnchor.constraint(equalToConstant: h).isActive = true }
             wrap.isHidden = v.isHidden
             body.addArrangedSubview(wrap); wrappers[ObjectIdentifier(v)] = wrap
@@ -194,6 +197,12 @@ final class TrackSheet: NSObject {
         }
         chart.onLeave = { [weak self] in self?.onPoint(nil); self?.onRange([]) }
         chart.message = ""
+        let refit: () -> Void = { [weak self] in
+            guard let self = self, self.visible, !self.dragging, self.level < 2, abs(self.compact() - self.placedCompact) > 0.5 else { return }
+            self.place(true)
+        }
+        top.onLayout = refit
+        (wrappers[ObjectIdentifier(statsRow)] as? LayoutWatch)?.onLayout = refit
     }
     private var wrappers: [ObjectIdentifier: UIView] = [:]
     /// Shows or hides a page element (with its spacing).
@@ -226,7 +235,8 @@ final class TrackSheet: NSObject {
     /// Collapsed: the name and photo, and the figures below them.
     private func compact() -> CGFloat {
         let headerHeight = header.bounds.height > 0 ? header.bounds.height + 10 : 74
-        let figures = shown(statsRow) ? (statsRow.bounds.height > 0 ? statsRow.bounds.height : 44) + 10 : 0
+        // The figures and the gap below them (8: the chart starts there, none of it showing).
+        let figures = shown(statsRow) ? (statsRow.bounds.height > 0 ? statsRow.bounds.height : 44) + 8 : 0
         return 28 + headerHeight + figures
     }
     /// Middle: the chart and the chips below it, with the map still usable above.
@@ -240,15 +250,14 @@ final class TrackSheet: NSObject {
         root.layoutIfNeeded()
         if heightConstraint?.constant != full() { heightConstraint?.constant = full(); root.layoutIfNeeded() }
         let shown = stop(level), target = max(0, full() - shown)
+        placedCompact = compact()
         onInset(shown)
         // Below the middle stop its lower part is off screen: its page ends that much lower down.
         bodyScroll.contentInset.bottom = target
         if animate {
-            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]) {
-                self.panel.transform = CGAffineTransform(translationX: 0, y: target)
-            }
+            SheetMotion.animate { self.panel.transform = CGAffineTransform(translationX: 0, y: target) }
             // The map and its chrome follow the sheet's top as it slides.
-            slide.follow(panel, for: 0.22) { [weak self] ty in self?.cover(ty) }
+            slide.follow(panel, for: SheetMotion.slideTime) { [weak self] ty in self?.cover(ty) }
         } else { slide.stop(); panel.transform = CGAffineTransform(translationX: 0, y: target); cover() }
         grip.accessibilityLabel = level == 2 ? "Collapse track summary" : "Expand track summary"
     }
@@ -442,7 +451,7 @@ final class TrackSheet: NSObject {
         visible = false; request += 1; loader.cancelTrackProfile(); onLine(nil, nil); onPoint(nil); onRange([]); chart.clearInspection()
         onInset(0); onClosed()
         let full = self.full()
-        UIView.animate(withDuration: SheetMotion.closeTime, animations: { self.panel.transform = CGAffineTransform(translationX: 0, y: full) }) { _ in
+        SheetMotion.animate(SheetMotion.closeTime, { self.panel.transform = CGAffineTransform(translationX: 0, y: full) }) { _ in
             if !self.visible { self.slide.stop(); self.panel.isHidden = true }
             self.onCover(0); self.onClosed()
         }
@@ -861,3 +870,13 @@ final class TrackSheet: NSObject {
     }
 }
 
+
+/// A view that says when it is laid out (its size or its children's changed).
+final class LayoutWatch: UIView {
+    var onLayout: (() -> Void)?
+    private var last: CGSize = .zero
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.size != last { last = bounds.size; DispatchQueue.main.async { [weak self] in self?.onLayout?() } }
+    }
+}
