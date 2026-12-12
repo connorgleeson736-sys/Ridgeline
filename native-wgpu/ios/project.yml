@@ -31,6 +31,9 @@ targets:
       properties:
         CFBundleDisplayName: Razorback Maps
         CFBundleName: Razorback
+        # From the build settings: the TestFlight workflow sets both (Android's version, its run number).
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
           UIColorName: ""
         UISupportedInterfaceOrientations:
