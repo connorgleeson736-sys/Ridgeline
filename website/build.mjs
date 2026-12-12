@@ -355,8 +355,27 @@ writeFileSync(join(out, '_headers'), `/*
 // the map (each place's own page still opens it). /te-araroa/ is the trail's page.
 const moved = [['/map', '/'], ['/planner', '/'], ['/app', '/about/#app'], ['/support', '/about/#support'], ['/privacy', '/about/#privacy'], ['/credits', '/about/#credits'], ['/walks', '/'], ['/huts', '/']];
 writeFileSync(join(out, '_redirects'), moved.flatMap(([from, to]) => [`${from} ${to} 301`, `${from}/ ${to} 301`]).join('\n') + '\n');
-const urls = pages.filter((p) => !p.startsWith('404')).map((p) => SITE.domain + '/' + p.replace(/index\.html$/, ''));
-writeFileSync(join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${u}</loc></url>`).join('\n')}\n</urlset>\n`);
+// The sitemap: each page, when its content last changed (data/page-dates.json, kept by
+// production builds: a page's text hashed without the build's asset versions), and its
+// own picture (a walk's 3D picture on the tiles host), so search engines find new ones.
+const datesFile = join(here, 'data/page-dates.json');
+const keepDates = SITE.domain === 'https://razorbackmaps.co.nz';
+const dates = existsSync(datesFile) ? JSON.parse(readFileSync(datesFile, 'utf8')) : null;
+const nextDates = {}, today = new Date().toISOString().slice(0, 10);
+const xml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const entries = pages.filter((p) => !p.startsWith('404')).map((p) => {
+  const html = readFileSync(join(out, p), 'utf8');
+  const hash = createHash('sha256').update(html.replace(/\/(js|css|data)\/[0-9a-f]{10}\//g, '/$1/')).digest('hex').slice(0, 16);
+  const was = dates?.[p];
+  // First run: no history, so only the pages known to have just changed (a new picture) are dated.
+  const date = was ? (was[0] === hash ? was[1] : today) : (dates || html.includes('/walk-shots/') ? today : null);
+  nextDates[p] = [hash, date];
+  const image = overviewUrl && /<meta property="og:image" content="([^"]+)">/.exec(html)?.[1];
+  const own = image && image.startsWith(`${overviewUrl}/`) ? image.replace(/&amp;/g, '&') : null;
+  return `  <url><loc>${xml(SITE.domain + '/' + p.replace(/index\.html$/, ''))}</loc>${keepDates && date ? `<lastmod>${date}</lastmod>` : ''}${own ? `<image:image><image:loc>${xml(own)}</image:loc></image:image>` : ''}</url>`;
+});
+if (keepDates) writeFileSync(datesFile, JSON.stringify(nextDates, null, 0).replace(/\],"/g, '],\n"') + '\n');
+writeFileSync(join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${entries.join('\n')}\n</urlset>\n`);
 // NOINDEX=1: a test copy (pages.dev) that search engines leave alone.
 writeFileSync(join(out, 'robots.txt'), process.env.NOINDEX ? 'User-agent: *\nDisallow: /\n' : `User-agent: *\nAllow: /\nSitemap: ${SITE.domain}/sitemap.xml\n`);
 console.log(JSON.stringify({ pages: pages.length, js: jsVersion, css: cssVersion, walks: Object.keys(meta).length, overviewTiles: Object.keys(overview.tiles).length, coarse: Object.keys(overview.coarse).length, esri, overviewCorrected, esriKeyed: esri && !!esriKey, tilesPath: overviewTiles }));
