@@ -589,7 +589,7 @@ final class OfflineUi: NSObject {
             return at.y < OfflineUi.DRAG_ZONE && abs(v.y) > abs(v.x) * 1.2
         }
         private func settle(_ y: CGFloat) {
-            SheetMotion.animate({ self.panel?.transform = CGAffineTransform(translationX: 0, y: y) }) { _ in self.slideTy = nil; self.onMove() }
+            SheetMotion.animate(SheetMotion.slideTime, { self.panel?.transform = CGAffineTransform(translationX: 0, y: y) }) { _ in self.slideTy = nil; self.onMove() }
             // The map follows the bar as it springs to its stop, as on Android.
             guard let p = panel else { return }
             slide.follow(p, for: SheetMotion.slideTime) { [weak self] ty in self?.slideTy = ty; self?.onMove(); self?.slideTy = nil }

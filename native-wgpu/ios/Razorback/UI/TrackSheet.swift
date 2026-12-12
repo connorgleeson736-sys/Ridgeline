@@ -156,7 +156,7 @@ final class TrackSheet: NSObject {
         for s in stats { s.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true; statsRow.addArrangedSubview(s) }
         // The page below the name: figures, chart, parts, text, huts, sections, links.
         func spaced(_ v: UIView, _ topGap: CGFloat, _ height: CGFloat? = nil) {
-            let wrap = v === statsRow ? LayoutWatch() : UIView(); wrap.pin(v, top: topGap, leading: 0, bottom: 0, trailing: 0)
+            let wrap: UIView = v === statsRow ? LayoutWatch() : UIView(); wrap.pin(v, top: topGap, leading: 0, bottom: 0, trailing: 0)
             if let h = height { v.heightAnchor.constraint(equalToConstant: h).isActive = true }
             wrap.isHidden = v.isHidden
             body.addArrangedSubview(wrap); wrappers[ObjectIdentifier(v)] = wrap
@@ -255,7 +255,7 @@ final class TrackSheet: NSObject {
         // Below the middle stop its lower part is off screen: its page ends that much lower down.
         bodyScroll.contentInset.bottom = target
         if animate {
-            SheetMotion.animate { self.panel.transform = CGAffineTransform(translationX: 0, y: target) }
+            SheetMotion.animate(SheetMotion.slideTime, { self.panel.transform = CGAffineTransform(translationX: 0, y: target) })
             // The map and its chrome follow the sheet's top as it slides.
             slide.follow(panel, for: SheetMotion.slideTime) { [weak self] ty in self?.cover(ty) }
         } else { slide.stop(); panel.transform = CGAffineTransform(translationX: 0, y: target); cover() }
