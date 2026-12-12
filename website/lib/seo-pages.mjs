@@ -259,7 +259,7 @@ ${hutsNear.length ? `<h3>Huts nearby</h3>${linkList(hutsNear.map(([h, d]) => `<l
       sub: ['DOC walk', w.region].filter(Boolean).join(' · '),
       summary: facts([['Distance', esc(w.distance)], ['Time', esc(w.time)], ['Grade', esc(level)], ['Huts', w.huts.length ? String(w.huts.length) : ''], ['Dogs', esc(w.dogs)]], ' place-summary'),
       jsonld: { '@context': 'https://schema.org', '@graph': [
-        { '@type': 'TouristAttraction', name: w.name, url: `${D}${walkUrl(w)}`, description: strip(about), ...(w.point ? { geo: { '@type': 'GeoCoordinates', latitude: w.point[1], longitude: w.point[0] } } : {}), ...(shot || w.image ? { image: [shot, w.image].filter(Boolean) } : {}), isAccessibleForFree: true, touristType: 'Trampers' },
+        { '@type': 'TouristAttraction', name: w.name, url: `${D}${walkUrl(w)}`, description: strip(about), ...(w.point ? { geo: { '@type': 'GeoCoordinates', latitude: w.point[1], longitude: w.point[0] } } : {}), ...(shot || w.image ? { image: shot || w.image } : {}), isAccessibleForFree: true, touristType: 'Trampers' },
         crumbList([['Razorback Maps', `${D}/`], ...regionCrumb(w.region).map(([n, u]) => [n, `${D}${u}`]), [w.name, `${D}${walkUrl(w)}`]])] } }) });
   }
 
