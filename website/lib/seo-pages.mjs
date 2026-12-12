@@ -107,7 +107,7 @@ const facts = (rows, extra = '') => `<dl class="facts${extra}">${rows.filter(([,
 const crumbList = (items) => ({ '@type': 'BreadcrumbList', itemListElement: items.map(([name, url], i) => ({ '@type': 'ListItem', position: i + 1, name, item: url })) });
 const linkList = (items) => `<ul class="link-list">${items.join('')}</ul>`;
 
-export function buildSeoPages({ here, appAssets, domain, mapHtml }) {
+export function buildSeoPages({ here, appAssets, domain, mapHtml, tilesUrl = '' }) {
   mapTemplate = mapHtml;
   const seoFile = join(here, 'data/seo-data.json.gz');
   if (!existsSync(seoFile)) return [];
@@ -117,6 +117,11 @@ export function buildSeoPages({ here, appAssets, domain, mapHtml }) {
   const compiled = JSON.parse(readFileSync(join(appAssets, 'walks/walks.json'), 'utf8')).walks;
   const ta = existsSync(join(here, 'data/te-araroa.json')) ? JSON.parse(readFileSync(join(here, 'data/te-araroa.json'), 'utf8')) : null;
   const hutPages = existsSync(join(here, 'data/hut-pages.json')) ? JSON.parse(readFileSync(join(here, 'data/hut-pages.json'), 'utf8')) : {};
+  // The walks drawn in 3D (tools/walk-shots.mjs, uploaded to the tiles bucket under walk-shots/).
+  const shotsFile = join(here, 'data/walk-shots.json');
+  const shots = tilesUrl && existsSync(shotsFile) ? JSON.parse(readFileSync(shotsFile, 'utf8')) : { v: 0, walks: [] };
+  const shotOf = new Set(shots.walks);
+  const shotUrl = (guid) => (shotOf.has(guid) ? `${tilesUrl}/walk-shots/${guid}.jpg?v=${shots.v}` : '');
   const taNotes = existsSync(join(here, 'data/te-araroa-sections.json.gz')) ? JSON.parse(gunzipSync(readFileSync(join(here, 'data/te-araroa-sections.json.gz')))) : {};
 
   // ---- Huts ----
@@ -238,21 +243,23 @@ export function buildSeoPages({ here, appAssets, domain, mapHtml }) {
     const desc = `${w.name}: ${[w.distance, w.time, level].filter(Boolean).join(', ')}${w.region ? `, ${w.region}` : ''}. Map in 3D, huts along the way and the elevation profile.`;
     const doc = `https://www.doc.govt.nz/link/${w.guid.replace(/-/g, '')}.aspx`;
     // DOC's own summary of the walk, quoted (credited below).
-    const article = `${w.intro ? `<p class="intro">${esc(w.intro)}</p>` : ''}<h3>About ${esc(the(w.name))}</h3><p>${about}</p>
+    // Its 3D picture first: search results and shared links take it as the page's image.
+    const shot = shotUrl(w.guid);
+    const article = `${shot ? `<img class="place-shot" src="${esc(shot)}" width="800" height="600" alt="${esc(w.name)} in 3D, its track highlighted">` : ''}${w.intro ? `<p class="intro">${esc(w.intro)}</p>` : ''}<h3>About ${esc(the(w.name))}</h3><p>${about}</p>
 ${w.huts.length ? `<h3>Huts on ${esc(the(w.name))}</h3>${linkList(w.huts.map((h) => `<li><a href="${hutUrl(h)}">${esc(h.name)}</a>${h.bookable ? ' <span class="muted">bookable</span>' : ''}</li>`))}` : ''}
 ${secs.length ? `<h3>On Te Araroa</h3>${linkList(secs.map((s) => `<li><a href="${taUrl(s)}">Section ${s.n}: ${esc(s.name)}</a></li>`))}` : ''}
 ${near.length ? `<h3>Walks nearby</h3>${linkList(near.map(([v, d]) => `<li><a href="${walkUrl(v)}">${esc(v.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
 ${hutsNear.length ? `<h3>Huts nearby</h3>${linkList(hutsNear.map(([h, d]) => `<li><a href="${hutUrl(h)}">${esc(h.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
 <p class="fine">Walk details from DOC (CC BY 4.0). <a href="${doc}" rel="noopener">DOC's page for this walk ↗</a></p>`;
     out.push({ rel: `walks/${w.slug}/index.html`, html: mapPage({
-      path: walkUrl(w), title: `${w.name} – 3D map and elevation profile`, description: desc, h1: w.name, image: w.image,
+      path: walkUrl(w), title: `${w.name} – 3D map and elevation profile`, description: desc, h1: w.name, image: shot || w.image,
       open: `w=${w.guid}`, view: viewOf(w.lines, w.point, 12.5), panel: 'walk', article,
       fetches: [`/data/{{dataVersion}}/walks/${w.guid}.json`, '/data/{{dataVersion}}/walks.json', walkQuery(w.guid), walkLineQuery(w.guid)],
       crumbs: [['Razorback Maps', '/'], ...regionCrumb(w.region), [w.name, walkUrl(w)]],
       sub: ['DOC walk', w.region].filter(Boolean).join(' · '),
       summary: facts([['Distance', esc(w.distance)], ['Time', esc(w.time)], ['Grade', esc(level)], ['Huts', w.huts.length ? String(w.huts.length) : ''], ['Dogs', esc(w.dogs)]], ' place-summary'),
       jsonld: { '@context': 'https://schema.org', '@graph': [
-        { '@type': 'TouristAttraction', name: w.name, url: `${D}${walkUrl(w)}`, description: strip(about), ...(w.point ? { geo: { '@type': 'GeoCoordinates', latitude: w.point[1], longitude: w.point[0] } } : {}), ...(w.image ? { image: w.image } : {}), isAccessibleForFree: true, touristType: 'Trampers' },
+        { '@type': 'TouristAttraction', name: w.name, url: `${D}${walkUrl(w)}`, description: strip(about), ...(w.point ? { geo: { '@type': 'GeoCoordinates', latitude: w.point[1], longitude: w.point[0] } } : {}), ...(shot || w.image ? { image: [shot, w.image].filter(Boolean) } : {}), isAccessibleForFree: true, touristType: 'Trampers' },
         crumbList([['Razorback Maps', `${D}/`], ...regionCrumb(w.region).map(([n, u]) => [n, `${D}${u}`]), [w.name, `${D}${walkUrl(w)}`]])] } }) });
   }
 

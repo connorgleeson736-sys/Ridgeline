@@ -455,6 +455,7 @@ body.promo .maplibregl-ctrl-bottom-left, body.promo .maplibregl-ctrl-bottom-righ
 .sheet-body > .place-text { position: static; z-index: auto; width: auto; max-height: none; overflow: visible; background: none; box-shadow: none; border-radius: 0; padding: 4px 0 0; display: block; border-top: 1px solid var(--line); margin-top: 14px; }
 .sheet-body > .place-text .place-close, .sheet-body > .place-text .place-sub, .sheet-body > .place-text .place-summary, .sheet-body > .place-text > .intro { display: none; }
 .sheet-body > .place-text .crumbs ol { margin: 8px 0 2px; }
+.place-shot { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; margin: 4px 0 10px; background: var(--chip); }
 .place-text p { margin: 4px 0 8px; }
 .place-text a { color: var(--link); }
 .place-text .muted { color: var(--muted); }

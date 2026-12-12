@@ -8,7 +8,7 @@
 // Needs Playwright with Chromium; without a GPU, about half a minute a walk.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, statSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join, extname, normalize } from 'node:path';
 
@@ -130,3 +130,10 @@ for (const w of todo) {
 }
 await browser.close();
 server.close();
+// The walks drawn so far, for the build (lib/seo-pages.mjs). Commit it once they are
+// uploaded; bump v when pictures are redrawn (the bucket's copies are cached a year).
+const manifest = join(here, 'data/walk-shots.json');
+const v = existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')).v : 1;
+const drawn = readdirSync(out).filter((f) => /^[0-9a-f-]{36}\.jpg$/.test(f)).map((f) => f.slice(0, 36)).sort();
+writeFileSync(manifest, JSON.stringify({ v: process.env.FRESH ? v + 1 : v, walks: drawn }) + '\n');
+console.log(`data/walk-shots.json: ${drawn.length} walks`);
