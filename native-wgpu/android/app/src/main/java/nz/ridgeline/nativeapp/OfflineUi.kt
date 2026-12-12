@@ -241,7 +241,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private val taWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
     /** Opens the Te Araroa page; with [sectionSlug], on the leg holding that section. [back]:
      * the page it was opened from (its ← returns there). */
-    fun openTeAraroa(sectionSlug:String?,backLabel:String="Back",back:(()->Unit)?=null,fromTab:Int?=null){
+    fun openTeAraroa(sectionSlug:String?,backLabel:String="Back",fromTab:Int?=null,back:(()->Unit)?=null){
         val d=teAraroaData()?:run{Popups.toast(activity,"Te Araroa is still loading. Try again in a moment.",false);return}
         // From the Paint or Region tab, what was painted stays for when that tab comes back.
         closeBar(endEdit=fromTab==null)
@@ -407,7 +407,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             tallFraction=TALL_FRACTION,onTall={on->val screen=(root.height.takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)
                 legsScroll.layoutParams=legsScroll.layoutParams.apply{height=dp(230)+if(on)((TALL_FRACTION-.62f)*screen).toInt() else 0}})
         panelRef[0]=panel
-        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;taBarOpen=true;reopen={openTeAraroa(sectionSlug,backLabel,back)}
+        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;taBarOpen=true;reopen={openTeAraroa(sectionSlug,backLabel,back=back)}
         loader.coverageOverride=true
         fillList();refreshEstimate();showProgress()
         showOnMap(chosen(),true)
