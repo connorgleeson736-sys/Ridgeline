@@ -31,6 +31,19 @@ import { walkFor } from '../core/walks.js';
 import { el, icon, store, toast } from './ui.js';
 import { dataUrl } from './data-url.js';
 
+// A walk, hut or Te Araroa page's text: folded in one small closed row at its panel's foot
+// (a region's text is its whole panel). css/map.css keeps it off the map while the map loads.
+{
+  const b = document.body.dataset, text = document.getElementById('place-text');
+  if (text && b.panel && b.panel !== 'region') {
+    const fold = document.createElement('details'), more = document.createElement('summary');
+    fold.className = 'place-more';
+    more.textContent = `More about this ${b.panel === 'te-araroa' ? 'section' : b.panel}`;
+    fold.append(more, ...text.childNodes);
+    text.append(fold);
+  }
+}
+
 setWorkerUrl('/vendor/maplibre-gl-6.16.0-p1/maplibre-gl-worker.mjs');
 installOverview({ addProtocol });
 installVector({ addProtocol });

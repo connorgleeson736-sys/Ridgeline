@@ -453,8 +453,16 @@ body.promo .maplibregl-ctrl-bottom-left, body.promo .maplibregl-ctrl-bottom-righ
 .place-text .crumbs li + li::before { content: "›"; margin-right: 6px; color: var(--muted); }
 .place-text .crumbs a { color: var(--muted); }
 .sheet-body > .place-text { position: static; z-index: auto; width: auto; max-height: none; overflow: visible; background: none; box-shadow: none; border-radius: 0; padding: 4px 0 0; display: block; border-top: 1px solid var(--line); margin-top: 14px; }
-.sheet-body > .place-text .place-close, .sheet-body > .place-text .place-sub, .sheet-body > .place-text .place-summary, .sheet-body > .place-text > .intro { display: none; }
+.sheet-body > .place-text .place-close, .sheet-body > .place-text .place-sub, .sheet-body > .place-text .place-summary, .sheet-body > .place-text > .intro, .sheet-body > .place-text .place-more > .intro { display: none; }
 .sheet-body > .place-text .crumbs ol { margin: 8px 0 2px; }
+/* Not over the map while it loads: only if the place's panel has not opened in 12 s (a region's is its text). */
+body.map-page:not([data-panel=region]) > .place-text { animation: place-late 0s 12s both; }
+@keyframes place-late { from { visibility: hidden; } to { visibility: visible; } }
+.sheet-body > .place-text:has(> .place-more) { border-top: 0; margin-top: 6px; padding: 0; }
+.place-more > summary { list-style: none; cursor: pointer; font-size: 12px; color: var(--muted); padding: 6px 0; }
+.place-more > summary::-webkit-details-marker { display: none; }
+.place-more > summary::after { content: " ▸"; }
+.place-more[open] > summary::after { content: " ▾"; }
 .place-shot { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; margin: 4px 0 10px; background: var(--chip); }
 .sheet-body > .place-text .place-shot { display: none; }
 .place-text p { margin: 4px 0 8px; }
