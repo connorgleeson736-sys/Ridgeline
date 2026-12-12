@@ -76,7 +76,10 @@ jobs:
           K="$RUNNER_TEMP/AuthKey_$(printf %s "$ASC_KEY_ID" | tr -d '[:space:]').p8"
           printf '%s\n' "$ASC_PRIVATE_KEY" > "$K"; chmod 600 "$K"
           echo "ASC_KEY_PATH=$K" >> "$GITHUB_ENV"
-      - name: Archive (Release, signed)
+      # Archived unsigned: Xcode's automatic signing would sign the archive for
+      # development, which needs a registered iPhone. The export signs it for App Store
+      # distribution (cloud-managed certificate and an App Store profile, no device).
+      - name: Archive (Release)
         working-directory: native-wgpu/ios
         timeout-minutes: 40
         env:
@@ -92,11 +95,8 @@ jobs:
           echo "Version $VERSION, build ${{ github.run_number }}"
           xcodebuild archive -project Razorback.xcodeproj -scheme Razorback -configuration Release \
             -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Razorback.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$(printf %s "$ASC_KEY_ID" | tr -d '[:space:]')" \
-            -authenticationKeyIssuerID "$(printf %s "$ASC_ISSUER_ID" | tr -d '[:space:]')" \
-            DEVELOPMENT_TEAM="$(printf %s "$APPLE_TEAM_ID" | tr -d '[:space:]')" CODE_SIGN_STYLE=Automatic \
+            DEVELOPMENT_TEAM="$(printf %s "$APPLE_TEAM_ID" | tr -d '[:space:]')" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             LINZ_API_KEY="$(printf %s "$LINZ_API_KEY" | tr -d '[:space:]')" \
             2>&1 | tee "$RUNNER_TEMP/archive.log" | grep -E "error:|warning: .*(sign|provision)|\*\* ARCHIVE" || true
