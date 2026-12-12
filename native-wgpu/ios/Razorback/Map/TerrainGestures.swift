@@ -65,7 +65,11 @@ final class TerrainGestures {
 
     private var scale: Double { view.pixelScaleValue }
     private func pixels(_ t: UITouch) -> (Double, Double) { let p = t.location(in: view); return (Double(p.x) * scale, Double(p.y) * scale) }
-    private func now() -> Int64 { Int64(CACurrentMediaTime() * 1000) }
+    /// The time of the touches being handled (UITouch.timestamp, the same clock as
+    /// CACurrentMediaTime), as Android's event times: speeds from when the finger moved.
+    private var eventTime: TimeInterval?
+    private func now() -> Int64 { Int64((eventTime ?? CACurrentMediaTime()) * 1000) }
+    private func stamp(_ touches: Set<UITouch>) { eventTime = touches.map { $0.timestamp }.max() }
     private func record() { motion.record(.init(time: now(), x: touchX / scale, y: touchY / scale, zoom: touchZoom, bearing: Double(touchBearing), pitch: Double(touchPitch))) }
 
     /// A new gesture from the fingers now down. The motion samples start again, as on
@@ -96,6 +100,7 @@ final class TerrainGestures {
     }
 
     func began(_ new: Set<UITouch>) {
+        stamp(new); defer { eventTime = nil }
         for t in new where !touches.contains(where: { $0 === t }) { touches.append(t) }
         if touches.count == 1 && view.paintTouch != nil { let (x, y) = pixels(touches[0]); armHold(x, y) }
         else { disarmHold() }
@@ -128,6 +133,7 @@ final class TerrainGestures {
         }
     }
     func moved(_ changed: Set<UITouch>) {
+        stamp(changed); defer { eventTime = nil }
         if painting, let t = touches.first {
             let (x, y) = pixels(t); view.paintTouch?(TerrainView.PAINT_MOVE, x, y); return
         }
@@ -168,6 +174,7 @@ final class TerrainGestures {
         }
     }
     func ended(_ gone: Set<UITouch>, cancelled: Bool) {
+        stamp(gone); defer { eventTime = nil }
         let remaining = touches.filter { t in !gone.contains(where: { $0 === t }) }
         disarmHold(); disarmPress()
         if painting {

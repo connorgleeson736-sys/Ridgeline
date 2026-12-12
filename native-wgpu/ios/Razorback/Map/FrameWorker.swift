@@ -192,6 +192,10 @@ final class FrameWorker {
                     if next.isFinite && next > pose.elevation + 0.01 { pose = CameraMath.clearTerrain(pose, Int(h), job.pixelScale, Double(next - pose.elevation)) }
                 }
                 result.corrected = pose
+            } else if job.gestureActive && floor.isFinite && floor > pose.elevation + 0.01 {
+                // Mid-gesture the eye keeps its height but never goes below the ground under
+                // it (Android's gestureHeldElevation, raised to the floor); not fed back.
+                pose = pose.copy(elevation: floor)
             }
         }
         let renderStarted = DispatchTime.now().uptimeNanoseconds
