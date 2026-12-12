@@ -96,7 +96,20 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         return (b.east-b.west)*111.32*cos(lat) to (b.north-b.south)*110.57
     }
     /** Back closes the offline bar. */
-    fun back():Boolean{if(bar==null)return false;closeBar();discardDraft();return true}
+    fun back():Boolean{if(bar==null)return false;if(bar===regionBar)closeRegion() else{closeBar();discardDraft()};return true}
+    /** The Paint and Region page's bar (null when another page shows). */
+    private var regionBar:View?=null
+    /** Closing the Paint and Region page: with a painting not yet downloaded or saved, asks first. */
+    private fun closeRegion(){
+        if(area.isEmpty()){closeBar();discardDraft();return}
+        val e=editing
+        if(e!=null)Popups.dialog(activity,"Discard your changes?","Your changes to ${e.name} have not been saved.",buttons=listOf(
+            Popups.Button("Keep editing"),Popups.Button("Discard",Popups.Kind.DANGER){closeBar();discardDraft()}))
+        else Popups.dialog(activity,"Discard this map?","Your painted area hasn't been downloaded or saved as a draft.",buttons=listOf(
+            Popups.Button("Keep editing"),
+            Popups.Button("Save draft"){saveDraft(paintName?.text?.toString().orEmpty());closeBar()},
+            Popups.Button("Discard",Popups.Kind.DANGER){closeBar();discardDraft()}))
+    }
     /** How to open the page shown now again, as it is (set by each page). */
     private var reopen:(()->Unit)?=null
     /** A page put away for a track, waypoint or route tapped over it, and how to bring it back. */
@@ -192,6 +205,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** A saved region's detail key, on the map above its bar. */
     private var mapKey:View?=null
     private fun closeBar(endEdit:Boolean=true){
+        regionBar=null
         if(!reopening)dropParked()
         reopen=null
         if(endEdit){endEditing();discardDraft()}
@@ -222,27 +236,26 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     internal var teAraroaParts:(List<TrackSheet.TaPart>,MapSettings.Base,(Boolean,String)->Unit)->Boolean={_,_,_->false}
     /** Unfinished saved regions (partial), for the warning in the sidebar. */
     var onUnfinished:(Int)->Unit={}
-    private var taScope="ALL";private var taDetail=1;private val taChosen=LinkedHashSet<String>();private var taBarOpen=false
+    private var taDetail=1;private val taOpenIslands=hashSetOf("NI");private val taOpenRegions=HashSet<String>();private var taFocus:TeAraroaOffline.Leg?=null;private val taChosen=LinkedHashSet<String>();private var taBarOpen=false
     private var taEstimate=0L
     private val taWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
     /** Opens the Te Araroa page; with [sectionSlug], on the leg holding that section. [back]:
      * the page it was opened from (its ← returns there). */
-    fun openTeAraroa(sectionSlug:String?,backLabel:String="Back",back:(()->Unit)?=null){
+    fun openTeAraroa(sectionSlug:String?,backLabel:String="Back",back:(()->Unit)?=null,fromTab:Int?=null){
         val d=teAraroaData()?:run{Popups.toast(activity,"Te Araroa is still loading. Try again in a moment.",false);return}
-        closeBar()
+        // From the Paint or Region tab, what was painted stays for when that tab comes back.
+        closeBar(endEdit=fromTab==null)
         if(!loader.mapSettings.state.teAraroa)loader.mapSettings.change{it.copy(teAraroa=true)}
         val legs=TeAraroaOffline.legs(d)
-        sectionSlug?.let{slug->d.bySlug[slug]}?.let{s->legs.firstOrNull{l->minOf(l.end,s.to)-maxOf(l.start,s.from)>.3}}?.let{l->taChosen.clear();taChosen+=l.key;taScope=l.island}
+        sectionSlug?.let{slug->d.bySlug[slug]}?.let{s->legs.firstOrNull{l->minOf(l.end,s.to)-maxOf(l.start,s.from)>.3}}?.let{l->taChosen.clear();taChosen+=l.key;taOpenIslands+=l.island;taFocus=l}
         if(taDetail !in 1..3)taDetail=2
         val content=NativeUi.column(activity)
-        val scopes=listOf("ALL","NI","SI")
         val list=NativeUi.column(activity)
         val estimate=NativeUi.text(activity,"",12.5f).apply{maxLines=3}
         estimate.setOnClickListener{infoCard(estimate,"Saved with these legs",listOf("${photoName(taBase())} photos (your photo map)","NZ Topo50, the whole band along the trail",
             "DOC tracks you can tap, with their profiles","Labels, huts and hut pages","Elevation for 3D and profiles","The Trust’s current alerts"),
             "Te Araroa’s sections, food stops and your own routes are always in the app.")}
         val download=NativeUi.button(activity,"Download",true){}.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD)}
-        fun inScope()=legs.filter{taScope=="ALL"||it.island==taScope}
         fun chosen()=legs.filter{it.key in taChosen}
         fun line(ls:List<TeAraroaOffline.Leg>)=ls.flatMap{TeAraroaOffline.legLine(d,it)}
         val panelRef=arrayOfNulls<View>(1)
@@ -250,7 +263,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // The map: the chosen legs shaded in the detail colours (overview band and detail strip),
         // as Paint shades a painting; with none chosen, the island's trail highlighted.
         fun showOnMap(ls:List<TeAraroaOffline.Leg>,move:Boolean){
-            val l=line(ls.ifEmpty{inScope()})
+            val l=line(ls.ifEmpty{legs.filter{it.island in taOpenIslands}.ifEmpty{legs}})
             if(l.size>=2){onHighlight(l);if(move)terrain.focus(l,13.0,animate=true)}
             val pick=chosen();val detail=taDetail
             if(pick.isEmpty()){tintCells(null);return}
@@ -259,10 +272,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         fun refreshEstimate(){
             val pick=chosen();val detail=taDetail;val generation=++taEstimate
             val ok=pick.isNotEmpty()||downloading;download.isEnabled=ok;download.alpha=if(ok)1f else .45f
-            if(pick.isEmpty()){estimate.setTextColor(NativeUi.muted);estimate.text="Choose legs below.";return}
+            if(pick.isEmpty()){estimate.setTextColor(NativeUi.muted);estimate.text="Tick legs or regions below.";return}
             estimate.setTextColor(NativeUi.ink)
             val km=pick.sumOf{it.length};val lo=Math.round(pick.sumOf{it.days.first});val hi=Math.round(pick.sumOf{it.days.second})
-            val sub="${pick.size} leg${if(pick.size==1)"" else "s"} · ${km.toInt()} km · ${if(hi>lo)"$lo–$hi" else "$hi"} days"
+            val sub="${pick.size} leg${if(pick.size==1)"" else "s"} · ${km.toInt()} km · ${if(hi>lo)"$lo–$hi" else "$hi"} days · ${PaintedArea.NAMES[detail]}"
             twoLines(estimate,"Working out the size…",sub)
             runCatching{taWorker.execute{
                 val parts=TeAraroaOffline.legParts(d,pick,detail,TileLoader.MAX_PAINTED_TILES)
@@ -271,37 +284,103 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                 root.post{if(generation==taEstimate&&open())twoLines(estimate,if(known)String.format(java.util.Locale.ROOT,"About %,.0f MB",mib)else "Size not known yet",sub+(if(parts.size>1)" · ${parts.size} parts" else ""))}
             }}
         }
+        // Which legs are saved, and at what detail: from the saved regions' names ("Te Araroa ·
+        // A → B", a part's own ends) and their painted cells (the strip's detail is their highest).
+        val saved=HashMap<String,Int>()
+        fun legLabel(l:TeAraroaOffline.Leg)="${l.from} to ${l.to}"
+        fun regionOf(l:TeAraroaOffline.Leg)=d.mains.firstOrNull{(l.start+l.end)/2 in it.from..it.to}?.region?.ifBlank{null}?:l.sections.firstOrNull()?.region?.ifBlank{null}?:(if(l.island=="SI")"South Island" else "North Island")
+        val islands=listOf("NI" to "North Island","SI" to "South Island")
+        // Each island's regions in trail order, each with its legs.
+        val groups=islands.map{(isl,_)->val byRegion=LinkedHashMap<String,MutableList<TeAraroaOffline.Leg>>();for(l in legs.filter{it.island==isl})byRegion.getOrPut(regionOf(l)){ArrayList()}+=l;isl to byRegion.toList()}
+        taFocus?.let{f->taOpenRegions+="${f.island}:${regionOf(f)}";taFocus=null}
+        fun savedNote(detail:Int):CharSequence=android.text.SpannableStringBuilder().apply{val k=detail.coerceIn(0,3)
+            append("● ");setSpan(android.text.style.ForegroundColorSpan(PaintedArea.COLORS[k]),0,1,0);append("Saved · ${PaintedArea.NAMES[k]}")}
+        fun tick(state:Int)=TextView(activity).apply{textSize=14f;gravity=Gravity.CENTER;setTextColor(android.graphics.Color.WHITE);setTypeface(null,android.graphics.Typeface.BOLD)
+            text=when(state){2->"✓";1->"–";else->""};importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(5).toFloat();if(state>0)setColor(NativeUi.orange)else{setColor(android.graphics.Color.TRANSPARENT);setStroke(dp(2),NativeUi.hint)}}}
+        fun divider(indent:Int)=View(activity).apply{setBackgroundColor(NativeUi.line);layoutParams=LinearLayout.LayoutParams(-1,1).apply{marginStart=dp(indent)}}
+        // A row: a tick box (its own tap), a name over a muted line, and a chevron or a detail bar.
+        fun row(indent:Int,state:Int,title:String,sub:CharSequence,size:Float,end:View?,onTick:()->Unit,onRow:()->Unit,description:String):View{
+            val r=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(indent),dp(8),0,dp(8));isClickable=true;isFocusable=true;background=NativeUi.pressable(activity,null);contentDescription=description}
+            r.addView(FrameLayout(activity).apply{isClickable=true;setOnClickListener{onTick()};contentDescription=if(state==2)"Unchoose $title" else "Choose $title"
+                addView(tick(state),FrameLayout.LayoutParams(dp(20),dp(20),Gravity.CENTER))},LinearLayout.LayoutParams(dp(36),dp(36)).apply{marginStart=-dp(8)})
+            val text=NativeUi.column(activity)
+            text.addView(NativeUi.text(activity,title,size).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2})
+            text.addView(NativeUi.text(activity,"",11.5f).apply{this.text=sub;setTextColor(NativeUi.muted)},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(1)})
+            r.addView(text,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(4)})
+            if(end!=null)r.addView(end)
+            r.setOnClickListener{onRow()}
+            return r
+        }
+        fun chevron(open:Boolean)=TextView(activity).apply{text=if(open)"⌄" else "›";textSize=17f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);layoutParams=LinearLayout.LayoutParams(dp(28),-2)}
+        fun kmText(ls:List<TeAraroaOffline.Leg>)=String.format(java.util.Locale.ROOT,"%,d km",ls.sumOf{it.length}.toInt())
         fun fillList(){
             list.removeAllViews()
-            for(l in inScope()){
-                val on=l.key in taChosen
-                val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(2),dp(9),0,dp(9));isClickable=true;isFocusable=true;background=NativeUi.pressable(activity,null)}
-                val box=TextView(activity).apply{text=if(on)"✓" else "";textSize=14f;gravity=Gravity.CENTER;setTextColor(android.graphics.Color.WHITE);setTypeface(null,android.graphics.Typeface.BOLD)
-                    background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(6).toFloat();if(on)setColor(NativeUi.orange)else setColor(android.graphics.Color.TRANSPARENT);setStroke(dp(2),if(on)NativeUi.orange else NativeUi.line)}}
-                row.addView(box,LinearLayout.LayoutParams(dp(22),dp(22)))
-                val text=NativeUi.column(activity)
-                text.addView(NativeUi.text(activity,"${l.from} → ${l.to}",13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=2})
-                val days=if(l.days.second-l.days.first<.5)"${Math.round(l.days.second)} days" else "${Math.round(l.days.first)}–${Math.round(l.days.second)} days"
-                text.addView(NativeUi.text(activity,"${l.length.toInt()} km · $days${if(taScope=="ALL")" · ${if(l.island=="SI")"South" else "North"} Island" else ""}",11.5f).apply{setTextColor(NativeUi.detail)})
-                row.addView(text,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(12)})
-                // The chosen detail's colour beside a chosen leg (the map shades it the same).
-                row.addView(View(activity).apply{background=NativeUi.background(activity,if(on)PaintedArea.COLORS[taDetail]else android.graphics.Color.TRANSPARENT,3)},LinearLayout.LayoutParams(dp(6),dp(30)).apply{marginStart=dp(8)})
-                row.contentDescription="${l.from} to ${l.to}, ${l.length.toInt()} kilometres. ${if(on)"Chosen" else "Not chosen"}."
-                // Tap: choose (or unchoose) it, and see it on the map.
-                row.setOnClickListener{if(!taChosen.remove(l.key))taChosen+=l.key;fillList();refreshEstimate();showOnMap(listOf(l),true)}
-                list.addView(row);list.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
+            for((isl,regions) in groups){
+                val all=regions.flatMap{it.second};if(all.isEmpty())continue
+                val open=isl in taOpenIslands;val islandName=islands.first{it.first==isl}.second
+                val picked=all.count{it.key in taChosen};val savedRegions=regions.count{(_,ls)->ls.all{saved[it.key]!=null}}
+                val meta=buildString{append("${regions.size} regions · ${kmText(all)}");if(picked>0)append(" · $picked chosen");if(savedRegions>0)append(" · $savedRegions saved")}
+                // The island: a grey heading that opens and closes.
+                val head=LinearLayout(activity).apply{gravity=Gravity.BOTTOM;setPadding(0,dp(14),0,dp(8));isClickable=true;background=NativeUi.pressable(activity,null)
+                    contentDescription="$islandName, $meta. ${if(open)"Close" else "Open"}"
+                    setOnClickListener{if(!taOpenIslands.remove(isl))taOpenIslands+=isl;fillList();showOnMap(chosen().ifEmpty{all},true)}}
+                val words=NativeUi.column(activity)
+                words.addView(NativeUi.text(activity,islandName,15f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.muted)})
+                words.addView(NativeUi.text(activity,meta,12f).apply{setTextColor(NativeUi.muted)})
+                head.addView(words,LinearLayout.LayoutParams(0,-2,1f))
+                head.addView(TextView(activity).apply{text=if(open)"⌃" else "⌄";textSize=17f;setTextColor(NativeUi.muted);gravity=Gravity.CENTER},LinearLayout.LayoutParams(dp(28),-2))
+                list.addView(head)
+                if(!open)continue
+                for((name,ls) in regions){
+                    val n=ls.count{it.key in taChosen};val state=if(n==0)0 else if(n==ls.size)2 else 1
+                    val key="$isl:$name";val rOpen=key in taOpenRegions
+                    val details=ls.mapNotNull{saved[it.key]}
+                    val sub=android.text.SpannableStringBuilder("${ls.size} leg${if(ls.size==1)"" else "s"} · ${kmText(ls)}")
+                    if(n>0)sub.append(" · $n chosen") else if(details.size==ls.size)sub.append(" · ").append(savedNote(details.minOrNull()!!))
+                    val toggleAll={if(state==2)taChosen-=ls.map{it.key}.toSet() else taChosen+=ls.map{it.key};fillList();refreshEstimate();showOnMap(ls,true)}
+                    list.addView(row(14,state,name,sub,15f,chevron(rOpen),toggleAll,{if(!taOpenRegions.remove(key))taOpenRegions+=key;fillList();showOnMap(ls,true)},
+                        "$name, ${ls.size} legs. ${if(rOpen)"Close" else "Open"}"))
+                    list.addView(divider(14))
+                    if(!rOpen)continue
+                    for(l in ls){
+                        val on=l.key in taChosen
+                        val days=if(l.days.second-l.days.first<.5)"${Math.round(l.days.second)} days" else "${Math.round(l.days.first)}–${Math.round(l.days.second)} days"
+                        val lsub=android.text.SpannableStringBuilder("${l.length.toInt()} km · $days")
+                        saved[l.key]?.let{lsub.append(" · ").append(savedNote(it))}
+                        // The chosen detail's colour beside a chosen leg (the map shades it the same).
+                        val bar=View(activity).apply{background=NativeUi.background(activity,if(on)PaintedArea.COLORS[taDetail]else android.graphics.Color.TRANSPARENT,3);layoutParams=LinearLayout.LayoutParams(dp(6),dp(28)).apply{marginStart=dp(8)}}
+                        val choose={if(!taChosen.remove(l.key))taChosen+=l.key;fillList();refreshEstimate();showOnMap(listOf(l),true)}
+                        list.addView(row(48,if(on)2 else 0,legLabel(l),lsub,14.5f,bar,choose,choose,"${legLabel(l)}, ${l.length.toInt()} kilometres. ${if(on)"Chosen" else "Not chosen"}."))
+                        list.addView(divider(48))
+                    }
+                }
             }
         }
-        val scope=segmented(listOf("Whole trail","North Island","South Island"),{scopes.indexOf(taScope)}){i->
-            taScope=scopes[i];taChosen.retainAll(inScope().map{it.key}.toSet());fillList();refreshEstimate();showOnMap(chosen(),true)}
-        content.addView(label("Detail"))
+        loader.regions{rows->
+            runCatching{taWorker.execute{
+                val found=HashMap<String,Int>()
+                for(r in rows){
+                    if(!r.name.startsWith("Te Araroa · "))continue
+                    val span=r.name.removePrefix("Te Araroa · ").substringBefore(" · part ").split(" → ")
+                    if(span.size!=2)continue
+                    val a=legs.indexOfFirst{it.from==span[0]};val b=legs.indexOfLast{it.to==span[1]}
+                    if(a<0||b<a)continue
+                    val detail=r.metadata?.cells?.let{PaintedArea.decode(it)}?.values?.maxOrNull()?:continue
+                    for(k in a..b){val key=legs[k].key;found[key]=maxOf(found[key]?:0,detail)}
+                }
+                root.post{if(open()){saved.clear();saved.putAll(found);fillList()}}
+            }}
+        }
+        // The offline tabs on top, as on Paint and Region (Te Araroa chosen; the pill slides over from [fromTab]).
+        val tabs=segmented(listOf("Paint","Region","Te Araroa"),{2},from=fromTab){i->if(i<2){topoTab=i==1;root.post{startRegion(fromTab=2)}}}
+        content.addView(NativeUi.text(activity,"Detail for new downloads",14.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.muted);setPadding(dp(2),dp(8),0,dp(6))})
         val cards=LinearLayout(activity).apply{isBaselineAligned=false}
         val detailCards=(1..3).map{k->detailCard(k)}
         fun styleDetails(){for((i,c)in detailCards.withIndex())styleCard(c,i+1==taDetail)}
         for((i,c)in detailCards.withIndex()){c.setOnClickListener{taDetail=i+1;styleDetails();fillList();refreshEstimate();showOnMap(chosen(),false)};cards.addView(c,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(6)})}
         styleDetails();content.addView(cards)
-        content.addView(label("Legs between food stops","Select all" to {taChosen+=inScope().map{it.key};fillList();refreshEstimate();showOnMap(inScope(),true)},"Clear" to {taChosen.clear();fillList();refreshEstimate();showOnMap(emptyList(),false)}),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
-        content.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
+        content.addView(View(activity),LinearLayout.LayoutParams(-1,dp(4)))
         val legsScroll=ScrollView(activity).apply{addView(list)}
         content.addView(legsScroll,LinearLayout.LayoutParams(-1,dp(230)))
         download.setOnClickListener{
@@ -323,8 +402,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         }
         content.addView(footer(estimate,download),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         // The download bar at the foot, under Download, as on every offline page.
-        val heading=if(back==null)NativeUi.text(activity,"Te Araroa offline",13.5f) else null
-        val panel=bottomPanel(heading,"Close Te Araroa offline",.62f,{closeBar();discardDraft()},content,back=back?.let{b->{closeBar();b()}},backLabel=backLabel,under=scope,
+        // No back arrow: the tabs lead to the other offline pages; × closes.
+        val panel=bottomPanel(null,"Close Te Araroa offline",.62f,{closeBar();discardDraft()},content,under=tabs,
             tallFraction=TALL_FRACTION,onTall={on->val screen=(root.height.takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)
                 legsScroll.layoutParams=legsScroll.layoutParams.apply{height=dp(230)+if(on)((TALL_FRACTION-.62f)*screen).toInt() else 0}})
         panelRef[0]=panel
@@ -334,7 +413,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         showOnMap(chosen(),true)
     }
     private fun taBase()=loader.mapSettings.state.let{if(it.base==MapSettings.Base.TOPO)it.lastPhoto else it.base}
-    fun startRegion(){
+    fun startRegion(fromTab:Int?=null){
         closeBar(endEdit=false)
         val content=NativeUi.column(activity)
         val paintPane=paintPane()
@@ -342,18 +421,23 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // The download bar at the foot, under Download (shared by both tabs).
         content.addView(paintPane);content.addView(topoPane);showProgress()
         // Tabs under the heading: Paint, Topo map, and Te Araroa (its own page; ← comes back here).
-        fun select(topo:Boolean){
+        fun select(topo:Boolean,glide:Boolean=false){
             topoTab=topo
+            // Switching tabs: the bar glides to its new height and the page fades in.
+            val p=bar;if(glide&&p!=null)android.transition.TransitionManager.beginDelayedTransition(root,android.transition.TransitionSet()
+                .setOrdering(android.transition.TransitionSet.ORDERING_TOGETHER)
+                .addTransition(android.transition.ChangeBounds().addTarget(p)).addTransition(android.transition.Fade(android.transition.Fade.IN).addTarget(if(topo)topoPane else paintPane))
+                .setDuration(SheetMotion.SLIDE_MS).setInterpolator(SheetMotion.interpolator()))
             paintPane.visibility=if(topo)View.GONE else View.VISIBLE;topoPane.visibility=if(topo)View.VISIBLE else View.GONE
             if(topo){stopPainting();openTopo(topoPane)}else{removeFrame();restoreStyle();topoPane.removeAllViews();startPainting()}
         }
         val e=editing
         // The same tabs while a saved region is edited: it can be redone as a painting or a frame.
-        val tabs=segmented(listOf("Paint","Region","Te Araroa"),{if(topoTab)1 else 0}){i->
-            when(i){0->if(topoTab)select(false);1->if(!topoTab)select(true);else->root.post{openTeAraroa(null,"Offline maps"){startRegion()}}}}
+        val tabs=segmented(listOf("Paint","Region","Te Araroa"),{if(topoTab)1 else 0},from=fromTab){i->
+            when(i){0->if(topoTab)select(false,true);1->if(!topoTab)select(true,true);else->{val from=if(topoTab)1 else 0;root.post{openTeAraroa(null,fromTab=from)}}}}
         val heading=if(e!=null)NativeUi.text(activity,"Editing ${e.name}",13.5f) else null
-        val panel=bottomPanel(heading,"Close offline maps",.5f,{closeBar();discardDraft()},content,under=tabs)
-        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;reopen={startRegion()}
+        val panel=bottomPanel(heading,"Close offline maps",.5f,{closeRegion()},content,under=tabs)
+        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;regionBar=panel;reopen={startRegion()}
         loader.coverageOverride=true
         panel.addOnLayoutChangeListener{_,_,top,_,bottom,_,_,_,_->val h=bottom-top;frame?.let{f->if(h>0&&f.bottomInset!=h){f.bottomInset=h;if(pageSize==CUSTOM)f.custom()else f.page(pageSize,landscape);refreshTopoInfo()}}}
         select(topoTab)
@@ -685,18 +769,19 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         root.postDelayed(hideHint,4000)
     }
     private fun detach(v:View){(v.parent as? ViewGroup)?.removeView(v)}
-    /** "Hold, then drag to paint": shown over the map when the Paint tab opens. */
+    /** "Hold, then drag to paint": shown over the map when the Paint tab opens, below the
+     * map's buttons (clear of 2D/3D and layers), in the light or dark theme, until the first
+     * stroke (or a tap on it). */
     private var paintHintView:View?=null
-    private val hidePaintHint=Runnable{paintHintView?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction{paintHintView?.let{detach(it)};paintHintView=null}?.start()}
+    private val hidePaintHint=Runnable{paintHintView?.let{v->paintHintView=null;v.animate().alpha(0f).setDuration(250).withEndAction{detach(v)}.start()}}
     private fun paintHint(){
         root.removeCallbacks(hidePaintHint);paintHintView?.let{detach(it)}
         val view=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(9),dp(16),dp(9));elevation=dp(6).toFloat()
-            background=NativeUi.background(activity,NativeUi.ink,16)
-            addView(TextView(activity).apply{text="Hold, then drag to paint";textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.onInk)})
+            background=NativeUi.background(activity,NativeUi.glass,18)
+            addView(TextView(activity).apply{text="Hold, then drag to paint";textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.ink)})
             isClickable=true;setOnClickListener{hidePaintHint.run()}}
-        Popups.add(activity,view)
+        root.addView(view,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{topMargin=dp(PAINT_HINT_TOP_DP)})
         paintHintView=view;view.alpha=0f;view.animate().alpha(1f).setDuration(200).start()
-        root.postDelayed(hidePaintHint,5000)
     }
     /** Adds [view] above the map but under the offline bar. */
     private fun addOverMap(view:View){root.addView(view,bar?.let{root.indexOfChild(it)}?.takeIf{it>=0}?:root.childCount,FrameLayout.LayoutParams(-1,-1))}
@@ -790,33 +875,37 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                             tallFraction:Float?=null,onTall:(Boolean)->Unit={}):LinearLayout{
         onOpened()
         // A page replacing another takes its place at once; from closed, it slides up.
-        val replacing=leaving!=null;leaving?.let{it.animate().cancel();root.removeView(it)};leaving=null
+        // The page it replaces stays under it a moment so the bar glides from its height to the new one.
+        val old=leaving;val replacing=old!=null;leaving=null
+        val oldShown=old?.let{it.animate().cancel();(it.height-it.translationY).coerceAtLeast(0f)}?:0f
         var tall=false
         val grip=FrameLayout(activity).apply{contentDescription="Move the panel";isClickable=true}
         var startY=0f;var startT=0f;var moved=false
         lateinit var panelRef:LinearLayout
         val tracker=SheetMotion.Tracker()
-        // Stops: open (and on Te Araroa tall); a firm pull down closes the bar, as every bottom bar.
+        // Stops: lowered (the grip and tabs only), open, and on Te Araroa tall; only × closes.
+        var lowered=false
+        fun peek():Int=(grip.height+(under?.let{if(it.visibility==View.VISIBLE)it.height+dp(6) else 0}?:0)+dp(10)).coerceAtMost(panelRef.height)
         fun begin(rawY:Float){startY=rawY;startT=panelRef.translationY;moved=false;panelRef.animate().cancel();tracker.clear();tracker.add(rawY)}
         // The map keeps to the space above the bar, as with the route and track bars.
         fun report(){if(bar===panelRef){val shown=(panelRef.height-panelRef.translationY).toInt().coerceAtLeast(0);onCover(shown);onInset(shown)}}
-        fun drag(rawY:Float){tracker.add(rawY);val dy=rawY-startY;if(abs(dy)>dp(4))moved=true;panelRef.translationY=(startT+dy).coerceIn(0f,panelRef.height.toFloat());report()}
+        fun drag(rawY:Float){tracker.add(rawY);val dy=rawY-startY;if(abs(dy)>dp(4))moved=true;panelRef.translationY=(startT+dy).coerceIn(0f,(panelRef.height-peek()).toFloat().coerceAtLeast(0f));report()}
         fun setTall(value:Boolean){if(tall==value)return;tall=value;onTall(value);panelRef.requestLayout()}
         fun finish(fromBody:Boolean,rawY:Float){
             tracker.add(rawY)
             val dy=rawY-startY;val h=panelRef.height
             val target=when{
-                // A tap on the grip row: open ⇄ tall (where there is a tall stop).
-                !moved&&!fromBody->{if(tallFraction!=null)setTall(!tall);0f}
+                // A tap on the grip row: lowered → open; open ⇄ tall (where there is a tall stop), else open → lowered.
+                !moved&&!fromBody->{if(lowered){lowered=false}else if(tallFraction!=null)setTall(!tall) else lowered=true;if(lowered)(h-peek()).toFloat() else 0f}
                 // Pulled up from open: the tall stop.
                 tallFraction!=null&&!tall&&dy< -dp(30)->{setTall(true);0f}
                 // Pulled down from the tall stop: open.
                 tall&&dy>dp(30)->{setTall(false);0f}
                 else->{
-                    // As every bar: pulled down firmly it closes; otherwise it springs back open.
-                    val i=SheetMotion.release(intArrayOf(h),h-panelRef.translationY,tracker.speed(),-dy,0,dp(1).toFloat(),true)
-                    if(i<0){close();return}
-                    0f}}
+                    // As every bar: pulled down it lowers to the tabs; up again it opens.
+                    val i=SheetMotion.release(intArrayOf(peek(),h),h-panelRef.translationY,tracker.speed(),-dy,if(startT>1f)0 else 1,dp(1).toFloat(),false)
+                    lowered=i==0;if(lowered)(h-peek()).toFloat() else 0f}}
+            lowered=target>.5f
             SheetMotion.slide(panelRef,target,update={report()})
         }
         val panel=object:LinearLayout(activity){
@@ -860,12 +949,21 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             else->true}}
         if(under!=null)panel.addView(under,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6);marginStart=dp(16);marginEnd=dp(16)})
         val limit={((root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)*(if(tall)tallFraction?:maxFraction else maxFraction)}
-        panel.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->report()}
+        panel.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->if(lowered&&abs(panel.translationY-(panel.height-peek()))>1f)panel.translationY=(panel.height-peek()).toFloat();report()}
         panel.addView(object:ScrollView(activity){override fun onMeasure(w:Int,h:Int){super.onMeasure(w,MeasureSpec.makeMeasureSpec(limit().toInt(),MeasureSpec.AT_MOST))}}.apply{addView(content)},LinearLayout.LayoutParams(-1,-2).apply{marginStart=dp(16);marginEnd=dp(16)})
         // From closed it slides up into place, as every bottom bar.
         if(!replacing)panel.viewTreeObserver.addOnPreDrawListener(object:android.view.ViewTreeObserver.OnPreDrawListener{
             override fun onPreDraw():Boolean{panel.viewTreeObserver.removeOnPreDrawListener(this)
                 if(panel.height>0){panel.translationY=panel.height.toFloat();SheetMotion.slide(panel,0f,update={report()})};return true}})
+        else if(old!=null)panel.viewTreeObserver.addOnPreDrawListener(object:android.view.ViewTreeObserver.OnPreDrawListener{
+            override fun onPreDraw():Boolean{panel.viewTreeObserver.removeOnPreDrawListener(this)
+                val h=panel.height.toFloat()
+                // Taller: it rises from the old page's top. Shorter: the old page slides down behind it.
+                if(h>oldShown+1f){root.removeView(old);panel.translationY=h-oldShown;SheetMotion.slide(panel,0f,update={report()})}
+                else{old.isEnabled=false;SheetMotion.slide(old,(old.height-h).coerceAtLeast(0f),update={}){root.removeView(old)}}
+                // The new page's content fades in.
+                for(k in 1 until panel.childCount){val c=panel.getChildAt(k);if(c!==under){c.alpha=0f;c.animate().alpha(1f).setDuration(SheetMotion.SLIDE_MS).start()}}
+                return true}})
         return panel
     }
     /** A small heading above a group (BRUSH DETAIL), with optional links on the right. */
@@ -886,13 +984,38 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         card.background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(11).toFloat();setColor(NativeUi.surface);setStroke(if(on)dp(2)+dp(1)/2 else dp(1)+dp(1)/2,if(on)NativeUi.ink else NativeUi.line)}
         (card.findViewWithTag<View>("name") as? TextView)?.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
     }
-    /** Segmented choice (tabs, Whole trail / North / South): the chosen one filled. */
-    private fun segmented(labels:List<String>,selected:()->Int,height:Int=34,size:Float=13f,choose:(Int)->Unit):LinearLayout{
-        val row=LinearLayout(activity).apply{background=NativeUi.background(activity,NativeUi.chip,if(height<34)9 else 11);setPadding(dp(3),dp(3),dp(3),dp(3))}
-        val views=labels.map{l->TextView(activity).apply{text=l;textSize=size;gravity=Gravity.CENTER;isClickable=true;maxLines=1}}
-        fun style(){for((i,v)in views.withIndex()){val on=i==selected();v.setTextColor(if(on)NativeUi.onInk else NativeUi.ink);v.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL);v.background=if(on)NativeUi.background(activity,NativeUi.ink,8)else NativeUi.pressable(activity,null)}}
-        for((i,v)in views.withIndex()){v.setOnClickListener{choose(i);style()};row.addView(v,LinearLayout.LayoutParams(0,dp(height),1f))}
-        style();row.tag=Runnable{style()};return row
+    /** Segmented choice (tabs, Line / Brush): the chosen one on a filled pill that slides
+     * to it ([from]: the pill starts there and slides over once laid out). */
+    private fun segmented(labels:List<String>,selected:()->Int,height:Int=34,size:Float=13f,from:Int?=null,choose:(Int)->Unit):LinearLayout{
+        val radius=dp(8).toFloat()
+        val row=object:LinearLayout(activity){
+            val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=NativeUi.ink}
+            var pillX=-1f;var pillW=0f;var anim:android.animation.ValueAnimator?=null
+            val rect=android.graphics.RectF()
+            override fun dispatchDraw(canvas:android.graphics.Canvas){
+                if(pillW>0f){rect.set(pillX,paddingTop.toFloat(),pillX+pillW,(height-paddingBottom).toFloat());canvas.drawRoundRect(rect,radius,radius,paint)}
+                super.dispatchDraw(canvas)
+            }
+            /** The pill to child [i]: slid there, or put there at once. */
+            fun pillTo(i:Int,slide:Boolean){
+                val v=getChildAt(i)?:return;if(v.width==0)return
+                val toX=v.left.toFloat();val toW=v.width.toFloat()
+                anim?.cancel()
+                if(!slide||pillX<0f){pillX=toX;pillW=toW;invalidate();return}
+                val fx=pillX;val fw=pillW
+                anim=android.animation.ValueAnimator.ofFloat(0f,1f).apply{duration=SheetMotion.SLIDE_MS;interpolator=SheetMotion.interpolator()
+                    addUpdateListener{val t=it.animatedValue as Float;pillX=fx+(toX-fx)*t;pillW=fw+(toW-fw)*t;invalidate()};start()}
+            }
+        }.apply{background=NativeUi.background(activity,NativeUi.chip,if(height<34)9 else 11);setPadding(dp(3),dp(3),dp(3),dp(3));setWillNotDraw(false)}
+        val views=labels.map{l->TextView(activity).apply{text=l;textSize=size;gravity=Gravity.CENTER;isClickable=true;maxLines=1;background=NativeUi.pressable(activity,null)}}
+        fun style(slide:Boolean){val sel=selected()
+            for((i,v)in views.withIndex()){val on=i==sel;v.setTextColor(if(on)NativeUi.onInk else NativeUi.ink);v.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)}
+            row.pillTo(sel,slide)}
+        for((i,v)in views.withIndex()){v.setOnClickListener{choose(i);style(true)};row.addView(v,LinearLayout.LayoutParams(0,dp(height),1f))}
+        style(false)
+        // Laid out: the pill in place, or sliding over from [from].
+        row.addOnLayoutChangeListener{_,l,_,r,_,ol,_,orr,_->if(r-l!=orr-ol){val start=from;if(start!=null&&row.pillX<0f&&start!=selected()){row.pillTo(start,false);row.post{row.pillTo(selected(),true)}}else row.pillTo(selected(),false)}}
+        row.tag=Runnable{style(true)};return row
     }
     /** Bold first line (the size), plain second (files, legs). */
     private fun twoLines(view:TextView,head:String,sub:String){
@@ -910,14 +1033,14 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         text.setSpan(android.text.style.ImageSpan(d,android.text.style.DynamicDrawableSpan.ALIGN_BASELINE),at+1,at+2,0)
         return text
     }
-    /** What a download saves, in a small dark card above [anchor]; a tap anywhere closes it. */
+    /** What a download saves, in a small card (light or dark theme) above [anchor]; a tap anywhere closes it. */
     private fun infoCard(anchor:View,title:String,items:List<String>,note:String?=null){
-        val card=NativeUi.column(activity).apply{setPadding(dp(15),dp(13),dp(15),dp(12));background=NativeUi.background(activity,NativeUi.ink,14);elevation=dp(10).toFloat()
-            addView(TextView(activity).apply{text=title;textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.onInk)},LinearLayout.LayoutParams(-2,-2).apply{bottomMargin=dp(6)})
+        val card=NativeUi.column(activity).apply{setPadding(dp(15),dp(13),dp(15),dp(12));background=NativeUi.background(activity,NativeUi.surface,14);elevation=dp(10).toFloat()
+            addView(TextView(activity).apply{text=title;textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.ink)},LinearLayout.LayoutParams(-2,-2).apply{bottomMargin=dp(6)})
             for(item in items)addView(LinearLayout(activity).apply{gravity=Gravity.TOP
                 addView(View(activity).apply{background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(NativeUi.orange)}},LinearLayout.LayoutParams(dp(7),dp(7)).apply{topMargin=dp(6);marginEnd=dp(9)})
-                addView(TextView(activity).apply{text=item;textSize=13f;setTextColor(NativeUi.onInk)})},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
-            if(note!=null)addView(TextView(activity).apply{text=note;textSize=11.5f;setTextColor(NativeUi.onInk);alpha=.7f},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})}
+                addView(TextView(activity).apply{text=item;textSize=13f;setTextColor(NativeUi.ink)})},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
+            if(note!=null)addView(TextView(activity).apply{text=note;textSize=11.5f;setTextColor(NativeUi.ink);alpha=.7f},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})}
         val popup=android.widget.PopupWindow(card,root.width-dp(24),-2,true).apply{isOutsideTouchable=true;elevation=dp(10).toFloat();setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))}
         card.setOnClickListener{popup.dismiss()}
         card.measure(View.MeasureSpec.makeMeasureSpec(root.width-dp(24),View.MeasureSpec.EXACTLY),View.MeasureSpec.UNSPECIFIED)
@@ -1066,7 +1189,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private var lastPickX=0f;private var lastPickY=0f;private var lastGround:DoubleArray?=null
     private fun paintTouch(phase:Int,x:Float,y:Float){
         when(phase){
-            TerrainView.PAINT_START->{if(lineMode){lineMode=false;showBrush();Popups.toast(activity,(if(erasing)"Erasing" else "Painting ${PaintedArea.NAMES[brush]}")+" over the line",false)}
+            TerrainView.PAINT_START->{if(paintHintView!=null)hidePaintHint.run()
+                if(lineMode){lineMode=false;showBrush();Popups.toast(activity,(if(erasing)"Erasing" else "Painting ${PaintedArea.NAMES[brush]}")+" over the line",false)}
                 if(strokeActive){area.end();strokeActive=false};stroke++;area.begin();strokeActive=true;pending=0;closing=null;lastGround=null
                 strokeStart=android.os.SystemClock.uptimeMillis();strokeTravel=0f;lastX=x;lastY=y;pick(x,y);cursor?.show(x,y,brushDp*activity.resources.displayMetrics.density)}
             TerrainView.PAINT_MOVE->{strokeTravel+=hypot(x-lastX,y-lastY);lastX=x;lastY=y;cursor?.show(x,y,brushDp*activity.resources.displayMetrics.density)
@@ -1482,6 +1606,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private companion object{
         /** As the route and track bars (NativeSheet): the grip row, and how far down a drag may start. */
         const val GRIP_DP=28;const val DRAG_ZONE_DP=114
+        /** The paint hint's top: below the layers button (52 + 34) on the map. */
+        const val PAINT_HINT_TOP_DP=96
         /** The Te Araroa page's tall stop: its content up to this much of the screen. */
         const val TALL_FRACTION=.86f
         const val CUSTOM="Custom"

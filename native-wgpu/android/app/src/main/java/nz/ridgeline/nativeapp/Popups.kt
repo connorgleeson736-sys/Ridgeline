@@ -13,7 +13,7 @@ import android.widget.*
 
 /** The app's own menus, dialogs and messages, in its colours and shapes, in place of
  * Android's (PopupMenu, AlertDialog and Toast): a rounded card beside the button for a
- * menu, a rounded card in the middle for a dialog, a small dark pill for a message. */
+ * menu, a rounded card in the middle for a dialog, a small pill for a message; all in the light or dark theme. */
 internal object Popups {
     private fun dp(a:Activity,v:Int)=NativeUi.dp(a,v)
     /** One menu choice; [danger] shows it in red below a line (Delete); [icon] before the label;
@@ -147,10 +147,11 @@ internal object Popups {
         dialog(a,title,view=list,buttons=listOf(Button("Cancel"),Button("Done",Kind.PRIMARY){done(on)}))
     }
 
-    /** A short message: a small dark pill near the foot of the screen, gone after a moment. */
+    /** A short message: a small pill (light or dark theme) at the top of the map, gone after a moment. */
     fun toast(a:Activity,text:CharSequence,long:Boolean=false){
-        val pill=TextView(a).apply{this.text=text;textSize=12.5f;setTextColor(NativeUi.onInk);gravity=Gravity.CENTER;maxLines=4
-            setPadding(dp(a,13),dp(a,7),dp(a,13),dp(a,7));background=NativeUi.background(a,NativeUi.ink,15);elevation=dp(a,10).toFloat();alpha=0f
+        // In the app's light or dark theme (a light pill by day, a dark one at night).
+        val pill=TextView(a).apply{this.text=text;textSize=12.5f;setTextColor(NativeUi.ink);gravity=Gravity.CENTER;maxLines=4
+            setPadding(dp(a,13),dp(a,7),dp(a,13),dp(a,7));background=NativeUi.background(a,NativeUi.glass,15);elevation=dp(a,10).toFloat();alpha=0f
             accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE;tag=TOAST}
         val stack=stack(a)?:return
         // At most three messages at once: the oldest goes.

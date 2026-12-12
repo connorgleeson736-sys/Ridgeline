@@ -136,8 +136,8 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         placeHint?.let{(it.parent as? ViewGroup)?.removeView(it)}
         // One compact line (the words at their size), a little below the top buttons; Cancel in red.
         val view=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(6),dp(12),dp(6));elevation=dp(6).toFloat()
-            background=NativeUi.background(activity,NativeUi.ink,14)
-            addView(TextView(activity).apply{text=words;textSize=13.5f;setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));setTextColor(NativeUi.onInk);maxLines=1;ellipsize=TextUtils.TruncateAt.END},LinearLayout.LayoutParams(0,-2,1f))
+            background=NativeUi.background(activity,NativeUi.glass,14)
+            addView(TextView(activity).apply{text=words;textSize=13.5f;setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));setTextColor(NativeUi.ink);maxLines=1;ellipsize=TextUtils.TruncateAt.END},LinearLayout.LayoutParams(0,-2,1f))
             addView(TextView(activity).apply{text="Cancel";textSize=13.5f;setTypeface(null,Typeface.BOLD);setTextColor(NativeUi.orange);maxLines=1;setPadding(dp(10),0,0,0)})
             isClickable=true;contentDescription="$words. Cancel";setOnClickListener{cancel()}}
         placeHint=view;Popups.add(activity,view)
@@ -193,8 +193,8 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private val recorderChanged:()->Unit={recordingChanged()}
 
     init{
-        // The grip row as every bottom bar's: the handle, × at the end; a firm drag down
-        // closes the bar (a short one springs back).
+        // The grip row as every bottom bar's: the handle, × at the end; dragged down, the
+        // bar lowers to its top row (the × closes it).
         val top=FrameLayout(activity).apply{isClickable=true;contentDescription="Move the panel"}
         top.addView(View(activity).apply{background=NativeUi.background(activity,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER))
         top.addView(close,FrameLayout.LayoutParams(dp(46),dp(SheetMotion.GRIP_DP),Gravity.END))
@@ -213,7 +213,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
             if(android.os.Build.VERSION.SDK_INT>=30){val ime=insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom
                 imeLift=max(0,ime-bars).toFloat();if(!closing)v.translationY=shift-imeLift}
             insets}
-        panel.addOnLayoutChangeListener{_,_,top2,_,bottom,_,oldTop,_,oldBottom->if(panel.visibility==View.VISIBLE&&bottom-top2!=oldBottom-oldTop)reportCover()}
+        panel.addOnLayoutChangeListener{_,_,top2,_,bottom,_,oldTop,_,oldBottom->if(panel.visibility==View.VISIBLE&&bottom-top2!=oldBottom-oldTop){if(lowered&&!closing&&slider?.isRunning!=true){shift=(panel.height-peek()).toFloat();panel.translationY=shift-imeLift};reportCover()}}
         terrain.onPins={points,positions->place(points,positions)}
         planner.interceptTap={x,y->tapped(x,y)}
         waypoints.onChange={rebuildPins();onWaypoints()}
@@ -234,15 +234,21 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private val tracker=SheetMotion.Tracker()
     private fun applyShift(){panel.translationY=shift-imeLift;reportCover()}
     private fun beginDrag(rawY:Float){if(closing)return;slider?.cancel();panel.animate().cancel();dragStartY=rawY;dragStartShift=shift;dragMoved=false;tracker.clear();tracker.add(rawY)}
-    private fun dragTo(rawY:Float){if(closing)return;tracker.add(rawY);val dy=rawY-dragStartY;if(abs(dy)>dp(4))dragMoved=true;shift=(dragStartShift+dy).coerceIn(0f,panel.height.toFloat());applyShift()}
+    private fun dragTo(rawY:Float){if(closing)return;tracker.add(rawY);val dy=rawY-dragStartY;if(abs(dy)>dp(4))dragMoved=true;shift=(dragStartShift+dy).coerceIn(0f,(panel.height-peek()).toFloat().coerceAtLeast(0f));applyShift()}
     private fun endDrag(rawY:Float,cancel:Boolean){
         if(closing)return
         tracker.add(rawY)
-        val target=if(cancel||!dragMoved)0
-            else SheetMotion.release(intArrayOf(panel.height),panel.height-shift,tracker.speed(),dragStartY-rawY,0,dp(1).toFloat(),true)
-        if(target<0){close.performClick();return}
-        slideTo(0f)
+        // A tap on the grip row raises or lowers it; a cancelled drag goes back.
+        val target=if(cancel)(if(lowered)0 else 1) else if(!dragMoved)(if(lowered)1 else 0)
+            else SheetMotion.release(intArrayOf(peek(),panel.height),panel.height-shift,tracker.speed(),dragStartY-rawY,if(lowered)0 else 1,dp(1).toFloat(),false)
+        lowered=target==0&&peek()<panel.height
+        slideTo(if(lowered)(panel.height-peek()).toFloat() else 0f)
     }
+    /** Lowered to its peek: only the grip and the top row show. */
+    private var lowered=false
+    /** Height shown at the peek: the grip and the bar's top row. */
+    private fun peek():Int{val first=(0 until content.childCount).map{content.getChildAt(it)}.firstOrNull{it.visibility==View.VISIBLE}
+        return (dp(SheetMotion.GRIP_DP)+content.paddingTop+(first?.let{it.height+((it.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin?:0)}?:0)+dp(10)).coerceAtMost(panel.height)}
     private var slider:android.animation.ValueAnimator?=null
     private fun slideTo(to:Float){
         slider?.cancel()
@@ -257,7 +263,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         // From closed (or closing), the bar slides up from below the screen.
         val rising=!wasOpen||closing
         if(closing){closing=false;panel.animate().cancel()};slider?.cancel()
-        mode=next;panel.visibility=View.VISIBLE;onPlace=null
+        mode=next;panel.visibility=View.VISIBLE;onPlace=null;lowered=false
         if(rising){shift=0f;panel.translationY=dp(400).toFloat();panel.post{if(!closing){shift=panel.height.toFloat();applyShift();slideTo(0f)}}}else if(shift!=0f)slideTo(0f)
         if(next!=Mode.WAYPOINT)detour=null
         backArrow.visibility=if(detour!=null)View.VISIBLE else View.GONE
@@ -277,7 +283,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         closing=true
         panel.animate().translationY(panel.height.toFloat()+dp(12)).setDuration(SheetMotion.CLOSE_MS).setInterpolator(SheetMotion.interpolator())
             .setUpdateListener{if(closing){val h=(panel.height-panel.translationY).toInt().coerceAtLeast(0);onCover(h);onInset(h)}}
-            .withEndAction{if(closing){closing=false;shift=0f;panel.visibility=View.GONE;content.removeAllViews();panel.translationY=0f;reportCover()}}.start()
+            .withEndAction{if(closing){closing=false;shift=0f;lowered=false;panel.visibility=View.GONE;content.removeAllViews();panel.translationY=0f;reportCover()}}.start()
     }
     fun back():Boolean{
         if(panel.visibility!=View.VISIBLE||closing)return false

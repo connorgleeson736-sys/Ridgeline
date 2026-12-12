@@ -1,8 +1,8 @@
 import UIKit
 
-/// The route bar (NativeSheet.kt). Two stops, as every bottom bar moves (SheetMotion): compact
-/// (stats and tools) and expanded (the chart too). It slides to a stop, a fling carries it on,
-/// and pulled down firmly from compact it closes. The map keeps its size: the bar lies over it
+/// The route bar (NativeSheet.kt). Three stops, as every bottom bar moves (SheetMotion): peek
+/// (the name row only), compact (stats and tools) and expanded (the chart too). It slides to a
+/// stop and a fling carries it on; only the × closes it. The map keeps its size: the bar lies over it
 /// and the map's controls ride its top edge.
 final class NativeSheet: NSObject {
     /// Compact stop: grip, stats and tools.
@@ -35,9 +35,9 @@ final class NativeSheet: NSObject {
     private var titled = false
     private var lowConstraints: [NSLayoutConstraint] = []
     private let skirt = UIView()
-    /// 0 compact, 1 expanded.
-    private var level = 0
-    private var startLevel = 0
+    /// 0 peek, 1 compact, 2 expanded.
+    private var level = 1
+    private var startLevel = 1
     private var dragging = false
     private var visible = false
     private var heightConstraint: NSLayoutConstraint?
@@ -94,12 +94,12 @@ final class NativeSheet: NSObject {
         heightConstraint = panel.heightAnchor.constraint(equalToConstant: NativeSheet.COMPACT_DP); heightConstraint?.isActive = true
     }
     private func inner() -> CGFloat { let h = root.safeAreaLayoutGuide.layoutFrame.height; return h > 0 ? h : UIScreen.main.bounds.height }
-    /// Heights shown at the compact and expanded stops.
+    /// Heights shown at the peek, compact and expanded stops.
     private func stops() -> [CGFloat] {
         let h = inner()
         // At least the stats and tools as laid out, at most half the screen.
         let compact = min(max(NativeSheet.COMPACT_DP, NativeSheet.GRIP_DP + compactContent()), (h * 0.5).rounded())
-        return [compact, min(h - 80, max(compact + 80, (h * 0.64).rounded()))]
+        return [NativeSheet.GRIP_DP + 10, compact, min(h - 80, max(compact + 80, (h * 0.64).rounded()))]
     }
     private func laidOut() -> CGFloat { heightConstraint?.constant ?? NativeSheet.COMPACT_DP }
     private func drawnShift() -> CGFloat { (panel.layer.presentation() ?? panel.layer).affineTransform().ty }
@@ -107,7 +107,7 @@ final class NativeSheet: NSObject {
     private func height(_ h: CGFloat) { if heightConstraint?.constant != h { heightConstraint?.constant = h; root.layoutIfNeeded() } }
     private func shift(_ ty: CGFloat) { panel.transform = CGAffineTransform(translationX: 0, y: ty) }
     private func coverNow(_ ty: CGFloat) { onCover(panel.isHidden ? 0 : max(0, laidOut() - ty)) }
-    func expanded() -> Bool { level == 1 }
+    func expanded() -> Bool { level == 2 }
     /// Applies the current stop again (map size and cover).
     func refresh() { settle(level, animate: false) }
     func show(_ value: Bool) {
@@ -115,10 +115,10 @@ final class NativeSheet: NSObject {
         visible = value
         if value {
             // Slides up from below the screen to compact.
-            panel.layer.removeAllAnimations(); level = 0
-            let st = stops(); height(st[0]); shift(st[0]); panel.isHidden = false
+            panel.layer.removeAllAnimations(); level = 1
+            let st = stops(); height(st[1]); shift(st[1]); panel.isHidden = false
             root.bringSubviewToFront(panel); for v in root.subviews where v is PassThroughView || v.tag == NativeSheet.FRONT { root.bringSubviewToFront(v) }
-            onSnap(false); placeHeader(); settle(0)
+            onSnap(false); placeHeader(); settle(1)
         } else {
             onBack = nil; placeBack(); onInset(0)
             SheetMotion.slide(panel, to: laidOut() + 12, duration: SheetMotion.closeTime, follower: follower, follow: { [weak self] ty in self?.coverNow(ty) }) { [weak self] in
@@ -130,29 +130,30 @@ final class NativeSheet: NSObject {
     /// Views with this tag stay in front of the sheet (the menus).
     static let FRONT = 7301
     func settle(_ next: Int, animate: Bool = true) {
-        level = next.coerceIn(0, 1)
+        level = next.coerceIn(0, 2)
         guard visible else { return }
         let st = stops(), target = st[level], from = shown()
         onInset(target)
-        grip.accessibilityLabel = "Resize route panel · " + (level == 1 ? "expanded" : "compact")
         placeHeader()
         panel.layer.removeAllAnimations()
         func go(_ ty: CGFloat, _ end: (() -> Void)? = nil) {
             if !animate { follower.stop(); shift(ty); coverNow(ty); end?(); return }
             SheetMotion.slide(panel, to: ty, follower: follower, follow: { [weak self] t in self?.coverNow(t) }, end: end)
         }
-        if level == 1 {
+        // Below expanded the bar is laid out compact; the peek is compact slid down to the name row.
+        let rest = st[1] - target
+        if level == 2 {
             // Up to expanded: laid out tall at once (the chart shows), slid up from where it was.
-            height(st[1]); onSnap(true); shift(st[1] - from); go(0)
-        } else if laidOut() > st[0] && from > st[0] + 1 {
+            height(st[2]); onSnap(true); shift(st[2] - from); go(0)
+        } else if laidOut() > st[1] && from > target + 1 {
             // Down from expanded: slid down while still tall, then laid out compact.
             go(laidOut() - target) { [weak self] in
-                guard let self = self, !self.dragging, self.level < 1 else { return }
-                self.height(st[0]); self.shift(0); self.onSnap(false); self.coverNow(0)
+                guard let self = self, !self.dragging, self.level < 2 else { return }
+                self.height(st[1]); self.shift(rest); self.onSnap(false); self.coverNow(rest)
             }
         } else {
-            // Compact: laid out compact, slid into place.
-            height(st[0]); onSnap(false); shift(st[0] - from); go(0)
+            // Compact or peek: laid out compact, slid into place.
+            height(st[1]); onSnap(false); shift(st[1] - from); go(rest)
         }
     }
     /// Tapping the low sheet's name: renames the route.
@@ -164,7 +165,7 @@ final class NativeSheet: NSObject {
             let used = min(f.width, title.intrinsicContentSize.width)
             if p.y >= f.minY - 6 && p.y <= f.maxY + 6 && p.x >= f.minX - 8 && p.x <= f.minX + used + 12 { rename(); return }
         }
-        settle(1 - level)
+        settle(level == 1 ? 2 : 1)
     }
     @objc private func pan(_ g: UIPanGestureRecognizer) {
         let st = stops()
@@ -173,16 +174,15 @@ final class NativeSheet: NSObject {
             // Caught mid-slide: it stays where it is drawn. Laid out tall while dragged.
             let now = shown()
             dragging = true; startLevel = level; follower.stop(); panel.layer.removeAllAnimations()
-            height(st[1]); shift(st[1] - now)
+            height(st[2]); shift(st[2] - now)
         case .changed:
-            let ty = (st[1] - (st[startLevel] - g.translation(in: root).y)).coerceIn(0, st[1])
+            let ty = (st[2] - (st[startLevel] - g.translation(in: root).y)).coerceIn(0, st[2] - st[0])
             shift(ty); coverNow(ty)
         case .ended, .cancelled, .failed:
             if !dragging { return }
             dragging = false
             if g.state != .ended { settle(level); return }
-            let i = SheetMotion.release(st, shown: shown(), speed: -g.velocity(in: root).y, moved: -g.translation(in: root).y, level: startLevel, closable: true)
-            if i < 0 { onClose() } else { settle(i) }
+            settle(SheetMotion.release(st, shown: shown(), speed: -g.velocity(in: root).y, moved: -g.translation(in: root).y, level: startLevel, closable: false))
         default: break
         }
     }
@@ -199,7 +199,7 @@ final class NativeSheet: NSObject {
                               title.trailingAnchor.constraint(lessThanOrEqualTo: status.leadingAnchor, constant: -8)]
             NSLayoutConstraint.activate(lowConstraints)
         }
-        grip.accessibilityLabel = (titled ? "\(titleName ?? ""). " : "") + "Resize route panel · " + (level == 1 ? "expanded" : "compact")
+        grip.accessibilityLabel = (titled ? "\(titleName ?? ""). " : "") + "Resize route panel · " + (level == 2 ? "expanded" : level == 1 ? "compact" : "lowered")
     }
     private var titleName: String?
     /// Sets the name; blank or the default shows a grey "Untitled route".

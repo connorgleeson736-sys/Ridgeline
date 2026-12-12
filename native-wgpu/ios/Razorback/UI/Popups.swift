@@ -269,9 +269,10 @@ enum Popups {
         guard let s = stack() else { return }
         let shown = s.arrangedSubviews.filter { $0.tag == toastTag }
         if shown.count >= 3 { shown.first?.removeFromSuperview() }
-        let label = PaddedLabel(); label.insets = UIEdgeInsets(top: 7, left: 13, bottom: 7, right: 13); label.text = text; label.font = NativeUi.font(12.5); label.textColor = NativeUi.onInk
+        let label = PaddedLabel(); label.insets = UIEdgeInsets(top: 7, left: 13, bottom: 7, right: 13); label.text = text; label.font = NativeUi.font(12.5); label.textColor = NativeUi.ink
         label.textAlignment = .center; label.numberOfLines = 4
-        label.backgroundColor = NativeUi.ink; label.layer.cornerRadius = 15; label.clipsToBounds = true
+        // In the app's light or dark theme (a light pill by day, a dark one at night).
+        label.backgroundColor = NativeUi.glass; label.layer.cornerRadius = 15; label.clipsToBounds = true
         label.tag = toastTag; label.alpha = 0; label.isUserInteractionEnabled = false
         s.addArrangedSubview(label)
         UIView.animate(withDuration: 0.18) { label.alpha = 1 }

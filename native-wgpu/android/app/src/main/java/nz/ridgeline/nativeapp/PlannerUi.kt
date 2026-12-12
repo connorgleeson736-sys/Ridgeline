@@ -644,15 +644,15 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** Closes the route bar (the route stays saved; the routes drawer opens it again). */
     /** Closes the route; its saved id (to come back to with [reopen]), or null. */
-    fun closeRoute():String?{parked=false;val key=controller.state.id;val level=if(sheet.expanded())1 else 0
+    fun closeRoute():String?{parked=false;val key=controller.state.id;val level=if(sheet.expanded())2 else 1
         if(controller.state.drawing)controller.drawing(false);if(controller.state.id!=null||controller.state.points.isNotEmpty())controller.unload()
         if(key!=null)reopenLevel=level;return key}
-    private var reopenLevel=1
+    private var reopenLevel=2
     /** Back to a route closed by [closeRoute] (a track, hut or waypoint tapped over it). */
     fun reopen(key:String){if(!controller.state.records.any{it.id==key})return;restoreId=key;controller.open(key);val level=reopenLevel;main.post{sheet.settle(level)}}
     /** The route stays loaded and drawn with its sheet put away (a waypoint being placed). */
-    private var parked=false;private var parkedLevel=1
-    private fun park(){if(parked)return;parkedLevel=if(sheet.expanded())1 else 0;if(controller.state.drawing)controller.drawing(false);parked=true;sheet.show(false)}
+    private var parked=false;private var parkedLevel=2
+    private fun park(){if(parked)return;parkedLevel=if(sheet.expanded())2 else 1;if(controller.state.drawing)controller.drawing(false);parked=true;sheet.show(false)}
     private fun unpark(){if(!parked)return;parked=false;if(routeSheetOpen){val level=parkedLevel;sheet.show(true);main.post{sheet.settle(level)}}}
     /** A track or hut opened over the route: the route stays open and drawn, its sheet put
      * away until [returnToRoute] (the track's × or Back). False when no route is open. */

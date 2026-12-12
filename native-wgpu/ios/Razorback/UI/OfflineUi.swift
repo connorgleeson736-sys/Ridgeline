@@ -115,7 +115,22 @@ final class OfflineUi: NSObject {
     private var paintPane: UIStackView?
     private var topoPane: UIStackView?
     /// Closes the offline bar (Android's back).
-    func back() -> Bool { if bar == nil { return false }; closeBar(); discardDraft(); return true }
+    func back() -> Bool { if bar == nil { return false }; if bar === regionBar { closeRegion() } else { closeBar(); discardDraft() }; return true }
+    /// The Paint and Region page's bar (nil when another page shows).
+    private weak var regionBar: UIView?
+    /// Closing the Paint and Region page: with a painting not yet downloaded or saved, asks first.
+    private func closeRegion() {
+        if area.isEmpty() { closeBar(); discardDraft(); return }
+        if let e = editing {
+            _ = Popups.dialog("Discard your changes?", message: "Your changes to \(e.name) have not been saved.", buttons: [
+                Popups.Button("Keep editing"), Popups.Button("Discard", .danger) { [weak self] in self?.closeBar(); self?.discardDraft() }])
+        } else {
+            _ = Popups.dialog("Discard this map?", message: "Your painted area hasn't been downloaded or saved as a draft.", buttons: [
+                Popups.Button("Keep editing"),
+                Popups.Button("Save draft") { [weak self] in self?.saveDraft(self?.nameField?.text ?? ""); self?.closeBar() },
+                Popups.Button("Discard", .danger) { [weak self] in self?.closeBar(); self?.discardDraft() }])
+        }
+    }
     /// How to open the page shown now again, as it is (set by each page).
     private var reopen: (() -> Void)?
     /// A page put away for a track, waypoint or route tapped over it (its token).
@@ -271,7 +286,7 @@ final class OfflineUi: NSObject {
     }
     private func removeFrame() { frame?.removeFromSuperview(); frame = nil }
     /// Opens the offline bar: Paint, Topo map, and Te Araroa (its own page; ← comes back here).
-    func startRegion() {
+    func startRegion(fromTab: Int? = nil) {
         closeBar(endEdit: false)
         let content = NativeUi.column()
         let paint = makePaintPane(), topo = NativeUi.column()
@@ -279,17 +294,17 @@ final class OfflineUi: NSObject {
         // The download bar at the foot of each tab, under Download.
         content.addArrangedSubview(paint); content.addArrangedSubview(topo); showProgress()
         // The same tabs while a saved region is edited: it can be redone as a painting or a frame.
-        let tabs: UIView? = segmented(["Paint", "Region", "Te Araroa"], { [weak self] in self?.topoTab == true ? 1 : 0 }) { [weak self] i in
+        let tabs: UIView? = segmented(["Paint", "Region", "Te Araroa"], { [weak self] in self?.topoTab == true ? 1 : 0 }, from: fromTab) { [weak self] i in
             guard let self = self else { return }
             switch i {
-            case 0: if self.topoTab { self.select(false) }
-            case 1: if !self.topoTab { self.select(true) }
-            default: DispatchQueue.main.async { [weak self] in self?.openTeAraroa(nil, backLabel: "Offline maps") { [weak self] in self?.startRegion() } }
+            case 0: if self.topoTab { self.select(false, glide: true) }
+            case 1: if !self.topoTab { self.select(true, glide: true) }
+            default: let from = self.topoTab ? 1 : 0; DispatchQueue.main.async { [weak self] in self?.openTeAraroa(nil, fromTab: from) }
             }
         }
         let title = editing.map { NativeUi.text("Editing \($0.name)") }
-        let panel = bottomPanel(title, "Close offline maps", 0.5, { [weak self] in self?.closeBar(); self?.discardDraft() }, content, under: tabs)
-        bar = panel; reopen = { [weak self] in self?.startRegion() }
+        let panel = bottomPanel(title, "Close offline maps", 0.5, { [weak self] in self?.closeRegion() }, content, under: tabs)
+        bar = panel; regionBar = panel; reopen = { [weak self] in self?.startRegion() }
         loader.coverageOverride = true
         select(topoTab)
         tick = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
@@ -300,11 +315,16 @@ final class OfflineUi: NSObject {
         // The saved regions tune the size estimate to what downloads really come to.
         loader.regions { [weak self] _ in if let self = self, !self.area.isEmpty() { self.scheduleEstimate() } }
     }
-    private func select(_ topo: Bool) {
+    private func select(_ topo: Bool, glide: Bool = false) {
         topoTab = topo
         paintPane?.isHidden = topo; topoPane?.isHidden = !topo
         if topo { stopPainting(); if let pane = topoPane { openTopo(pane) } }
         else { removeFrame(); restoreStyle(); topoPane?.arrangedSubviews.forEach { $0.removeFromSuperview() }; startPainting() }
+        // Switching tabs: the bar glides to its new height and the page fades in.
+        if glide, let shown = topo ? topoPane : paintPane {
+            shown.alpha = 0
+            SheetMotion.animate(SheetMotion.slideTime, { [weak self] in shown.alpha = 1; self?.root.layoutIfNeeded() })
+        }
     }
 
     // ---- Te Araroa: its own bottom bar. The trail as legs between food stops
@@ -318,22 +338,23 @@ final class OfflineUi: NSObject {
     var teAraroaParts: ([TrackSheet.TaPart], MapSettings.Base, @escaping (Bool, String) -> Void) -> Bool = { _, _, _ in false }
     /// Unfinished saved regions (partial), for the warning in the sidebar.
     var onUnfinished: (Int) -> Void = { _ in }
-    private var taScope = "ALL", taDetail = 2, taChosen: [String] = [], taBarOpen = false, taEstimate = 0
+    private var taOpenIslands: Set<String> = ["NI"], taOpenRegions: Set<String> = [], taFocus: TeAraroaOffline.Leg?
+    private var taDetail = 2, taChosen: [String] = [], taBarOpen = false, taEstimate = 0
     private let taWorker = DispatchQueue(label: "RazorbackTeAraroaOffline", qos: .userInitiated)
     private var taBase: MapSettings.Base { let s = loader.settings; return s.base == .TOPO ? s.lastPhoto : s.base }
     /// Opens the Te Araroa page; with [sectionSlug], on the leg holding that section. [back]:
     /// the page it was opened from (its ← returns there).
-    func openTeAraroa(_ sectionSlug: String?, backLabel: String = "Back", back: (() -> Void)? = nil) {
+    func openTeAraroa(_ sectionSlug: String?, backLabel: String = "Back", back: (() -> Void)? = nil, fromTab: Int? = nil) {
         guard let d = teAraroaData() else { toast("Te Araroa is still loading. Try again in a moment.", long: false); return }
-        closeBar()
+        // From the Paint or Region tab, what was painted stays for when that tab comes back.
+        closeBar(endEdit: fromTab == nil)
         if !loader.settings.teAraroa { loader.mapSettings.change { var s = $0; s.teAraroa = true; return s } }
         let legs = TeAraroaOffline.legs(d)
         if let slug = sectionSlug, let s = d.bySlug[slug], let l = legs.first(where: { min($0.end, s.to) - max($0.start, s.from) > 0.3 }) {
-            taChosen = [l.key]; taScope = l.island
+            taChosen = [l.key]; taOpenIslands.insert(l.island); taFocus = l
         }
         if !(1...3).contains(taDetail) { taDetail = 2 }
         let content = NativeUi.column()
-        let scopes = ["ALL", "NI", "SI"]
         let list = NativeUi.column()
         let estimate = NativeUi.text("", 12.5); estimate.numberOfLines = 3
         onTap(estimate) { [weak self, weak estimate] in
@@ -347,13 +368,13 @@ final class OfflineUi: NSObject {
         download.widthAnchor.constraint(equalToConstant: 124).isActive = true
         var panelRef: UIView?
         let isOpen: () -> Bool = { [weak self] in self?.bar != nil && self?.bar === panelRef }
-        let inScope: () -> [TeAraroaOffline.Leg] = { [weak self] in let scope = self?.taScope ?? "ALL"; return legs.filter { scope == "ALL" || $0.island == scope } }
         let chosen: () -> [TeAraroaOffline.Leg] = { [weak self] in let keys = self?.taChosen ?? []; return legs.filter { keys.contains($0.key) } }
         // The map: the chosen legs shaded in the detail colours (overview band and detail strip),
         // as Paint shades a painting; with none chosen, the island's trail highlighted.
         let showOnMap: ([TeAraroaOffline.Leg], Bool) -> Void = { [weak self] ls, move in
             guard let self = self else { return }
-            let line = (ls.isEmpty ? inScope() : ls).flatMap { TeAraroaOffline.legLine(d, $0) }
+            let open = legs.filter { self.taOpenIslands.contains($0.island) }
+            let line = (ls.isEmpty ? (open.isEmpty ? legs : open) : ls).flatMap { TeAraroaOffline.legLine(d, $0) }
             if line.count >= 2 { self.onHighlight(line); if move { self.terrain.focus(line, maximumZoom: 13, animate: true) } }
             let pick = chosen(), detail = self.taDetail
             if pick.isEmpty { self.tintCells(nil); return }
@@ -367,11 +388,11 @@ final class OfflineUi: NSObject {
             let pick = chosen(), detail = self.taDetail
             self.taEstimate += 1; let generation = self.taEstimate
             let ok = !pick.isEmpty || self.downloading; download.isEnabled = ok; download.alpha = ok ? 1 : 0.45
-            if pick.isEmpty { estimate.textColor = NativeUi.muted; self.plain(estimate, "Choose legs below."); return }
+            if pick.isEmpty { estimate.textColor = NativeUi.muted; self.plain(estimate, "Tick legs or regions below."); return }
             estimate.textColor = NativeUi.ink
             let km = pick.reduce(0) { $0 + $1.length }
             let lo = Int(pick.reduce(0) { $0 + $1.days.0 }.rounded()), hi = Int(pick.reduce(0) { $0 + $1.days.1 }.rounded())
-            let sub = "\(pick.count) leg\(pick.count == 1 ? "" : "s") · \(Int(km)) km · \(hi > lo ? "\(lo)–\(hi)" : "\(hi)") days"
+            let sub = "\(pick.count) leg\(pick.count == 1 ? "" : "s") · \(Int(km)) km · \(hi > lo ? "\(lo)–\(hi)" : "\(hi)") days · \(PaintedArea.NAMES[detail])"
             self.twoLines(estimate, "Working out the size…", sub)
             let loader = self.loader, base = self.taBase
             self.taWorker.async { [weak self] in
@@ -384,44 +405,153 @@ final class OfflineUi: NSObject {
                 }
             }
         }
+        // Which legs are saved, and at what detail: from the saved regions' names ("Te Araroa ·
+        // A → B", a part's own ends) and their painted cells (the strip's detail is their highest).
+        var saved: [String: Int] = [:]
+        let legLabel: (TeAraroaOffline.Leg) -> String = { "\($0.from) to \($0.to)" }
+        let regionOf: (TeAraroaOffline.Leg) -> String = { l in
+            let mid = (l.start + l.end) / 2
+            if let r = d.mains.first(where: { mid >= $0.from && mid <= $0.to })?.region, !r.isEmpty { return r }
+            if let r = l.sections.first?.region, !r.isEmpty { return r }
+            return l.island == "SI" ? "South Island" : "North Island"
+        }
+        let islands = [("NI", "North Island"), ("SI", "South Island")]
+        // Each island's regions in trail order, each with its legs.
+        let groups: [(String, [(String, [TeAraroaOffline.Leg])])] = islands.map { isl, _ in
+            var order: [String] = [], by: [String: [TeAraroaOffline.Leg]] = [:]
+            for l in legs where l.island == isl { let r = regionOf(l); if by[r] == nil { order.append(r) }; by[r, default: []].append(l) }
+            return (isl, order.map { ($0, by[$0] ?? []) })
+        }
+        if let f = taFocus { taOpenRegions.insert("\(f.island):\(regionOf(f))"); taFocus = nil }
+        let savedNote: (Int) -> NSAttributedString = { detail in
+            let k = max(0, min(3, detail))
+            let s = NSMutableAttributedString(string: "● ", attributes: [.foregroundColor: OfflineUi.color(PaintedArea.COLORS[k]), .font: NativeUi.font(11.5)])
+            s.append(NSAttributedString(string: "Saved · \(PaintedArea.NAMES[k])", attributes: [.foregroundColor: NativeUi.muted, .font: NativeUi.font(11.5)]))
+            return s
+        }
+        let muted: (String) -> NSMutableAttributedString = { NSMutableAttributedString(string: $0, attributes: [.foregroundColor: NativeUi.muted, .font: NativeUi.font(11.5)]) }
+        let kmText: ([TeAraroaOffline.Leg]) -> String = { "\(TileLoader.grouped(Int($0.reduce(0) { $0 + $1.length }))) km" }
+        // A tick box: filled with ✓ (all), – (some) or empty.
+        let tick: (Int) -> UIView = { state in
+            let box = UILabel(); box.text = state == 2 ? "✓" : state == 1 ? "–" : ""; box.font = NativeUi.font(14, bold: true); box.textColor = .white; box.textAlignment = .center
+            box.backgroundColor = state > 0 ? NativeUi.orange : .clear; box.layer.cornerRadius = 5; box.clipsToBounds = true
+            box.layer.borderWidth = state > 0 ? 0 : 2; box.layer.borderColor = NativeUi.hint.cgColor
+            box.widthAnchor.constraint(equalToConstant: 20).isActive = true; box.heightAnchor.constraint(equalToConstant: 20).isActive = true
+            return box
+        }
+        let rule: (CGFloat) -> UIView = { indent in
+            let wrap = UIView(); let line = UIView(); line.backgroundColor = NativeUi.line
+            wrap.pin(line, top: 0, leading: indent, bottom: 0, trailing: 0); line.heightAnchor.constraint(equalToConstant: 1).isActive = true
+            return wrap
+        }
+        // A row: a tick box (its own tap), a name over a muted line, and a chevron or a detail bar.
+        let row: (CGFloat, Int, String, NSAttributedString, CGFloat, UIView?, @escaping () -> Void, @escaping () -> Void, String) -> UIView = { indent, state, title, sub, size, end, onTick, onRow, description in
+            let r = TapRow(onRow)
+            let boxTap = TapRow(onTick); boxTap.isAccessibilityElement = true; boxTap.accessibilityLabel = (state == 2 ? "Unchoose " : "Choose ") + title
+            let box = tick(state); box.isUserInteractionEnabled = false
+            boxTap.pin(box, width: 20, height: 20, centerX: true); box.centerYAnchor.constraint(equalTo: boxTap.centerYAnchor).isActive = true
+            boxTap.widthAnchor.constraint(equalToConstant: 36).isActive = true; boxTap.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            let text = NativeUi.column(spacing: 1)
+            let name = NativeUi.text(title, size, bold: true); name.numberOfLines = 2
+            let line = UILabel(); line.attributedText = sub; line.numberOfLines = 2
+            text.addArrangedSubview(name); text.addArrangedSubview(line)
+            let stack = NativeUi.row(spacing: 4); stack.alignment = .center
+            stack.addArrangedSubview(boxTap); stack.addArrangedSubview(text)
+            if let e = end { stack.addArrangedSubview(e) }
+            r.pin(stack, top: 6, leading: indent - 8, bottom: 6, trailing: 0)
+            r.accessibilityLabel = description
+            return r
+        }
+        let chevron: (Bool) -> UIView = { open in
+            let l = NativeUi.text(open ? "⌄" : "›", 17, color: NativeUi.muted); l.textAlignment = .center
+            l.widthAnchor.constraint(equalToConstant: 28).isActive = true
+            return l
+        }
         var fillList: () -> Void = {}
         fillList = { [weak self] in
             guard let self = self else { return }
             list.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            for l in inScope() {
-                let on = self.taChosen.contains(l.key)
-                let row = TapRow { [weak self] in
+            for (isl, regions) in groups {
+                let all = regions.flatMap { $0.1 }; if all.isEmpty { continue }
+                let open = self.taOpenIslands.contains(isl), islandName = isl == "SI" ? "South Island" : "North Island"
+                let picked = all.filter { self.taChosen.contains($0.key) }.count
+                let savedRegions = regions.filter { $0.1.allSatisfy { saved[$0.key] != nil } }.count
+                var meta = "\(regions.count) regions · \(kmText(all))"
+                if picked > 0 { meta += " · \(picked) chosen" }; if savedRegions > 0 { meta += " · \(savedRegions) saved" }
+                // The island: a grey heading that opens and closes.
+                let head = TapRow { [weak self] in
                     guard let self = self else { return }
-                    if let i = self.taChosen.firstIndex(of: l.key) { self.taChosen.remove(at: i) } else { self.taChosen.append(l.key) }
-                    fillList(); refreshEstimate(); showOnMap([l], true)
+                    if self.taOpenIslands.contains(isl) { self.taOpenIslands.remove(isl) } else { self.taOpenIslands.insert(isl) }
+                    fillList(); showOnMap(chosen().isEmpty ? all : chosen(), true)
                 }
-                let box = UILabel(); box.text = on ? "✓" : ""; box.font = NativeUi.font(14, bold: true); box.textColor = .white; box.textAlignment = .center
-                box.backgroundColor = on ? NativeUi.orange : .clear; box.layer.cornerRadius = 6; box.layer.borderWidth = 2; box.layer.borderColor = (on ? NativeUi.orange : NativeUi.line).cgColor; box.clipsToBounds = true
-                box.widthAnchor.constraint(equalToConstant: 22).isActive = true; box.heightAnchor.constraint(equalToConstant: 22).isActive = true
-                let text = NativeUi.column()
-                let name = NativeUi.text("\(l.from) → \(l.to)", 13.5, bold: true); name.numberOfLines = 2
-                text.addArrangedSubview(name)
-                let days = l.days.1 - l.days.0 < 0.5 ? "\(Int(l.days.1.rounded())) days" : "\(Int(l.days.0.rounded()))–\(Int(l.days.1.rounded())) days"
-                let where_ = self.taScope == "ALL" ? " · \(l.island == "SI" ? "South" : "North") Island" : ""
-                text.addArrangedSubview(NativeUi.text("\(Int(l.length)) km · \(days)\(where_)", 11.5, color: NativeUi.detail))
-                // The chosen detail's colour beside a chosen leg (the map shades it the same).
-                let stripe = UIView(); stripe.backgroundColor = on ? OfflineUi.color(PaintedArea.COLORS[self.taDetail]) : .clear; stripe.layer.cornerRadius = 3
-                stripe.widthAnchor.constraint(equalToConstant: 6).isActive = true; stripe.heightAnchor.constraint(equalToConstant: 30).isActive = true
-                let stack = NativeUi.row(spacing: 12); stack.isUserInteractionEnabled = false
-                stack.addArrangedSubview(box); stack.addArrangedSubview(text); stack.addArrangedSubview(stripe)
-                stack.setCustomSpacing(8, after: text)
-                row.pin(stack, top: 9, leading: 2, bottom: 9, trailing: 0)
-                row.isAccessibilityElement = true
-                row.accessibilityLabel = "\(l.from) to \(l.to), \(Int(l.length)) kilometres. \(on ? "Chosen" : "Not chosen")."
-                list.addArrangedSubview(row)
-                let rule = UIView(); rule.backgroundColor = NativeUi.line; rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
-                list.addArrangedSubview(rule)
+                let words = NativeUi.column(spacing: 1)
+                words.addArrangedSubview(NativeUi.text(islandName, 15, color: NativeUi.muted, bold: true))
+                words.addArrangedSubview(NativeUi.text(meta, 12, color: NativeUi.muted))
+                let hrow = NativeUi.row(spacing: 4); hrow.alignment = .bottom
+                hrow.addArrangedSubview(words)
+                let arrow = NativeUi.text(open ? "⌃" : "⌄", 17, color: NativeUi.muted); arrow.textAlignment = .center
+                arrow.widthAnchor.constraint(equalToConstant: 28).isActive = true; hrow.addArrangedSubview(arrow)
+                head.pin(hrow, top: 14, leading: 0, bottom: 8, trailing: 0)
+                head.isAccessibilityElement = true; head.accessibilityLabel = "\(islandName), \(meta). \(open ? "Close" : "Open")"
+                list.addArrangedSubview(head)
+                if !open { continue }
+                for (name, ls) in regions {
+                    let n = ls.filter { self.taChosen.contains($0.key) }.count, state = n == 0 ? 0 : n == ls.count ? 2 : 1
+                    let key = "\(isl):\(name)", rOpen = self.taOpenRegions.contains(key)
+                    let details = ls.compactMap { saved[$0.key] }
+                    let sub = muted("\(ls.count) leg\(ls.count == 1 ? "" : "s") · \(kmText(ls))")
+                    if n > 0 { sub.append(muted(" · \(n) chosen")) } else if details.count == ls.count, let low = details.min() { sub.append(muted(" · ")); sub.append(savedNote(low)) }
+                    let toggleAll = { [weak self] in
+                        guard let self = self else { return }
+                        if state == 2 { self.taChosen.removeAll { k in ls.contains { $0.key == k } } } else { for l in ls where !self.taChosen.contains(l.key) { self.taChosen.append(l.key) } }
+                        fillList(); refreshEstimate(); showOnMap(ls, true)
+                    }
+                    let openRegion = { [weak self] in
+                        guard let self = self else { return }
+                        if self.taOpenRegions.contains(key) { self.taOpenRegions.remove(key) } else { self.taOpenRegions.insert(key) }
+                        fillList(); showOnMap(ls, true)
+                    }
+                    list.addArrangedSubview(row(14, state, name, sub, 15, chevron(rOpen), toggleAll, openRegion, "\(name), \(ls.count) legs. \(rOpen ? "Close" : "Open")"))
+                    list.addArrangedSubview(rule(14))
+                    if !rOpen { continue }
+                    for l in ls {
+                        let on = self.taChosen.contains(l.key)
+                        let days = l.days.1 - l.days.0 < 0.5 ? "\(Int(l.days.1.rounded())) days" : "\(Int(l.days.0.rounded()))–\(Int(l.days.1.rounded())) days"
+                        let lsub = muted("\(Int(l.length)) km · \(days)")
+                        if let k = saved[l.key] { lsub.append(muted(" · ")); lsub.append(savedNote(k)) }
+                        // The chosen detail's colour beside a chosen leg (the map shades it the same).
+                        let stripe = UIView(); stripe.backgroundColor = on ? OfflineUi.color(PaintedArea.COLORS[self.taDetail]) : .clear; stripe.layer.cornerRadius = 3
+                        stripe.widthAnchor.constraint(equalToConstant: 6).isActive = true; stripe.heightAnchor.constraint(equalToConstant: 28).isActive = true
+                        let choose = { [weak self] in
+                            guard let self = self else { return }
+                            if let i = self.taChosen.firstIndex(of: l.key) { self.taChosen.remove(at: i) } else { self.taChosen.append(l.key) }
+                            fillList(); refreshEstimate(); showOnMap([l], true)
+                        }
+                        list.addArrangedSubview(row(48, on ? 2 : 0, legLabel(l), lsub, 14.5, stripe, choose, choose, "\(legLabel(l)), \(Int(l.length)) kilometres. \(on ? "Chosen" : "Not chosen")."))
+                        list.addArrangedSubview(rule(48))
+                    }
+                }
             }
         }
-        let scope = segmented(["Whole trail", "North Island", "South Island"], { [weak self] in scopes.firstIndex(of: self?.taScope ?? "ALL") ?? 0 }) { [weak self] i in
-            guard let self = self else { return }
-            self.taScope = scopes[i]; let keep = Set(inScope().map { $0.key }); self.taChosen.removeAll { !keep.contains($0) }
-            fillList(); refreshEstimate(); showOnMap(chosen(), true)
+        loader.regions { [weak self] rows in
+            self?.taWorker.async {
+                var found: [String: Int] = [:]
+                for r in rows where r.name.hasPrefix("Te Araroa · ") {
+                    var name = String(r.name.dropFirst("Te Araroa · ".count))
+                    if let part = name.range(of: " · part ") { name = String(name[..<part.lowerBound]) }
+                    let span = name.components(separatedBy: " → "); if span.count != 2 { continue }
+                    guard let a = legs.firstIndex(where: { $0.from == span[0] }), let b = legs.lastIndex(where: { $0.to == span[1] }), b >= a,
+                          let detail = r.metadata?.cells.flatMap({ PaintedArea.decode($0) })?.values.max() else { continue }
+                    for k in a...b { found[legs[k].key] = max(found[legs[k].key] ?? 0, detail) }
+                }
+                DispatchQueue.main.async { if isOpen() { saved = found; fillList() } }
+            }
+        }
+        // The offline tabs on top, as on Paint and Region (Te Araroa chosen; the pill slides over from [fromTab]).
+        let tabs = segmented(["Paint", "Region", "Te Araroa"], { 2 }, from: fromTab) { [weak self] i in
+            guard let self = self, i < 2 else { return }
+            self.topoTab = i == 1
+            DispatchQueue.main.async { [weak self] in self?.startRegion(fromTab: 2) }
         }
         let cards = NativeUi.row(spacing: 6); cards.alignment = .fill; cards.distribution = .fillEqually
         var detailCards: [TapRow] = []
@@ -431,13 +561,9 @@ final class OfflineUi: NSObject {
             detailCards.append(c); cards.addArrangedSubview(c)
         }
         styleDetails()
-        content.addArrangedSubview(label("Detail")); content.addArrangedSubview(cards)
-        content.addArrangedSubview(NativeUi.space(6))
-        content.addArrangedSubview(label("Legs between food stops", [
-            ("Select all", { [weak self] in guard let self = self else { return }; for l in inScope() where !self.taChosen.contains(l.key) { self.taChosen.append(l.key) }; fillList(); refreshEstimate(); showOnMap(inScope(), true) }),
-            ("Clear", { [weak self] in self?.taChosen.removeAll(); fillList(); refreshEstimate(); showOnMap([], false) })]))
-        let rule = UIView(); rule.backgroundColor = NativeUi.line; rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        content.addArrangedSubview(rule)
+        let detailHead = UIView(); detailHead.pin(NativeUi.text("Detail for new downloads", 14.5, color: NativeUi.muted, bold: true), top: 8, leading: 2, bottom: 6, trailing: 0)
+        content.addArrangedSubview(detailHead); content.addArrangedSubview(cards)
+        content.addArrangedSubview(NativeUi.space(4))
         let listScroll = UIScrollView(); listScroll.pin(list, top: 0, leading: 0, bottom: 0, trailing: 0)
         list.widthAnchor.constraint(equalTo: listScroll.widthAnchor).isActive = true
         let listHeight = listScroll.heightAnchor.constraint(equalToConstant: 230); listHeight.isActive = true
@@ -468,10 +594,8 @@ final class OfflineUi: NSObject {
         }
         // The download bar at the foot, under Download, as on every offline page.
         let footerWrap = UIView(); footerWrap.pin(footer(estimate, download), top: 10, leading: 0, bottom: 0, trailing: 0); content.addArrangedSubview(footerWrap)
-        let heading: UILabel? = back == nil ? NativeUi.text("Te Araroa offline") : nil
-        var backAction: (() -> Void)?
-        if let b = back { backAction = { [weak self] in self?.closeBar(); b() } }
-        let panel = bottomPanel(heading, "Close Te Araroa offline", 0.62, { [weak self] in self?.closeBar(); self?.discardDraft() }, content, back: backAction, backLabel: backLabel, under: scope,
+        // No back arrow: the tabs lead to the other offline pages; × closes.
+        let panel = bottomPanel(nil, "Close Te Araroa offline", 0.62, { [weak self] in self?.closeBar(); self?.discardDraft() }, content, under: tabs,
                                 tallFraction: OfflineUi.TALL_FRACTION) { [weak self] on in
             let screen = self?.root.safeAreaLayoutGuide.layoutFrame.height ?? 700
             listHeight.constant = 230 + (on ? (OfflineUi.TALL_FRACTION - 0.62) * screen : 0)
@@ -489,8 +613,14 @@ final class OfflineUi: NSObject {
                              tallFraction: CGFloat? = nil, onTall: @escaping (Bool) -> Void = { _ in }) -> UIView {
         onOpened()
         // A page replacing another takes its place at once; from closed, it slides up.
-        let replacing = leaving != nil
-        leaving?.layer.removeAllAnimations(); leaving?.removeFromSuperview(); leaving = nil
+        // The page it replaces stays under it a moment, where it is drawn, so the bar glides from
+        // its height to the new one.
+        let old = leaving, replacing = old != nil; leaving = nil
+        var oldShown: CGFloat = 0
+        if let o = old {
+            let ty = (o.layer.presentation() ?? o.layer).affineTransform().ty
+            o.layer.removeAllAnimations(); o.transform = CGAffineTransform(translationX: 0, y: ty); oldShown = max(0, o.bounds.height - ty)
+        }
         let panel = UIView(); panel.backgroundColor = NativeUi.paper
         panel.layer.cornerRadius = 20; panel.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]; panel.elevate(12)
         panel.tag = OfflineUi.BAR
@@ -533,6 +663,8 @@ final class OfflineUi: NSObject {
         // Drags: on the grip row anywhere, and vertical drags in the bar's top [DRAG_ZONE] pt.
         let drag = PanelDrag(panel, grip: grip); panelDrag = drag
         drag.close = close
+        // Lowered: the grip row and the tabs under it only.
+        drag.peek = { [weak grip, weak under] in (grip?.frame.height ?? OfflineUi.GRIP) + ((under?.isHidden ?? true) ? 0 : (under?.frame.height ?? 0) + 6) + 10 }
         // The map keeps to the space above the bar, as with the route and track bars.
         drag.onMove = { [weak self, weak panel, weak drag] in
             guard let self = self, let p = panel, self.bar === p else { return }
@@ -550,6 +682,15 @@ final class OfflineUi: NSObject {
             root.layoutIfNeeded()
             panel.transform = CGAffineTransform(translationX: 0, y: panel.bounds.height)
             drag.slideIn()
+        } else if let o = old {
+            root.layoutIfNeeded()
+            let h = panel.bounds.height
+            // Taller: it rises from the old page's top. Shorter: the old page slides down behind it.
+            if h > oldShown + 1 { o.removeFromSuperview(); panel.transform = CGAffineTransform(translationX: 0, y: h - oldShown); drag.slideIn() }
+            else { SheetMotion.animate(SheetMotion.slideTime, { o.transform = CGAffineTransform(translationX: 0, y: max(0, o.bounds.height - h)) }) { _ in o.removeFromSuperview() } }
+            // The new page's content fades in.
+            for v in panel.subviews where v !== grip && v !== under { v.alpha = 0 }
+            SheetMotion.animate(SheetMotion.slideTime, { for v in panel.subviews where v !== grip && v !== under { v.alpha = 1 } })
         }
         return panel
     }
@@ -561,7 +702,7 @@ final class OfflineUi: NSObject {
     /// The Te Araroa page's tall stop: its content up to this much of the screen.
     static let TALL_FRACTION: CGFloat = 0.86
     private var panelDrag: PanelDrag?
-    /// Moves an offline bar: open, tall, or pulled down to close.
+    /// Moves an offline bar: open, tall, or lowered to its grip row and tabs (only × closes it).
     private final class PanelDrag: NSObject, UIGestureRecognizerDelegate {
         weak var panel: UIView?; weak var grip: UIView?
         private var start: CGFloat = 0
@@ -573,13 +714,23 @@ final class OfflineUi: NSObject {
         /// The tall stop (nil: only open).
         var setTall: ((Bool) -> Void)?
         private var tall = false
+        /// Lowered to [peek].
+        private var lowered = false
+        private var dragging = false
+        /// Height shown when lowered.
+        var peek: () -> CGFloat = { OfflineUi.GRIP + 10 }
+        private func lowShift() -> CGFloat { guard let p = panel else { return 0 }; return max(0, p.bounds.height - peek()) }
         private var watch: NSKeyValueObservation?
         init(_ panel: UIView, grip: UIView) {
             self.panel = panel; self.grip = grip; super.init()
-            watch = panel.observe(\.bounds, options: [.new]) { [weak self] _, _ in self?.onMove() }
+            watch = panel.observe(\.bounds, options: [.new]) { [weak self] p, _ in
+                // Lowered, it keeps to its tabs as its page grows or shrinks.
+                if let self = self, self.lowered, !self.dragging, abs(p.transform.ty - self.lowShift()) > 1 { p.transform = CGAffineTransform(translationX: 0, y: self.lowShift()) }
+                self?.onMove()
+            }
         }
         private func tallStop(_ on: Bool) { guard tall != on, let set = setTall else { return }; tall = on; set(on) }
-        /// Pulled down past the tab: closes the bar (its ×).
+        /// The bar's × (kept for callers; a drag no longer closes it).
         var close: (() -> Void)?
         func slideIn() { settle(0) }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
@@ -595,9 +746,10 @@ final class OfflineUi: NSObject {
             slide.follow(p, for: SheetMotion.slideTime) { [weak self] ty in self?.slideTy = ty; self?.onMove(); self?.slideTy = nil }
         }
         @objc func tap() {
-            guard let p = panel else { return }
-            // Open ⇄ tall (where there is a tall stop).
-            _ = p; if setTall != nil { tallStop(!tall) }; settle(0)
+            guard panel != nil else { return }
+            // Lowered → open; open ⇄ tall (where there is a tall stop), else open → lowered.
+            if lowered { lowered = false } else if setTall != nil { tallStop(!tall) } else { lowered = lowShift() > 1 }
+            settle(lowered ? lowShift() : 0)
         }
         @objc func pan(_ g: UIPanGestureRecognizer) {
             guard let p = panel else { return }
@@ -605,19 +757,20 @@ final class OfflineUi: NSObject {
             case .began:
                 // Caught mid-slide: it stays where it is drawn.
                 let drawn = (p.layer.presentation() ?? p.layer).affineTransform().ty
-                slide.stop(); p.layer.removeAllAnimations(); p.transform = CGAffineTransform(translationX: 0, y: drawn); start = drawn
-            case .changed: p.transform = CGAffineTransform(translationX: 0, y: min(max(0, start + g.translation(in: p.superview).y), p.bounds.height)); onMove()
+                slide.stop(); p.layer.removeAllAnimations(); p.transform = CGAffineTransform(translationX: 0, y: drawn); start = drawn; dragging = true
+            case .changed: p.transform = CGAffineTransform(translationX: 0, y: min(max(0, start + g.translation(in: p.superview).y), lowShift())); onMove()
             case .ended, .cancelled, .failed:
+                dragging = false
                 let v = g.velocity(in: p.superview).y, dy = g.translation(in: p.superview).y
-                if g.state != .ended { settle(0); return }
+                if g.state != .ended { settle(lowered ? lowShift() : 0); return }
                 // Pulled up from open: the tall stop; pulled down from it: open.
-                if setTall != nil && !tall && (dy < -30 || v < -300) { tallStop(true); settle(0); return }
+                if !lowered && setTall != nil && !tall && (dy < -30 || v < -300) { tallStop(true); settle(0); return }
                 if tall && (dy > 30 || v > 300) { tallStop(false); settle(0); return }
-                // As every bar: pulled down firmly it closes; otherwise it springs back open.
+                // As every bar: pulled down it lowers to the tabs; up again it opens.
                 let h = p.bounds.height
-                let i = SheetMotion.release([h], shown: h - p.transform.ty, speed: -v, moved: -dy, level: 0, closable: close != nil)
-                if i < 0 { close?(); return }
-                settle(0)
+                let i = SheetMotion.release([h - lowShift(), h], shown: h - p.transform.ty, speed: -v, moved: -dy, level: lowered ? 0 : 1, closable: false)
+                lowered = i == 0 && lowShift() > 1
+                settle(lowered ? lowShift() : 0)
             default: break
             }
         }
@@ -719,8 +872,37 @@ final class OfflineUi: NSObject {
         statusText?.text = "Downloading \(downloadTitle.isBlank ? "map" : downloadTitle) · \(withPercent(progressText))"
         if let b = statusBar { showFraction(b) }
     }
-    /// A segmented choice's holder: [restyle] shows the current choice again.
-    final class SegmentBox: UIView { var restyle: () -> Void = {} }
+    /// A segmented choice's holder: [restyle] shows the current choice again. The chosen one sits
+    /// on a filled pill that slides to it.
+    final class SegmentBox: UIView {
+        var restyle: () -> Void = {}
+        let pill = UIView()
+        var row: UIStackView?
+        /// The choice the pill is on (nil: not placed yet).
+        var at: Int?
+        /// Where the pill starts before sliding to the choice, once laid out (a tab switch).
+        var from: Int?
+        func frameFor(_ i: Int) -> CGRect? {
+            guard let r = row, i >= 0, i < r.arrangedSubviews.count, r.bounds.width > 0 else { return nil }
+            return r.convert(r.arrangedSubviews[i].frame, to: self)
+        }
+        /// The pill to choice [i]: slid there, or put there at once.
+        func pillTo(_ i: Int, slide: Bool) {
+            at = i
+            guard let f = frameFor(i) else { return }
+            if slide && !pill.isHidden && pill.frame.width > 0 {
+                SheetMotion.animate(SheetMotion.slideTime, { self.pill.frame = f })
+            } else { pill.frame = f; pill.isHidden = false }
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let i = at else { return }
+            if let start = from, start != i, let f = frameFor(start) {
+                from = nil; pill.frame = f; pill.isHidden = false
+                DispatchQueue.main.async { [weak self] in self?.pillTo(i, slide: true) }
+            } else if pill.layer.animationKeys()?.isEmpty ?? true, let f = frameFor(i) { pill.frame = f; pill.isHidden = false }
+        }
+    }
     /// A small heading above a group (LEGS BETWEEN FOOD STOPS), with optional links on the right.
     private func label(_ text: String, _ links: [(String, () -> Void)] = []) -> UIView {
         let row = NativeUi.row(spacing: 0)
@@ -752,15 +934,19 @@ final class OfflineUi: NSObject {
         card.accessibilityTraits = on ? [.button, .selected] : .button
     }
     /// Segmented choice (tabs; Whole trail / North / South): the chosen one filled.
-    private func segmented(_ labels: [String], _ selected: @escaping () -> Int, height: CGFloat = 34, size: CGFloat = 13, _ choose: @escaping (Int) -> Void) -> SegmentBox {
+    private func segmented(_ labels: [String], _ selected: @escaping () -> Int, height: CGFloat = 34, size: CGFloat = 13, from: Int? = nil, _ choose: @escaping (Int) -> Void) -> SegmentBox {
         let box = SegmentBox(); box.backgroundColor = NativeUi.chip; box.layer.cornerRadius = height < 34 ? 9 : 11
+        box.pill.backgroundColor = NativeUi.ink; box.pill.layer.cornerRadius = 8; box.pill.isHidden = true; box.addSubview(box.pill)
+        box.from = from
         let row = UIStackView(); row.axis = .horizontal; row.distribution = .fillEqually
-        box.pin(row, top: 3, leading: 3, bottom: 3, trailing: 3)
+        box.pin(row, top: 3, leading: 3, bottom: 3, trailing: 3); box.row = row
         var views: [TapRow] = []
+        var placed = false
         func style() {
+            let sel = selected()
+            box.pillTo(sel, slide: placed); placed = true
             for (i, v) in views.enumerated() {
-                let on = i == selected()
-                v.backgroundColor = on ? NativeUi.ink : .clear
+                let on = i == sel
                 (v.viewWithTag(1) as? UILabel)?.textColor = on ? NativeUi.onInk : NativeUi.ink
                 (v.viewWithTag(1) as? UILabel)?.font = NativeUi.font(size, bold: on)
                 v.accessibilityTraits = on ? [.button, .selected] : .button
@@ -818,17 +1004,17 @@ final class OfflineUi: NSObject {
         let shade = TapRow {}
         root.pin(shade, top: 0, leading: 0, bottom: 0, trailing: 0)
         shade.addAction(UIAction { [weak shade] _ in shade?.removeFromSuperview() }, for: .touchUpInside)
-        let card = UIView(); card.backgroundColor = NativeUi.ink; card.layer.cornerRadius = 14; card.elevate(10); card.isUserInteractionEnabled = false
+        let card = UIView(); card.backgroundColor = NativeUi.surface; card.layer.cornerRadius = 14; card.elevate(10); card.isUserInteractionEnabled = false
         let column = NativeUi.column(spacing: 3)
-        column.addArrangedSubview(NativeUi.text(title, 13.5, color: NativeUi.onInk, bold: true)); column.setCustomSpacing(6, after: column.arrangedSubviews[0])
+        column.addArrangedSubview(NativeUi.text(title, 13.5, color: NativeUi.ink, bold: true)); column.setCustomSpacing(6, after: column.arrangedSubviews[0])
         for item in items {
             let dot = UIView(); dot.backgroundColor = NativeUi.orange; dot.layer.cornerRadius = 3.5
             dot.widthAnchor.constraint(equalToConstant: 7).isActive = true; dot.heightAnchor.constraint(equalToConstant: 7).isActive = true
             let row = NativeUi.row(spacing: 9); row.alignment = .center
-            row.addArrangedSubview(dot); row.addArrangedSubview(NativeUi.text(item, 13, color: NativeUi.onInk))
+            row.addArrangedSubview(dot); row.addArrangedSubview(NativeUi.text(item, 13, color: NativeUi.ink))
             column.addArrangedSubview(row)
         }
-        if let n = note { let l = NativeUi.text(n, 11.5, color: NativeUi.onInk); l.alpha = 0.7; column.setCustomSpacing(7, after: column.arrangedSubviews.last!); column.addArrangedSubview(l) }
+        if let n = note { let l = NativeUi.text(n, 11.5, color: NativeUi.ink); l.alpha = 0.7; column.setCustomSpacing(7, after: column.arrangedSubviews.last!); column.addArrangedSubview(l) }
         card.pin(column, top: 13, leading: 15, bottom: 12, trailing: 15)
         shade.pin(card, leading: 12, trailing: 12)
         let top = anchor.convert(anchor.bounds, to: root).minY
@@ -902,20 +1088,26 @@ final class OfflineUi: NSObject {
     private func paintHint() {
         paintHintHide?.cancel(); paintHintView?.removeFromSuperview()
         let view = TapRow { [weak self] in self?.paintHintHide?.perform() }
-        view.backgroundColor = NativeUi.ink; view.layer.cornerRadius = 16; view.elevate(6)
-        let words = NativeUi.text("Hold, then drag to paint", 13.5, color: NativeUi.onInk, bold: true); words.isUserInteractionEnabled = false
+        // In the light or dark theme, below the map's buttons (clear of 2D/3D and layers), until
+        // the first stroke (or a tap on it).
+        view.backgroundColor = NativeUi.glass; view.layer.cornerRadius = 18; view.elevate(6)
+        let words = NativeUi.text("Hold, then drag to paint", 13.5, color: NativeUi.ink, bold: true); words.isUserInteractionEnabled = false
         view.pin(words, top: 9, leading: 16, bottom: 9, trailing: 16)
         view.isAccessibilityElement = true; view.accessibilityLabel = "Hold, then drag to paint."
-        Popups.add(view)
+        root.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([view.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+                                     view.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: OfflineUi.PAINT_HINT_TOP)])
         paintHintView = view; view.alpha = 0
         UIView.animate(withDuration: 0.2) { view.alpha = 1 }
         let hide = DispatchWorkItem { [weak self, weak view] in
             guard let v = view else { return }
-            UIView.animate(withDuration: 0.25, animations: { v.alpha = 0 }) { _ in v.removeFromSuperview(); if self?.paintHintView === v { self?.paintHintView = nil } }
+            if self?.paintHintView === v { self?.paintHintView = nil }
+            UIView.animate(withDuration: 0.25, animations: { v.alpha = 0 }) { _ in v.removeFromSuperview() }
         }
         paintHintHide = hide
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: hide)
     }
+    /// The paint hint's top: below the layers button (52 + 34) on the map.
+    static let PAINT_HINT_TOP: CGFloat = 96
     /// Adds [view] over the map (under the controls' bars and menus).
     private func addOverMap(_ view: UIView) {
         mapHost.insertSubview(view, aboveSubview: terrain)
@@ -1517,6 +1709,7 @@ final class OfflineUi: NSObject {
         let point = CGPoint(x: x / scale, y: y / scale)
         switch phase {
         case TerrainView.PAINT_START:
+            if paintHintView != nil { paintHintHide?.perform() }
             if lineMode { lineMode = false; showBrush(); toast((erasing ? "Erasing" : "Painting \(PaintedArea.NAMES[brush])") + " over the line", long: false) }
             if strokeActive { area.end() }
             area.begin(); strokeActive = true; lastGround = nil

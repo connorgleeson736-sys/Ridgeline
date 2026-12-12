@@ -224,8 +224,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     }
 
     var visible=false;private set
-    /** 0 compact (title and stats), 1 middle (the chart too; the map stays
-     * usable above), 2 full. */
+    /** -1 peek (the name row only), 0 compact (title and stats), 1 middle (the chart
+     * too; the map stays usable above), 2 full. */
     private var level=0
     private var dragging=false;private var startY=0f;private var startShift=0f
     private fun inner()=(root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:activity.resources.displayMetrics.heightPixels
@@ -234,7 +234,9 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private fun compact()=dp(28)+(header.height.takeIf{it>0}?:dp(64))+(if(statsRow.visibility==View.VISIBLE)(statsRow.height.takeIf{it>0}?:dp(44))+dp(10) else 0)
     /** Middle: the chart and the section chips below it, with the map still usable above. */
     private fun middle()=max(compact()+dp(300),(inner()*.55f).toInt()).coerceAtMost(full())
-    private fun stop(l:Int)=when(l){0->compact();1->middle();else->full()}
+    /** Peek: the grip and the name row only. */
+    private fun peek()=dp(28)+(header.height.takeIf{it>0}?:dp(64))
+    private fun stop(l:Int)=when(l){-1->peek();0->compact();1->middle();else->full()}
     /** Where the sheet is sliding to (NaN: not sliding). */
     private var slidingTo=Float.NaN
     /** The map is never resized for the sheet (that made the renderer reload and the
@@ -260,16 +262,15 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         }else{panel.translationY=target;cover()}
         grip.contentDescription=if(level==2)"Collapse track summary" else "Expand track summary"
     }
-    private fun settle(l:Int){level=l.coerceIn(0,2);if(level==0)bodyScroll.smoothScrollTo(0,0);place(true)}
+    private fun settle(l:Int){level=l.coerceIn(-1,2);if(level<=0)bodyScroll.smoothScrollTo(0,0);place(true)}
     private val tracker=SheetMotion.Tracker()
     private fun begin(rawY:Float){dragging=true;startY=rawY;panel.animate().cancel();slidingTo=Float.NaN;startShift=panel.translationY;tracker.clear();tracker.add(rawY)}
-    // Below compact too: pulled down from there the bar closes.
-    private fun drag(rawY:Float){if(dragging){tracker.add(rawY);panel.translationY=(startShift+rawY-startY).coerceIn(0f,full().toFloat());cover()}}
+    // Down to the peek at most: only × closes the bar.
+    private fun drag(rawY:Float){if(dragging){tracker.add(rawY);panel.translationY=(startShift+rawY-startY).coerceIn(0f,(full()-peek()).toFloat().coerceAtLeast(0f));cover()}}
     private fun finish(rawY:Float){
         if(!dragging)return;dragging=false
         tracker.add(rawY)
-        val i=SheetMotion.release(intArrayOf(stop(0),stop(1),stop(2)),full()-panel.translationY,tracker.speed(),startY-rawY,level,dpf(1f),true)
-        if(i<0)closeOrReturn() else settle(i)
+        settle(SheetMotion.release(intArrayOf(stop(-1),stop(0),stop(1),stop(2)),full()-panel.translationY,tracker.speed(),startY-rawY,level+1,dpf(1f),false)-1)
     }
 
     private var request=0L

@@ -86,10 +86,12 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         backArrow.heightAnchor.constraint(equalToConstant: 26).isActive = true
         backArrow.action = { [weak self] in let back = self?.detour; self?.hide(); back?() }
         panel.pin(grip, top: 0, leading: 0, trailing: 0, height: SheetMotion.grip)
-        // A firm drag down on the grip row closes the bar, as every bottom bar (a short one springs back);
-        // vertical drags anywhere in the bar's top [DRAG_ZONE] pt move it too, as the offline bar's.
+        // Dragged down on the grip row the bar lowers to its top row, as every bottom bar (only ×
+        // closes it); vertical drags anywhere in the bar's top [DRAG_ZONE] pt move it too. A tap
+        // on the grip row raises or lowers it.
         let pan = UIPanGestureRecognizer(target: self, action: #selector(dragBar(_:))); pan.delegate = self
         panel.addGestureRecognizer(pan)
+        grip.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapGrip)))
         panel.pin(content, leading: 16, trailing: 16)
         content.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true
         content.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -12).isActive = true
@@ -118,8 +120,21 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         let h = panel.isHidden || closing ? 0 : max(0, panel.bounds.height - ty)
         onCover(h); onInset(h)
     }
-    // ---- Moving the bar (SheetMotion, as every bottom bar): open; dragged down, it closes ----
+    // ---- Moving the bar (SheetMotion, as every bottom bar): open, or lowered to its top row ----
     private var closing = false
+    /** Lowered to its peek: only the grip and the top row show. */
+    private var lowered = false
+    /// Height shown at the peek: the grip and the bar's top row.
+    private func peek() -> CGFloat {
+        root.layoutIfNeeded()
+        let first = content.arrangedSubviews.first { !$0.isHidden }
+        return min(panel.bounds.height, SheetMotion.grip + (first?.frame.height ?? 0) + 10)
+    }
+    private func lowerShift() -> CGFloat { max(0, panel.bounds.height - peek()) }
+    @objc private func tapGrip() {
+        if closing || panel.isHidden { return }
+        lowered = !lowered && lowerShift() > 1; slideBar(lowered ? lowerShift() : 0)
+    }
     private var dragStart: CGFloat = 0
     private let follower = SlideFollower()
     private func closeTapped() { let back = afterTrack ?? detour; hide(); back?() }
@@ -141,14 +156,15 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
             let drawn = drawnShift(); follower.stop(); panel.layer.removeAllAnimations()
             panel.transform = CGAffineTransform(translationX: 0, y: drawn); dragStart = drawn
         case .changed:
-            let ty = (dragStart + g.translation(in: root).y).coerceIn(0, panel.bounds.height)
+            let ty = (dragStart + g.translation(in: root).y).coerceIn(0, lowerShift())
             panel.transform = CGAffineTransform(translationX: 0, y: ty); reportCover(ty)
         case .ended, .cancelled, .failed:
-            if g.state != .ended { slideBar(0); return }
+            if g.state != .ended { slideBar(lowered ? lowerShift() : 0); return }
             let h = panel.bounds.height
-            let i = SheetMotion.release([h], shown: h - panel.transform.ty, speed: -g.velocity(in: root).y,
-                                        moved: -g.translation(in: root).y, level: 0, closable: true)
-            if i < 0 { closeTapped() } else { slideBar(0) }
+            let i = SheetMotion.release([peek(), h], shown: h - panel.transform.ty, speed: -g.velocity(in: root).y,
+                                        moved: -g.translation(in: root).y, level: lowered ? 0 : 1, closable: false)
+            lowered = i == 0 && lowerShift() > 1
+            slideBar(lowered ? lowerShift() : 0)
         default: break
         }
     }
@@ -168,7 +184,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         // From closed (or closing), the bar slides up from below the screen; lowered, it comes back up.
         let rising = !wasOpen
         if closing { closing = false; panel.layer.removeAllAnimations() }
-        mode = next; panel.isHidden = false; onPlace = nil
+        mode = next; panel.isHidden = false; onPlace = nil; lowered = false
         if rising {
             panel.transform = CGAffineTransform(translationX: 0, y: 600)
             DispatchQueue.main.async { [weak self] in
@@ -688,9 +704,9 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         placeHint?.removeFromSuperview()
         let view = TapRow(cancelled)
         // One compact line (the words at their size), a little lower; Cancel in red.
-        view.backgroundColor = NativeUi.ink; view.layer.cornerRadius = 14; view.elevate(6)
+        view.backgroundColor = NativeUi.glass; view.layer.cornerRadius = 14; view.elevate(6)
         let row = NativeUi.row(spacing: 10); row.isUserInteractionEnabled = false; row.alignment = .center
-        let label = NativeUi.text(words, 13.5, color: NativeUi.onInk); label.font = NativeUi.buttonFont(13.5); label.numberOfLines = 1
+        let label = NativeUi.text(words, 13.5, color: NativeUi.ink); label.font = NativeUi.buttonFont(13.5); label.numberOfLines = 1
         row.addArrangedSubview(label)
         let cancel = NativeUi.text("Cancel", 13.5, color: NativeUi.orange, bold: true); cancel.numberOfLines = 1
         cancel.setContentCompressionResistancePriority(.required, for: .horizontal)

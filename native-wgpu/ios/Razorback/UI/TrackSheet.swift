@@ -51,6 +51,7 @@ final class TrackSheet: NSObject {
     var lastAlerts: (() -> Void)?
     let body = NativeUi.column()
     let bodyScroll = UIScrollView()
+    private weak var bodyPan: UIPanGestureRecognizer?
     let chart = ElevationProfileView()
     let intro = NativeUi.text("", 13.5)
     private let walkTitle = UILabel()
@@ -190,6 +191,9 @@ final class TrackSheet: NSObject {
         // Drags on the grip and header move the sheet; a tap steps it up.
         top.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
         top.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapTop)))
+        // Compact, vertical drags on the figures move the sheet too (the page does not scroll there).
+        let bodyPan = UIPanGestureRecognizer(target: self, action: #selector(pan(_:))); bodyPan.delegate = self
+        bodyScroll.addGestureRecognizer(bodyPan); self.bodyPan = bodyPan
         chart.onInspect = { [weak self] p, _ in if self?.chart.rangeEnds() == nil { self?.onPoint(p.point) } }
         chart.onRange = { [weak self] _ in
             guard let self = self else { return }
@@ -226,7 +230,8 @@ final class TrackSheet: NSObject {
 
     // ---- Stops ----
     private(set) var visible = false
-    /// 0 compact (title and stats), 1 middle (the chart too; the map usable above), 2 full.
+    /// -1 peek (the name row only), 0 compact (title and stats), 1 middle (the chart too; the
+    /// map usable above), 2 full.
     private var level = 0
     var levelIsCompact: Bool { level == 0 }
     private var dragging = false, startShift: CGFloat = 0
@@ -241,7 +246,9 @@ final class TrackSheet: NSObject {
     }
     /// Middle: the chart and the chips below it, with the map still usable above.
     private func middle() -> CGFloat { min(max(compact() + 300, (inner() * 0.55).rounded()), full()) }
-    private func stop(_ l: Int) -> CGFloat { l == 0 ? compact() : l == 1 ? middle() : full() }
+    /// Peek: the grip and the name row only.
+    private func peek() -> CGFloat { 28 + (header.bounds.height > 0 ? header.bounds.height + 6 : 70) }
+    private func stop(_ l: Int) -> CGFloat { l < 0 ? peek() : l == 0 ? compact() : l == 1 ? middle() : full() }
     private func cover() { cover(panel.transform.ty) }
     /// The map's cover with the sheet slid down by [ty] (as drawn while it animates).
     private func cover(_ ty: CGFloat) { onCover(visible && !panel.isHidden ? max(0, full() - ty) : 0) }
@@ -254,6 +261,10 @@ final class TrackSheet: NSObject {
         onInset(shown)
         // Below the middle stop its lower part is off screen: its page ends that much lower down.
         bodyScroll.contentInset.bottom = target
+        // Compact and lower, the page does not scroll (that showed the chart's top under the
+        // figures): a drag there moves the sheet, as on Android.
+        bodyScroll.isScrollEnabled = level >= 1
+        if level < 1 && bodyScroll.contentOffset.y != 0 { bodyScroll.setContentOffset(.zero, animated: animate) }
         if animate {
             SheetMotion.animate(SheetMotion.slideTime, { self.panel.transform = CGAffineTransform(translationX: 0, y: target) })
             // The map and its chrome follow the sheet's top as it slides.
@@ -261,7 +272,7 @@ final class TrackSheet: NSObject {
         } else { slide.stop(); panel.transform = CGAffineTransform(translationX: 0, y: target); cover() }
         grip.accessibilityLabel = level == 2 ? "Collapse track summary" : "Expand track summary"
     }
-    func settle(_ l: Int) { level = l.coerceIn(0, 2); if level == 0 { bodyScroll.setContentOffset(.zero, animated: true) }; place(true) }
+    func settle(_ l: Int) { level = l.coerceIn(-1, 2); if level <= 0 { bodyScroll.setContentOffset(.zero, animated: true) }; place(true) }
     @objc private func tapTop() { settle(level < 2 ? level + 1 : 1) }
     @objc private func pan(_ g: UIPanGestureRecognizer) {
         switch g.state {
@@ -271,16 +282,16 @@ final class TrackSheet: NSObject {
             dragging = true; slide.stop(); panel.layer.removeAllAnimations()
             panel.transform = CGAffineTransform(translationX: 0, y: drawn); startShift = drawn
         case .changed:
-            let y = (startShift + g.translation(in: root).y).coerceIn(0, full())
+            let y = (startShift + g.translation(in: root).y).coerceIn(0, max(0, full() - peek()))
             panel.transform = CGAffineTransform(translationX: 0, y: y); cover()
         case .ended, .cancelled, .failed:
             if !dragging { return }
             dragging = false
             if g.state != .ended { settle(level); return }
-            // As every bottom bar (SheetMotion): a fling carries on; pulled firmly down from compact it closes.
-            let i = SheetMotion.release((0...2).map { stop($0) }, shown: full() - panel.transform.ty, speed: -g.velocity(in: root).y,
-                                        moved: -g.translation(in: root).y, level: level, closable: true)
-            if i < 0 { closeOrReturn() } else { settle(i) }
+            // As every bottom bar (SheetMotion): a fling carries on; down to the peek at most (only × closes).
+            let i = SheetMotion.release((-1...2).map { stop($0) }, shown: full() - panel.transform.ty, speed: -g.velocity(in: root).y,
+                                        moved: -g.translation(in: root).y, level: level + 1, closable: false)
+            settle(i - 1)
         default: break
         }
     }
@@ -872,6 +883,15 @@ final class TrackSheet: NSObject {
 
 
 /// A view that says when it is laid out (its size or its children's changed).
+extension TrackSheet: UIGestureRecognizerDelegate {
+    /// The figures' drag moves the sheet only while the page cannot scroll (compact and lower).
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard let pan = g as? UIPanGestureRecognizer, pan === bodyPan else { return true }
+        let v = pan.velocity(in: bodyScroll)
+        return level < 1 && abs(v.y) > abs(v.x)
+    }
+}
+
 final class LayoutWatch: UIView {
     var onLayout: (() -> Void)?
     private var last: CGSize = .zero

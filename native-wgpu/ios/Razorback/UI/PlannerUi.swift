@@ -878,13 +878,13 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     /// Closes the route; its saved id (to come back to with [reopen]), or nil.
     @discardableResult func closeRoute() -> String? {
         parked = false
-        let key = controller.state.id, level = sheet.expanded() ? 1 : 0
+        let key = controller.state.id, level = sheet.expanded() ? 2 : 1
         if controller.state.drawing { controller.drawing(false) }
         if controller.state.id != nil || !controller.state.points.isEmpty { controller.unload() }
         if key != nil { reopenLevel = level }
         return key
     }
-    private var reopenLevel = 1
+    private var reopenLevel = 2
     /// Back to a route closed by [closeRoute] (a track, hut or waypoint tapped over it).
     func reopen(_ key: String) {
         guard controller.state.records.contains(where: { $0.id == key }) else { return }
@@ -892,10 +892,10 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         DispatchQueue.main.async { [weak self] in self?.sheet.settle(level) }
     }
     /// The route stays loaded and drawn with its sheet put away (a waypoint being placed).
-    private var parked = false, parkedLevel = 1
+    private var parked = false, parkedLevel = 2
     private func park() {
         if parked { return }
-        parkedLevel = sheet.expanded() ? 1 : 0
+        parkedLevel = sheet.expanded() ? 2 : 1
         if controller.state.drawing { controller.drawing(false) }; parked = true; sheet.show(false)
     }
     private func unpark() {

@@ -4,9 +4,9 @@ import android.view.*
 import android.widget.*
 import kotlin.math.*
 
-/** The route bar. Two stops, as every bottom bar moves (SheetMotion): compact (stats and
- * tools) and expanded (the chart too). It slides to a stop, a fling carries it on, and
- * pulled down firmly from compact it closes. The map keeps its size: the bar lies over it
+/** The route bar. Three stops, as every bottom bar moves (SheetMotion): peek (the name row
+ * only), compact (stats and tools) and expanded (the chart too). It slides to a stop and a
+ * fling carries it on; only the × closes it. The map keeps its size: the bar lies over it
  * and the map's controls ride its top edge. */
 internal class NativeSheet(private val root:FrameLayout,private val map:FrameLayout) {
     private val context=root.context
@@ -68,8 +68,8 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         val v=if(onBack!=null)View.VISIBLE else View.GONE
         if(backArrow.visibility!=v){backArrow.visibility=v;placeHeader()}
     }
-    /** 0 compact, 1 expanded. */
-    private var level=0
+    /** 0 peek, 1 compact, 2 expanded. */
+    private var level=1
     private var startY=0f;private var startLevel=0;private var dragging=false;private var sliding=false
     private val tracker=SheetMotion.Tracker()
     private var visible=false
@@ -94,7 +94,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         root.addView(panel,FrameLayout.LayoutParams(-1,dp(COMPACT_DP),Gravity.BOTTOM))
         root.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->if(visible&&!dragging&&!sliding)settle(level,false)}
         // A tap on the grip row: compact ⇄ expanded.
-        grip.setOnClickListener{settle(1-level)}
+        grip.setOnClickListener{settle(if(level==1)2 else 1)}
         grip.setOnKeyListener{_,key,event->if(event.action==KeyEvent.ACTION_UP&&key in listOf(KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN)){settle(if(key==KeyEvent.KEYCODE_DPAD_UP)level+1 else level-1);true}else false}
         grip.setOnTouchListener{_,event->when(event.actionMasked){
             MotionEvent.ACTION_DOWN->{downOnTitle=onTitle(event.x,event.y);begin(event.rawY);true}
@@ -113,13 +113,13 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         panel.animate().cancel();sliding=false
         val now=shown();startY=rawY;startLevel=level;dragging=true;tracker.clear();tracker.add(rawY)
         // Laid out at the tallest stop while dragged, slid down to where it was.
-        val top=stops()[1];height(top);panel.translationY=top-now
+        val top=stops()[2];height(top);panel.translationY=top-now
     }
     private fun drag(rawY:Float){
         if(!dragging)return
         tracker.add(rawY)
-        val top=stops()[1]
-        panel.translationY=(top-(stops()[startLevel]+startY-rawY)).coerceIn(0f,top.toFloat());cover()
+        val st=stops();val top=st[2]
+        panel.translationY=(top-(st[startLevel]+startY-rawY)).coerceIn(0f,(top-st[0]).toFloat());cover()
     }
     /** [moved]: a drag from the sheet body (always a drag, never a tap). */
     private fun finish(rawY:Float,cancel:Boolean,moved:Boolean){
@@ -129,8 +129,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         if(cancel){settle(level);return}
         // A tap on the grip (no movement) works as a click.
         if(!moved&&abs(dy)<dp(4)){val rename=onRename;if(downOnTitle&&rename!=null)rename() else grip.performClick();return}
-        val i=SheetMotion.release(stops(),shown(),tracker.speed(),dy,startLevel,NativeUi.dp(context,1).toFloat(),true)
-        if(i<0)onClose() else settle(i)
+        settle(SheetMotion.release(stops(),shown(),tracker.speed(),dy,startLevel,NativeUi.dp(context,1).toFloat(),false))
     }
     /** The grip takes every touch (to drag); a tap on the low name, pencil included, renames. */
     private var downOnTitle=false
@@ -141,24 +140,24 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     }
     /** Height the compact stop must show below the grip (stats and tools), when known. */
     var compactContent:()->Int={0}
-    /** Heights shown at the compact and expanded stops. */
+    /** Heights shown at the peek, compact and expanded stops. */
     private fun stops():IntArray{val h=(root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:context.resources.displayMetrics.heightPixels
         // At least the stats and tools as laid out (larger phone fonts), at most half the screen.
         val compact=min(max(dp(COMPACT_DP),dp(GRIP_DP)+compactContent()),(h*.5).toInt())
-        return intArrayOf(compact,min(h-dp(80),max(compact+dp(80),(h*.64).toInt())))}
-    fun expanded()=level==1
+        return intArrayOf(dp(GRIP_DP)+dp(10),compact,min(h-dp(80),max(compact+dp(80),(h*.64).toInt())))}
+    fun expanded()=level==2
     /** Applies the current stop again (map size and cover). */
     fun refresh()=settle(level,false)
     /** Back: a raised bar comes down a stop first (as the track bar). */
-    fun lower():Boolean{if(!visible||level<1)return false;settle(0);return true}
+    fun lower():Boolean{if(!visible||level<2)return false;settle(1);return true}
     fun show(value:Boolean){
         if(visible==value)return
         visible=value
         if(value){
             // Slides up from below the screen to compact.
-            panel.animate().cancel();level=0
-            val st=stops();height(st[0]);panel.translationY=st[0].toFloat();panel.visibility=View.VISIBLE
-            onSnap(false);placeHeader();settle(0)
+            panel.animate().cancel();level=1
+            val st=stops();height(st[1]);panel.translationY=st[1].toFloat();panel.visibility=View.VISIBLE
+            onSnap(false);placeHeader();settle(1)
         }else{
             onBack=null;placeBack()
             onInset(0);sliding=true
@@ -166,26 +165,28 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         }
     }
     fun settle(next:Int,animate:Boolean=true){
-        level=next.coerceIn(0,1)
+        level=next.coerceIn(0,2)
         if(!visible)return
         val st=stops();val target=st[level].toFloat();val from=shown()
         if(map.layoutParams.height!=-1)map.layoutParams=map.layoutParams.apply{height=-1}
         onInset(target.toInt())
-        grip.contentDescription="Resize route panel · ${if(level==1)"expanded" else "compact"}"
+        grip.contentDescription="Resize route panel · ${when(level){2->"expanded";1->"compact";else->"lowered"}}"
         placeHeader()
         fun go(translation:Float,end:()->Unit={}){
             if(!animate){panel.animate().cancel();sliding=false;panel.translationY=translation;cover();end();return}
             sliding=true;SheetMotion.slide(panel,translation,update={cover()}){sliding=false;end()}
         }
-        if(level==1){
+        // Below expanded the bar is laid out compact; the peek is compact slid down to the name row.
+        val rest=st[1]-target
+        if(level==2){
             // Up to expanded: laid out tall at once (the chart shows), slid up from where it was.
-            height(st[1]);onSnap(true);panel.translationY=st[1]-from;go(0f)
-        }else if(laidOut()>st[0]&&from>st[0]+1){
+            height(st[2]);onSnap(true);panel.translationY=st[2]-from;go(0f)
+        }else if(laidOut()>st[1]&&from>target+1){
             // Down from expanded: slid down while still tall, then laid out compact.
-            go(laidOut()-target){if(!dragging&&level<1){height(st[0]);panel.translationY=0f;onSnap(false);cover()}}
+            go(laidOut()-target){if(!dragging&&level<2){height(st[1]);panel.translationY=rest;onSnap(false);cover()}}
         }else{
-            // Compact: laid out compact, slid into place.
-            height(st[0]);onSnap(false);panel.translationY=st[0]-from;go(0f)
+            // Compact or peek: laid out compact, slid into place.
+            height(st[1]);onSnap(false);panel.translationY=st[1]-from;go(rest)
         }
     }
     /** The same at both stops: name at the start, status small before the ×. */
