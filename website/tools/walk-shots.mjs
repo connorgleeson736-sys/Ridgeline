@@ -37,7 +37,8 @@ const SITE = `http://127.0.0.1:${server.address().port}`;
 // ---- The walks (as the walk pages have them) ----
 const seo = JSON.parse(gunzipSync(readFileSync(join(here, 'data/seo-data.json.gz'))));
 const walks = Object.entries(seo.walks).map(([guid, w]) => ({ guid, name: w.name, lines: (w.lines || []).filter((l) => l.length > 1) }))
-  .filter((w) => w.lines.length && (!only.size || only.has(w.guid)));
+  // Not the Chatham Islands: the map has no imagery or terrain there.
+  .filter((w) => w.lines.length && w.lines.flat().every(([x]) => x > 165 && x < 179) && (!only.size || only.has(w.guid)));
 mkdirSync(out, { recursive: true });
 // SHARD=k/n: every nth walk from the kth, for drawing in several processes at once.
 const [shard, shards] = (process.env.SHARD || '0/1').split('/').map(Number);
@@ -81,7 +82,9 @@ await ready();
 // The highlight a little bolder than on the map: these are seen small.
 await page.evaluate(() => {
   const m = window.bushlineMap;
-  m.setPaintProperty('selection-halo', 'line-width', 8); m.setPaintProperty('selection-line', 'line-width', 4.5);
+  m.setPaintProperty('selection-halo', 'line-width', 8);
+  // The sea past the imagery's edge as the sea, not the map's pale ground.
+  m.setPaintProperty('background', 'background-color', '#7a979b'); m.setPaintProperty('selection-line', 'line-width', 4.5);
 });
 
 let n = 0;
@@ -97,7 +100,7 @@ for (const w of todo) {
     const pad = { top: 90, bottom: 50, left: 140, right: 140 };
     // Looking south where it can (the sunlit, north-facing slopes toward the camera).
     const order = bearings.slice().sort((a, b) => Math.abs(Math.abs(a) - 180) - Math.abs(Math.abs(b) - 180));
-    m.fitBounds([[w, s], [e, n]], { padding: pad, pitch: 52, bearing: order[0], duration: 0, maxZoom: 15.5 });
+    m.fitBounds([[w, s], [e, n]], { padding: pad, pitch: 52, bearing: order[0], duration: 0, maxZoom: 17 });
     return { bounds: [[w, s], [e, n]], order, pad, lines };
   }, [w.lines, bearings]);
   await ready();
@@ -120,7 +123,7 @@ for (const w of todo) {
     return side(order[0]) - line > 150 && side(order[1]) < side(order[0]) - 100;
   }, res);
   if (swap) {
-    await page.evaluate(({ bounds, order, pad }) => window.bushlineMap.fitBounds(bounds, { padding: pad, pitch: 52, bearing: order[1], duration: 0, maxZoom: 15.5 }), res);
+    await page.evaluate(({ bounds, order, pad }) => window.bushlineMap.fitBounds(bounds, { padding: pad, pitch: 52, bearing: order[1], duration: 0, maxZoom: 17 }), res);
     await ready();
   }
   const jpg = await page.screenshot({ type: 'jpeg', quality: QUALITY, timeout: 120_000 });
