@@ -9,6 +9,15 @@ final class ScreenshotTests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+    /// The press-and-hold tip, shown at once by the launch argument "-tip press".
+    func testTips() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-tip", "press"]
+        app.launch()
+        XCTAssertTrue(app.otherElements["map"].waitForExistence(timeout: 20))
+        sleep(20)
+        keep("40-press-tip", app)
+    }
     func testMapStarts() {
         let app = XCUIApplication()
         app.launch()
@@ -189,7 +198,7 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.otherElements["map"].waitForExistence(timeout: 20))
         sleep(25)
         let map = app.otherElements["map"]
-        map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)).press(forDuration: 0.9)
+        map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)).press(forDuration: 1.4)
         sleep(4)
         keep("31-point-card", app)
         let add = app.buttons["Add waypoint"]

@@ -62,7 +62,7 @@ class MainActivity:Activity(){
         terrain=TerrainView(this)
         val root=FrameLayout(this)
         val mapHost=FrameLayout(this)
-        root.addView(mapHost,FrameLayout.LayoutParams(-1,-1))
+        root.addView(mapHost,FrameLayout.LayoutParams(-1,-1));tipsHost=mapHost
         mapHost.addView(terrain,FrameLayout.LayoutParams(-1,-1))
         root.setOnApplyWindowInsetsListener{view,insets->if(android.os.Build.VERSION.SDK_INT>=30){val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars());view.setPadding(bars.left,bars.top,bars.right,bars.bottom)}else{view.setPadding(insets.systemWindowInsetLeft,insets.systemWindowInsetTop,insets.systemWindowInsetRight,insets.systemWindowInsetBottom)};insets}
         val status=TextView(this).apply{
@@ -259,7 +259,10 @@ class MainActivity:Activity(){
         planner.nearWaypoints={line->field.near(line)}
         planner.chartPinIcon={kind->field.badgeIcon(kind)}
         planner.onPlaceWaypoint={line,back->field.placeOn(line,back)}
-        planner.onRouteClosed={field.cancelPlace()}
+        planner.onRouteClosed={field.cancelPlace();Tips.hide()}
+        // One-off tips: the first route (below the drawing note), and press and hold (once the
+        // app has been opened on a few days; "-e tip press" shows it now in a debug build).
+        planner.onRouteStarted={Tips.once(this,mapHost,Tips.ROUTE,"Plan your route","Tap the map to add points. Drag a point to move it, or tap Undo.",104)}
         field.onWaypoints={planner.refreshPins()}
         // While drawing: a small note like the status message; tap it to finish.
         val drawingNote=TextView(this).apply{
@@ -322,7 +325,7 @@ class MainActivity:Activity(){
         if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN&&::layersUi.isInitialized)layersUi.touchDown(event.rawX,event.rawY)
         return super.dispatchTouchEvent(event)
     }
-    override fun onResume(){super.onResume();resumed=true
+    override fun onResume(){super.onResume();resumed=true;pressTip()
         if(themeChanged){themeChanged=false;if(dark(resources.configuration)!=NativeUi.dark){restartForTheme();return}}
         if(::terrain.isInitialized)terrain.setActive(true);if(::loader.isInitialized)loader.setActive(true);if(::mapLayers.isInitialized)mapLayers.setActive(true);if(::planner.isInitialized)planner.resume()
         // Offline downloads' weather, brought up to date while there is signal.
@@ -343,6 +346,14 @@ class MainActivity:Activity(){
         }
     }
     private lateinit var topNotes:LinearLayout
+    private lateinit var tipsHost:FrameLayout
+    private val pressTipRun=Runnable{if(resumed&&::field.isInitialized&&!planner.drawerOpen())Tips.once(this,tipsHost,Tips.PRESS,"Tip","Press and hold anywhere on the map to see its height and grid reference.",null)}
+    private fun pressTip(){
+        Tips.opened(this)
+        val forced=intent?.getStringExtra("tip")=="press"&&(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0
+        if(forced)getSharedPreferences("tips",MODE_PRIVATE).edit().remove(Tips.PRESS).apply()
+        if((forced||Tips.pressDue(this))&&::tipsHost.isInitialized){tipsHost.removeCallbacks(pressTipRun);tipsHost.postDelayed(pressTipRun,if(forced)3000 else 8000)}
+    }
     /** A connection failure note was shown: not again until the connection returns. */
     @Volatile private var failureShown=false
     private val network=object:android.net.ConnectivityManager.NetworkCallback(){

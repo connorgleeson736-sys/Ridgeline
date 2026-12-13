@@ -88,6 +88,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     private fun metres(value:Double)=String.format(java.util.Locale.ROOT,"%,d m",value.roundToInt())
     private var drawer:View?=null
+    fun drawerOpen()=drawer!=null
     private var drawerList:LinearLayout?=null
     private var drawerStamp:Any?=null
     private data class Card(val view:LinearLayout,val name:TextView,val thumb:RouteThumbnailView,val summary:TextView,val pill:TextView,val more:View)
@@ -342,7 +343,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         val stamp=focusBounds()?.stamp()?:"overview"
         if(stamp!=profileFocus)requestProfile(state.points,true,false)
     }
-    fun newRoute(){dismissDrawer();controller.newRoute()}
+    /** A new route was started (its one-off tip). */
+    var onRouteStarted:()->Unit={}
+    fun newRoute(){dismissDrawer();controller.newRoute();onRouteStarted()}
     fun dismissDrawer():Boolean{val view=drawer?:return false;combineFrom=null;combineBanner=null;routesButtons=null;root.removeView(view);drawer=null;drawerList=null;searchResults=null;routesContent=emptyList();routesEmpty=null;main.removeCallbacks(searchRun);drawerStamp=null;drawerCards.clear();combineButton=null;closeAllButton=null;return true}
     private fun fitOpened(){
         val state=controller.state;val all=ArrayList<Coordinate>();all.addAll(state.points)

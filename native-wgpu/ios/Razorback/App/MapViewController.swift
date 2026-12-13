@@ -15,6 +15,21 @@ final class MapViewController: UIViewController {
     private var perspective: MapControls.Perspective!
     private let status = PaddedLabel()
     private let topNotes = UIStackView()
+    private weak var tipsHost: UIView?
+    private var pressTipWork: DispatchWorkItem?
+    /// The press-and-hold tip, once the app has been opened on a few days.
+    private func pressTip() {
+        Tips.opened()
+        let forced = UserDefaults.standard.string(forKey: "tip") == "press"
+        if forced { Tips.reset(Tips.press) }
+        guard forced || Tips.pressDue else { return }
+        pressTipWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, let host = self.tipsHost, self.planner?.drawerOpen != true else { return }
+            Tips.once(host, Tips.press, "Tip", "Press and hold anywhere on the map to see its height and grid reference.", top: nil)
+        }
+        pressTipWork = work; DispatchQueue.main.asyncAfter(deadline: .now() + (forced ? 3 : 8), execute: work)
+    }
     private var trackSheet: TrackSheet!
     private var planner: PlannerUi?
     /// A track kept drawn under a waypoint opened from it.
@@ -102,7 +117,8 @@ final class MapViewController: UIViewController {
         let offline = OfflineUi(root, mapHost, terrain); offlineUi = offline
         // Offline downloads' weather, brought up to date while there is signal (now and on each return to the app).
         offline.refreshWeather()
-        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak offline] _ in offline?.refreshWeather() }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak offline, weak self] _ in offline?.refreshWeather(); self?.pressTip() }
+        tipsHost = mapHost; pressTip()
         offline.routes = planner?.controller
         offline.teAraroaData = { [weak self] in self?.trackSheet.teAraroa }
         offline.onHighlight = { [weak self] line in if let p = self?.planner { p.highlightTrack(line, nil) } else { self?.highlightTrack(line, nil) } }
@@ -171,7 +187,10 @@ final class MapViewController: UIViewController {
             // Waypoints near a track or route: pins on its profile. Routes: Add waypoint (tap the line).
             planner.nearWaypoints = { [weak field] line in field?.near(line) ?? [] }
             planner.onPlaceWaypoint = { [weak field] line, back in field?.placeOn(line, back: back) }
-            planner.onRouteClosed = { [weak field] in field?.cancelPlace() }
+            planner.onRouteClosed = { [weak field] in field?.cancelPlace(); Tips.hide() }
+            // One-off tips: the first route (below the drawing note), and press and hold (once the
+            // app has been opened on a few days; the launch argument "-tip press" shows it now).
+            planner.onRouteStarted = { [weak mapHost] in if let h = mapHost { Tips.once(h, Tips.route, "Plan your route", "Tap the map to add points. Drag a point to move it, or tap Undo.", top: 104) } }
             field.onWaypoints = { [weak self] in self?.planner?.refreshPins() }
             planner.onCreateNew = { [weak field] anchor in field?.showCreate(anchor) }
             field.onSprites = { [weak self] list in self?.terrain.layers?.sprites("field", list) }

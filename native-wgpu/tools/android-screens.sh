@@ -37,7 +37,7 @@ gripdown(){ local p x y; unstick; p=$(find starts "$1"); [ -z "$p" ] && { echo "
 type_text(){ adb shell input text "$(printf %s "$1" | sed 's/ /%s/g')"; }
 
 # Only some groups of screens (faster previews): SCREENS="drafts route" (first, route, offline,
-# drafts, hut, weather, field, dark), or "[screens: drafts route]" in the commit message. All by default.
+# drafts, hut, weather, field, tips, dark), or "[screens: drafts route]" in the commit message. All by default.
 [ -z "${SCREENS:-}" ] && SCREENS=$(printf %s "${COMMIT_MESSAGE:-}" | grep -o '\[screens: [a-z ]*\]' | head -1 | sed 's/^\[screens: //;s/\]$//')
 want(){ [ -z "${SCREENS:-}" ] || [[ " $SCREENS " == *" $1 "* ]]; }
 [ -n "${SCREENS:-}" ] && echo "Screens: $SCREENS"
@@ -168,7 +168,7 @@ fi
 if want field; then
 # Field tools: the point card (press and hold), a waypoint and its card, the ruler, the
 # layers panel, the waypoints in the menu, then a recording and its bar.
-longpress(){ adb shell input swipe $1 $2 $1 $2 900; }
+longpress(){ adb shell input swipe $1 $2 $1 $2 1400; }
 longpress $(at 50 42); sleep 4; shot 31-point-card
 if tapon eq "Add waypoint"; then sleep 2
   tapon eq "Waypoint name" && { sleep 1; type_text "Camp spot"; sleep 1; }
@@ -208,6 +208,14 @@ if tapon eq "Record a GPS track"; then sleep 3
     adb shell pidof "$PKG" >/dev/null && echo "running after discarding a recording" || echo "::error::the app closed after discarding a recording"
   fi
 fi
+fi
+if want tips; then
+# One-off tips: the first route's (Create new > Route), then press and hold's (a relaunch with "-e tip press").
+if tapon ends "open planner"; then sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2
+  tapon eq "Route" && { sleep 4; shot 41-route-tip; }
+fi
+adb shell am force-stop "$PKG"; sleep 1
+adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" -e tip press; sleep 25; shot 42-press-tip
 fi
 if want dark; then
 # Dark: Layers > Advanced > Dark (the app restarts in dark).

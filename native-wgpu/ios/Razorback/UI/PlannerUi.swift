@@ -305,7 +305,10 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         if state.drawing || state.dragging || state.points.count < 2 || state.points != profilePoints || !profileDetail { return }
         if (focusBounds()?.stamp() ?? "overview") != profileFocus { requestProfile(state.points, true, false) }
     }
-    func newRoute() { dismissDrawer(); controller.newRoute() }
+    /// A new route was started (its one-off tip).
+    var onRouteStarted: () -> Void = {}
+    var drawerOpen: Bool { drawer != nil }
+    func newRoute() { dismissDrawer(); controller.newRoute(); onRouteStarted() }
     private func fitOpened() {
         let state = controller.state
         var all = state.points

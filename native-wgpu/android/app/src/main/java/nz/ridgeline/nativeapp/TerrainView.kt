@@ -909,21 +909,35 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     }
     private val gestures=GestureDetector(context,object:GestureDetector.SimpleOnGestureListener(){
         override fun onDown(e:MotionEvent)=true
-        override fun onSingleTapUp(e:MotionEvent):Boolean {if(routeEditing)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
-        override fun onSingleTapConfirmed(e:MotionEvent):Boolean {if(!routeEditing)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
-        override fun onLongPress(e:MotionEvent){
-            if(routeEditing||paintTouch!=null||painting||multiTouch||e.pointerCount>1)return
-            val action=onLongPress?:return
-            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-            action(e.x.toDouble(),e.y.toDouble())
-        }
+        override fun onSingleTapUp(e:MotionEvent):Boolean {if(pressFired)return true;if(routeEditing)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
+        override fun onSingleTapConfirmed(e:MotionEvent):Boolean {if(pressFired)return true;if(!routeEditing)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
         override fun onDoubleTap(e:MotionEvent):Boolean{if(!routeEditing)easeControls((zoom+1).coerceIn(4.0,maxZoom),bearing,e.x.toDouble(),e.y.toDouble());return true}
         override fun onDoubleTapEvent(e:MotionEvent):Boolean {if(routeEditing&&e.actionMasked==MotionEvent.ACTION_UP)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
         override fun onScroll(a:MotionEvent?,b:MotionEvent,dx:Float,dy:Float):Boolean {
             if(b.pointerCount==1&&!multiTouch){multiRelease=null;touchX=b.x.toDouble();touchY=b.y.toDouble();applyGesture();recordMotion(b.eventTime)}
             return true
         }
-    })
+    }).apply{setIsLongpressEnabled(false)}
+    /** Press and hold (the point card): a still finger for [LONG_PRESS_MS], longer than the
+     * system's long press so a slow tap or a pause before panning does not open it. */
+    private var pressArmed=false;private var pressFired=false;private var pressX=0f;private var pressY=0f
+    private val pressRun=Runnable{
+        if(!pressArmed)return@Runnable
+        pressArmed=false
+        if(routeEditing||paintTouch!=null||painting||multiTouch)return@Runnable
+        val action=onLongPress?:return@Runnable
+        pressFired=true
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        action(pressX.toDouble(),pressY.toDouble())
+    }
+    private fun disarmPress(){if(pressArmed){pressArmed=false;removeCallbacks(pressRun)}}
+    private fun trackPress(event:MotionEvent){
+        when(event.actionMasked){
+            MotionEvent.ACTION_DOWN->{pressFired=false;disarmPress();if(onLongPress!=null&&paintTouch==null&&!routeEditing){pressArmed=true;pressX=event.x;pressY=event.y;postDelayed(pressRun,LONG_PRESS_MS)}}
+            MotionEvent.ACTION_MOVE->if(pressArmed&&hypot(event.x-pressX,event.y-pressY)>touchSlop)disarmPress()
+            else->disarmPress()
+        }
+    }
     private fun focusOf(event:MotionEvent,skip:Int=-1):Pair<Double,Double>{
         var x=0.0;var y=0.0;var count=0
         for(i in 0 until event.pointerCount)if(i!=skip){x+=event.getX(i);y+=event.getY(i);count++}
@@ -951,6 +965,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     }
     private fun disarmHold(){if(holdArmed){holdArmed=false;removeCallbacks(holdStart)}}
     override fun onTouchEvent(event:MotionEvent):Boolean {
+        trackPress(event)
         val paint=paintTouch
         if(paint!=null||painting||holdArmed){
             when(event.actionMasked){
@@ -1043,5 +1058,6 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     }
     internal companion object{const val PAINT_START=0;const val PAINT_MOVE=1;const val PAINT_END=2;const val PAINT_CANCEL=3
         /** Press and hold this long (without moving) to start painting. */
-        const val HOLD_TO_PAINT_MS=280L}
+        const val HOLD_TO_PAINT_MS=280L
+        const val LONG_PRESS_MS=800L}
 }

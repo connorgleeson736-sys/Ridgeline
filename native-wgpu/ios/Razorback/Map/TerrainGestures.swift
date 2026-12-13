@@ -29,9 +29,10 @@ final class TerrainGestures {
     private(set) var active = false
     /// Painting (the offline painter): a press held still for HOLD_TO_PAINT starts a stroke.
     private var painting = false, hold: DispatchWorkItem?, holdStart = (0.0, 0.0), holdLast = (0.0, 0.0)
-    /// Press and hold (the point card): a still finger for LONG_PRESS seconds.
+    /// Press and hold (the point card): a still finger for LONG_PRESS seconds, longer than the
+    /// system's long press so a slow tap or a pause before panning does not open it.
     private var press: DispatchWorkItem?, pressStart = (0.0, 0.0)
-    static let LONG_PRESS = 0.5
+    static let LONG_PRESS = 0.8
     private func disarmPress() { press?.cancel(); press = nil }
     private func armPress(_ x: Double, _ y: Double) {
         disarmPress(); pressStart = (x, y)

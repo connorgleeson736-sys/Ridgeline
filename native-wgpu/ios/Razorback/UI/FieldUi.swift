@@ -101,6 +101,10 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         panel.onHeight = { [weak self] in self?.reportCover() }
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         terrain.onPins = { [weak self] points, positions in self?.place(points, positions) }
+        terrain.onLongPress = { [weak self] x, y in
+            guard let self = self, let hit = self.terrain.pick(x, y), let p = Coordinate.valid(hit.0, hit.1) else { return }
+            self.longPress(p)
+        }
         planner.interceptTap = { [weak self] x, y in self?.tapped(x, y) ?? false }
         waypoints.onChange = { [weak self] in self?.rebuildPins(); self?.onWaypoints() }
         recorderListener = recorder.listen { [weak self] in self?.recordingChanged() }
@@ -290,7 +294,12 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         loader.trackProfile([p, q]) { values, fine in if fine || values.first?.height != nil { done(values.first?.height) } }
     }
 
-    // ---- Point card (no longer opened by press and hold: waypoints are placed from Create new) ----
+    // ---- Point card (press and hold the map, held for TerrainGestures.LONG_PRESS) ----
+    private func longPress(_ p: Coordinate) {
+        Tips.done(Tips.press)
+        if mode == .measure { addRulerPoint(p); return }
+        showPoint(p)
+    }
     func showPoint(_ p: Coordinate) {
         open(.point); dropped = p; rebuildPins(); clear()
         let g = NzGrid.nztm(p), topo = NzGrid.topo50(g)
