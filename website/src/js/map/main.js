@@ -434,7 +434,54 @@ async function main() {
   });
 
   // ---- Taps: route points while drawing; else huts, tracks, hunting areas ----
+  // ---- Press and hold (right-click on a computer): the place's card, as the apps' ----
+  // Held 0.8 s without moving, as the apps; a pinch, a pan or lifting sooner cancels it.
+  const HOLD_MS = 800;
+  let hold = null, held = false;
+  const canHold = () => cover.hidden && !planner.drawing && !field.busy;
+  const pressAt = (x, y) => { const r = map.getCanvas().getBoundingClientRect(); return map.unproject([x - r.left, y - r.top]); };
+  const holdEnd = () => { if (hold) { clearTimeout(hold.timer); hold = null; } };
+  const container = map.getCanvasContainer();
+  container.addEventListener('pointerdown', (e) => {
+    holdEnd(); held = false;
+    if (e.pointerType === 'mouse' || !e.isPrimary || !canHold()) return;
+    hold = { x: e.clientX, y: e.clientY, id: e.pointerId, timer: setTimeout(() => {
+      const at = pressAt(hold.x, hold.y); hold = null; held = true;
+      navigator.vibrate?.(15);
+      field.point([at.lng, at.lat]);
+    }, HOLD_MS) };
+  });
+  container.addEventListener('pointermove', (e) => { if (hold && (e.pointerId !== hold.id || Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10)) holdEnd(); });
+  for (const t of ['pointerup', 'pointercancel']) container.addEventListener(t, holdEnd);
+  map.on('touchstart', (e) => { if (e.originalEvent.touches.length > 1) holdEnd(); });
+  map.on('movestart', (e) => { if (e.originalEvent) holdEnd(); });
+  // A right-click; a phone's own long-touch menu (Chrome sends it as contextmenu at about
+  // 0.5 s) is not shown over the map, and the 0.8 s hold above opens the card instead.
+  const touchMenu = (e) => (e.pointerType && e.pointerType !== 'mouse') || hold != null || e.sourceCapabilities?.firesTouchEvents;
+  map.on('contextmenu', (e) => {
+    e.preventDefault(); e.originalEvent.preventDefault();
+    if (touchMenu(e.originalEvent) || !canHold()) return;
+    field.point([e.lngLat.lng, e.lngLat.lat]);
+  });
+
+  // Once, after the map has been opened on three different days (as the apps): how to hold it.
+  // ?tip=press shows it at once.
+  {
+    const today = new Date().toISOString().slice(0, 10);
+    const days = [...new Set([...store.get('tipDays', []), today])].slice(-3);
+    store.set('tipDays', days);
+    const forced = new URLSearchParams(location.search).get('tip') === 'press';
+    if (forced || (!store.get('tipPress', false) && days.length >= 3)) setTimeout(() => {
+      if (!forced && (store.get('tipPress', false) || !canHold() || sheet.isOpen)) return;
+      store.set('tipPress', true);
+      const touch = matchMedia('(pointer: coarse)').matches;
+      toast(el('span', { class: 'tip' }, el('b', {}, touch ? 'Press and hold the map' : 'Right-click the map'), el('br'), 'for a place’s grid reference and height, to add a waypoint, measure from it or copy it.'), 8000);
+    }, forced ? 2500 : 8000);
+  }
+
   map.on('click', (e) => {
+    // The touch that held the map open on a place is not also a tap.
+    if (held) { held = false; return; }
     if (!cover.hidden) { closeDrawer(); return; }
     // Placing a waypoint or measuring takes the tap.
     if (field.busy && field.tap(e)) return;

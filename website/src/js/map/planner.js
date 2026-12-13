@@ -386,6 +386,15 @@ export function attach(ctx) {
     g.stroke();
     return c;
   }
+  /** An empty tab, as the apps': a grey drawing, a title, a line on what goes here and a button. */
+  function emptyState(kind, title, body, button) {
+    const drawing = kind === 'route'
+      ? '<circle cx="12" cy="40" r="5"/><circle cx="44" cy="14" r="5"/><path d="M16.5 37.5C26 33 16 24 26 21s12-3 13.5-5" stroke-dasharray="4 4"/>'
+      : '<path d="M6 14l14-6 16 6 14-6v34l-14 6-16-6-14 6z"/><path d="M20 8v34M36 14v34"/>';
+    const art = el('span', { class: 'empty-art', 'aria-hidden': 'true' });
+    art.innerHTML = `<svg viewBox="0 0 56 56" width="56" height="56" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${drawing}</svg>`;
+    return el('div', { class: 'empty-state' }, art, el('b', {}, title), el('p', {}, body), button);
+  }
   /** The app's sidebar: Routes | Offline maps tabs. Routes: Import GPX and Create new, then a
    * card per route, newest first, with when it was edited and a ⋯ menu. */
   function list(container) {
@@ -398,8 +407,8 @@ export function attach(ctx) {
       ...[['routes', 'Routes'], ['offline', 'Offline maps']].map(([t, label]) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(t === tab), class: t === tab ? 'on' : '', onclick: () => choose(t) }, label)));
     if (tab === 'offline') {
       container.replaceChildren(tabs,
-        el('p', { class: 'empty' }, 'Offline maps are in the Razorback Maps app. Paint the area you need, download a whole track or route in one tap, or Te Araroa section by section, then use the map with no signal.'),
-        el('a', { class: 'btn primary block', href: '/about/#app' }, 'Get the app'));
+        emptyState('map', 'No offline maps yet', 'Offline maps are in the Razorback Maps app. Download an area before you go: the map, terrain and track weather then work with no signal.',
+          el('a', { class: 'btn primary', href: '/about/#app' }, 'Get the app')));
       return;
     }
     const file = el('input', { type: 'file', accept: '.gpx,application/gpx+xml', hidden: true, onchange: (e) => { const f = e.target.files[0]; if (f) importGpx(f).then(() => list(container)); e.target.value = ''; } });
@@ -429,7 +438,8 @@ export function attach(ctx) {
     container.replaceChildren(...[
       create, file,
       tabs,
-      routes.length ? null : el('p', { class: 'empty' }, 'No saved routes yet. Create one, then tap the map where you want to go. Near a track, the route follows it.'),
+      routes.length ? null : emptyState('route', 'No saved routes yet', 'Plan a route by tapping points on the map, or import a GPX file. Near a track, the route follows it. Saved routes show here.',
+        el('button', { class: 'btn primary', type: 'button', onclick: () => { ctx.closeDrawer(); newRoute(); } }, 'Plan a route')),
       ...routes.map((r) => {
         const more = el('button', { class: 'more', type: 'button', 'aria-label': `More for ${r.name}`, 'aria-haspopup': 'menu' }, icon('more', 20));
         more.addEventListener('click', (e) => {

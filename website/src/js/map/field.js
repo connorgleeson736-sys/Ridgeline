@@ -1,6 +1,7 @@
 // Field tools, as the app's FieldUi: waypoints (placed with a tap on the map, kept in this
 // browser) and a ruler with distances and bearings. Both show in the bottom sheet.
-import { el, store, toast, distance, ago, confirmPopup } from './ui.js';
+import { el, store, toast, distance, height as heightText, ago, confirmPopup } from './ui.js';
+import { data as worker } from './workers.js';
 import { meters, nearestOn } from '../core/geo.js';
 import { topo50, nztmText, latLonText } from './grid.js';
 
@@ -227,6 +228,39 @@ export function attach(ctx) {
     showHint();
   }
 
+  // ---- Press and hold: a place's card, as the apps' ----
+  /** The ground's height at [p] (LINZ terrain), or null. */
+  async function heightAt(p) {
+    const s = await worker.call({ type: 'profile', points: [p, [p[0] + 0.00002, p[1]]], max: 2 }).catch(() => null);
+    return s?.[0]?.h ?? null;
+  }
+  /** A place held on the map: its Topo50 reference, NZTM and lat/long, its height; Add
+   * waypoint, Measure from it, or Copy the grid reference. */
+  function point(p) {
+    ctx.closeDrawer?.();
+    held = p; render();
+    const topo = topo50(p);
+    let h = null;
+    const right = el('span', { class: 'fine point-height' });
+    sheet.open({
+      kind: 'point', title: topo || 'Outside Topo50', subtitle: `NZTM ${nztmText(p)} · ${latLonText(p)}`, size: 'fit',
+      render(body, alive) {
+        sheet.setAside(right);
+        heightAt(p).then((v) => { if (v != null && (!alive || alive())) { h = v; right.textContent = heightText(v); } });
+        const copy = async () => {
+          const text = [topo, `NZTM ${nztmText(p)}`, latLonText(p), h != null ? heightText(h) : null].filter(Boolean).join(' · ');
+          try { await navigator.clipboard.writeText(text); toast(`Copied ${text}`); } catch { toast(text, 6000); }
+        };
+        body.append(el('div', { class: 'button-row field-actions' },
+          el('button', { class: 'btn primary', type: 'button', onclick: () => { held = null; edit(null, p); } }, 'Add waypoint'),
+          el('button', { class: 'btn', type: 'button', onclick: () => { held = null; measure(p); } }, 'Measure'),
+          el('button', { class: 'btn', type: 'button', onclick: copy }, 'Copy')));
+        return () => { if (held === p) { held = null; render(); } };
+      },
+    });
+    store.set('tipPress', true);
+  }
+
   // ---- Ruler ----
   function measure(from = null) {
     ruler = from ? [from] : [];
@@ -291,5 +325,5 @@ export function attach(ctx) {
     show: (id) => { const w = all().find((x) => x.id === id); if (w) show(w, true); },
     ruler: (points) => { measure(points[0]); for (const p of points.slice(1)) tap({ lngLat: { lng: p[0], lat: p[1] } }); },
   };
-  return { tap, newWaypoint, addAt, placeOn, placeAnywhere, near, measure, list, render, promo, icon: menuIcon, get busy() { return !!onPlace || measuring; } };
+  return { tap, point, newWaypoint, addAt, placeOn, placeAnywhere, near, measure, list, render, promo, icon: menuIcon, get busy() { return !!onPlace || measuring; } };
 }

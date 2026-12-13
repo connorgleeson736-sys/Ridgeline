@@ -37,6 +37,26 @@ export class Sheet {
     new MutationObserver(() => this.syncExtra()).observe(this.body, { childList: true });
     this.dragging();
     this.card();
+    this.keyboard();
+  }
+  /** Typing in a box on a phone, as the app's bars: the sheet opens to its top stop and keeps its
+   * foot at the screen's foot, so its paper runs on behind the keyboard (no gap at the keyboard's
+   * rounded corners), and the box scrolls to just above the keyboard. Nothing else moves. */
+  keyboard() {
+    const phone = matchMedia('(max-width: 799.98px)');
+    const typed = (t) => t instanceof HTMLElement && t.matches('input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=file]), textarea, [contenteditable]');
+    const vv = window.visualViewport;
+    const update = () => {
+      const on = phone.matches && this.isOpen && this.root.contains(document.activeElement) && typed(document.activeElement);
+      // Safari lays the keyboard over the page; Chrome (resizes-content) shrinks the page instead.
+      const kb = on && vv ? Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) : 0;
+      this.root.classList.toggle('typing', on);
+      this.root.style.setProperty('--kb', `${kb}px`);
+      if (on) requestAnimationFrame(() => document.activeElement?.scrollIntoView?.({ block: 'nearest' }));
+    };
+    this.root.addEventListener('focusin', () => setTimeout(update, 60));
+    this.root.addEventListener('focusout', () => setTimeout(update, 60));
+    vv?.addEventListener('resize', update);
   }
   get isOpen() { return !this.root.hidden; }
   /** Shows a panel: {kind, title, subtitle, size, render(body, alive) → cleanup}. `push`: Back returns here. */
