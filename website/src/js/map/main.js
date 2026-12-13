@@ -184,6 +184,29 @@ async function main() {
     }
     return pad;
   };
+  /** The padding a framing still needs beyond the map's own (the panel's cover, below). */
+  const extraPadding = () => {
+    const pad = sheetPadding(), own = map.getPadding();
+    return { top: Math.max(0, pad.top - own.top), bottom: Math.max(0, pad.bottom - own.bottom), left: Math.max(0, pad.left - own.left), right: Math.max(0, pad.right - own.right) };
+  };
+  // On phones, as the apps' view shift: the map's centre drawn in the middle of the part
+  // the panel leaves uncovered (at most 70% covered), following the panel as it moves,
+  // so a framed track rises with it. On computers the panel is a card beside the map.
+  const coverOf = () => {
+    const s = $('sheet');
+    if (s.hidden || matchMedia('(min-width: 800px)').matches) return 0;
+    return Math.round(Math.min(Math.max(0, innerHeight - s.getBoundingClientRect().top), innerHeight * 0.7));
+  };
+  const follow = () => {
+    if (document.body.classList.contains('promo')) return;
+    const h = coverOf(), own = map.getPadding();
+    if (Math.abs(h - own.bottom) >= 1) map.setPadding({ ...own, bottom: h });
+  };
+  new ResizeObserver(follow).observe($('sheet'));
+  new MutationObserver(follow).observe($('sheet'), { attributes: true, attributeFilter: ['hidden'] });
+  addEventListener('resize', follow);
+  // A camera move keeps the padding it started with: the panel's, again, once it ends.
+  map.on('moveend', follow);
   const geo = (type, data) => map.getSource(type)?.setData(data);
   let selected = null, part = null;
   function drawSelection() {
@@ -202,7 +225,9 @@ async function main() {
   /** Frames a box beside the panel: worked out flat, then tilted (a pitched fit
    * around a half-screen sheet would zoom far out). */
   function fitBox(b) {
-    const padding = sheetPadding(), pitch = settings.threeD ? Math.min(map.getPitch() || 50, 55) : 0;
+    // What the panel's cover leaves to frame in (the map's own padding counts already).
+    follow();
+    const padding = extraPadding(), pitch = settings.threeD ? Math.min(map.getPitch() || 50, 55) : 0;
     const cam = map.cameraForBounds([[b[0], b[1]], [b[2], b[3]]], { padding, maxZoom: 15, bearing: map.getBearing(), pitch: 0 });
     if (!cam) return;
     // The box's middle at the middle of the map beside the panel, after the tilt (a flat
@@ -221,7 +246,7 @@ async function main() {
     range,
     /** A leg of a walk: brighter, the rest dimmed (no A and B). */
     part: (pts) => { part = pts?.length > 1 ? pts : null; drawSelection(); geo('range', { type: 'FeatureCollection', features: [] }); },
-    flyTo: (p, zoom) => { const pad = sheetPadding(); map.flyTo({ center: p, zoom, pitch: settings.threeD ? Math.max(map.getPitch(), 45) : 0, offset: [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2], duration: reducedMotion ? 0 : 1600, essential: true }); },
+    flyTo: (p, zoom) => { follow(); const pad = extraPadding(); map.flyTo({ center: p, zoom, pitch: settings.threeD ? Math.max(map.getPitch(), 45) : 0, offset: [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2], duration: reducedMotion ? 0 : 1600, essential: true }); },
     openWalk: (guid) => openWalk(ctx, guid),
     openHut: (name, p) => openHut(ctx, name, p),
     openTeAraroa: (slug = null, options) => openTeAraroa(ctx, slug, options),
