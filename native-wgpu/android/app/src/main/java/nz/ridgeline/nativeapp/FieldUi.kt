@@ -242,13 +242,15 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         val target=if(cancel)(if(lowered)0 else 1) else if(!dragMoved)(if(lowered)1 else 0)
             else SheetMotion.release(intArrayOf(peek(),panel.height),panel.height-shift,tracker.speed(),dragStartY-rawY,if(lowered)0 else 1,dp(1).toFloat(),false)
         lowered=target==0&&peek()<panel.height
+        SheetMotion.stripHeader(stripViews(),lowered)
         slideTo(if(lowered)(panel.height-peek()).toFloat() else 0f)
     }
     /** Lowered to its peek: only the grip and the top row show. */
     private var lowered=false
-    /** Height shown at the peek: the grip and the bar's top row. */
-    private fun peek():Int{val first=(0 until content.childCount).map{content.getChildAt(it)}.firstOrNull{it.visibility==View.VISIBLE}
-        return (dp(SheetMotion.GRIP_DP)+content.paddingTop+(first?.let{it.height+((it.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin?:0)}?:0)+dp(10)).coerceAtMost(panel.height)}
+    /** Height shown at the peek: the grab handle only (× and the top row fade away). */
+    private fun peek():Int=dp(SheetMotion.STRIP_DP).coerceAtMost(panel.height)
+    /** × and the bar's top row (raised into the grip row): faded at the peek. */
+    private fun stripViews()=listOfNotNull(close,(0 until content.childCount).map{content.getChildAt(it)}.firstOrNull{it.visibility!=View.GONE})
     private var slider:android.animation.ValueAnimator?=null
     private fun slideTo(to:Float){
         slider?.cancel()
@@ -263,7 +265,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         // From closed (or closing), the bar slides up from below the screen.
         val rising=!wasOpen||closing
         if(closing){closing=false;panel.animate().cancel()};slider?.cancel()
-        mode=next;panel.visibility=View.VISIBLE;onPlace=null;lowered=false
+        mode=next;panel.visibility=View.VISIBLE;onPlace=null;lowered=false;SheetMotion.stripHeader(listOf(close),false)
         if(rising){shift=0f;panel.translationY=dp(400).toFloat();panel.post{if(!closing){shift=panel.height.toFloat();applyShift();slideTo(0f)}}}else if(shift!=0f)slideTo(0f)
         if(next!=Mode.WAYPOINT)detour=null
         backArrow.visibility=if(detour!=null)View.VISIBLE else View.GONE

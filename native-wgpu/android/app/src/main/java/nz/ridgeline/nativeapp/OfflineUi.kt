@@ -925,7 +925,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val tracker=SheetMotion.Tracker()
         // Stops: lowered (the grip and tabs only), open, and on Te Araroa tall; only × closes.
         var lowered=false
-        fun peek():Int=(grip.height+(under?.let{if(it.visibility==View.VISIBLE)it.height+dp(6) else 0}?:0)+dp(10)).coerceAtMost(panelRef.height)
+        // Lowered: the grab handle only; the heading, back, × and tabs fade away.
+        fun peek():Int=dp(SheetMotion.STRIP_DP).coerceAtMost(panelRef.height)
+        fun stripViews()=(1 until grip.childCount).map{grip.getChildAt(it)}+listOfNotNull(under)
         fun begin(rawY:Float){startY=rawY;startT=panelRef.translationY;moved=false;panelRef.animate().cancel();tracker.clear();tracker.add(rawY)}
         // The map keeps to the space above the bar, as with the route and track bars.
         fun report(){if(bar===panelRef){val shown=(panelRef.height-panelRef.translationY).toInt().coerceAtLeast(0);val held=frameHold();onCover(shown);onInset(shown);frameFollow(held,shown)}}
@@ -946,6 +948,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                     val i=SheetMotion.release(intArrayOf(peek(),h),h-panelRef.translationY,tracker.speed(),-dy,if(startT>1f)0 else 1,dp(1).toFloat(),false)
                     lowered=i==0;if(lowered)(h-peek()).toFloat() else 0f}}
             lowered=target>.5f
+            SheetMotion.stripHeader(stripViews(),lowered)
             SheetMotion.slide(panelRef,target,update={report()})
         }
         val panel=object:LinearLayout(activity){

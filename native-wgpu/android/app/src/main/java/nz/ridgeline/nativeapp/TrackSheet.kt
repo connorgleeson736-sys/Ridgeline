@@ -239,8 +239,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private fun compact()=dp(28)+(header.height.takeIf{it>0}?:dp(64))+(if(statsRow.visibility==View.VISIBLE)(statsRow.height.takeIf{it>0}?:dp(44))+dp(10) else 0)
     /** Middle: the chart and the section chips below it, with the map still usable above. */
     private fun middle()=max(compact()+dp(300),(inner()*.55f).toInt()).coerceAtMost(full())
-    /** Peek: the grip and the name row only. */
-    private fun peek()=dp(28)+(header.height.takeIf{it>0}?:dp(64))
+    /** Peek: the grab handle only (the name, × and back fade away; dragged or tapped up again). */
+    private fun peek()=dp(SheetMotion.STRIP_DP)
     private fun stop(l:Int)=when(l){-1->peek();0->compact();1->middle();else->full()}
     /** Where the sheet is sliding to (NaN: not sliding). */
     private var slidingTo=Float.NaN
@@ -249,7 +249,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
      * moves (the map's own controls ride above it); [onInset] gives the stop it
      * settles at, so framing a track uses the map above the sheet. */
     private fun cover(){onCover(if(visible&&panel.visibility==View.VISIBLE)(full()-panel.translationY).toInt().coerceAtLeast(0)else 0)}
-    private fun place(animate:Boolean){
+    private fun place(animate:Boolean){SheetMotion.stripHeader((1 until grip.childCount).map{grip.getChildAt(it)},level==-1);
         val lp=panel.layoutParams as FrameLayout.LayoutParams
         if(lp.height!=full()){lp.height=full();panel.layoutParams=lp}
         if(map.layoutParams.height!=-1)map.layoutParams=map.layoutParams.apply{height=-1}

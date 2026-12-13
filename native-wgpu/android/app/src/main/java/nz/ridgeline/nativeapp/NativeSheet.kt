@@ -140,12 +140,17 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     }
     /** Height the compact stop must show below the grip (stats and tools), when known. */
     var compactContent:()->Int={0}
+    /** While drawing: the height below the grip the lowest stop keeps (the tools row); null: the handle strip only. */
+    var peekContent:()->Int?={null}
+    /** The grip row's header (name, status, ×, back): faded at the handle-only lowest stop. */
+    private fun header()=(1 until grip.childCount).map{grip.getChildAt(it)}
     /** Heights shown at the peek, compact and expanded stops. */
     private fun stops():IntArray{val h=(root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:context.resources.displayMetrics.heightPixels
         // At least the stats and tools as laid out (larger phone fonts), at most half the screen.
         val compact=min(max(dp(COMPACT_DP),dp(GRIP_DP)+compactContent()),(h*.5).toInt())
-        return intArrayOf(dp(GRIP_DP)+dp(10),compact,min(h-dp(80),max(compact+dp(80),(h*.64).toInt())))}
+        return intArrayOf(peekContent()?.let{dp(GRIP_DP)+it}?:dp(SheetMotion.STRIP_DP),compact,min(h-dp(80),max(compact+dp(80),(h*.64).toInt())))}
     fun expanded()=level==2
+    fun lowered()=level==0
     /** Applies the current stop again (map size and cover). */
     fun refresh()=settle(level,false)
     /** Back: a raised bar comes down a stop first (as the track bar). */
@@ -172,6 +177,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         onInset(target.toInt())
         grip.contentDescription="Resize route panel · ${when(level){2->"expanded";1->"compact";else->"lowered"}}"
         placeHeader()
+        SheetMotion.stripHeader(header(),level==0&&peekContent()==null)
         fun go(translation:Float,end:()->Unit={}){
             if(!animate){panel.animate().cancel();sliding=false;panel.translationY=translation;cover();end();return}
             sliding=true;SheetMotion.slide(panel,translation,update={cover()}){sliding=false;end()}

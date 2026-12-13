@@ -68,6 +68,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     }}
     private val chart=ElevationProfileView(activity)
     private val tools=LinearLayout(activity)
+    private var placeTools:(Boolean)->Unit={}
+    private var toolsDrawing=false
     private val edit=button("Done"){controller.drawing(!controller.state.drawing)}
     private val undo=button("Undo"){controller.undo()}
     private val delete=button("Delete point"){controller.deleteSelected()}
@@ -227,6 +229,12 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         // The tools sit at the bottom of the sheet: a spacer takes any room the chart does not.
         val spacer=View(activity);panel.addView(spacer,LinearLayout.LayoutParams(-1,0,1f))
         panel.addView(tools,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)});panel.addView(summary)
+        // While drawing, the tools sit right under the name, so the lowest stop keeps them.
+        placeTools={drawing->
+            if((panel.indexOfChild(tools)==0)!=drawing){panel.removeView(tools)
+                panel.addView(tools,if(drawing)0 else panel.indexOfChild(spacer)+1,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(if(drawing)2 else 6);bottomMargin=dp(if(drawing)6 else 0)})}
+            sheet.peekContent=if(drawing)({tools.height.takeIf{it>0}?.let{it+dp(14)}?:dp(48)}) else ({null})
+        }
         // The compact stop shows the stats and tools whole, however tall the phone's font makes them.
         sheet.compactContent={if(statRow.height>0&&tools.height>0)statRow.height+dp(6)+tools.height+dp(10)else 0}
         val resize=View.OnLayoutChangeListener{_,_,top,_,bottom,_,oldTop,_,oldBottom->if(bottom-top!=oldBottom-oldTop&&!sheet.expanded())main.post{sheet.refresh()}}
@@ -278,6 +286,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             if(!routeOpen)parked=false
             routeSheetOpen=routeOpen;sheet.show(routeOpen&&!parked)
             terrain.routeEditing=state.drawing;onDrawing(state.drawing)
+            if(state.drawing!=toolsDrawing){toolsDrawing=state.drawing;placeTools(state.drawing);if(sheet.lowered())sheet.refresh()}
             sheet.title(state.name)
             show(edit,if(state.drawing)"Done"else"Edit");edit.isEnabled=state.loaded&&!state.busy
             undo.isEnabled=state.drawing&&state.canUndo&&!state.busy;delete.isEnabled=state.drawing&&state.selected>=0&&!state.busy

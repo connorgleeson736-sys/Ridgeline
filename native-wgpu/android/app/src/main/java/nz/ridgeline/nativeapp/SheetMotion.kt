@@ -12,6 +12,15 @@ internal object SheetMotion {
     const val CLOSE_MS=180L
     /** The grip row every bar starts with. */
     const val GRIP_DP=28
+    /** The lowest stop of every bar: a strip with the grab handle only (dragged or tapped up again). */
+    const val STRIP_DP=22
+    /** At the lowest stop a bar's header (name, ×, back) fades away, leaving the handle; back up, it returns. */
+    fun stripHeader(views:List<View>,hidden:Boolean){
+        for(v in views){
+            if(hidden){if(v.visibility==View.VISIBLE&&v.alpha>0f)v.animate().alpha(0f).setDuration(140).withEndAction{if(v.alpha==0f)v.visibility=View.INVISIBLE}.start()}
+            else if(v.visibility==View.INVISIBLE||v.alpha<1f){if(v.visibility==View.INVISIBLE)v.visibility=View.VISIBLE;v.animate().alpha(1f).setDuration(140).withEndAction(null).start()}
+        }
+    }
     fun interpolator()=android.view.animation.DecelerateInterpolator(1.6f)
 
     /** Recent finger positions (time, rawY), for the release speed over the last tenth of a second. */
