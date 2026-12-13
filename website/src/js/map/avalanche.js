@@ -129,7 +129,7 @@ export function notice(d, line, high) {
   const band = high != null ? bandAt(f, high) : null;
   const within = band != null && top >= 0 && band <= top ? ' It enters the rated band.' : '';
   const tint = colour(f.rating);
-  return el('div', { class: 'av-notice', style: `--av:${tint}` },
+  return el('div', { class: 'av-notice', style: `--av:${tint}`, 'data-rating': String(f.rating) },
     el('p', { class: 'av-head' }, dot(f.rating), el('b', {}, `Avalanche danger: ${f.rating} ${name(f.rating)}`)),
     el('p', {}, `${region.title}${where ? ` · ${where}` : ''}.${reach}${within}`),
     f.dangers[0] ? el('p', { class: 'av-danger' }, f.dangers[0].split('\n')[0]) : null,

@@ -11,6 +11,7 @@ import { legs } from '../core/docpages.js';
 import * as doc from './doc.js';
 import * as teAraroa from './te-araroa.js';
 import * as avalanche from './avalanche.js';
+import * as weather from './weather.js';
 import { data as worker, search } from './workers.js';
 import { dataUrl } from './data-url.js';
 
@@ -58,27 +59,41 @@ function safeHtml(html) {
 function alertsFold(head) {
   return el('details', { class: 'doc-alerts-fold' }, el('summary', { class: 'doc-alerts-head' }, head));
 }
+/** DOC or trail alerts that stop or endanger a walk: red, as MetService's warnings. */
+const MAJOR = /\b(clos(ed|ure|ing)|inaccessible|impassable|evacuat|unsafe|danger|do not (walk|cross|enter|attempt)|washed out|swept away|missing bridge|bridge (is )?out)\b/i;
 /** An alerts box, folded to its count. The avalanche warning for the line in view
- * (box.snow(line, high)) joins it, as in the app: "2 DOC and avalanche warnings". */
+ * (box.snow(line, high)) joins it, as in the app: "2 DOC and avalanche warnings";
+ * so do MetService's watches and warnings where the line runs (box.rain(line)),
+ * first. Major alerts (MetService's, closures, avalanche danger 3 and up) are red. */
 function warningsBox(aria, noun, plural, load, failedNode, itemOf) {
   const box = el('section', { class: 'doc-alerts', hidden: true, 'aria-label': aria });
-  let list = [], snow = null, line = null, high = null;
+  let list = [], snow = null, line = null, high = null, wx = [];
   const render = () => {
     box.replaceChildren();
-    if (list && !list.length && !snow) { box.hidden = true; return; }
+    if (list && !list.length && !snow && !wx.length) { box.hidden = true; return; }
     box.hidden = false;
-    if (!list) { box.append(failedNode()); if (snow) box.append(snow); return; }
-    const n = list.length;
-    const head = !snow ? (n === 1 ? noun : `${n} ${plural}`) : !n ? 'Avalanche warning' : `${n + 1} ${noun.replace(/ alert$/i, '')} and avalanche warnings`;
+    const snowMajor = snow && +snow.dataset.rating >= 3;
+    if (snow) snow.classList.toggle('major', !!snowMajor);
+    if (!list) { box.append(failedNode()); wx.forEach((a) => box.append(weather.warningItem(a))); if (snow) box.append(snow); box.classList.toggle('major', !!(wx.length || snowMajor)); return; }
+    const n = list.length, items = list.map((a) => { const item = itemOf(a); if (MAJOR.test(a.summary || a.title || '')) item.classList.add('major'); return item; });
+    const all = n + (snow ? 1 : 0) + wx.length;
+    const event = wx[0] ? wx[0].event.charAt(0).toUpperCase() + wx[0].event.slice(1).toLowerCase() : '';
+    const head = wx.length ? (all === 1 ? event : `${all} alerts · ${event.toLowerCase()}`)
+      : !snow ? (n === 1 ? noun : `${n} ${plural}`) : !n ? 'Avalanche warning' : `${n + 1} ${noun.replace(/ alert$/i, '')} and avalanche warnings`;
     const fold = alertsFold(head);
+    wx.forEach((a) => fold.append(weather.warningItem(a)));
     if (snow) fold.append(snow);
-    list.forEach((a, i) => { const item = itemOf(a); if (i === 0 && n === 1) item.open = true; fold.append(item); });
+    // Major alerts first, each kind keeping its order.
+    const ordered = [...items.filter((i) => i.classList.contains('major')), ...items.filter((i) => !i.classList.contains('major'))];
+    ordered.forEach((item) => { if (all === 1) item.open = true; fold.append(item); });
+    box.classList.toggle('major', !!(wx.length || snowMajor || items.some((i) => i.classList.contains('major'))));
     box.append(fold);
   };
   // Once its sheet is gone the feed no longer updates it.
   let stop = null;
   const again = () => { if (!box.isConnected) { stop?.(); stop = null; return; } if (line) { snow = avalanche.notice(avalanche.feed(), line, high); render(); } };
   box.snow = (l, h) => { line = l; high = h; stop ??= avalanche.listen(again); avalanche.want(); again(); };
+  box.rain = (l) => weather.warnings().then((all) => { if (!all || !box.isConnected) return; wx = weather.alertsOn(all, l); if (wx.length) render(); });
   load?.then((l) => { list = l; render(); });
   return box;
 }
@@ -196,9 +211,10 @@ export function openWalk(ctx, guid, { push = false } = {}) {
         // As the app: DOC's short introduction first, else its page's lead.
         const intro = (info?.introduction || o.intro) ? el('p', { class: 'intro' }, info?.introduction || o.intro) : null;
         let profile = null;
+        const weatherSlot = el('span', { hidden: true });
         const alerts = alertsBox(guid, info?.page || ctx.overlays.infos()[guid]?.page);
         if (line.length >= 2) {
-          profile = profileBlock(ctx, line, alive, { onReady: (_, st) => alerts.snow(line, st.high) });
+          profile = profileBlock(ctx, line, alive, { onReady: (samples, st) => { alerts.snow(line, st.high); alerts.rain(line); weatherSlot.replaceWith(weather.weatherSection(samples) || weatherSlot); } });
           // Sections below the profile: the distance and other figures show at the lowest stop.
           body.append(profile, partRow, partText);
         } else body.append(failed('DOC has no line for this walk.'));
@@ -214,6 +230,8 @@ export function openWalk(ctx, guid, { push = false } = {}) {
           const item = el('details', { class: 'doc-section', ontoggle: () => { if (item.open && !content.childElementCount) fill(content, blocks); } }, el('summary', {}, title), content);
           sectionsBox.append(item);
         }
+        // The weather, folded last among them (weather.js), once the profile has its heights.
+        sectionsBox.append(weatherSlot);
         const actions = el('div', { class: 'sheet-actions' });
         if (line.length >= 2) actions.append(el('button', { class: 'btn', type: 'button', onclick: () => ctx.planner.fromLine(name, line) }, 'Save as route'),
           el('button', { class: 'btn', type: 'button', onclick: () => offlineInApp(name) }, 'Download for offline'));
@@ -280,7 +298,7 @@ export function openTrack(ctx, name, tapped, pieces, { push = false, walk = null
       if (line.length >= 2) ctx.select([line]);
       // The walk's DOC alerts (a section of one), and today's avalanche danger where the line enters a rated region.
       const alerts = alertsBox(walk, walk ? ctx.overlays.infos()[walk]?.page : null);
-      body.append(line.length >= 2 ? profileBlock(ctx, line, alive, { onReady: (_, st) => alerts.snow(line, st.high) }) : busy());
+      body.append(line.length >= 2 ? profileBlock(ctx, line, alive, { onReady: (_, st) => { alerts.snow(line, st.high); alerts.rain(line); } }) : busy());
       const extra = el('div');
       body.append(alerts, extra);
       if (name) doc.tracksNamed(name, tapped[0], tapped[1], controller.signal).then((tracks) => {

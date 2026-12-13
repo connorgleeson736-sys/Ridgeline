@@ -60,6 +60,7 @@ form.append('site.js', new Blob([source], { type: 'application/javascript+module
 form.append('doc-alerts.js', new Blob([readFileSync(join(here, 'worker/doc-alerts.js'), 'utf8')], { type: 'application/javascript+module' }), 'doc-alerts.js');
 form.append('te-araroa.js', new Blob([readFileSync(join(here, 'worker/te-araroa.js'), 'utf8')], { type: 'application/javascript+module' }), 'te-araroa.js');
 form.append('avalanche.js', new Blob([readFileSync(join(here, 'worker/avalanche.js'), 'utf8')], { type: 'application/javascript+module' }), 'avalanche.js');
+for (const m of ['weather.js', 'metservice.js']) form.append(m, new Blob([readFileSync(join(here, 'worker', m), 'utf8')], { type: 'application/javascript+module' }), m);
 form.append('notify.js', new Blob([readFileSync(join(here, 'worker/notify.js'), 'utf8')], { type: 'application/javascript+module' }), 'notify.js');
 form.append('edge-cache.js', new Blob([readFileSync(join(here, 'worker/edge-cache.js'), 'utf8')], { type: 'application/javascript+module' }), 'edge-cache.js');
 await call('PUT', `${api}/workers/scripts/${script}`, form);

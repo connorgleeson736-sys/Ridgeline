@@ -6,6 +6,8 @@ import { docAlerts } from './doc-alerts.js';
 import { store } from './edge-cache.js';
 import { teAraroa } from './te-araroa.js';
 import { avalanche } from './avalanche.js';
+import { weather } from './weather.js';
+import { metservice } from './metservice.js';
 import { notify } from './notify.js';
 
 const HEADERS = __HEADERS__;
@@ -43,6 +45,9 @@ export default {
     // The NZ Avalanche Advisory's regions and forecasts (as functions/api/avalanche on Pages).
     const av = /^\/api\/avalanche\/(region|forecast)$/.exec(path);
     if (av && request.method === 'GET') return avalanche(av[1], ctx);
+    // The forecast at a point and height, and MetService's watches and warnings (as functions/api on Pages).
+    if (path === '/api/weather' && request.method === 'GET') return weather(url.searchParams, ctx);
+    if (path === '/api/metservice' && request.method === 'GET') return metservice(ctx);
     const ta = /^\/api\/te-araroa\/(.+)$/.exec(path);
     if (ta && request.method === 'GET') return teAraroa(ta[1], ctx);
     // The app's overview imagery, from its bucket, cached at Cloudflare's edge

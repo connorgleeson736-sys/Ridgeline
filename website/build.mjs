@@ -365,14 +365,19 @@ const nextDates = {}, today = new Date().toISOString().slice(0, 10);
 const xml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const entries = pages.filter((p) => !p.startsWith('404')).map((p) => {
   const html = readFileSync(join(out, p), 'utf8');
-  const hash = createHash('sha256').update(html.replace(/\/(js|css|data)\/[0-9a-f]{10}\//g, '/$1/')).digest('hex').slice(0, 16);
+  // Its own content only (title, description, picture, text): not the site's scripts and styles.
+  const own = [/<title>[\s\S]*?<\/title>/, /<meta name="description"[^>]*>/, /<meta property="og:image"[^>]*>/, /<script type="application\/ld\+json">[\s\S]*?<\/script>/, /<article id="place-text"[\s\S]*<\/article>/]
+    .map((re) => re.exec(html)?.[0] || '').join('\n').replace(/\/(js|css|data)\/[0-9a-f]{10}\//g, '/$1/');
+  const hash = createHash('sha256').update(own || html).digest('hex').slice(0, 16);
   const was = dates?.[p];
+  // REHASH_DATES=1: the hash itself changed (once), the dates are kept.
+  if (was && process.env.REHASH_DATES) was[0] = hash;
   // First run: no history, so only the pages known to have just changed (a new picture) are dated.
   const date = was ? (was[0] === hash ? was[1] : today) : (dates || html.includes('/walk-shots/') ? today : null);
   nextDates[p] = [hash, date];
   const image = overviewUrl && /<meta property="og:image" content="([^"]+)">/.exec(html)?.[1];
-  const own = image && image.startsWith(`${overviewUrl}/`) ? image.replace(/&amp;/g, '&') : null;
-  return `  <url><loc>${xml(SITE.domain + '/' + p.replace(/index\.html$/, ''))}</loc>${keepDates && date ? `<lastmod>${date}</lastmod>` : ''}${own ? `<image:image><image:loc>${xml(own)}</image:loc></image:image>` : ''}</url>`;
+  const ownImage = image && image.startsWith(`${overviewUrl}/`) ? image.replace(/&amp;/g, '&') : null;
+  return `  <url><loc>${xml(SITE.domain + '/' + p.replace(/index\.html$/, ''))}</loc>${keepDates && date ? `<lastmod>${date}</lastmod>` : ''}${ownImage ? `<image:image><image:loc>${xml(ownImage)}</image:loc></image:image>` : ''}</url>`;
 });
 if (keepDates) writeFileSync(datesFile, JSON.stringify(nextDates, null, 0).replace(/\],"/g, '],\n"') + '\n');
 writeFileSync(join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${entries.join('\n')}\n</urlset>\n`);

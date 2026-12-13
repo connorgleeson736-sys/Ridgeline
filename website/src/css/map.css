@@ -584,3 +584,21 @@ body.promo .app-cta { display: none !important; }
   .route-tools { gap: 4px; }
   .route-tools .btn { font-size: clamp(9.5px, 3.4vw, 11px); padding: 2px 1px; white-space: nowrap; }
 }
+
+/* Major alerts (MetService's watches and warnings, closures, avalanche danger 3 and up):
+   red, in the alerts box's own layout and with its own warning sign. */
+.doc-alerts.major > .doc-alerts-fold > summary, .doc-alerts.major > .doc-alerts-head { background: rgb(250 214 210); color: rgb(122 28 20); }
+.doc-alert.major { background: rgb(253 228 225); color: rgb(122 28 20); border-top-color: rgb(122 28 20 / .18); }
+.av-notice.major { background: rgb(253 228 225); color: rgb(122 28 20); }
+@media (prefers-color-scheme: dark) {
+  .doc-alerts.major > .doc-alerts-fold > summary, .doc-alerts.major > .doc-alerts-head { background: rgb(96 30 26); color: rgb(255 205 198); }
+  .doc-alert.major, .av-notice.major { background: rgb(80 28 24); color: rgb(255 205 198); }
+}
+/* A walk's Weather section (js/map/weather.js): a height to pick, a row a day. */
+.wx-tabs { margin: 2px 0 6px; }
+.wx-row > div { display: flex; align-items: center; gap: 10px; padding: 7px 2px; border-bottom: 1px solid var(--line); color: var(--ink); }
+.wx-row .hut-km { text-align: right; line-height: 1.25; color: var(--ink); }
+.wx-row .hut-km small { display: block; color: var(--detail); font-size: 11.5px; }
+.wx-icon { width: 30px; height: 30px; flex: none; stroke: none; }
+.wx-days .loading, .wx-days .notice { padding: 8px 2px; }
+.wx-src { color: var(--detail); font-size: 11.5px; margin: 8px 0 4px; }

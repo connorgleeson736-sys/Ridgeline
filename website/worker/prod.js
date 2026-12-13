@@ -7,6 +7,8 @@
 import { docAlerts } from './doc-alerts.js';
 import { teAraroa } from './te-araroa.js';
 import { avalanche } from './avalanche.js';
+import { weather } from './weather.js';
+import { metservice } from './metservice.js';
 import { notify } from './notify.js';
 import { store } from './edge-cache.js';
 
@@ -27,6 +29,9 @@ export default {
     // The NZ Avalanche Advisory's regions and forecasts (as functions/api/avalanche on Pages).
     const av = /^\/api\/avalanche\/(region|forecast)$/.exec(path);
     if (av && request.method === 'GET') return avalanche(av[1], ctx);
+    // The forecast at a point and height, and MetService's watches and warnings (as functions/api on Pages).
+    if (path === '/api/weather' && request.method === 'GET') return weather(url.searchParams, ctx);
+    if (path === '/api/metservice' && request.method === 'GET') return metservice(ctx);
     const ta = /^\/api\/te-araroa\/(.+)$/.exec(path);
     if (ta) return teAraroa(ta[1], ctx);
     const tile = TILE.exec(path);
