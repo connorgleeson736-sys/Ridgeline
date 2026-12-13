@@ -230,8 +230,8 @@ export function openWalk(ctx, guid, { push = false } = {}) {
           const item = el('details', { class: 'doc-section', ontoggle: () => { if (item.open && !content.childElementCount) fill(content, blocks); } }, el('summary', {}, title), content);
           sectionsBox.append(item);
         }
-        // The weather, folded last among them (weather.js), once the profile has its heights.
-        sectionsBox.append(weatherSlot);
+        // The weather, folded first among them (weather.js), once the profile has its heights.
+        sectionsBox.prepend(weatherSlot);
         const actions = el('div', { class: 'sheet-actions' });
         if (line.length >= 2) actions.append(el('button', { class: 'btn', type: 'button', onclick: () => ctx.planner.fromLine(name, line) }, 'Save as route'),
           el('button', { class: 'btn', type: 'button', onclick: () => offlineInApp(name) }, 'Download for offline'));
