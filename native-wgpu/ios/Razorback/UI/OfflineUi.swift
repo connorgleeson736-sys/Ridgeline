@@ -299,7 +299,9 @@ final class OfflineUi: NSObject {
             switch i {
             case 0: if self.topoTab { self.select(false, glide: true) }
             case 1: if !self.topoTab { self.select(true, glide: true) }
-            default: let from = self.topoTab ? 1 : 0; DispatchQueue.main.async { [weak self] in self?.openTeAraroa(nil, fromTab: from) }
+            default:
+                let from = self.topoTab ? 1 : 0, view = self.terrain.pose
+                DispatchQueue.main.async { [weak self] in self?.openTeAraroa(nil, fromTab: from); self?.taReturnView = view }
             }
         }
         let title = editing.map { NativeUi.text("Editing \($0.name)") }
@@ -344,7 +346,11 @@ final class OfflineUi: NSObject {
     private var taBase: MapSettings.Base { let s = loader.settings; return s.base == .TOPO ? s.lastPhoto : s.base }
     /// Opens the Te Araroa page; with [sectionSlug], on the leg holding that section. [back]:
     /// the page it was opened from (its ← returns there).
+    /// The map's view on Paint or Region before their Te Araroa tab moved it: going back
+    /// to Paint or Region glides there again (a tap on Te Araroa by mistake costs nothing).
+    private var taReturnView: CameraPose?
     func openTeAraroa(_ sectionSlug: String?, backLabel: String = "Back", back: (() -> Void)? = nil, fromTab: Int? = nil) {
+        if fromTab == nil { taReturnView = nil }
         guard let d = teAraroaData() else { toast("Te Araroa is still loading. Try again in a moment.", long: false); return }
         // From the Paint or Region tab, what was painted stays for when that tab comes back.
         closeBar(endEdit: fromTab == nil)
@@ -551,7 +557,11 @@ final class OfflineUi: NSObject {
         let tabs = segmented(["Paint", "Region", "Te Araroa"], { 2 }, from: fromTab) { [weak self] i in
             guard let self = self, i < 2 else { return }
             self.topoTab = i == 1
-            DispatchQueue.main.async { [weak self] in self?.startRegion(fromTab: 2) }
+            let view = self.taReturnView; self.taReturnView = nil
+            DispatchQueue.main.async { [weak self] in
+                self?.startRegion(fromTab: 2)
+                if let v = view { DispatchQueue.main.async { [weak self] in self?.terrain.glide(to: v) } }
+            }
         }
         let cards = NativeUi.row(spacing: 6); cards.alignment = .fill; cards.distribution = .fillEqually
         var detailCards: [TapRow] = []
@@ -883,7 +893,7 @@ final class OfflineUi: NSObject {
         /// Where the pill starts before sliding to the choice, once laid out (a tab switch).
         var from: Int?
         func frameFor(_ i: Int) -> CGRect? {
-            guard let r = row, i >= 0, i < r.arrangedSubviews.count, r.bounds.width > 0 else { return nil }
+            guard let r = row, i >= 0, i < r.arrangedSubviews.count, r.bounds.width > 0, r.arrangedSubviews[i].frame.width > 0 else { return nil }
             return r.convert(r.arrangedSubviews[i].frame, to: self)
         }
         /// The pill to choice [i]: slid there, or put there at once.
@@ -896,6 +906,9 @@ final class OfflineUi: NSObject {
         }
         override func layoutSubviews() {
             super.layoutSubviews()
+            // The tabs inside the row are placed by the row's own layout, which runs after this:
+            // laid out now, or on first opening the pill took an empty frame and never showed.
+            row?.layoutIfNeeded()
             guard let i = at else { return }
             if let start = from, start != i, let f = frameFor(start) {
                 from = nil; pill.frame = f; pill.isHidden = false

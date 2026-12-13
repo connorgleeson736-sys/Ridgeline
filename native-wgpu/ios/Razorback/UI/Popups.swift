@@ -160,7 +160,12 @@ enum Popups {
                 v.setTitle(b.label, for: .normal); v.titleLabel?.font = NativeUi.font(14.5, bold: filled)
                 v.setTitleColor(b.kind == .primary ? NativeUi.onInk : filled ? .white : NativeUi.ink, for: .normal)
                 v.backgroundColor = b.kind == .primary ? NativeUi.ink : b.kind == .danger ? NativeUi.orange : .clear
-                v.layer.cornerRadius = 10; v.contentEdgeInsets = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
+                // Three buttons (Keep editing, Save draft, Discard) did not fit at 16 a side and
+                // a label was cut in the middle ("Di…rd"): narrower sides, and never cut.
+                let side: CGFloat = buttons.count >= 3 ? 11 : 16
+                v.layer.cornerRadius = 10; v.contentEdgeInsets = UIEdgeInsets(top: 0, left: side, bottom: 0, right: side)
+                v.titleLabel?.lineBreakMode = .byClipping; v.titleLabel?.adjustsFontSizeToFitWidth = true; v.titleLabel?.minimumScaleFactor = 0.8
+                v.setContentCompressionResistancePriority(.required, for: .horizontal)
                 v.heightAnchor.constraint(equalToConstant: 42).isActive = true
                 v.action = { [weak c] in close(c); b.action() }
                 row.addArrangedSubview(v)

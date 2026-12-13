@@ -241,7 +241,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private val taWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
     /** Opens the Te Araroa page; with [sectionSlug], on the leg holding that section. [back]:
      * the page it was opened from (its ← returns there). */
+    /** The map's view on Paint or Region before their Te Araroa tab moved it: going back
+     * to Paint or Region glides there again (a tap on Te Araroa by mistake costs nothing). */
+    private var taReturnView:CameraPose?=null
     fun openTeAraroa(sectionSlug:String?,backLabel:String="Back",fromTab:Int?=null,back:(()->Unit)?=null){
+        if(fromTab==null)taReturnView=null
         val d=teAraroaData()?:run{Popups.toast(activity,"Te Araroa is still loading. Try again in a moment.",false);return}
         // From the Paint or Region tab, what was painted stays for when that tab comes back.
         closeBar(endEdit=fromTab==null)
@@ -373,7 +377,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             }}
         }
         // The offline tabs on top, as on Paint and Region (Te Araroa chosen; the pill slides over from [fromTab]).
-        val tabs=segmented(listOf("Paint","Region","Te Araroa"),{2},from=fromTab){i->if(i<2){topoTab=i==1;root.post{startRegion(fromTab=2)}}}
+        val tabs=segmented(listOf("Paint","Region","Te Araroa"),{2},from=fromTab){i->if(i<2){topoTab=i==1;val view=taReturnView;taReturnView=null;root.post{startRegion(fromTab=2);if(view!=null)root.post{terrain.glideTo(view)}}}}
         content.addView(NativeUi.text(activity,"Detail for new downloads",14.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.muted);setPadding(dp(2),dp(8),0,dp(6))})
         val cards=LinearLayout(activity).apply{isBaselineAligned=false}
         val detailCards=(1..3).map{k->detailCard(k)}
@@ -434,7 +438,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val e=editing
         // The same tabs while a saved region is edited: it can be redone as a painting or a frame.
         val tabs=segmented(listOf("Paint","Region","Te Araroa"),{if(topoTab)1 else 0},from=fromTab){i->
-            when(i){0->if(topoTab)select(false,true);1->if(!topoTab)select(true,true);else->{val from=if(topoTab)1 else 0;root.post{openTeAraroa(null,fromTab=from)}}}}
+            when(i){0->if(topoTab)select(false,true);1->if(!topoTab)select(true,true);else->{val from=if(topoTab)1 else 0;val view=terrain.cameraPose;root.post{openTeAraroa(null,fromTab=from);taReturnView=view}}}}
         val heading=if(e!=null)NativeUi.text(activity,"Editing ${e.name}",13.5f) else null
         val panel=bottomPanel(heading,"Close offline maps",.5f,{closeRegion()},content,under=tabs)
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;regionBar=panel;reopen={startRegion()}

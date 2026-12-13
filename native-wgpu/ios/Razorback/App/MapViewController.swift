@@ -247,8 +247,9 @@ final class MapViewController: UIViewController {
     /// perspective moves to the map above it.
     private var coverViews: [UIView] = []
     private func mapCover(_ cover: CGFloat) {
-        // Bars include the home indicator's strip, which the controls already keep above.
-        let lift = max(0, cover - view.safeAreaInsets.bottom)
+        // Bars are measured from the safe area's foot, where the controls stand too: lifted
+        // by the whole cover (less the home strip put the scale under the bar's top edge).
+        let lift = max(0, cover)
         for v in coverViews { v.transform = CGAffineTransform(translationX: 0, y: -lift) }
         // The scale bar is hidden with a sheet at its full stop (over 70% of the map).
         let hide = cover > view.bounds.height * 0.7
