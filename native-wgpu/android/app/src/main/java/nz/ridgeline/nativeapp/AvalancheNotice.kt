@@ -67,6 +67,8 @@ internal class AvalancheNotice(private val activity:Activity){
     private var line:List<Coordinate> = emptyList();private var highest:Double?=null
     /** Whether a warning is showing; [onChange] when that or its text changes. */
     var shown=false;private set
+    /** Today's danger rating shown (0: none); 3 and up is a major alert (red, as on the website). */
+    var rating=0;private set
     var onChange:()->Unit={}
     init{AvalancheFeed.listen{show()}}
     fun update(points:List<Coordinate>,high:Double?){
@@ -79,8 +81,8 @@ internal class AvalancheNotice(private val activity:Activity){
         val step=maxOf(1,line.size/400)
         val hits=if(data==null)emptyList()else line.filterIndexed{i,_->i%step==0||i==line.lastIndex}.mapNotNull{data.regionAt(it)}.distinctBy{it.id}
         val rated=hits.mapNotNull{r->data!!.forecast(r)?.takeIf{it.current()&&it.rating>0}?.let{r to it}}.maxByOrNull{it.second.rating}
-        if(rated==null){view.visibility=View.GONE;if(shown){shown=false;onChange()};return}
-        val (region,f)=rated
+        if(rated==null){view.visibility=View.GONE;rating=0;if(shown){shown=false;onChange()};return}
+        val (region,f)=rated;rating=f.rating
         view.removeAllViews()
         val tint=Avalanche.colour(f.rating)
         view.background=NativeUi.background(activity,(tint and 0x00ffffff) or (0x26 shl 24),12)

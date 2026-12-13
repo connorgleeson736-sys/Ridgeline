@@ -147,6 +147,10 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private val taBelow=NativeUi.column(activity).apply{visibility=View.GONE}
     /** DOC's live alerts, below the chart and introduction. */
     private val docAlerts=NativeUi.column(activity).apply{visibility=View.GONE}
+    /** The walk's Weather, folded first above its other sections (Weather.kt, as the website). */
+    private val weatherBox=NativeUi.column(activity).apply{visibility=View.GONE}
+    /** MetService's warnings where the line runs (first and red in the alerts box). */
+    private var wxNow:List<Weather.Warning> = emptyList()
     /** At the bottom: "Part of Te Araroa" (walks and tracks), "On Te Araroa" (huts). */
     private val taLink=NativeUi.column(activity).apply{visibility=View.GONE}
     private val saveButton=TextView(activity).apply{
@@ -203,7 +207,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         body.addView(taBelow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
         body.addView(factsScroll,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
         body.addView(huts,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
-        body.addView(sections,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        body.addView(weatherBox,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        body.addView(sections,LinearLayout.LayoutParams(-1,-2))
         body.addView(page,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(16)})
         body.addView(saveButton,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(10)})
         body.addView(offlineButton,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(10)})
@@ -289,7 +294,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         chart.data(emptyList());chart.markers=emptyList();chart.message="";chart.visibility=if(hut)View.GONE else View.VISIBLE
         trackTitle=title;walkTitle.visibility=View.GONE;sections.removeAllViews();sections.visibility=View.GONE
         intro.visibility=View.GONE;intro.text="";factsScroll.visibility=View.GONE;facts.removeAllViews();huts.removeAllViews();huts.visibility=View.GONE;page.visibility=View.GONE;page.text="DOC page"
-        aside.removeAllViews();taTop.removeAllViews();taTop.visibility=View.GONE;taBelow.removeAllViews();taBelow.visibility=View.GONE;docAlerts.removeAllViews();docAlerts.visibility=View.GONE;lastAlerts=null
+        aside.removeAllViews();taTop.removeAllViews();taTop.visibility=View.GONE;taBelow.removeAllViews();taBelow.visibility=View.GONE;docAlerts.removeAllViews();docAlerts.visibility=View.GONE;lastAlerts=null;wxNow=emptyList();weatherBox.removeAllViews();weatherBox.visibility=View.GONE
         taLink.removeAllViews();taLink.visibility=View.GONE;saveButton.visibility=View.GONE;offlineButton.visibility=View.GONE;offlineStatus.visibility=View.GONE;fine.visibility=View.GONE;statsRow.visibility=View.VISIBLE;chart.markers=emptyList()
         onLine(null,null);onPoint(null);onRange(emptyList());loader.cancelTrackProfile();chart.showAll();lineNow=emptyList();avalanche.update(emptyList(),null)
         if(panel.visibility!=View.VISIBLE){panel.visibility=View.VISIBLE;panel.translationY=full().toFloat()}
@@ -738,6 +743,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
                 if(measured&&totals.complete)metres(totals.descent)else null,totals.high?.let(::metres))
             if(selected<0)for(i in 0..3)stats[i].value(wholeStats[i])else select(selected,false)
             avalanche.update(line,totals.high)
+            rainFor(id,line);showWeather(id,values)
             chart.refreshInspection()
         }
         val b=DocTracks.bounds(line+pieces.flatten())?:return
@@ -1300,60 +1306,145 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         if(remember)lastAlerts={alerts(box,list,noun,failed,page,d,saved,false)}
         box.removeAllViews();(avalanche.view.parent as? ViewGroup)?.removeView(avalanche.view)
         val snow=avalanche.shown
-        fun addSnow(to:LinearLayout){if(snow)to.addView(avalanche.view,LinearLayout.LayoutParams(-1,-2).apply{marginStart=dp(12);marginEnd=dp(12);bottomMargin=dp(8)})}
-        if(list!=null&&list.isEmpty()&&saved==null&&!snow){box.visibility=View.GONE;return}
-        // The website's colours: amber, as DOC marks them.
-        box.background=NativeUi.background(activity,if(NativeUi.dark)Color.rgb(71,48,30)else Color.rgb(253,236,217),10);box.setPadding(0,0,0,0);box.clipToOutline=true
-        val ink=if(NativeUi.dark)Color.rgb(250,214,180)else Color.rgb(92,45,12)
-        val rule=if(NativeUi.dark)Color.argb(46,250,214,180)else Color.argb(46,122,60,18)
+        val wx=wxNow
+        if(list!=null&&list.isEmpty()&&saved==null&&!snow&&wx.isEmpty()){box.visibility=View.GONE;return}
+        // The website's colours: amber, as DOC marks them; major alerts (MetService's warnings,
+        // closures, avalanche danger 3 and up) red.
+        val dark=NativeUi.dark
+        box.background=NativeUi.background(activity,if(dark)Color.rgb(71,48,30)else Color.rgb(253,236,217),10);box.setPadding(0,0,0,0);box.clipToOutline=true
+        val amber=if(dark)Color.rgb(250,214,180)else Color.rgb(92,45,12)
+        val redInk=if(dark)Color.rgb(255,205,198)else Color.rgb(122,28,20)
+        val redHead=if(dark)Color.rgb(96,30,26)else Color.rgb(250,214,210)
+        val redItem=if(dark)Color.rgb(80,28,24)else Color.rgb(253,228,225)
+        val rule=if(dark)Color.argb(46,250,214,180)else Color.argb(46,122,60,18)
+        fun isMajor(a:TeAraroa.Alert)=Weather.MAJOR.containsMatchIn(a.text.ifBlank{a.title})||Weather.MAJOR.containsMatchIn(a.title)
+        val snowMajor=snow&&avalanche.rating>=3
+        val major=wx.isNotEmpty()||snowMajor||(list?.any(::isMajor)==true)
+        val ink=if(major)redInk else amber
         fun head(text:CharSequence)=label(text,13f,ink,true).apply{setPadding(dp(12),dp(9),dp(12),dp(7))}
+        fun addSnow(to:LinearLayout){if(snow){avalanche.view.background=if(snowMajor)NativeUi.background(activity,redItem,12)else avalanche.view.background
+            to.addView(avalanche.view,LinearLayout.LayoutParams(-1,-2).apply{marginStart=dp(12);marginEnd=dp(12);bottomMargin=dp(8)})}}
+        /** One row of the box: ▸ and its title (small type under it), opening to [text]. */
+        fun item(to:LinearLayout,title:String,meta:String,red:Boolean,fillText:(LinearLayout,Int)->Unit){
+            val c=if(red)redInk else amber
+            val text=NativeUi.column(activity).apply{visibility=View.GONE;setPadding(dp(12),0,dp(12),dp(10))}
+            fillText(text,c)
+            val summary=android.text.SpannableStringBuilder("▸  ${title.ifBlank{"Alert"}}")
+            summary.setSpan(android.text.style.RelativeSizeSpan(1.25f),0,1,0)
+            val titleView=label(summary,13f,c,true).apply{setLineSpacing(0f,1.2f)}
+            val head=NativeUi.column(activity).apply{isClickable=true;setPadding(dp(12),dp(8),dp(12),dp(8));background=NativeUi.pressable(activity,null)
+                contentDescription="Show $title"
+                setOnClickListener{val open=text.visibility!=View.VISIBLE;text.visibility=if(open)View.VISIBLE else View.GONE
+                    summary.replace(0,1,if(open)"▾" else "▸");titleView.text=summary;contentDescription=(if(open)"Hide " else "Show ")+title}}
+            head.addView(titleView)
+            if(meta.isNotEmpty())head.addView(label(meta,11.5f,c).apply{alpha=.8f;setPadding(0,dp(2),0,0)})
+            val wrap=NativeUi.column(activity).apply{if(red)setBackgroundColor(redItem)}
+            wrap.addView(View(activity).apply{setBackgroundColor(rule)},LinearLayout.LayoutParams(-1,dp(1)))
+            wrap.addView(head);wrap.addView(text);to.addView(wrap)
+        }
+        fun addWx(to:LinearLayout)=wx.forEach{w->item(to,Weather.title(w),Weather.span(w),true){t,c->
+            if(w.headline.isNotBlank()&&w.headline!=w.event)t.addView(label(w.headline,13f,c,true).apply{setLineSpacing(0f,1.3f)})
+            if(w.description.isNotBlank())t.addView(label(w.description,13f,c).apply{setLineSpacing(0f,1.3f);setPadding(0,dp(4),0,0)})
+            if(w.instruction.isNotBlank())t.addView(label(w.instruction,13f,c).apply{setLineSpacing(0f,1.3f);setPadding(0,dp(4),0,0)})
+            t.addView(links("MetService (CC BY 4.0). ","Full warning ↗" to {open(Weather.link(w))}).apply{setTextColor(c);textSize=12f;alpha=.85f;setPadding(0,dp(6),0,0)})}}
         if(list==null){
             val link=if(noun.startsWith("DOC"))"Check them on DOC ↗" else "Check them ↗"
-            box.addView(links("⚠  $failed ",link to {open(page)}).apply{setTextColor(ink);textSize=13f;setTypeface(null,Typeface.BOLD);setPadding(dp(12),dp(9),dp(12),dp(7))})
-            addSnow(box);box.visibility=View.VISIBLE;return}
+            box.addView(links("⚠  $failed ",link to {open(page)}).apply{setTextColor(amber);textSize=13f;setTypeface(null,Typeface.BOLD);setPadding(dp(12),dp(9),dp(12),dp(7))})
+            addWx(box);addSnow(box);box.visibility=View.VISIBLE;return}
         if(saved!=null){val date=java.text.SimpleDateFormat("d MMM, h:mm a",java.util.Locale.getDefault()).format(java.util.Date(saved))
-            box.addView(label("Offline · ${noun.lowercase()}s as saved $date",12f,ink).apply{alpha=.85f;setPadding(dp(12),dp(8),dp(12),0)})
-            if(list.isEmpty()){box.addView(label("None then.",13f,ink).apply{setPadding(dp(12),dp(4),dp(12),dp(9))});addSnow(box);box.visibility=View.VISIBLE;return}}
+            box.addView(label("Offline · ${noun.lowercase()}s as saved $date",12f,amber).apply{alpha=.85f;setPadding(dp(12),dp(8),dp(12),0)})
+            if(list.isEmpty()&&wx.isEmpty()){box.addView(label("None then.",13f,amber).apply{setPadding(dp(12),dp(4),dp(12),dp(9))});addSnow(box);box.visibility=View.VISIBLE;return}}
         // Folded to one line (the count); tapping it shows the alerts.
         val items=NativeUi.column(activity).apply{visibility=View.GONE}
         val plural=if(noun.startsWith("DOC"))"DOC alerts" else "${noun.lowercase()}s"
-        val n=list.size
-        val title=when{!snow->if(n==1)noun else "$n $plural"
+        val n=list.size;val all=n+(if(snow)1 else 0)+wx.size
+        val event=wx.firstOrNull()?.let{Weather.title(it)}?:""
+        val title=when{wx.isNotEmpty()->if(all==1)event else "$all alerts · ${event.lowercase()}"
+            !snow->if(n==1)noun else "$n $plural"
             n==0->"Avalanche warning"
             else->"${n+1} ${noun.substringBefore(" alert")} and avalanche warnings"}
         val chevron=label("▸",19f,ink,true).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
         val heading=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;isClickable=true
             setPadding(0,0,dp(12),0);background=NativeUi.pressable(activity,null)
+            if(major)setBackgroundColor(redHead)
             contentDescription="Show ${noun.lowercase()}s"
             setOnClickListener{val open=items.visibility!=View.VISIBLE;items.visibility=if(open)View.VISIBLE else View.GONE
                 chevron.text=if(open)"▾" else "▸";contentDescription=(if(open)"Hide " else "Show ")+"${noun.lowercase()}s"}}
         heading.addView(head("⚠  $title"),LinearLayout.LayoutParams(0,-2,1f))
         heading.addView(chevron)
         box.addView(heading,LinearLayout.LayoutParams(-1,-2));box.addView(items)
+        // MetService's warnings first, then the avalanche notice, then major alerts, each kind in its order.
+        addWx(items)
         addSnow(items)
-        for(a in list){
+        for(a in list.filter(::isMajor)+list.filterNot(::isMajor)){
             val where=if(a.from!=null&&d!=null)"km ${km(a.from)}${if(a.to!=null&&a.to!=a.from)"–${km(a.to)}" else ""} SOBO" else ""
-            // Every alert starts folded (its title only), as on the website.
-            val startOpen=false
-            // The text, then (DOC's) its date: "Published 3 Dec 2026."
-            val text=NativeUi.column(activity).apply{visibility=if(startOpen)View.VISIBLE else View.GONE;setPadding(dp(12),0,dp(12),dp(10))}
-            text.addView(label(a.text,13f,ink).apply{setLineSpacing(0f,1.3f)})
-            if(d==null&&a.date.isNotBlank())text.addView(label("Published ${a.date}.",12f,ink).apply{alpha=.75f;setPadding(0,dp(4),0,0)})
-            val arrow=if(startOpen)"▾" else "▸"
-            val summary=android.text.SpannableStringBuilder("$arrow  ${a.title.ifBlank{"Alert"}}")
-            summary.setSpan(android.text.style.RelativeSizeSpan(1.25f),0,arrow.length,0)
             val meta=if(d!=null)listOf(a.status,where).filter{it.isNotBlank()}.joinToString(" · ") else ""
-            val titleView=label(summary,13f,ink,true).apply{setLineSpacing(0f,1.2f)}
-            val head=NativeUi.column(activity).apply{isClickable=true;setPadding(dp(12),dp(8),dp(12),dp(8));background=NativeUi.pressable(activity,null)
-                contentDescription=(if(startOpen)"Hide " else "Show ")+a.title
-                setOnClickListener{val open=text.visibility!=View.VISIBLE;text.visibility=if(open)View.VISIBLE else View.GONE
-                    summary.replace(0,1,if(open)"▾" else "▸");titleView.text=summary;contentDescription=(if(open)"Hide " else "Show ")+a.title}}
-            head.addView(titleView)
-            if(meta.isNotEmpty())head.addView(label(meta,11.5f,ink).apply{alpha=.8f;setPadding(0,dp(2),0,0)})
-            items.addView(View(activity).apply{setBackgroundColor(rule)},LinearLayout.LayoutParams(-1,dp(1)))
-            items.addView(head);items.addView(text)
+            // Every alert starts folded (its title only), as on the website; the text, then (DOC's) its date.
+            item(items,a.title,meta,isMajor(a)){t,c->
+                t.addView(label(a.text,13f,c).apply{setLineSpacing(0f,1.3f)})
+                if(d==null&&a.date.isNotBlank())t.addView(label("Published ${a.date}.",12f,c).apply{alpha=.75f;setPadding(0,dp(4),0,0)})}
         }
         box.visibility=View.VISIBLE
+    }
+    /** MetService's warnings where [line] runs join the alerts box (first, red). */
+    private fun rainFor(id:Long,line:List<Coordinate>){
+        Weather.warnings{all->if(id!=request||all==null)return@warnings
+            val hits=Weather.alertsOn(all,line);if(hits.map{it.event+it.onset}!=wxNow.map{it.event+it.onset}){wxNow=hits;warningsChanged()}}
+    }
+    /** The folded Weather row (first above the walk's sections): closed, read when first opened;
+     * a height to pick where the walk climbs far (Weather.heights). */
+    private fun showWeather(id:Long,samples:List<NativeGeo.ProfilePoint>){
+        if(id!=request||currentIsHut)return
+        val at=Weather.heights(samples);weatherBox.removeAllViews()
+        if(at.isEmpty()){weatherBox.visibility=View.GONE;return}
+        var pick=at.lastIndex
+        val content=NativeUi.column(activity).apply{visibility=View.GONE;setPadding(0,0,0,dp(10))}
+        val tabs=LinearLayout(activity).apply{background=NativeUi.background(activity,NativeUi.chip,10);setPadding(dp(3),dp(3),dp(3),dp(3))}
+        val list=NativeUi.column(activity);val note=label("",11.5f,NativeUi.muted).apply{setPadding(0,dp(8),0,dp(2))}
+        if(at.size>1)content.addView(tabs,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
+        content.addView(list);content.addView(note)
+        fun show(){
+            val h=at[pick]
+            tabs.removeAllViews()
+            for((i,x) in at.withIndex()){val on=i==pick
+                tabs.addView(TextView(activity).apply{text="${x.name} · ${metres(x.h)}";textSize=12.5f;gravity=Gravity.CENTER;maxLines=1
+                    setTextColor(if(on)NativeUi.onInk else NativeUi.ink);setTypeface(null,if(on)Typeface.BOLD else Typeface.NORMAL)
+                    background=if(on)NativeUi.background(activity,NativeUi.ink,8)else NativeUi.pressable(activity,null);isClickable=true
+                    setOnClickListener{if(pick!=i){pick=i;show()}}},LinearLayout.LayoutParams(0,dp(32),1f))}
+            list.removeAllViews();list.addView(label("Loading…",13f,NativeUi.muted).apply{setPadding(dp(2),dp(8),0,dp(8))});note.text=""
+            Weather.forecast(h.p,h.h){days->
+                if(id!=request||at[pick]!==h)return@forecast
+                list.removeAllViews()
+                if(days.isNullOrEmpty()){list.addView(label("The forecast could not be loaded.",13f,NativeUi.muted).apply{setPadding(dp(2),dp(8),0,dp(8))});return@forecast}
+                for((i,d) in days.take(7).withIndex()){
+                    val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(2),dp(7),dp(2),dp(7))}
+                    row.addView(TextView(activity).apply{text=Weather.ICON[d.look];textSize=16f;gravity=Gravity.CENTER;background=NativeUi.background(activity,NativeUi.chip,15);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(dp(30),dp(30)).apply{marginEnd=dp(10)})
+                    val name=NativeUi.column(activity);name.addView(label(Weather.dayName(d.t,i),14f,NativeUi.ink,true));name.addView(label(Weather.LOOK[d.look]?:"",11.5f,NativeUi.muted))
+                    row.addView(name,LinearLayout.LayoutParams(0,-2,1f))
+                    val fig=NativeUi.column(activity).apply{gravity=Gravity.END}
+                    fig.addView(label("${d.hi}° / ${d.lo}°",14f,NativeUi.ink).apply{gravity=Gravity.END});fig.addView(label("${d.rain} mm · ${d.from} ${d.wind}",11.5f,NativeUi.muted).apply{gravity=Gravity.END})
+                    row.addView(fig)
+                    list.addView(row);list.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
+                }
+                note.text="At ${metres(h.h)}${if(at.size==1)", the highest point" else ""} · wind km/h · MET Norway (CC BY 4.0)"
+            }
+        }
+        var read=false
+        val chevron=TextView(activity).apply{text="›";textSize=20f;setTextColor(NativeUi.muted);gravity=Gravity.CENTER;rotation=90f}
+        val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(10),0,dp(10));isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="Weather"}
+        row.addView(TextView(activity).apply{text="Weather";textSize=14.5f;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD)},LinearLayout.LayoutParams(0,-2,1f))
+        row.addView(chevron,LinearLayout.LayoutParams(dp(24),dp(24)))
+        row.setOnClickListener{
+            if(!read){read=true;show()}
+            val open=content.visibility!=View.VISIBLE
+            content.visibility=if(open)View.VISIBLE else View.GONE
+            chevron.animate().rotation(if(open)270f else 90f).setDuration(150).start()
+        }
+        weatherBox.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,dp(1)))
+        weatherBox.addView(row,LinearLayout.LayoutParams(-1,-2));weatherBox.addView(content,LinearLayout.LayoutParams(-1,-2))
+        // Closed below by the sections' own top line, else by its own.
+        if(sections.visibility!=View.VISIBLE||sections.childCount==0)weatherBox.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,dp(1)))
+        weatherBox.visibility=View.VISIBLE
     }
     private fun open(url:String){runCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}}
     private fun metres(v:Double)=String.format(java.util.Locale.ROOT,"%,d m",v.roundToInt())
