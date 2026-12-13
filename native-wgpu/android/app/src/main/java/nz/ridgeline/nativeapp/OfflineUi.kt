@@ -502,6 +502,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         fun mapName(name:String)=when(runCatching{MapSettings.Base.valueOf(name)}.getOrNull()){MapSettings.Base.SATELLITE->"Satellite";MapSettings.Base.TOPO->"NZ Topo";else->"Aerial"}
         val maps=(listOf(mapName(meta.basemap))+meta.also.map(::mapName)+(if(meta.basemap!="TOPO"&&(meta.topo?:meta.overlays))listOf("NZ Topo")else emptyList())).distinct()
         content.addView(NativeUi.text(activity,(listOf(maps.joinToString(" + "))+listOfNotNull(meta.saved?.let{"saved ${NativeUi.ago(it)}"})).joinToString(" · "),12.5f).apply{setTextColor(NativeUi.muted)})
+        Weather.regionLine(region.id)?.let{content.addView(NativeUi.text(activity,it,12.5f).apply{setTextColor(NativeUi.muted)})}
         // Size, area, best detail and status between rules, as the route and track bars' stats.
         val counts=cells?.values?.groupingBy{it}?.eachCount()?:mapOf(whole to 1)
         val km2=if(cells!=null){val side=40075.017*cos(Math.toRadians((b.south+b.north)/2))/PaintedArea.GRID;cells.size*side*side}else extentKm(b).let{it.first*it.second}
@@ -604,6 +605,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun tabsAfterEdit(){if(bar!=null)startRegion()}
     /** Saved regions, refreshed after downloads and edits (the drawer's list). */
     private var refreshRegions:()->Unit={}
+    /** Saved downloads' weather, updated where older than 3 hours (Weather.refreshRegions). */
+    fun refreshWeather(){Weather.refreshRegions(activity,loader){refreshRegions()}}
     private val thumbs=java.util.concurrent.Executors.newSingleThreadExecutor{r->Thread({android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);r.run()},"RidgelineRegionThumbs").apply{isDaemon=true}}
     private val thumbCache=object:LinkedHashMap<String,android.graphics.Bitmap>(16,.75f,true){override fun removeEldestEntry(e:MutableMap.MutableEntry<String,android.graphics.Bitmap>)=size>24}
     /** Fills [list] with saved-region cards for the routes drawer: an overview
@@ -654,6 +657,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val size=String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0)
         val sub=if(unfinished(region))"$size · ${percentOf(region)?.let{"$it% downloaded"}?:"part downloaded"}" else meta?.saved?.let{"$size · saved ${NativeUi.ago(it)}"}?:size
         details.addView(NativeUi.text(activity,sub,11.5f).apply{setTextColor(if(unfinished(region))NativeUi.orange else NativeUi.detail)})
+        if(!unfinished(region))Weather.regionLine(region.id)?.let{details.addView(NativeUi.text(activity,it,11.5f).apply{setTextColor(NativeUi.detail);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})}
         row.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(10)})
         val active=downloading&&region.status.startsWith("Downloading")
         when{
@@ -747,6 +751,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             if(discard&&id!=null)loader.removeRegion(id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)};show(original);Popups.toast(activity,"Changes discarded",false)}
             else show(id)
         }
+        if(outcome=="Ready"&&id!=null)loader.regions{rows->rows.firstOrNull{it.id==id&&it.metadata!=null}?.let{Weather.saveRegion(activity,loader,id,it.metadata!!){refreshRegions()}}}
         if(outcome=="Ready"){completeTitle=downloadTitle.ifBlank{"Map"};completeUntil=android.os.SystemClock.uptimeMillis()+4000
             Popups.toast(activity,"$completeTitle downloaded",false);root.postDelayed({showProgress()},4100)
             // A second later, the new region's own page (while the offline pages are still open

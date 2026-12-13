@@ -116,6 +116,7 @@ class MainActivity:Activity(){
             runOnUiThread{if(!isFinishing){mapLayers.teAraroa=t;teAraroaReady(t)}}}},"ridgeline-te-araroa").apply{isDaemon=true}.start()
         terrain.onCamera={loader.cameraChanged();mapLayers.refresh()};terrain.onData={loader.cameraChanged();mapLayers.refresh()}
         planner=PlannerUi(this,root,terrain,loader,mapHost)
+        Weather.init(this)
         offlineUi=OfflineUi(this,root,terrain,loader,false).also{it.routes=planner.controller}
         planner.onOffline={layersUi.dismiss();offlineUi.startRegion()}
         planner.savedRegions={list,close->offlineUi.fillSavedRegions(list,close)}
@@ -323,7 +324,9 @@ class MainActivity:Activity(){
     }
     override fun onResume(){super.onResume();resumed=true
         if(themeChanged){themeChanged=false;if(dark(resources.configuration)!=NativeUi.dark){restartForTheme();return}}
-        if(::terrain.isInitialized)terrain.setActive(true);if(::loader.isInitialized)loader.setActive(true);if(::mapLayers.isInitialized)mapLayers.setActive(true);if(::planner.isInitialized)planner.resume()}
+        if(::terrain.isInitialized)terrain.setActive(true);if(::loader.isInitialized)loader.setActive(true);if(::mapLayers.isInitialized)mapLayers.setActive(true);if(::planner.isInitialized)planner.resume()
+        // Offline downloads' weather, brought up to date while there is signal.
+        if(::offlineUi.isInitialized)offlineUi.refreshWeather()}
     @Deprecated("Legacy Android back dispatch")
     // API 33+ uses the OnBackInvokedDispatcher registered in onCreate above.
     @android.annotation.SuppressLint("GestureBackNavigation")

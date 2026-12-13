@@ -37,7 +37,7 @@ gripdown(){ local p x y; unstick; p=$(find starts "$1"); [ -z "$p" ] && { echo "
 type_text(){ adb shell input text "$(printf %s "$1" | sed 's/ /%s/g')"; }
 
 # Only some groups of screens (faster previews): SCREENS="drafts route" (first, route, offline,
-# drafts, hut, field, dark), or "[screens: drafts route]" in the commit message. All by default.
+# drafts, hut, weather, field, dark), or "[screens: drafts route]" in the commit message. All by default.
 [ -z "${SCREENS:-}" ] && SCREENS=$(printf %s "${COMMIT_MESSAGE:-}" | grep -o '\[screens: [a-z ]*\]' | head -1 | sed 's/^\[screens: //;s/\]$//')
 want(){ [ -z "${SCREENS:-}" ] || [[ " $SCREENS " == *" $1 "* ]]; }
 [ -n "${SCREENS:-}" ] && echo "Screens: $SCREENS"
@@ -143,6 +143,22 @@ if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Mueller H
   tapon eq "Close track summary"; sleep 2
   # The menu keeps the search; clear it so the menu shows the Tools row and routes again.
   tapon ends "open planner" && { sleep 2; tapon eq "Clear search"; adb shell input keyevent 111; sleep 1; tapon eq "Close saved routes"; sleep 1; }
+fi
+fi
+if want weather; then
+# A walk's Weather section with signal, then with none (the copy saved on the phone).
+weather_walk(){
+  tapon ends "open planner"; sleep 2
+  tapon eq "Search places, huts and tracks" || return 1; sleep 1; type_text "Hooker Valley Track"; sleep 6; adb shell input keyevent 111; sleep 1
+  tapon starts "Hooker Valley Track" || return 1; sleep 12
+  local p x y; p=$(find starts "Expand track summary"); [ -n "$p" ] && { read x y <<<"$p"; adb shell input swipe $x $y $x $(( H / 8 )) 700; sleep 3; }
+  tapon eq "Weather" && sleep 6
+}
+if weather_walk; then shot 40-weather-online
+  adb shell cmd connectivity airplane-mode enable; sleep 3
+  adb shell am force-stop "$PKG"; adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 20
+  weather_walk && shot 41-weather-offline
+  adb shell cmd connectivity airplane-mode disable; sleep 3
 fi
 fi
 if want field; then

@@ -1191,6 +1191,9 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         }}
     }
     fun cancelTrackProfile(){trackRevision.incrementAndGet()}
+    /** A quick elevation pass along [points] for work in the background (saving a download's
+     * weather): blocking, and neither the route's nor the track's profile is cancelled. */
+    fun profileNow(points:List<Coordinate>):List<NativeGeo.ProfilePoint>? = if(dead)null else runCatching{sampleProfile(points.toList(),false,null){dead}?.values}.getOrNull()
     fun memoryPressure(){
         pipelinePauseUntil=System.nanoTime()+TimeUnit.SECONDS.toNanos(30)
         for(task in jobs.values){task.inputs.clear();task.decodeWait.clear()}

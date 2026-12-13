@@ -1346,7 +1346,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
             if(w.headline.isNotBlank()&&w.headline!=w.event)t.addView(label(w.headline,13f,c,true).apply{setLineSpacing(0f,1.3f)})
             if(w.description.isNotBlank())t.addView(label(w.description,13f,c).apply{setLineSpacing(0f,1.3f);setPadding(0,dp(4),0,0)})
             if(w.instruction.isNotBlank())t.addView(label(w.instruction,13f,c).apply{setLineSpacing(0f,1.3f);setPadding(0,dp(4),0,0)})
-            t.addView(links("MetService (CC BY 4.0). ","Full warning ↗" to {open(Weather.link(w))}).apply{setTextColor(c);textSize=12f;alpha=.85f;setPadding(0,dp(6),0,0)})}}
+            t.addView(links("MetService (CC BY 4.0)${Weather.warningsSaved?.let{", offline copy from ${Weather.clock(it)}"}?:""}. ","Full warning ↗" to {open(Weather.link(w))}).apply{setTextColor(c);textSize=12f;alpha=.85f;setPadding(0,dp(6),0,0)})}}
         if(list==null){
             val link=if(noun.startsWith("DOC"))"Check them on DOC ↗" else "Check them ↗"
             box.addView(links("⚠  $failed ",link to {open(page)}).apply{setTextColor(amber);textSize=13f;setTypeface(null,Typeface.BOLD);setPadding(dp(12),dp(9),dp(12),dp(7))})
@@ -1412,10 +1412,11 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
                     background=if(on)NativeUi.background(activity,NativeUi.ink,8)else NativeUi.pressable(activity,null);isClickable=true
                     setOnClickListener{if(pick!=i){pick=i;show()}}},LinearLayout.LayoutParams(0,dp(32),1f))}
             list.removeAllViews();list.addView(label("Loading…",13f,NativeUi.muted).apply{setPadding(dp(2),dp(8),0,dp(8))});note.text=""
-            Weather.forecast(h.p,h.h){days->
+            Weather.forecast(h.p,h.h){got->
                 if(id!=request||at[pick]!==h)return@forecast
                 list.removeAllViews()
-                if(days.isNullOrEmpty()){list.addView(label("The forecast could not be loaded.",13f,NativeUi.muted).apply{setPadding(dp(2),dp(8),0,dp(8))});return@forecast}
+                val days=got?.days
+                if(days.isNullOrEmpty()){list.addView(label("The forecast could not be loaded, and no copy is saved on this phone.",13f,NativeUi.muted).apply{setPadding(dp(2),dp(8),0,dp(8))});return@forecast}
                 for((i,d) in days.take(7).withIndex()){
                     val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(2),dp(7),dp(2),dp(7))}
                     row.addView(TextView(activity).apply{text=Weather.ICON[d.look];textSize=16f;gravity=Gravity.CENTER;background=NativeUi.background(activity,NativeUi.chip,15);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(dp(30),dp(30)).apply{marginEnd=dp(10)})
@@ -1426,7 +1427,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
                     row.addView(fig)
                     list.addView(row);list.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
                 }
-                note.text="At ${metres(h.h)}${if(at.size==1)", the highest point" else ""} · wind km/h · MET Norway (CC BY 4.0)"
+                note.text="Wind km/h · MET Norway (CC BY 4.0) · "+Weather.issuedNote(got)
             }
         }
         var read=false
