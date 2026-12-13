@@ -71,7 +71,7 @@ def main(out, gaz, docs):
             if lon is None or lat is None or not a.get('name'):
                 continue
             if 'walkingAndTrampingWebPage' in a or 'difficulty' in a:
-                bits = [b for b in (a.get('difficulty'), a.get('completionTime')) if b]
+                bits = [b for b in (a.get('difficulty'), a.get('completionTime')) if b and b.strip() not in ('[]', '')]
                 rows.append(('walk', a['name'].strip(), '', lat, lon, base['walk'], ' · '.join(bits), a.get('walkingAndTrampingWebPage') or ''))
             elif 'camp' in path.lower():
                 rows.append(('camp', a['name'].strip(), '', lat, lon, base['camp'], a.get('place') or a.get('region') or '', a.get('staticLink') or ''))
