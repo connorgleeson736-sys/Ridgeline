@@ -883,9 +883,12 @@ impl crate::Renderer {
     /// march costs about one bounds test per sample instead of a full scan.
     /// Rows are otherwise visited in the same order as terrain_height.
     pub(crate) fn rebuild_routes(&mut self) {
-        self.route_upload = None;
-        self.route_gpu.cancel_staging();
+        // A result on its way up (or still being built) is not dropped for this
+        // one: it shows, then this follows. Dropping it starved the lines while a
+        // recording changed them every few seconds (a tapped track never appeared).
         if self.route_paths.is_empty() || self.cover.is_empty() {
+            self.route_upload = None;
+            self.route_gpu.cancel_staging();
             if let Some(worker) = &self.route_worker {
                 worker.cancel();
             }
@@ -897,7 +900,7 @@ impl crate::Renderer {
             return;
         }
         if self.route_worker.is_none() {
-            self.route_worker = crate::latest_worker::LatestWorker::new(
+            self.route_worker = crate::latest_worker::LatestWorker::finishing(
                 "RidgelineRoutes",
                 self.completion_wake.clone(),
                 build_routes,
@@ -967,7 +970,7 @@ impl crate::Renderer {
             self.route_anchor = o.anchor;
             self.route_waypoints = o.waypoints;
             self.exact_route_sources = o.exact_sources;
-            self.route_pending = false;
+            self.route_pending = self.route_worker.as_ref().is_some_and(|w| w.pending());
         }
     }
     pub fn project_waypoints(&self) -> Vec<[f32; 3]> {

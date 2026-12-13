@@ -869,6 +869,7 @@ pub(crate) unsafe fn routes(handle: i64, input: Buf) -> u8 {
             }
             let mut paths = Vec::with_capacity(count);
             let mut total = 0;
+            let mut first_count = 0;
             for _ in 0..count {
                 if offset + 12 > size {
                     return Ok(0);
@@ -884,17 +885,25 @@ pub(crate) unsafe fn routes(handle: i64, input: Buf) -> u8 {
                     return Ok(0);
                 }
                 let mut points = Vec::with_capacity(count);
+                // A line that leaves New Zealand (a recording made overseas) is left
+                // out on its own, keeping its place; the other lines still draw.
+                let mut outside = false;
                 for pair in bytes[offset..offset + count * 16].chunks_exact(16) {
                     let lon = f64::from_le_bytes(pair[..8].try_into().unwrap());
                     let lat = f64::from_le_bytes(pair[8..].try_into().unwrap());
-                    if !lon.is_finite()
-                        || !lat.is_finite()
-                        || !(165.0..=180.0).contains(&lon)
-                        || !(-49.0..=-33.0).contains(&lat)
-                    {
+                    if !lon.is_finite() || !lat.is_finite() {
                         return Ok(0);
                     }
+                    if !(165.0..=180.0).contains(&lon) || !(-49.0..=-33.0).contains(&lat) {
+                        outside = true;
+                    }
                     points.push(mercator(lon, lat));
+                }
+                if outside {
+                    points.clear();
+                }
+                if paths.is_empty() {
+                    first_count = count;
                 }
                 offset += count * 16;
                 paths.push(RoutePath {
@@ -905,7 +914,7 @@ pub(crate) unsafe fn routes(handle: i64, input: Buf) -> u8 {
                         (color & 255) as f32 / 255.,
                         ((color >> 24) & 255) as f32 / 255.,
                     ],
-                    selected: if selected >= 0 {
+                    selected: if selected >= 0 && !outside {
                         Some(selected as usize)
                     } else {
                         None
@@ -918,7 +927,7 @@ pub(crate) unsafe fn routes(handle: i64, input: Buf) -> u8 {
             if offset + 4 <= size && !paths.is_empty() {
                 let n = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
                 offset += 4;
-                if n != paths[0].points.len() || offset + n > size {
+                if n != first_count || offset + n > size {
                     return Ok(0);
                 }
                 let mut shape = Vec::with_capacity(n);
@@ -929,7 +938,9 @@ pub(crate) unsafe fn routes(handle: i64, input: Buf) -> u8 {
                     shape.push(b == 1);
                 }
                 offset += n;
-                paths[0].shape = shape;
+                if paths[0].points.len() == n {
+                    paths[0].shape = shape;
+                }
             }
             if offset != size {
                 return Ok(0);
