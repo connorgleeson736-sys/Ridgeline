@@ -152,7 +152,9 @@ weather_walk(){
   tapon eq "Search places, huts and tracks" || return 1; sleep 1; type_text "Hooker Valley Track"; sleep 6; adb shell input keyevent 111; sleep 1
   tapon starts "Hooker Valley Track" || return 1; sleep 12
   local p x y; p=$(find starts "Expand track summary"); [ -n "$p" ] && { read x y <<<"$p"; adb shell input swipe $x $y $x $(( H / 8 )) 700; sleep 3; }
-  tapon eq "Weather" && sleep 6
+  # Weather can be below the panel's first screen (it opens part way): scroll until it shows.
+  local i w; for i in 1 2 3 4; do w=$(find eq "Weather"); [ -n "$w" ] && break; adb shell input swipe $(at 50 88) $(at 50 60) 900; sleep 2; done
+  [ -n "$w" ] && { adb shell input tap $w; sleep 6; }
   # Up to the end of the forecast (its source note).
   adb shell input swipe $(at 50 85) $(at 50 35) 900; sleep 1; adb shell input swipe $(at 50 85) $(at 50 55) 900; sleep 2
 }
