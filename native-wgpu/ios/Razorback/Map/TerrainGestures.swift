@@ -252,6 +252,16 @@ final class TerrainGestures {
         begin(x, y)
         startCoast(GestureMotion.Coast(duration: 300, x: 0, y: 0, zoom: zoom - pose.zoom, bearing: Double((bearing ?? pose.bearing) - pose.bearing), pitch: 0), inertia: false)
     }
+    /// The tilt set from outside (2D/3D) while a coast or ease runs keeps: the coast held
+    /// the tilt it started with, so going 2D just as the map turned north (the Region tab,
+    /// a page's download frame) was undone and the map stayed tilted.
+    func tiltChanged(_ pitch: Float) {
+        touchPitch = pitch
+        if let c = coast {
+            coast!.pitch = pitch
+            coast!.coast = GestureMotion.Coast(duration: c.coast.duration, x: c.coast.x, y: c.coast.y, zoom: c.coast.zoom, bearing: c.coast.bearing, pitch: 0)
+        }
+    }
     /// Advances a coast; called every frame. True while animating.
     @discardableResult func step() -> Bool {
         guard let c = coast else { return false }

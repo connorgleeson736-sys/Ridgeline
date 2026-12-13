@@ -222,7 +222,33 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         showStatusChip()
     }
     private fun restoreStyle(){styleBefore?.let{before->styleBefore=null;loader.mapSettings.change{it.copy(threeD=before.threeD)}}}
-    private fun removeFrame(){frame?.let{root.removeView(it)};frame=null}
+    private fun removeFrame(){frame?.let{root.removeView(it)};frame=null;frameCover=null}
+    /** The bar's height the Region frame was last fitted above (null until it is placed). */
+    private var frameCover:Int?=null
+    /** The ground under the frame's centre and the frame's width (dp), before the bar moves. */
+    private fun frameHold():Pair<CameraMath.Anchor,Double>?{
+        val f=frame?:return null;if(frameCover==null||f.isDragging)return null
+        val c=f.corners();val s=terrain.pixelScale;if(c[2]<=c[0])return null
+        val w=(terrain.width/s).roundToInt();val h=(terrain.height/s).roundToInt()
+        val a=CameraMath.anchor(terrain.cameraPose,w,h,1.0,(c[0]+c[2])*.5/s,(c[1]+c[3])*.5/s,0.0)?:return null
+        return a to (c[2]-c[0])/s
+    }
+    /** The bar moved: the frame fills the map above it again and the map zooms with it, so
+     * the frame's corners stay on the same places on the ground (a lowered bar, a bigger frame). */
+    private fun frameFollow(held:Pair<CameraMath.Anchor,Double>?,shown:Int){
+        val (anchor,before)=held?:return;val f=frame?:return;val last=frameCover?:return
+        if(last==shown)return
+        frameCover=shown;f.bottomInset=shown;f.refit()
+        val s=terrain.pixelScale;val c0=f.corners();if(c0[2]<=c0[0]||before<=0)return
+        val pose=terrain.cameraPose
+        val zoom=(pose.zoom+ln((c0[2]-c0[0])/s/before)/ln(2.0)).coerceIn(4.0,terrain.maxZoom)
+        // At the zoom limit the frame grows only as far as the map does.
+        f.scale(2.0.pow(zoom-pose.zoom)*before/((c0[2]-c0[0])/s))
+        val c=f.corners();val w=(terrain.width/s).roundToInt();val h=(terrain.height/s).roundToInt()
+        val next=pose.copy(zoom=zoom)
+        terrain.place(CameraMath.anchored(next,anchor,w,h,1.0,(c[0]+c[2])*.5/s,(c[1]+c[3])*.5/s)?:next)
+        refreshTopoInfo()
+    }
     /** Opens the offline bar. */
     /** Opens the Te Araroa download chooser (TrackSheet); false while the trail loads. */
     // ---- Te Araroa: its own bottom bar. The trail as legs between food stops
@@ -443,7 +469,6 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val panel=bottomPanel(heading,"Close offline maps",.5f,{closeRegion()},content,under=tabs)
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;regionBar=panel;reopen={startRegion()}
         loader.coverageOverride=true
-        panel.addOnLayoutChangeListener{_,_,top,_,bottom,_,_,_,_->val h=bottom-top;frame?.let{f->if(h>0&&f.bottomInset!=h){f.bottomInset=h;if(pageSize==CUSTOM)f.custom()else f.page(pageSize,landscape);refreshTopoInfo()}}}
         select(topoTab)
         val poll=object:Runnable{override fun run(){if(bar!==panel)return;if(topoTab)refreshTopoInfo()else refreshOverlay(false);root.postDelayed(this,300)}}
         tick=poll;root.postDelayed(poll,300)
@@ -892,7 +917,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         fun peek():Int=(grip.height+(under?.let{if(it.visibility==View.VISIBLE)it.height+dp(6) else 0}?:0)+dp(10)).coerceAtMost(panelRef.height)
         fun begin(rawY:Float){startY=rawY;startT=panelRef.translationY;moved=false;panelRef.animate().cancel();tracker.clear();tracker.add(rawY)}
         // The map keeps to the space above the bar, as with the route and track bars.
-        fun report(){if(bar===panelRef){val shown=(panelRef.height-panelRef.translationY).toInt().coerceAtLeast(0);onCover(shown);onInset(shown)}}
+        fun report(){if(bar===panelRef){val shown=(panelRef.height-panelRef.translationY).toInt().coerceAtLeast(0);val held=frameHold();onCover(shown);onInset(shown);frameFollow(held,shown)}}
         fun drag(rawY:Float){tracker.add(rawY);val dy=rawY-startY;if(abs(dy)>dp(4))moved=true;panelRef.translationY=(startT+dy).coerceIn(0f,(panelRef.height-peek()).toFloat().coerceAtLeast(0f));report()}
         fun setTall(value:Boolean){if(tall==value)return;tall=value;onTall(value);panelRef.requestLayout()}
         fun finish(fromBody:Boolean,rawY:Float){
@@ -1516,7 +1541,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         self[0]=download
         // Footer: the size on the left, PDF and Download on the right.
         pane.addView(footer(line,download.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD)},pdf.apply{textSize=13f} to 98),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)});showProgress()
-        overlay.post{bar?.height?.takeIf{it>0}?.let{overlay.bottomInset=it};if(pageSize==CUSTOM){overlay.page("A4",landscape);overlay.custom()}else overlay.page(pageSize,landscape);pageValue.text=pageText();refreshTopoInfo()}
+        overlay.post{bar?.let{b->(b.height-b.translationY).toInt().takeIf{it>0}?.let{overlay.bottomInset=it;frameCover=it}};if(pageSize==CUSTOM){overlay.page("A4",landscape);overlay.custom()}else overlay.page(pageSize,landscape);pageValue.text=pageText();refreshTopoInfo()}
     }
     /** The frame's four corners on the map (Mercator), clockwise from the top
      * left as on screen; they need not be north-up (the map may be turned). */

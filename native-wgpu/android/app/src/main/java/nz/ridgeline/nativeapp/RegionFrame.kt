@@ -46,6 +46,21 @@ internal class RegionFrame(context:Context):View(context){
         aspect=w/h;invalidate();onChange()
     }
     fun isCustom()=aspect<=0.0
+    val isDragging get()=dragging>=0
+    /** The frame, its shape kept, as large as a page frame above the bar (centred there). */
+    fun refit(){
+        val w=width.toDouble();val h=height.toDouble();val u=usable.toDouble()
+        val bw=(box[2]-box[0])*w;val bh=(box[3]-box[1])*h
+        if(w<=0||h<=0||bw<=0||bh<=0)return
+        val ratio=bw/bh;val fw=min(w*.84,u*.84*ratio);val fh=fw/ratio
+        box=doubleArrayOf(.5-fw/w/2,(u/2-fh/2)/h,.5+fw/w/2,(u/2+fh/2)/h);invalidate();onChange()
+    }
+    /** The frame scaled about its centre by [factor]. */
+    fun scale(factor:Double){
+        if(abs(factor-1)<1e-6)return
+        val cx=(box[0]+box[2])/2;val cy=(box[1]+box[3])/2
+        box=doubleArrayOf(cx+(box[0]-cx)*factor,cy+(box[1]-cy)*factor,cx+(box[2]-cx)*factor,cy+(box[3]-cy)*factor);invalidate();onChange()
+    }
     /** Custom size: keep the current frame, corners now resize it freely. */
     fun custom(){aspect=0.0;clampToUsable();invalidate();onChange()}
     private fun clampToUsable(){if(height<=0)return;val limit=min(.94,usable/height.toDouble());if(box[3]>limit){val shift=box[3]-limit;box[3]=limit;box[1]=max(.06,box[1]-shift)}}

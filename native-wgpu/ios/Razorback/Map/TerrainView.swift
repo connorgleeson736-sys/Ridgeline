@@ -102,7 +102,7 @@ final class TerrainView: UIView {
         onStyle(after)
     }
     /// The camera tilted (3D) or flat (2D), as Android's dimension.
-    func dimension(_ threeD: Bool) { pose = pose.copy(pitch: threeD ? 58 : 0, elevation: threeD ? pose.elevation : 0) }
+    func dimension(_ threeD: Bool) { gestures.tiltChanged(threeD ? 58 : 0); pose = pose.copy(pitch: threeD ? 58 : 0, elevation: threeD ? pose.elevation : 0) }
     /// Eases the map back to north up (the compass).
     func northUp() {
         let b = pose.bearing, difference = ((b + 180).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) - 180

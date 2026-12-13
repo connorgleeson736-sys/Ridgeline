@@ -284,7 +284,32 @@ final class OfflineUi: NSObject {
     private func restoreStyle() {
         if let before = threeDBefore { threeDBefore = nil; loader.mapSettings.change { var s = $0; s.threeD = before; return s } }
     }
-    private func removeFrame() { frame?.removeFromSuperview(); frame = nil }
+    private func removeFrame() { frame?.removeFromSuperview(); frame = nil; frameCover = nil }
+    /// The bar's height the Region frame was last fitted above (nil until it is placed).
+    private var frameCover: CGFloat?
+    /// The ground under the frame's centre and the frame's width, before the bar moves.
+    private func frameHold() -> (CameraMath.Anchor, CGFloat)? {
+        guard let f = frame, frameCover != nil, !f.isDragging else { return nil }
+        let c = f.corners(), s = terrain.pixelScaleValue, (w, h) = terrain.pixelDimensions
+        guard c[2] > c[0], let a = CameraMath.anchor(terrain.pose, w, h, s, Double(c[0] + c[2]) * 0.5 * s, Double(c[1] + c[3]) * 0.5 * s, 0) else { return nil }
+        return (a, c[2] - c[0])
+    }
+    /// The bar moved: the frame fills the map above it again and the map zooms with it, so
+    /// the frame's corners stay on the same places on the ground (a lowered bar, a bigger frame).
+    private func frameFollow(_ held: (CameraMath.Anchor, CGFloat)?, _ shown: CGFloat) {
+        guard let held = held, let f = frame, let last = frameCover, abs(last - shown) >= 0.5 else { return }
+        let anchor = held.0, before = held.1
+        frameCover = shown
+        f.bottomInset = shown; f.refit()
+        let c0 = f.corners(), pose = terrain.pose
+        guard c0[2] > c0[0], before > 0 else { return }
+        let zoom = (pose.zoom + log2(Double((c0[2] - c0[0]) / before))).coerceIn(4.0, terrain.gestures.maxZoom)
+        // At the zoom limit the frame grows only as far as the map does.
+        f.scale(CGFloat(pow(2, zoom - pose.zoom)) * before / (c0[2] - c0[0]))
+        let c = f.corners(), s = terrain.pixelScaleValue, (w, h) = terrain.pixelDimensions
+        let next = pose.copy(zoom: zoom)
+        terrain.pose = CameraMath.anchored(next, anchor, w, h, s, Double(c[0] + c[2]) * 0.5 * s, Double(c[1] + c[3]) * 0.5 * s) ?? next
+    }
     /// Opens the offline bar: Paint, Topo map, and Te Araroa (its own page; ← comes back here).
     func startRegion(fromTab: Int? = nil) {
         closeBar(endEdit: false)
@@ -678,7 +703,10 @@ final class OfflineUi: NSObject {
         // The map keeps to the space above the bar, as with the route and track bars.
         drag.onMove = { [weak self, weak panel, weak drag] in
             guard let self = self, let p = panel, self.bar === p else { return }
-            let shown = max(0, p.frame.height - (drag?.slideTy ?? p.transform.ty)); self.onCover(shown); self.onInset(shown)
+            let shown = max(0, p.frame.height - (drag?.slideTy ?? p.transform.ty))
+            let held = self.frameHold()
+            self.onCover(shown); self.onInset(shown)
+            self.frameFollow(held, shown)
         }
         if let t = tall { drag.setTall = { [weak self] on in normal.isActive = !on; t.isActive = on; onTall(on); self?.root.layoutIfNeeded() } }
         let pan = UIPanGestureRecognizer(target: drag, action: #selector(PanelDrag.pan(_:))); pan.delegate = drag
@@ -1982,6 +2010,8 @@ final class OfflineUi: NSObject {
             r.pin(stack, leading: 0, trailing: 0); stack.centerYAnchor.constraint(equalTo: r.centerYAnchor).isActive = true
             r.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             stack.topAnchor.constraint(greaterThanOrEqualTo: r.topAnchor, constant: 6).isActive = true
+            // 44 high unless its words need more (a note): never stretched by the list.
+            let snug = r.heightAnchor.constraint(equalToConstant: 44); snug.priority = .defaultHigh; snug.isActive = true
             if !list.arrangedSubviews.isEmpty { rule() }
             list.addArrangedSubview(r)
             return r
@@ -1989,6 +2019,8 @@ final class OfflineUi: NSObject {
         func value() -> UILabel { let v = NativeUi.text("", 14, color: NativeUi.muted); v.textAlignment = .right; v.numberOfLines = 1; v.lineBreakMode = .byTruncatingTail; return v }
         func switchRow(_ title: String, _ on: Bool, note: String? = nil, _ changed: @escaping (Bool) -> Void) -> UIView {
             let sw = AndroidSwitch(); sw.isOn = on
+            // The switch drawn in 32 (its track 14): at its own 44 the row grew to 56.
+            sw.heightAnchor.constraint(equalToConstant: 32).isActive = true
             sw.addAction(UIAction { _ in changed(sw.isOn) }, for: .valueChanged)
             let spacer = UIView(); spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
             let wrap = NativeUi.row(spacing: 0); wrap.addArrangedSubview(spacer); wrap.addArrangedSubview(sw)
@@ -2172,7 +2204,7 @@ final class OfflineUi: NSObject {
         pane.addArrangedSubview(footerWrap); showProgress()
         DispatchQueue.main.async { [weak self, weak overlay] in
             guard let self = self, let overlay = overlay else { return }
-            overlay.layoutIfNeeded(); overlay.bottomInset = self.barInset
+            overlay.layoutIfNeeded(); overlay.bottomInset = self.barInset; self.frameCover = self.barInset
             if self.pageSize == OfflineUi.CUSTOM { overlay.page("A4", self.landscape); overlay.custom() } else { overlay.page(self.pageSize, self.landscape) }
             pageValue.text = pageText()
             self.refreshTopoInfo()
@@ -2322,6 +2354,23 @@ final class RegionFrameView: UIView {
         setNeedsDisplay(); onChange()
     }
     func isCustom() -> Bool { aspect <= 0 }
+    var isDragging: Bool { dragging >= 0 }
+    /// The frame, its shape kept, as large as a page frame above the bar (centred there).
+    func refit() {
+        let w = Double(bounds.width), h = Double(bounds.height), u = usable
+        let bw = (box[2] - box[0]) * w, bh = (box[3] - box[1]) * h
+        guard w > 0, h > 0, bw > 0, bh > 0 else { return }
+        let ratio = bw / bh, fw = min(w * 0.84, u * 0.84 * ratio), fh = fw / ratio
+        box = [0.5 - fw / w / 2, (u / 2 - fh / 2) / h, 0.5 + fw / w / 2, (u / 2 + fh / 2) / h]
+        setNeedsDisplay(); onChange()
+    }
+    /// The frame scaled about its centre by [factor].
+    func scale(_ factor: CGFloat) {
+        if abs(factor - 1) < 1e-6 { return }
+        let f = Double(factor), cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2
+        box = [cx + (box[0] - cx) * f, cy + (box[1] - cy) * f, cx + (box[2] - cx) * f, cy + (box[3] - cy) * f]
+        setNeedsDisplay(); onChange()
+    }
     /// Custom size: keep the current frame; corners now resize it freely.
     func custom() { aspect = 0; clampToUsable(); setNeedsDisplay(); onChange() }
     private func clampToUsable() {
@@ -2594,6 +2643,8 @@ final class AndroidSwitch: UIControl {
     }
     required init?(coder: NSCoder) { fatalError() }
     override var intrinsicContentSize: CGSize { CGSize(width: 52, height: 44) }
+    /// Drawn smaller than 44 in a row: still a 44-point target.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { bounds.insetBy(dx: 0, dy: min(0, (bounds.height - 44) / 2)).contains(point) }
     @objc private func tapped() { isOn.toggle(); sendActions(for: .valueChanged) }
     override func layoutSubviews() { super.layoutSubviews(); layout(animated: false) }
     override func traitCollectionDidChange(_ previous: UITraitCollection?) { super.traitCollectionDidChange(previous); layout(animated: false) }
