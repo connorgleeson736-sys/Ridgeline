@@ -41,15 +41,28 @@ final class OfflineUi: NSObject {
         regionOverlays = prefs.object(forKey: "regionOverlays") as? Bool ?? true
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
-    /// The open bar's foot and its scrolling content: the keyboard lifts the bar above it
-    /// and the field being typed in scrolls into view (Android pans the window the same way).
+    /// The open bar's scrolling content and the constraints the keyboard changes. Typing in a
+    /// box, the bar opens to its top stop and keeps its foot at the screen's foot, so its paper
+    /// runs on behind the keyboard (no gap at the keyboard's rounded corners); the content above
+    /// the keyboard scrolls the box into view. Nothing else moves.
     private var barBottom: NSLayoutConstraint?
     private weak var barScroll: UIScrollView?
+    private var barScrollFoot: NSLayoutConstraint?
+    private var barFull: NSLayoutConstraint?
+    private var barLimits: [NSLayoutConstraint] = []
+    private var barTyping: CGFloat = 0
     @objc private func keyboardChanged(_ note: Notification) {
-        guard let bottom = barBottom, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, root.window != nil else { return }
+        guard let foot = barScrollFoot, let full = barFull, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, root.window != nil else { return }
         let overlap = max(0, root.bounds.maxY - root.convert(end, from: nil).minY)
-        if bottom.constant == -overlap { return }
-        bottom.constant = -overlap
+        if abs(overlap - barTyping) < 0.5 { return }
+        let wasTyping = barTyping > 0; barTyping = overlap
+        foot.constant = -12 - max(0, overlap - root.safeAreaInsets.bottom)
+        if overlap > 0 && !wasTyping {
+            barLimits = barLimits.filter { $0.isActive }
+            NSLayoutConstraint.deactivate(barLimits); full.isActive = true
+        } else if overlap == 0 {
+            full.isActive = false; NSLayoutConstraint.activate(barLimits)
+        }
         let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
         UIView.animate(withDuration: duration) { self.root.layoutIfNeeded() } completion: { [weak self] _ in
             guard overlap > 0, let scroll = self?.barScroll, let field = scroll.firstResponderView() else { return }
@@ -699,15 +712,17 @@ final class OfflineUi: NSObject {
             panel.pin(u, leading: 16, trailing: 16); u.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true
             scroll.topAnchor.constraint(equalTo: u.bottomAnchor, constant: 6).isActive = true
         } else { scroll.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true }
-        scroll.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -12).isActive = true
+        let scrollFoot = scroll.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -12); scrollFoot.isActive = true
         root.pin(panel, leading: 0, trailing: 0)
         let foot = panel.bottomAnchor.constraint(equalTo: root.bottomAnchor); foot.isActive = true
-        barBottom = foot; barScroll = scroll
+        barBottom = foot; barScroll = scroll; barScrollFoot = scrollFoot; barTyping = 0
+        barFull = panel.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 12)
         // With the keyboard up the bar keeps below the status bar: its content scrolls instead.
         panel.topAnchor.constraint(greaterThanOrEqualTo: root.safeAreaLayoutGuide.topAnchor).isActive = true
         // A fraction of the whole height under the top bar, as Android (its root includes the gesture area).
         let normal = scroll.heightAnchor.constraint(lessThanOrEqualTo: root.heightAnchor, multiplier: maxFraction); normal.isActive = true
         let tall = tallFraction.map { scroll.heightAnchor.constraint(lessThanOrEqualTo: root.heightAnchor, multiplier: $0) }
+        barLimits = [normal] + (tall.map { [$0] } ?? [])
         // Drags: on the grip row anywhere, and vertical drags in the bar's top [DRAG_ZONE] pt.
         let drag = PanelDrag(panel, grip: grip); panelDrag = drag
         drag.close = close

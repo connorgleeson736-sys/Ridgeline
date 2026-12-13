@@ -208,10 +208,13 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         close.setOnClickListener{val back=afterTrack?:detour;hide();back?.invoke()}
         backArrow.setOnClickListener{val back=detour;hide();back?.invoke()}
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
-        // The bar rides above the keyboard while a field in it is typed in.
+        // Typing in a box: the bar grows up from the screen's foot so its content sits just above
+        // the keyboard and its paper runs on behind the keyboard (no gap at its corners); the map
+        // and everything else stay put.
         panel.setOnApplyWindowInsetsListener{v,insets->
             if(android.os.Build.VERSION.SDK_INT>=30){val ime=insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom
-                imeLift=max(0,ime-bars).toFloat();if(!closing)v.translationY=shift-imeLift}
+                val lift=max(0,ime-bars);if(lift!=typing){typing=lift;content.setPadding(dp(16),0,dp(16),dp(12)+lift)
+                    if(lift>0&&lowered&&!closing){lowered=false;shift=0f;applyShift()}}}
             insets}
         panel.addOnLayoutChangeListener{_,_,top2,_,bottom,_,oldTop,_,oldBottom->if(panel.visibility==View.VISIBLE&&bottom-top2!=oldBottom-oldTop){if(lowered&&!closing&&slider?.isRunning!=true){shift=(panel.height-peek()).toFloat();panel.translationY=shift-imeLift};reportCover()}}
         terrain.onPins={points,positions->place(points,positions)}
@@ -230,6 +233,8 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private var shift=0f
     /** How far the keyboard lifts the bar. */
     private var imeLift=0f
+    /** The keyboard's height over the bar while a box in it is typed in. */
+    private var typing=0
     private var closing=false
     private var dragStartY=0f;private var dragStartShift=0f;private var dragMoved=false
     private val tracker=SheetMotion.Tracker()

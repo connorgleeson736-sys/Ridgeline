@@ -26,6 +26,8 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     private let panel = BarView()
     private let content = NativeUi.column()
     private var panelBottom: NSLayoutConstraint!
+    /// The content's foot: above the keyboard while a box in the bar is typed in.
+    private var contentFoot: NSLayoutConstraint!
     private enum Mode { case none, point, waypoint, edit, measure, record }
     private var mode = Mode.none
     /// After a waypoint added while recording, the recording bar comes back.
@@ -94,7 +96,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         grip.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapGrip)))
         panel.pin(content, leading: 16, trailing: 16)
         content.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true
-        content.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -12).isActive = true
+        contentFoot = content.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -12); contentFoot.isActive = true
         root.pin(panel, leading: 0, trailing: 0)
         panelBottom = panel.bottomAnchor.constraint(equalTo: root.bottomAnchor); panelBottom.isActive = true
         panel.topAnchor.constraint(greaterThanOrEqualTo: root.safeAreaLayoutGuide.topAnchor).isActive = true
@@ -174,13 +176,15 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         default: break
         }
     }
-    /// The bar rides above the keyboard while a field in it is typed in.
+    /// Typing in a box, the bar grows up from the screen's foot so its content sits just above
+    /// the keyboard and its paper runs on behind it (no gap at the keyboard's rounded corners);
+    /// the map and everything else stay put.
     @objc private func keyboardChanged(_ note: Notification) {
         guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, root.window != nil else { return }
         let overlap = max(0, root.bounds.maxY - root.convert(end, from: nil).minY)
-        let target = panel.isHidden ? 0 : -overlap
-        if panelBottom.constant == target { return }
-        panelBottom.constant = target
+        let target = panel.isHidden ? -12 : -12 - max(0, overlap - root.safeAreaInsets.bottom)
+        if contentFoot.constant == target { return }
+        contentFoot.constant = target
         let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
         UIView.animate(withDuration: duration) { self.root.layoutIfNeeded() }
     }
@@ -225,7 +229,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
             self.panel.transform = CGAffineTransform(translationX: 0, y: self.panel.bounds.height + 12)
         }) { [weak self] _ in
             guard let self = self, self.closing else { return }
-            self.closing = false; self.panel.isHidden = true; self.clear(); self.panel.transform = .identity; self.panelBottom.constant = 0; self.reportCover()
+            self.closing = false; self.panel.isHidden = true; self.clear(); self.panel.transform = .identity; self.contentFoot.constant = -12; self.reportCover()
         }
     }
     var isShown: Bool { !panel.isHidden && !closing }
