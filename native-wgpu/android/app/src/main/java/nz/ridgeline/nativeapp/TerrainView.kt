@@ -240,6 +240,8 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     }
     /** Back to [view] (an earlier [cameraPose]) with the same glide as a route or track opening. */
     /** The camera to [view] at once (the Region frame following its bar). */
+    /** A glide (glideTo, focus) is under way. */
+    val gliding get()=focusAnimation!=null
     fun place(view:CameraPose){focusAnimation?.let{focusAnimation=null;it.removeAllListeners();it.cancel()};cameraPose=view;changed()}
     fun glideTo(view:CameraPose){
         focusAnimation?.let{focusAnimation=null;it.removeAllListeners();it.cancel()}

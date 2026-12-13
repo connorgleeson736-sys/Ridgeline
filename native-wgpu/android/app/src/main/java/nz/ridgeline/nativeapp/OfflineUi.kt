@@ -239,6 +239,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val (anchor,before)=held?:return;val f=frame?:return;val last=frameCover?:return
         if(last==shown)return
         frameCover=shown;f.bottomInset=shown;f.refit()
+        // While the map glides (back from Te Araroa) the frame only refits: moving the map here
+        // stopped the glide, leaving the map where Te Araroa had put it.
+        if(terrain.gliding){refreshTopoInfo();return}
         val s=terrain.pixelScale;val c0=f.corners();if(c0[2]<=c0[0]||before<=0)return
         val pose=terrain.cameraPose
         val zoom=(pose.zoom+ln((c0[2]-c0[0])/s/before)/ln(2.0)).coerceIn(4.0,terrain.maxZoom)
@@ -270,6 +273,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** The map's view on Paint or Region before their Te Araroa tab moved it: going back
      * to Paint or Region glides there again (a tap on Te Araroa by mistake costs nothing). */
     private var taReturnView:CameraPose?=null
+    /** Returning from Te Araroa with a view to glide back to: Region skips its own north-up ease. */
+    private var returning=false
     fun openTeAraroa(sectionSlug:String?,backLabel:String="Back",fromTab:Int?=null,back:(()->Unit)?=null){
         if(fromTab==null)taReturnView=null
         val d=teAraroaData()?:run{Popups.toast(activity,"Te Araroa is still loading. Try again in a moment.",false);return}
@@ -403,7 +408,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             }}
         }
         // The offline tabs on top, as on Paint and Region (Te Araroa chosen; the pill slides over from [fromTab]).
-        val tabs=segmented(listOf("Paint","Region","Te Araroa"),{2},from=fromTab){i->if(i<2){topoTab=i==1;val view=taReturnView;taReturnView=null;root.post{startRegion(fromTab=2);if(view!=null)root.post{terrain.glideTo(view)}}}}
+        val tabs=segmented(listOf("Paint","Region","Te Araroa"),{2},from=fromTab){i->if(i<2){topoTab=i==1;val view=taReturnView?.let{v->if(topoTab)v.copy(bearing=0f,pitch=0f)else v};taReturnView=null
+            // Back to Region: the map glides to the earlier view, already north up and flat (no ease of its own).
+            root.post{returning=view!=null;startRegion(fromTab=2);returning=false;if(view!=null)root.post{terrain.glideTo(view)}}}}
         content.addView(NativeUi.text(activity,"Detail for new downloads",14.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.muted);setPadding(dp(2),dp(8),0,dp(6))})
         val cards=LinearLayout(activity).apply{isBaselineAligned=false}
         val detailCards=(1..3).map{k->detailCard(k)}
@@ -1384,7 +1391,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val state=loader.mapSettings.state
         if(styleBefore==null&&state.threeD)styleBefore=state
         if(state.threeD)loader.mapSettings.change{it.copy(threeD=false)}
-        terrain.northUp()
+        if(!returning)terrain.northUp()
         terrain.coverage(null,null)
         val overlay=RegionFrame(activity);frame=overlay
         addOverMap(overlay)
@@ -1518,7 +1525,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         self[0]=download
         // Footer: the size on the left, PDF and Download on the right.
         pane.addView(footer(line,download.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD)},pdf.apply{textSize=13f} to 98),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)});showProgress()
-        overlay.post{bar?.let{b->(b.height-b.translationY).toInt().takeIf{it>0}?.let{overlay.bottomInset=it;frameCover=it}};if(pageSize==CUSTOM){overlay.page("A4",landscape);overlay.custom()}else overlay.page(pageSize,landscape);pageValue.text=pageText();refreshTopoInfo()}
+        overlay.post{val shown=bar?.let{b->(b.height-b.translationY).toInt().coerceAtLeast(0)}?:0;overlay.bottomInset=shown;frameCover=shown;if(pageSize==CUSTOM){overlay.page("A4",landscape);overlay.custom()}else overlay.page(pageSize,landscape);pageValue.text=pageText();refreshTopoInfo()}
     }
     /** The frame's four corners on the map (Mercator), clockwise from the top
      * left as on screen; they need not be north-up (the map may be turned). */

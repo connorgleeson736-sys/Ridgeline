@@ -171,6 +171,8 @@ final class TerrainView: UIView {
         if !animate || w == 0 { pose = target; return }
         move(to: target, size: size, glide: glide)
     }
+    /// A glide (glide(to:), focus) is under way.
+    var gliding: Bool { focusAnimation != nil }
     /// Back to [view] (an earlier pose) with the same glide as a route or track opening.
     func glide(to view: CameraPose) {
         focusAnimation?.invalidate(); focusAnimation = nil

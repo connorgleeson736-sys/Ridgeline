@@ -301,6 +301,9 @@ final class OfflineUi: NSObject {
         let anchor = held.0, before = held.1
         frameCover = shown
         f.bottomInset = shown; f.refit()
+        // While the map glides (back from Te Araroa) the frame only refits: moving the map here
+        // stopped the glide, leaving the map where Te Araroa had put it.
+        if terrain.gliding { refreshTopoInfo(); return }
         let c0 = f.corners(), pose = terrain.pose
         guard c0[2] > c0[0], before > 0 else { return }
         let zoom = (pose.zoom + log2(Double((c0[2] - c0[0]) / before))).coerceIn(4.0, terrain.gestures.maxZoom)
@@ -374,6 +377,8 @@ final class OfflineUi: NSObject {
     /// The map's view on Paint or Region before their Te Araroa tab moved it: going back
     /// to Paint or Region glides there again (a tap on Te Araroa by mistake costs nothing).
     private var taReturnView: CameraPose?
+    /// Returning from Te Araroa with a view to glide back to: Region skips its own north-up ease.
+    private var returning = false
     func openTeAraroa(_ sectionSlug: String?, backLabel: String = "Back", back: (() -> Void)? = nil, fromTab: Int? = nil) {
         if fromTab == nil { taReturnView = nil }
         guard let d = teAraroaData() else { toast("Te Araroa is still loading. Try again in a moment.", long: false); return }
@@ -582,9 +587,13 @@ final class OfflineUi: NSObject {
         let tabs = segmented(["Paint", "Region", "Te Araroa"], { 2 }, from: fromTab) { [weak self] i in
             guard let self = self, i < 2 else { return }
             self.topoTab = i == 1
-            let view = self.taReturnView; self.taReturnView = nil
+            let topo = self.topoTab
+            let view = self.taReturnView.map { topo ? $0.copy(bearing: 0, pitch: 0) : $0 }; self.taReturnView = nil
+            // Back to Region: the map glides to the earlier view, already north up and flat (no ease of its own).
             DispatchQueue.main.async { [weak self] in
+                self?.returning = view != nil
                 self?.startRegion(fromTab: 2)
+                self?.returning = false
                 if let v = view { DispatchQueue.main.async { [weak self] in self?.terrain.glide(to: v) } }
             }
         }
@@ -1988,7 +1997,7 @@ final class OfflineUi: NSObject {
         let state = loader.settings
         if threeDBefore == nil && state.threeD { threeDBefore = true }
         if state.threeD { loader.mapSettings.change { var s = $0; s.threeD = false; return s } }
-        terrain.northUp()
+        if !returning { terrain.northUp() }
         terrain.coverage(nil, nil)
         let overlay = RegionFrameView(); frame = overlay
         addOverMap(overlay)
