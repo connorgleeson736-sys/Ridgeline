@@ -153,6 +153,8 @@ weather_walk(){
   tapon starts "Hooker Valley Track" || return 1; sleep 12
   local p x y; p=$(find starts "Expand track summary"); [ -n "$p" ] && { read x y <<<"$p"; adb shell input swipe $x $y $x $(( H / 8 )) 700; sleep 3; }
   tapon eq "Weather" && sleep 6
+  # Up to the end of the forecast (its source note).
+  adb shell input swipe $(at 50 85) $(at 50 35) 900; sleep 1; adb shell input swipe $(at 50 85) $(at 50 55) 900; sleep 2
 }
 if weather_walk; then shot 40-weather-online
   adb shell cmd connectivity airplane-mode enable; sleep 3
