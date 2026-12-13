@@ -251,13 +251,15 @@ final class TrackSheet: NSObject {
     /// Middle: the chart and the chips below it, with the map still usable above.
     private func middle() -> CGFloat { min(max(compact() + 300, (inner() * 0.55).rounded()), full()) }
     /// Peek: the grip and the name row only.
-    private func peek() -> CGFloat { 28 + (header.bounds.height > 0 ? header.bounds.height + 6 : 70) }
+    /// Peek: the grab handle only (the name, × and back fade away; dragged or tapped up again).
+    private func peek() -> CGFloat { SheetMotion.strip }
     private func stop(_ l: Int) -> CGFloat { l < 0 ? peek() : l == 0 ? compact() : l == 1 ? middle() : full() }
     private func cover() { cover(panel.transform.ty) }
     /// The map's cover with the sheet slid down by [ty] (as drawn while it animates).
     private func cover(_ ty: CGFloat) { onCover(visible && !panel.isHidden ? max(0, full() - ty) : 0) }
     private let slide = SlideFollower()
     func place(_ animate: Bool) {
+        SheetMotion.stripHeader(Array(grip.subviews.dropFirst()), hidden: level == -1)
         root.layoutIfNeeded()
         if heightConstraint?.constant != full() { heightConstraint?.constant = full(); root.layoutIfNeeded() }
         let shown = stop(level), target = max(0, full() - shown)

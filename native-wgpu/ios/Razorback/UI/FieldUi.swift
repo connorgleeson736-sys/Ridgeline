@@ -74,7 +74,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         // The bar: paper with a rounded top, a 28 pt grip row (notch, ×), then its content.
         panel.backgroundColor = NativeUi.paper; panel.layer.cornerRadius = 20; panel.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         panel.elevate(12); panel.isHidden = true
-        let grip = UIView()
+        let grip = UIView(); gripView = grip
         let notch = UIView(); notch.backgroundColor = NativeUi.grip; notch.layer.cornerRadius = 2
         grip.pin(notch, width: 32, height: 4, centerX: true); notch.centerYAnchor.constraint(equalTo: grip.centerYAnchor).isActive = true
         let x = ActionButton(type: .system); x.setTitle("×", for: .normal); x.titleLabel?.font = NativeUi.buttonFont(19); x.setTitleColor(NativeUi.ink, for: .normal)
@@ -124,16 +124,17 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     private var closing = false
     /** Lowered to its peek: only the grip and the top row show. */
     private var lowered = false
+    /// The grip row (its notch first, then × and back).
+    private var gripView: UIView?
     /// Height shown at the peek: the grip and the bar's top row.
-    private func peek() -> CGFloat {
-        root.layoutIfNeeded()
-        let first = content.arrangedSubviews.first { !$0.isHidden }
-        return min(panel.bounds.height, SheetMotion.grip + (first?.frame.height ?? 0) + 10)
-    }
+    /// The grab handle only, above the home bar (× and the top row fade away).
+    private func peek() -> CGFloat { min(panel.bounds.height, SheetMotion.strip + root.safeAreaInsets.bottom) }
+    /// The grip row's × and back, and the bar's top row: faded at the peek.
+    private func stripViews() -> [UIView] { Array((gripView?.subviews ?? []).dropFirst()) + (content.arrangedSubviews.first { !$0.isHidden }.map { [$0] } ?? []) }
     private func lowerShift() -> CGFloat { max(0, panel.bounds.height - peek()) }
     @objc private func tapGrip() {
         if closing || panel.isHidden { return }
-        lowered = !lowered && lowerShift() > 1; slideBar(lowered ? lowerShift() : 0)
+        lowered = !lowered && lowerShift() > 1; SheetMotion.stripHeader(stripViews(), hidden: lowered); slideBar(lowered ? lowerShift() : 0)
     }
     private var dragStart: CGFloat = 0
     private let follower = SlideFollower()
@@ -164,6 +165,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
             let i = SheetMotion.release([peek(), h], shown: h - panel.transform.ty, speed: -g.velocity(in: root).y,
                                         moved: -g.translation(in: root).y, level: lowered ? 0 : 1, closable: false)
             lowered = i == 0 && lowerShift() > 1
+            SheetMotion.stripHeader(stripViews(), hidden: lowered)
             slideBar(lowered ? lowerShift() : 0)
         default: break
         }
@@ -184,7 +186,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         // From closed (or closing), the bar slides up from below the screen; lowered, it comes back up.
         let rising = !wasOpen
         if closing { closing = false; panel.layer.removeAllAnimations() }
-        mode = next; panel.isHidden = false; onPlace = nil; lowered = false
+        mode = next; panel.isHidden = false; onPlace = nil; lowered = false; SheetMotion.stripHeader(Array((gripView?.subviews ?? []).dropFirst()), hidden: false)
         if rising {
             panel.transform = CGAffineTransform(translationX: 0, y: 600)
             DispatchQueue.main.async { [weak self] in

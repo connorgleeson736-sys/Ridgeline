@@ -48,6 +48,16 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private let statRow = UIStackView()
     private let heading = UIView()
     private let spacer = UIView()
+    private let toolsWrap = UIView()
+    private var toolsDrawing = false
+    /// While drawing, the tools sit right under the name, so the bar's lowest stop keeps them.
+    private func placeTools(_ drawing: Bool) {
+        let content = sheet.content
+        toolsWrap.removeFromSuperview()
+        if drawing { content.insertArrangedSubview(toolsWrap, at: 0); content.setCustomSpacing(8, after: toolsWrap) }
+        else if let i = content.arrangedSubviews.firstIndex(of: spacer) { content.insertArrangedSubview(toolsWrap, at: i + 1) }
+        sheet.peekContent = drawing ? { [weak self] in (self?.tools.bounds.height ?? 0) > 0 ? (self?.tools.bounds.height ?? 0) + 16 : 48 } : { nil }
+    }
     private let rangeBadges: [UILabel]
     // Wiring (MainActivity).
     var onIdleTap: (Double, Double) -> Void = { _, _ in }
@@ -144,7 +154,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         delete.setTitleColor(NativeUi.rgb(186, 99, 53), for: .normal); delete.setTitleColor(NativeUi.rgb(186, 99, 53, 110), for: .disabled)
         tools.axis = .horizontal; tools.distribution = .fillEqually; tools.spacing = 6; tools.alignment = .fill
         for b in [edit!, undo!, export, delete!] { tools.addArrangedSubview(b) }
-        let toolsWrap = UIView(); toolsWrap.pin(tools, top: 6, leading: 0, bottom: 0, trailing: 0)
+        toolsWrap.pin(tools, top: 6, leading: 0, bottom: 0, trailing: 0)
         sheet.content.addArrangedSubview(toolsWrap)
         sheet.content.addArrangedSubview(summary)
         // The compact stop shows the stats and tools whole, whatever the text size.
@@ -225,6 +235,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         if !routeOpen { parked = false }
         routeSheetOpen = routeOpen; sheet.show(routeOpen && !parked)
         terrain.routeEditing = state.drawing; onDrawing(state.drawing)
+        if state.drawing != toolsDrawing { toolsDrawing = state.drawing; placeTools(state.drawing); if sheet.lowered() { sheet.refresh() } }
         if title.text != state.name && !title.isFirstResponder { title.text = state.name }
         sheet.setTitle(state.name)
         edit.setTitle(state.drawing ? "Done" : "Edit", for: .normal); edit.isEnabled = state.loaded && !state.busy

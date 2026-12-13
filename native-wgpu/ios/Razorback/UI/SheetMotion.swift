@@ -9,6 +9,19 @@ enum SheetMotion {
     static let closeTime: TimeInterval = 0.18
     /// The grip row every bar starts with.
     static let grip: CGFloat = 28
+    /// The lowest stop of every bar: a strip with the grab handle only (dragged or tapped up again).
+    static let strip: CGFloat = 22
+    /// At the lowest stop a bar's header (name, ×, back, tabs) fades away, leaving the handle; back up, it returns.
+    static func stripHeader(_ views: [UIView], hidden: Bool) {
+        for v in views {
+            if hidden {
+                if !v.isHidden && v.alpha > 0 { UIView.animate(withDuration: 0.14, animations: { v.alpha = 0 }) { _ in if v.alpha == 0 { v.isUserInteractionEnabled = false } } }
+            } else if v.alpha < 1 {
+                v.isUserInteractionEnabled = true
+                UIView.animate(withDuration: 0.14) { v.alpha = 1 }
+            }
+        }
+    }
 
     /// The stop a release settles at, as an index into [stops] (heights shown, lowest first),
     /// or -1 to close. [speed]: upward points a second; [moved]: how far the finger went up

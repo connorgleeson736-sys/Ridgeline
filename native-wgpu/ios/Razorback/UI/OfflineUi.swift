@@ -712,7 +712,9 @@ final class OfflineUi: NSObject {
         let drag = PanelDrag(panel, grip: grip); panelDrag = drag
         drag.close = close
         // Lowered: the grip row and the tabs under it only.
-        drag.peek = { [weak grip, weak under] in (grip?.frame.height ?? OfflineUi.GRIP) + ((under?.isHidden ?? true) ? 0 : (under?.frame.height ?? 0) + 6) + 10 }
+        // Lowered: the grab handle only, above the home bar; the heading, back, × and tabs fade away.
+        drag.peek = { [weak self] in SheetMotion.strip + (self?.root.safeAreaInsets.bottom ?? 0) }
+        drag.strip = { [weak grip, weak under] in Array((grip?.subviews ?? []).dropFirst()) + (under.map { [$0] } ?? []) }
         // The map keeps to the space above the bar, as with the route and track bars.
         drag.onMove = { [weak self, weak panel, weak drag] in
             guard let self = self, let p = panel, self.bar === p else { return }
@@ -770,6 +772,8 @@ final class OfflineUi: NSObject {
         private var dragging = false
         /// Height shown when lowered.
         var peek: () -> CGFloat = { OfflineUi.GRIP + 10 }
+        /// The header faded at the lowest stop (SheetMotion.stripHeader).
+        var strip: () -> [UIView] = { [] }
         private func lowShift() -> CGFloat { guard let p = panel else { return 0 }; return max(0, p.bounds.height - peek()) }
         private var watch: NSKeyValueObservation?
         init(_ panel: UIView, grip: UIView) {
@@ -800,6 +804,7 @@ final class OfflineUi: NSObject {
             guard panel != nil else { return }
             // Lowered → open; open ⇄ tall (where there is a tall stop), else open → lowered.
             if lowered { lowered = false } else if setTall != nil { tallStop(!tall) } else { lowered = lowShift() > 1 }
+            SheetMotion.stripHeader(strip(), hidden: lowered)
             settle(lowered ? lowShift() : 0)
         }
         @objc func pan(_ g: UIPanGestureRecognizer) {
@@ -821,6 +826,7 @@ final class OfflineUi: NSObject {
                 let h = p.bounds.height
                 let i = SheetMotion.release([h - lowShift(), h], shown: h - p.transform.ty, speed: -v, moved: -dy, level: lowered ? 0 : 1, closable: false)
                 lowered = i == 0 && lowShift() > 1
+                SheetMotion.stripHeader(strip(), hidden: lowered)
                 settle(lowered ? lowShift() : 0)
             default: break
             }

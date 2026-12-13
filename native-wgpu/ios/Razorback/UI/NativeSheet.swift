@@ -50,6 +50,9 @@ final class NativeSheet: NSObject {
     var onInset: (CGFloat) -> Void = { _ in }
     /// Height the compact stop must show below the grip (stats and tools), when known.
     var compactContent: () -> CGFloat = { 0 }
+    /// While drawing: the height below the grip the lowest stop keeps (the tools row); nil: the handle strip only.
+    var peekContent: () -> CGFloat? = { nil }
+    func lowered() -> Bool { level == 0 }
 
     init(_ root: UIView) {
         self.root = root
@@ -99,7 +102,7 @@ final class NativeSheet: NSObject {
         let h = inner()
         // At least the stats and tools as laid out, at most half the screen.
         let compact = min(max(NativeSheet.COMPACT_DP, NativeSheet.GRIP_DP + compactContent()), (h * 0.5).rounded())
-        return [NativeSheet.GRIP_DP + 10, compact, min(h - 80, max(compact + 80, (h * 0.64).rounded()))]
+        return [peekContent().map { NativeSheet.GRIP_DP + $0 } ?? SheetMotion.strip, compact, min(h - 80, max(compact + 80, (h * 0.64).rounded()))]
     }
     private func laidOut() -> CGFloat { heightConstraint?.constant ?? NativeSheet.COMPACT_DP }
     private func drawnShift() -> CGFloat { (panel.layer.presentation() ?? panel.layer).affineTransform().ty }
@@ -135,6 +138,7 @@ final class NativeSheet: NSObject {
         let st = stops(), target = st[level], from = shown()
         onInset(target)
         placeHeader()
+        SheetMotion.stripHeader([close, title, status, backArrow], hidden: level == 0 && peekContent() == nil)
         panel.layer.removeAllAnimations()
         func go(_ ty: CGFloat, _ end: (() -> Void)? = nil) {
             if !animate { follower.stop(); shift(ty); coverNow(ty); end?(); return }
