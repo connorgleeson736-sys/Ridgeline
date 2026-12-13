@@ -158,11 +158,11 @@ object Weather {
         return null
     }
 
-    /** "Issued Sat 2 pm · checked 5 min ago", or with no signal "Offline copy · issued Sat 2 pm (yesterday)". */
+    /** "Issued Sat 2 pm · checked 5 min ago", or with no signal (the saved copy) "Issued Sat 2 pm (yesterday)". */
     fun issuedNote(f:Forecast?):String{
         f?:return ""
-        val issued=if(f.issued>0)"issued ${clock(f.issued)}" else "saved ${clock(f.checked)}"
-        return if(f.offline)"Offline copy · $issued (${NativeUi.ago(if(f.issued>0)f.issued else f.checked)})" else "${issued.replaceFirstChar{it.uppercase()}} · checked ${NativeUi.ago(f.checked)}"
+        val issued=if(f.issued>0)"Issued ${clock(f.issued)}" else "Saved ${clock(f.checked)}"
+        return if(f.offline)"$issued (${NativeUi.ago(if(f.issued>0)f.issued else f.checked)})" else "$issued · checked ${NativeUi.ago(f.checked)}"
     }
     // ---- Weather saved with offline downloads ----
     private var dir:File?=null

@@ -808,7 +808,7 @@ final class TrackSheet: NSObject {
             let tabBox = UIView(); tabBox.backgroundColor = NativeUi.chip; tabBox.layer.cornerRadius = 10
             tabBox.pin(tabs, top: 3, leading: 3, bottom: 3, trailing: 3)
             let list = NativeUi.column()
-            let note = self.label("", 11.5, NativeUi.muted)
+            let note = self.label("", 11.5, NativeUi.muted); note.numberOfLines = 1; note.lineBreakMode = .byTruncatingTail; note.adjustsFontSizeToFitWidth = true; note.minimumScaleFactor = 0.85
             if at.count > 1 { let w = UIView(); w.pin(tabBox, top: 2, leading: 0, bottom: 6, trailing: 0); content.addArrangedSubview(w) }
             content.addArrangedSubview(list)
             let nw = UIView(); nw.pin(note, top: 8, leading: 0, bottom: 2, trailing: 0); content.addArrangedSubview(nw)

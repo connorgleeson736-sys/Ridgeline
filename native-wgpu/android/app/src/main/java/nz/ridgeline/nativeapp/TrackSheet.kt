@@ -1400,7 +1400,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         var pick=at.lastIndex
         val content=NativeUi.column(activity).apply{visibility=View.GONE;setPadding(0,0,0,dp(10))}
         val tabs=LinearLayout(activity).apply{background=NativeUi.background(activity,NativeUi.chip,10);setPadding(dp(3),dp(3),dp(3),dp(3))}
-        val list=NativeUi.column(activity);val note=label("",11.5f,NativeUi.muted).apply{setPadding(0,dp(8),0,dp(2))}
+        val list=NativeUi.column(activity);val note=label("",11.5f,NativeUi.muted).apply{setPadding(0,dp(8),0,dp(2));maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
         if(at.size>1)content.addView(tabs,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
         content.addView(list);content.addView(note)
         fun show(){
