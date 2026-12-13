@@ -45,7 +45,7 @@ body.loading .progress { opacity: 1; }
 .tile { border-radius: 8px; }
 .tile:active, .launcher:active { background-image: linear-gradient(var(--ripple), var(--ripple)); }
 .launcher { left: 10px; top: var(--top); width: 44px; height: 44px; border-radius: 10px; overflow: hidden; }
-.launcher img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.launcher svg { display: block; }
 .locate { left: 10px; top: calc(var(--top) + 52px); width: 44px; height: 44px; }
 .locate.on { color: var(--orange); }
 .perspective { right: 54px; top: var(--top); height: 34px; border-radius: 10px; padding: 3px; display: flex; gap: 0; cursor: default; }
@@ -101,6 +101,7 @@ body.loading .progress { opacity: 1; }
 .empty-state { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 28px 12px 12px; gap: 6px; }
 .empty-state .empty-art { color: rgb(163 170 177); margin-bottom: 4px; }
 .empty-state b { font-size: 15px; color: var(--ink); }
+.empty-state .btn.primary { background: var(--orange); border-color: var(--orange); color: #fff; }
 .empty-state p { margin: 0 0 8px; color: var(--muted); font-size: 13.5px; line-height: 1.45; max-width: 290px; }
 @media (prefers-color-scheme: dark) { .empty-state .empty-art { color: rgb(120 126 134); } }
 .results { list-style: none; margin: 4px 0 0; padding: 0; }
@@ -204,6 +205,7 @@ body.loading .progress { opacity: 1; }
 .sheet-title { font-size: 17px; font-weight: 700; line-height: 1.25; margin: 0; overflow-wrap: anywhere; }
 .sheet-subtitle { font-size: 12.5px; color: var(--muted); margin: 2px 0 8px; }
 /* A Te Araroa section's number and km: always one line. */
+.sheet[data-kind="point"] .sheet-subtitle { white-space: pre-line; }
 .sheet[data-kind="te-araroa"] .sheet-subtitle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sheet:focus { outline: none; }
 

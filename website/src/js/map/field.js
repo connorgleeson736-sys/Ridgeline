@@ -243,7 +243,7 @@ export function attach(ctx) {
     let h = null;
     const right = el('span', { class: 'fine point-height' });
     sheet.open({
-      kind: 'point', title: topo || 'Outside Topo50', subtitle: `NZTM ${nztmText(p)} · ${latLonText(p)}`, size: 'fit',
+      kind: 'point', title: topo || 'Outside Topo50', subtitle: `NZTM ${nztmText(p)}\n${latLonText(p)}`, size: 'fit',
       render(body, alive) {
         sheet.setAside(right);
         heightAt(p).then((v) => { if (v != null && (!alive || alive())) { h = v; right.textContent = heightText(v); } });

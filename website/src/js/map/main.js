@@ -475,7 +475,7 @@ async function main() {
       if (!forced && (store.get('tipPress', false) || !canHold() || sheet.isOpen)) return;
       store.set('tipPress', true);
       const touch = matchMedia('(pointer: coarse)').matches;
-      toast(el('span', { class: 'tip' }, el('b', {}, touch ? 'Press and hold the map' : 'Right-click the map'), el('br'), 'for a place’s grid reference and height, to add a waypoint, measure from it or copy it.'), 8000);
+      toast(el('span', { class: 'tip' }, el('b', {}, touch ? 'Press and hold the map' : 'Right-click the map'), el('br'), 'for a grid reference and height.'), 8000);
     }, forced ? 2500 : 8000);
   }
 
