@@ -100,8 +100,10 @@ final class AvalancheNotice {
     private var line: [Coordinate] = [], highest: Double?
     /// Whether a warning is showing; [onChange] when that or its text changes.
     private(set) var shown = false
+    /// Today's danger rating shown (0: none); 3 and up is a major alert (red, as on the website).
+    private(set) var rating = 0
     var onChange: () -> Void = {}
-    private func hideNotice() { view.isHidden = true; if shown { shown = false; onChange() } }
+    private func hideNotice() { view.isHidden = true; rating = 0; if shown { shown = false; onChange() } }
     init(top: CGFloat = 6, bottom: CGFloat = 0) {
         box.layer.cornerRadius = 12; view.isHidden = true
         view.pin(box, top: top, leading: 0, bottom: bottom, trailing: 0)
@@ -120,7 +122,7 @@ final class AvalancheNotice {
         for (i, p) in line.enumerated() where i % step == 0 || i == line.count - 1 { if let r = data.regionAt(p), seen.insert(r.id).inserted { hits.append(r) } }
         let rated = hits.compactMap { r -> (Avalanche.Region, Avalanche.Forecast)? in data.forecast(r).flatMap { $0.current() && $0.rating > 0 ? (r, $0) : nil } }.max { $0.1.rating < $1.1.rating }
         guard let pair = rated else { hideNotice(); return }
-        let (region, f) = pair
+        let (region, f) = pair; rating = f.rating
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let tint = NativeUi.argb(Avalanche.colour(f.rating))
         box.backgroundColor = tint.withAlphaComponent(0.15)

@@ -391,61 +391,39 @@ extension TrackSheet {
         avalanche.view.removeFromSuperview()
         let snow = avalanche.shown
         func padded(_ v: UIView, _ top: CGFloat, _ bottom: CGFloat) -> UIView { let w = UIView(); w.pin(v, top: top, leading: 12, bottom: bottom, trailing: 12); return w }
-        func addSnow(_ to: UIStackView) { if snow { to.addArrangedSubview(padded(avalanche.view, 0, 8)) } }
-        if let l = list, l.isEmpty, saved == nil, !snow { show(box, false); return }
+        let wx = wxNow
+        if let l = list, l.isEmpty, saved == nil, !snow, wx.isEmpty { show(box, false); return }
         let dark = box.traitCollection.userInterfaceStyle == .dark
-        // The website's colours: amber, as DOC marks them.
+        // The website's colours: amber, as DOC marks them; major alerts (MetService's warnings,
+        // closures, avalanche danger 3 and up) red.
         box.backgroundColor = dark ? NativeUi.rgb(71, 48, 30) : NativeUi.rgb(253, 236, 217); box.layer.cornerRadius = 10; box.clipsToBounds = true
         box.isLayoutMarginsRelativeArrangement = false; box.layoutMargins = .zero
-        let ink = dark ? NativeUi.rgb(250, 214, 180) : NativeUi.rgb(92, 45, 12)
+        let amber = dark ? NativeUi.rgb(250, 214, 180) : NativeUi.rgb(92, 45, 12)
+        let redInk = dark ? NativeUi.rgb(255, 205, 198) : NativeUi.rgb(122, 28, 20)
+        let redHead = dark ? NativeUi.rgb(96, 30, 26) : NativeUi.rgb(250, 214, 210)
+        let redItem = dark ? NativeUi.rgb(80, 28, 24) : NativeUi.rgb(253, 228, 225)
         let rule = dark ? NativeUi.rgb(250, 214, 180, 46) : NativeUi.rgb(122, 60, 18, 46)
-        guard let list = list else {
-            let link = noun.hasPrefix("DOC") ? "Check them on DOC ↗" : "Check them ↗"
-            box.addArrangedSubview(padded(links(["⚠  \(failed) ", (link, { [weak self] in self?.open(page) } as () -> Void)], size: 13, color: ink), 9, 7)); addSnow(box); show(box, true); return
+        func isMajor(_ a: TeAraroa.Alert) -> Bool { Weather.major(a.text.isBlank ? a.title : a.text) || Weather.major(a.title) }
+        let snowMajor = snow && avalanche.rating >= 3
+        let major = !wx.isEmpty || snowMajor || (list?.contains(where: isMajor) ?? false)
+        let ink = major ? redInk : amber
+        func addSnow(_ to: UIStackView) {
+            guard snow else { return }
+            let w = padded(avalanche.view, 0, 8)
+            if snowMajor { w.backgroundColor = redItem }
+            to.addArrangedSubview(w)
         }
-        if let s = saved {
-            let f = DateFormatter(); f.dateFormat = "d MMM, h:mm a"
-            let l = label("Offline · \(noun.lowercased())s as saved \(f.string(from: s))", 12, ink); l.alpha = 0.85; box.addArrangedSubview(padded(l, 8, 0))
-            if list.isEmpty { box.addArrangedSubview(padded(label("None then.", 13, ink), 4, 9)); addSnow(box); show(box, true); return }
-        }
-        // Folded to one line (the count); tapping it shows the alerts.
-        let items = NativeUi.column(); items.isHidden = true
-        let n = list.count
-        let plural = noun.hasPrefix("DOC") ? "DOC alerts" : "\(noun.lowercased())s"
-        let titleText = !snow ? (n == 1 ? noun : "\(n) \(plural)")
-            : n == 0 ? "Avalanche warning" : "\(n + 1) \(noun.replacingOccurrences(of: " alert", with: "")) and avalanche warnings"
-        let chevron = label("▸", 19, ink, bold: true); chevron.isAccessibilityElement = false
-        weak var headingRef: TapRow?
-        let heading = TapRow { [weak items, weak chevron] in
-            guard let items = items else { return }
-            items.isHidden.toggle(); chevron?.text = items.isHidden ? "▸" : "▾"
-            headingRef?.accessibilityLabel = (items.isHidden ? "Show " : "Hide ") + "\(noun.lowercased())s"
-        }
-        headingRef = heading
-        heading.accessibilityLabel = "Show \(noun.lowercased())s"; heading.isAccessibilityElement = true
-        let headText = label("⚠  " + titleText, 13, ink, bold: true); headText.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        heading.pin(headText, top: 9, leading: 12, bottom: 7)
-        heading.pin(chevron, trailing: 12); chevron.centerYAnchor.constraint(equalTo: headText.centerYAnchor).isActive = true
-        headText.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -8).isActive = true
-        box.addArrangedSubview(heading); box.addArrangedSubview(items)
-        addSnow(items)
-        for a in list {
-            let whereText = a.from != nil && d != nil ? "km \(km(a.from!))" + (a.to != nil && a.to != a.from ? "–\(km(a.to!))" : "") + " SOBO" : ""
-            // Every alert starts folded (its title only), as on the website.
-            let startOpen = false
-            // The text, then (DOC's) its date: "Published 3 Dec 2026."
+        /// One row of the box: ▸ and its title (small type under it), opening to its text.
+        func item(_ to: UIStackView, _ titleIn: String, _ meta: String, _ red: Bool, _ fillText: (UIStackView, UIColor) -> Void) {
+            let c = red ? redInk : amber
+            let title = titleIn.isBlank ? "Alert" : titleIn
             let textCol = NativeUi.column(); textCol.spacing = 4
-            textCol.addArrangedSubview(label(a.text, 13, ink))
-            if d == nil && !a.date.isBlank { let p = label("Published \(a.date).", 12, ink); p.alpha = 0.75; textCol.addArrangedSubview(p) }
-            let textWrap = UIView(); textWrap.pin(textCol, top: 0, leading: 12, bottom: 10, trailing: 12); textWrap.isHidden = !startOpen
-            let title = a.title.isBlank ? "Alert" : a.title
-            let titleLabel = label("", 13, ink, bold: true)
-            func setTitle(_ open: Bool) {
-                let s = NSMutableAttributedString(string: (open ? "▾" : "▸") + "  " + title, attributes: [.font: NativeUi.font(13, bold: true), .foregroundColor: ink])
-                s.addAttribute(.font, value: NativeUi.font(16, bold: true), range: NSRange(location: 0, length: 1))
-                titleLabel.attributedText = s
-            }
-            setTitle(startOpen)
+            fillText(textCol, c)
+            let textWrap = UIView(); textWrap.pin(textCol, top: 0, leading: 12, bottom: 10, trailing: 12); textWrap.isHidden = true
+            let titleLabel = label("", 13, c, bold: true); titleLabel.numberOfLines = 0
+            let s0 = NSMutableAttributedString(string: "▸  " + title, attributes: [.font: NativeUi.font(13, bold: true), .foregroundColor: c])
+            s0.addAttribute(.font, value: NativeUi.font(16, bold: true), range: NSRange(location: 0, length: 1))
+            titleLabel.attributedText = s0
             weak var headRef: TapRow?
             let head = TapRow { [weak textWrap, weak titleLabel] in
                 guard let textWrap = textWrap, let titleLabel = titleLabel else { return }
@@ -456,14 +434,70 @@ extension TrackSheet {
                 headRef?.accessibilityLabel = (textWrap.isHidden ? "Show " : "Hide ") + title
             }
             headRef = head
-            head.isAccessibilityElement = true; head.accessibilityLabel = (startOpen ? "Hide " : "Show ") + title
+            head.isAccessibilityElement = true; head.accessibilityLabel = "Show " + title
             let headCol = NativeUi.column(); headCol.spacing = 2
             headCol.addArrangedSubview(titleLabel)
-            let meta = d != nil ? [a.status, whereText].filter { !$0.isBlank }.joined(separator: " · ") : ""
-            if !meta.isEmpty { let m = label(meta, 11.5, ink); m.alpha = 0.8; headCol.addArrangedSubview(m) }
+            if !meta.isEmpty { let m = label(meta, 11.5, c); m.alpha = 0.8; headCol.addArrangedSubview(m) }
             head.pin(headCol, top: 8, leading: 12, bottom: 8, trailing: 12)
             let line = UIView(); line.backgroundColor = rule; line.heightAnchor.constraint(equalToConstant: 1).isActive = true
-            items.addArrangedSubview(line); items.addArrangedSubview(head); items.addArrangedSubview(textWrap)
+            let wrap = NativeUi.column(); if red { wrap.backgroundColor = redItem }
+            wrap.addArrangedSubview(line); wrap.addArrangedSubview(head); wrap.addArrangedSubview(textWrap)
+            to.addArrangedSubview(wrap)
+        }
+        func addWx(_ to: UIStackView) {
+            for w in wx {
+                item(to, Weather.title(w), Weather.span(w), true) { t, c in
+                    if !w.headline.isBlank && w.headline != w.event { t.addArrangedSubview(label(w.headline, 13, c, bold: true)) }
+                    if !w.description.isBlank { t.addArrangedSubview(label(w.description, 13, c)) }
+                    if !w.instruction.isBlank { t.addArrangedSubview(label(w.instruction, 13, c)) }
+                    let more = links(["MetService (CC BY 4.0). ", ("Full warning ↗", { [weak self] in self?.open(Weather.link(w)) } as () -> Void)], size: 12, color: c); more.alpha = 0.85
+                    t.addArrangedSubview(more)
+                }
+            }
+        }
+        guard let list = list else {
+            let link = noun.hasPrefix("DOC") ? "Check them on DOC ↗" : "Check them ↗"
+            box.addArrangedSubview(padded(links(["⚠  \(failed) ", (link, { [weak self] in self?.open(page) } as () -> Void)], size: 13, color: amber), 9, 7)); addWx(box); addSnow(box); show(box, true); return
+        }
+        if let s = saved {
+            let f = DateFormatter(); f.dateFormat = "d MMM, h:mm a"
+            let l = label("Offline · \(noun.lowercased())s as saved \(f.string(from: s))", 12, amber); l.alpha = 0.85; box.addArrangedSubview(padded(l, 8, 0))
+            if list.isEmpty && wx.isEmpty { box.addArrangedSubview(padded(label("None then.", 13, amber), 4, 9)); addSnow(box); show(box, true); return }
+        }
+        // Folded to one line (the count); tapping it shows the alerts.
+        let items = NativeUi.column(); items.isHidden = true
+        let n = list.count, all = n + (snow ? 1 : 0) + wx.count
+        let plural = noun.hasPrefix("DOC") ? "DOC alerts" : "\(noun.lowercased())s"
+        let event = wx.first.map { Weather.title($0) } ?? ""
+        let titleText = !wx.isEmpty ? (all == 1 ? event : "\(all) alerts · \(event.lowercased())")
+            : !snow ? (n == 1 ? noun : "\(n) \(plural)")
+            : n == 0 ? "Avalanche warning" : "\(n + 1) \(noun.replacingOccurrences(of: " alert", with: "")) and avalanche warnings"
+        let chevron = label("▸", 19, ink, bold: true); chevron.isAccessibilityElement = false
+        weak var headingRef: TapRow?
+        let heading = TapRow { [weak items, weak chevron] in
+            guard let items = items else { return }
+            items.isHidden.toggle(); chevron?.text = items.isHidden ? "▸" : "▾"
+            headingRef?.accessibilityLabel = (items.isHidden ? "Show " : "Hide ") + "\(noun.lowercased())s"
+        }
+        headingRef = heading
+        if major { heading.backgroundColor = redHead }
+        heading.accessibilityLabel = "Show \(noun.lowercased())s"; heading.isAccessibilityElement = true
+        let headText = label("⚠  " + titleText, 13, ink, bold: true); headText.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        heading.pin(headText, top: 9, leading: 12, bottom: 7)
+        heading.pin(chevron, trailing: 12); chevron.centerYAnchor.constraint(equalTo: headText.centerYAnchor).isActive = true
+        headText.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -8).isActive = true
+        box.addArrangedSubview(heading); box.addArrangedSubview(items)
+        // MetService's warnings first, then the avalanche notice, then major alerts, each kind in its order.
+        addWx(items)
+        addSnow(items)
+        for a in list.filter(isMajor) + list.filter({ !isMajor($0) }) {
+            let whereText = a.from != nil && d != nil ? "km \(km(a.from!))" + (a.to != nil && a.to != a.from ? "–\(km(a.to!))" : "") + " SOBO" : ""
+            let meta = d != nil ? [a.status, whereText].filter { !$0.isBlank }.joined(separator: " · ") : ""
+            // Every alert starts folded (its title only), as on the website; the text, then (DOC's) its date.
+            item(items, a.title, meta, isMajor(a)) { t, c in
+                t.addArrangedSubview(label(a.text, 13, c))
+                if d == nil && !a.date.isBlank { let p = label("Published \(a.date).", 12, c); p.alpha = 0.75; t.addArrangedSubview(p) }
+            }
         }
         show(box, true)
     }

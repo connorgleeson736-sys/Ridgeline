@@ -77,6 +77,10 @@ final class TrackSheet: NSObject {
     let taTop = NativeUi.column()
     let taBelow = NativeUi.column()
     let docAlerts = NativeUi.column()
+    /// The walk's Weather, folded first above its other sections (Weather.swift, as the website).
+    let weatherBox = NativeUi.column()
+    /// MetService's warnings where the line runs (first and red in the alerts box).
+    var wxNow: [Weather.Warning] = []
     let taLink = NativeUi.column()
     let saveButton = ActionButton(type: .custom)
     /// Te Araroa pages: download this stretch of trail for offline use.
@@ -180,8 +184,8 @@ final class TrackSheet: NSObject {
         intro.isHidden = true
         spaced(statsRow, 0); spaced(taTop, 10); spaced(optionScroll, 8); spaced(chart, 8, 230); spaced(partScroll, 10); spaced(partText, 4)
         spaced(walkTitle, 12); spaced(intro, 12); spaced(docAlerts, 12); spaced(taBelow, 12); spaced(factsScroll, 12); spaced(huts, 10)
-        spaced(sections, 8); spaced(page, 16, 44); spaced(saveButton, 10, 44); spaced(offlineButton, 10, 44); spaced(offlineStatus, 6); spaced(taLink, 16); spaced(fine, 14)
-        for v in [taTop, optionScroll, partScroll, partText, walkTitle, intro, docAlerts, taBelow, factsScroll, huts, sections, page, saveButton, offlineButton, offlineStatus, taLink, fine] as [UIView] { show(v, false) }
+        spaced(weatherBox, 8); spaced(sections, 0); spaced(page, 16, 44); spaced(saveButton, 10, 44); spaced(offlineButton, 10, 44); spaced(offlineStatus, 6); spaced(taLink, 16); spaced(fine, 14)
+        for v in [taTop, optionScroll, partScroll, partText, walkTitle, intro, docAlerts, taBelow, factsScroll, huts, weatherBox, sections, page, saveButton, offlineButton, offlineStatus, taLink, fine] as [UIView] { show(v, false) }
         bodyScroll.showsVerticalScrollIndicator = false; bodyScroll.alwaysBounceVertical = true
         bodyScroll.pin(body, top: 0, leading: 16, bottom: 18, trailing: 16)
         body.widthAnchor.constraint(equalTo: bodyScroll.widthAnchor, constant: -32).isActive = true
@@ -317,7 +321,7 @@ final class TrackSheet: NSObject {
         chart.data([]); chart.markers = []; chart.message = ""; show(chart, !hut)
         trackTitle = title; show(walkTitle, false); clear(sections)
         show(intro, false); intro.text = ""; show(factsScroll, false); facts.arrangedSubviews.forEach { $0.removeFromSuperview() }; clear(huts); show(page, false); page.setTitle("DOC page", for: .normal)
-        aside.subviews.forEach { $0.removeFromSuperview() }; clear(taTop); clear(taBelow); clear(docAlerts); lastAlerts = nil; clear(taLink)
+        aside.subviews.forEach { $0.removeFromSuperview() }; clear(taTop); clear(taBelow); clear(docAlerts); lastAlerts = nil; wxNow = []; clear(weatherBox); clear(taLink)
         show(saveButton, false); show(offlineButton, false); show(offlineStatus, false); show(fine, false); show(statsRow, true)
         onLine(nil, nil); onPoint(nil); onRange([]); loader.cancelTrackProfile(); chart.showAll(); lineNow = []; avalanche.update([], nil)
         if panel.isHidden { panel.isHidden = false; root.layoutIfNeeded(); panel.transform = CGAffineTransform(translationX: 0, y: full()) }
@@ -664,6 +668,7 @@ final class TrackSheet: NSObject {
             let totals = NativeGeo.totals(values.map { $0.height })
             let measured = values.filter { $0.height != nil }.count >= 2
             self.avalanche.update(line, totals.high)
+            self.rainFor(id, line); self.showWeather(id, values)
             self.wholeStats = [values.last.map { TrackSheet.distance($0.distance) } ?? self.wholeStats[0],
                                measured && totals.complete ? TrackSheet.metres(totals.ascent) : nil,
                                measured && totals.complete ? TrackSheet.metres(totals.descent) : nil,
@@ -778,6 +783,78 @@ final class TrackSheet: NSObject {
         chevron.widthAnchor.constraint(equalToConstant: 24).isActive = true; chevron.heightAnchor.constraint(equalToConstant: 24).isActive = true
         row.pin(line, top: 10, leading: 0, bottom: 10, trailing: 0)
         parent.addArrangedSubview(rule()); parent.addArrangedSubview(row); parent.addArrangedSubview(pad)
+    }
+    /// MetService's warnings where [line] runs join the alerts box (first, red).
+    private func rainFor(_ id: Int, _ line: [Coordinate]) {
+        Weather.warnings { [weak self] all in
+            guard let self = self, id == self.request, let all = all else { return }
+            let hits = Weather.alertsOn(all, line)
+            if hits.map({ "\($0.event)\($0.onset)" }) != self.wxNow.map({ "\($0.event)\($0.onset)" }) { self.wxNow = hits; self.warningsChanged() }
+        }
+    }
+    /// The folded Weather row (first above the walk's sections): closed, read when first opened;
+    /// a height to pick where the walk climbs far (Weather.heights).
+    private func showWeather(_ id: Int, _ samples: [NativeGeo.ProfilePoint]) {
+        guard id == request, !currentIsHut else { return }
+        weatherBox.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let at = Weather.heights(samples)
+        if at.isEmpty { show(weatherBox, false); return }
+        fold(weatherBox, "Weather") { [weak self] content in
+            guard let self = self else { return }
+            var pick = at.count - 1
+            let tabs = NativeUi.row(spacing: 0); tabs.distribution = .fillEqually
+            let tabBox = UIView(); tabBox.backgroundColor = NativeUi.chip; tabBox.layer.cornerRadius = 10
+            tabBox.pin(tabs, top: 3, leading: 3, bottom: 3, trailing: 3)
+            let list = NativeUi.column()
+            let note = self.label("", 11.5, NativeUi.muted)
+            if at.count > 1 { let w = UIView(); w.pin(tabBox, top: 2, leading: 0, bottom: 6, trailing: 0); content.addArrangedSubview(w) }
+            content.addArrangedSubview(list)
+            let nw = UIView(); nw.pin(note, top: 8, leading: 0, bottom: 2, trailing: 0); content.addArrangedSubview(nw)
+            func showPick() {
+                let h = at[pick]
+                tabs.arrangedSubviews.forEach { $0.removeFromSuperview() }
+                for (i, x) in at.enumerated() {
+                    let on = i == pick
+                    let t = TapRow { if pick != i { pick = i; showPick() } }
+                    t.layer.cornerRadius = 8; t.backgroundColor = on ? NativeUi.ink : .clear
+                    let l = NativeUi.text("\(x.name) · \(TrackSheet.metres(x.h))", 12.5, color: on ? NativeUi.onInk : NativeUi.ink, bold: on)
+                    l.textAlignment = .center; l.adjustsFontSizeToFitWidth = true; l.minimumScaleFactor = 0.8
+                    t.pin(l, top: 0, leading: 4, bottom: 0, trailing: 4); t.heightAnchor.constraint(equalToConstant: 32).isActive = true
+                    t.isAccessibilityElement = true; t.accessibilityLabel = "\(x.name), \(TrackSheet.metres(x.h))"; t.accessibilityTraits = on ? [.button, .selected] : .button
+                    tabs.addArrangedSubview(t)
+                }
+                list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+                let loading = UIView(); loading.pin(self.label("Loading…", 13, NativeUi.muted), top: 8, leading: 2, bottom: 8, trailing: 0); list.addArrangedSubview(loading)
+                note.text = ""
+                Weather.forecast(h.p, h.h) { [weak self] days in
+                    guard let self = self, id == self.request, at[pick].h == h.h else { return }
+                    list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+                    guard let days = days, !days.isEmpty else {
+                        let w = UIView(); w.pin(self.label("The forecast could not be loaded.", 13, NativeUi.muted), top: 8, leading: 2, bottom: 8, trailing: 0); list.addArrangedSubview(w); return
+                    }
+                    for (i, d) in days.prefix(7).enumerated() {
+                        let row = NativeUi.row(spacing: 10); row.alignment = .center
+                        let icon = UILabel(); icon.text = Weather.icons[d.look]; icon.font = .systemFont(ofSize: 16); icon.textAlignment = .center
+                        icon.backgroundColor = NativeUi.chip; icon.layer.cornerRadius = 15; icon.clipsToBounds = true; icon.isAccessibilityElement = false
+                        icon.widthAnchor.constraint(equalToConstant: 30).isActive = true; icon.heightAnchor.constraint(equalToConstant: 30).isActive = true
+                        let name = NativeUi.column(); name.addArrangedSubview(self.label(Weather.dayName(d.t, i), 14, NativeUi.ink, bold: true)); name.addArrangedSubview(self.label(Weather.looks[d.look] ?? "", 11.5, NativeUi.muted))
+                        name.setContentHuggingPriority(.defaultLow, for: .horizontal)
+                        let fig = NativeUi.column(); fig.alignment = .trailing
+                        let a = self.label("\(d.hi)° / \(d.lo)°", 14); a.textAlignment = .right
+                        let b = self.label("\(d.rain) mm · \(d.from) \(d.wind)", 11.5, NativeUi.muted); b.textAlignment = .right
+                        fig.addArrangedSubview(a); fig.addArrangedSubview(b)
+                        row.addArrangedSubview(icon); row.addArrangedSubview(name); row.addArrangedSubview(fig)
+                        let w = UIView(); w.pin(row, top: 7, leading: 2, bottom: 7, trailing: 2)
+                        list.addArrangedSubview(w); list.addArrangedSubview(self.rule())
+                    }
+                    note.text = "At \(TrackSheet.metres(h.h))\(at.count == 1 ? ", the highest point" : "") · wind km/h · MET Norway (CC BY 4.0)"
+                }
+            }
+            showPick()
+        }
+        // Closed below by the sections' own top line, else by its own.
+        if sections.isHidden || sections.arrangedSubviews.isEmpty { weatherBox.addArrangedSubview(rule()) }
+        show(weatherBox, true)
     }
     func rule() -> UIView { let v = UIView(); v.backgroundColor = NativeUi.line; v.heightAnchor.constraint(equalToConstant: 1).isActive = true; return v }
     private func showSections(_ list: [DocPages.Section]) {
