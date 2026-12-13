@@ -1423,11 +1423,11 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
                     val name=NativeUi.column(activity);name.addView(label(Weather.dayName(d.t,i),14f,NativeUi.ink,true));name.addView(label(Weather.LOOK[d.look]?:"",11.5f,NativeUi.muted))
                     row.addView(name,LinearLayout.LayoutParams(0,-2,1f))
                     val fig=NativeUi.column(activity).apply{gravity=Gravity.END}
-                    fig.addView(label("${d.hi}° / ${d.lo}°",14f,NativeUi.ink).apply{gravity=Gravity.END});fig.addView(label("${d.rain} mm · ${d.from} ${d.wind}",11.5f,NativeUi.muted).apply{gravity=Gravity.END})
+                    fig.addView(label("${d.hi}° / ${d.lo}°",14f,NativeUi.ink).apply{gravity=Gravity.END});fig.addView(label("${d.rain} mm · ${d.from} ${d.wind} km/h",11.5f,NativeUi.muted).apply{gravity=Gravity.END})
                     row.addView(fig)
                     list.addView(row);list.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
                 }
-                note.text="Wind km/h · MET Norway (CC BY 4.0) · "+Weather.issuedNote(got)
+                note.text="MET Norway (CC BY 4.0) · "+Weather.issuedNote(got)
             }
         }
         var read=false

@@ -450,7 +450,7 @@ extension TrackSheet {
                     if !w.headline.isBlank && w.headline != w.event { t.addArrangedSubview(label(w.headline, 13, c, bold: true)) }
                     if !w.description.isBlank { t.addArrangedSubview(label(w.description, 13, c)) }
                     if !w.instruction.isBlank { t.addArrangedSubview(label(w.instruction, 13, c)) }
-                    let more = links(["MetService (CC BY 4.0). ", ("Full warning ↗", { [weak self] in self?.open(Weather.link(w)) } as () -> Void)], size: 12, color: c); more.alpha = 0.85
+                    let more = links(["MetService (CC BY 4.0)\(Weather.warningsSaved.map { ", offline copy from \(Weather.clock($0))" } ?? ""). ", ("Full warning ↗", { [weak self] in self?.open(Weather.link(w)) } as () -> Void)], size: 12, color: c); more.alpha = 0.85
                     t.addArrangedSubview(more)
                 }
             }

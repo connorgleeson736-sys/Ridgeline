@@ -81,19 +81,32 @@ enum Weather {
         return warnings.filter { w in (w.expires == 0 || w.expires > now) && w.polygons.contains { r in pts.contains { inRing(r, $0) } } }.sorted { $0.onset < $1.onset }
     }
     private static var feed: [Warning]?, feedAt = 0.0
-    /// MetService's current warnings (read at most every 10 minutes); nil when unreadable.
+    /// When the warnings shown came from the copy saved on the phone (no signal): when that
+    /// copy was read from MetService (ms); nil when they are live.
+    private(set) static var warningsSaved: Double?
+    private static func parseFeed(_ d: Data) -> [Warning]? {
+        (try? JSONSerialization.jsonObject(with: d) as? [String: Any]).flatMap { $0["alerts"] as? [String] }?.compactMap(parseCap)
+    }
+    /// MetService's current warnings (read at most every 10 minutes); with no signal, the copy
+    /// saved on the phone (a week at most, [warningsSaved] set); nil when neither is there.
     static func warnings(_ callback: @escaping ([Warning]?) -> Void) {
         let now = Date().timeIntervalSince1970
         if let f = feed, now - feedAt < 600 { callback(f); return }
         get("\(site)/api/metservice") { data in
-            let list: [Warning]? = data.flatMap { d in
-                (try? JSONSerialization.jsonObject(with: d) as? [String: Any]).flatMap { $0["alerts"] as? [String] }?.compactMap(parseCap)
+            let live = data.flatMap(parseFeed)
+            let file = dir?.appendingPathComponent("warnings.json")
+            if live != nil, let d = data, let file = file { write(file, d) }
+            var saved: [Warning]?; var savedAt: Double?
+            if live == nil, let file = file, let at = modified(file), Date().timeIntervalSince1970 * 1000 - at < 7 * 86_400_000,
+               let d = try? Data(contentsOf: file) { saved = parseFeed(d); savedAt = at }
+            DispatchQueue.main.async {
+                if let l = live { feed = l; feedAt = Date().timeIntervalSince1970; warningsSaved = nil } else if saved != nil { warningsSaved = savedAt }
+                callback(live ?? saved)
             }
-            DispatchQueue.main.async { if let l = list { feed = l; feedAt = Date().timeIntervalSince1970 }; callback(list) }
         }
     }
     private static let nz = TimeZone(identifier: "Pacific/Auckland") ?? .current
-    private static func clock(_ t: Double) -> String {
+    static func clock(_ t: Double) -> String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = nz; f.dateFormat = "EEE h:mm a"
         return f.string(from: Date(timeIntervalSince1970: t / 1000)).replacingOccurrences(of: ":00", with: "").replacingOccurrences(of: "AM", with: "am").replacingOccurrences(of: "PM", with: "pm")
     }
@@ -139,16 +152,82 @@ enum Weather {
                        from: d.from.map { compass[Int(($0 / 45).rounded()) % 8] } ?? "", look: look)
         }
     }
-    private static var forecasts: [String: (Double, [Day])] = [:]
-    /// The forecast at [p] and height [alt] (m) as days; nil when unreadable.
-    static func forecast(_ p: Coordinate, _ alt: Double, _ callback: @escaping ([Day]?) -> Void) {
-        let lat = String(format: "%.3f", p.latitude), lon = String(format: "%.3f", p.longitude)
-        let key = "\(lat),\(lon),\(Int((alt / 10).rounded()) * 10)"
-        if let hit = forecasts[key], Date().timeIntervalSince1970 - hit.0 < 1800 { callback(hit.1); return }
-        get("\(site)/api/weather?lat=\(lat)&lon=\(lon)&alt=\(Int(alt.rounded()))") { data in
-            let list: [Day]? = data.flatMap { d in (try? JSONSerialization.jsonObject(with: d) as? [String: Any]).flatMap { $0["rows"] as? [[Any]] }.map { days($0) } }
-            DispatchQueue.main.async { if let l = list { forecasts[key] = (Date().timeIntervalSince1970, l) }; callback(list) }
+    /// A forecast's days; [issued]: when MET Norway made it (ms, 0 if not given); [checked]:
+    /// when the phone read it (ms); [offline]: the copy saved on the phone, shown with no signal.
+    struct Forecast { let days: [Day]; let issued: Double; let checked: Double; let offline: Bool }
+    private static var forecasts: [String: Forecast] = [:]
+    private static func f3(_ v: Double) -> String { String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), v) }
+    private static func keyOf(_ lat: Double, _ lon: Double, _ alt: Double) -> String { "\(f3(lat))_\(f3(lon))_\(Int((alt / 10).rounded()) * 10)" }
+    private static let disk = DispatchQueue(label: "RazorbackWeatherDisk", qos: .utility)
+    /// The forecast at [p] and height [alt] (m) as days; with no signal, the nearest copy saved
+    /// on the phone (within 1.5 km and 150 m of height); nil when neither is there.
+    static func forecast(_ p: Coordinate, _ alt: Double, _ callback: @escaping (Forecast?) -> Void) {
+        let key = keyOf(p.latitude, p.longitude, alt)
+        if let hit = forecasts[key], Date().timeIntervalSince1970 * 1000 - hit.checked < 1_800_000 { callback(hit); return }
+        get(url(p.latitude, p.longitude, alt)) { data in
+            disk.async {
+                let live = data.flatMap { keep(p.latitude, p.longitude, alt, $0) }
+                let out = live ?? saved(p.latitude, p.longitude, alt)
+                DispatchQueue.main.async { if let l = live { forecasts[key] = l }; callback(out) }
+            }
         }
+    }
+    private static func url(_ lat: Double, _ lon: Double, _ alt: Double) -> String { "\(site)/api/weather?lat=\(f3(lat))&lon=\(f3(lon))&alt=\(Int(alt.rounded()))" }
+    /// A relayed answer as a forecast, saved on the phone; nil when unreadable.
+    private static func keep(_ lat: Double, _ lon: Double, _ alt: Double, _ data: Data) -> Forecast? {
+        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let rows = o["rows"] as? [[Any]] else { return nil }
+        let issued = time(o["updated"] as? String ?? "")
+        if let d = dir, let body = try? JSONSerialization.data(withJSONObject: ["lat": lat, "lon": lon, "alt": alt, "issued": issued, "rows": rows]) {
+            write(d.appendingPathComponent("f_\(keyOf(lat, lon, alt)).json"), body)
+        }
+        return Forecast(days: days(rows), issued: issued, checked: Date().timeIntervalSince1970 * 1000, offline: false)
+    }
+    /// Reads (and saves) the forecast at a point, waiting for it: off the main thread only.
+    static func fetchNow(_ lat: Double, _ lon: Double, _ alt: Double) -> Forecast? {
+        let wait = DispatchSemaphore(value: 0); var data: Data?
+        get(url(lat, lon, alt)) { data = $0; wait.signal() }
+        wait.wait()
+        return data.flatMap { keep(lat, lon, alt, $0) }
+    }
+    /// The nearest saved copy with days still to come; nil when none is close enough.
+    private static func saved(_ lat: Double, _ lon: Double, _ alt: Double) -> Forecast? {
+        guard let d = dir, let names = try? FileManager.default.contentsOfDirectory(atPath: d.path) else { return nil }
+        var near: [(URL, Double, Double)] = []
+        for name in names where name.hasPrefix("f_") && name.hasSuffix(".json") {
+            let parts = name.dropFirst(2).dropLast(5).split(separator: "_").compactMap { Double($0) }
+            guard parts.count == 3, (-90...90).contains(parts[0]), (-180...180).contains(parts[1]) else { continue }
+            let m = DocTracks.meters(Coordinate(parts[1], parts[0]), Coordinate(lon, lat)), dh = abs(parts[2] - alt)
+            if m <= 1500 && dh <= 150 { let u = d.appendingPathComponent(name); near.append((u, m + 5 * dh, modified(u) ?? 0)) }
+        }
+        near.sort { $0.1 != $1.1 ? $0.1 < $1.1 : $0.2 > $1.2 }
+        for (u, _, checked) in near {
+            guard let data = try? Data(contentsOf: u), let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let rows = o["rows"] as? [[Any]] else { continue }
+            let list = days(rows)
+            if !list.isEmpty { return Forecast(days: list, issued: (o["issued"] as? NSNumber)?.doubleValue ?? 0, checked: checked, offline: true) }
+        }
+        return nil
+    }
+
+    // ---- Copies saved on the phone ----
+    private(set) static var dir: URL?
+    /// Where saved copies live (Application Support/weather); old ones (over 10 days) go.
+    static func setUp() {
+        guard dir == nil, let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let d = base.appendingPathComponent("weather", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d.appendingPathComponent("regions", isDirectory: true), withIntermediateDirectories: true)
+        dir = d
+        disk.async {
+            let old = Date().timeIntervalSince1970 * 1000 - 10 * 86_400_000
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: d.path)) ?? [] {
+                let u = d.appendingPathComponent(name)
+                if name != "regions", let at = modified(u), at < old { try? FileManager.default.removeItem(at: u) }
+            }
+        }
+    }
+    static func write(_ file: URL, _ data: Data) { try? data.write(to: file, options: .atomic) }
+    /// When a file was last written (ms since 1970).
+    static func modified(_ file: URL) -> Double? {
+        ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date).map { $0.timeIntervalSince1970 * 1000 }
     }
     struct Height { let name: String; let h: Double; let p: Coordinate }
     /// The heights to offer: the highest point, and the lowest (and a middle) when the walk climbs far.

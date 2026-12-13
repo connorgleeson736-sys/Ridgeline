@@ -1183,6 +1183,8 @@ final class OfflineUi: NSObject {
 
     // ---- Saved regions (the routes drawer's list) ----
     private var refreshRegions: () -> Void = {}
+    /// Saved downloads' weather, updated where older than 3 hours (Weather.refreshRegions).
+    func refreshWeather() { Weather.refreshRegions(loader) { [weak self] in self?.refreshRegions() } }
     private let thumbs = DispatchQueue(label: "RazorbackRegionThumbs", qos: .utility)
     private var thumbCache: [String: UIImage] = [:], thumbOrder: [String] = []
     /// Fills [list] with saved-region cards: an overview image, name, status and size;
@@ -1246,6 +1248,7 @@ final class OfflineUi: NSObject {
         let partial = unfinished(region)
         let sub = partial ? "\(size) · " + (percentOf(region).map { "\($0)% downloaded" } ?? "part downloaded") : meta?.saved.map { "\(size) · saved \(NativeUi.ago($0))" } ?? size
         details.addArrangedSubview(NativeUi.text(sub, 11.5, color: partial ? NativeUi.orange : NativeUi.detail))
+        if !partial, let wx = Weather.regionLine(region.id) { let l = NativeUi.text(wx, 11.5, color: NativeUi.detail); l.numberOfLines = 1; l.lineBreakMode = .byTruncatingTail; details.addArrangedSubview(l) }
         details.setContentHuggingPriority(.defaultLow, for: .horizontal); details.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         line.addArrangedSubview(details)
         let active = downloading && region.status.hasPrefix("Downloading")
@@ -1310,6 +1313,7 @@ final class OfflineUi: NSObject {
         var seen = Set<String>(); maps = maps.filter { seen.insert($0).inserted }
         let sub = ([maps.joined(separator: " + ")] + (meta.saved.map { ["saved \(NativeUi.ago($0))"] } ?? [])).joined(separator: " · ")
         content.addArrangedSubview(NativeUi.text(sub, 12.5, color: NativeUi.muted))
+        if let wx = Weather.regionLine(region.id) { content.addArrangedSubview(NativeUi.text(wx, 12.5, color: NativeUi.muted)) }
         // Size, area, best detail and status between rules, as the route and track bars' stats.
         var counts: [Int: Int] = [:]
         if let cells = cells { for d in cells.values { counts[d, default: 0] += 1 } } else { counts[whole] = 1 }
@@ -1551,6 +1555,12 @@ final class OfflineUi: NSObject {
                     show(original); self.toast("Changes discarded", long: false)
                 }
             } else { show(id) }
+        }
+        if outcome == "Ready", let id = id {
+            loader.regions { [weak self] rows in
+                guard let self = self, let m = rows.first(where: { $0.id == id })?.metadata else { return }
+                Weather.saveRegion(self.loader, id, m) { [weak self] in self?.refreshRegions() }
+            }
         }
         if outcome == "Ready" {
             completeTitle = downloadTitle.isBlank ? "Map" : downloadTitle; completeUntil = Date().addingTimeInterval(4)

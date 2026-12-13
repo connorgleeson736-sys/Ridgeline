@@ -689,6 +689,9 @@ final class TileLoader {
         }
     }
     func cancelTrackProfile() { trackLock.lock(); trackRevision += 1; trackLock.unlock() }
+    /// A quick elevation pass along [points] for background work (saving a download's weather):
+    /// blocking, so off the main thread; neither the route's nor the track's profile is cancelled.
+    func profileNow(_ points: [Coordinate]) -> [NativeGeo.ProfilePoint]? { sampleProfile(points, false, { false })?.values }
     /// The route's elevation (TileLoader.profile): a quick preview first ([previewFirst]),
     /// then, with [detail], fine samples (finer still within [focus], the view). The
     /// callback (main thread) says whether the values are final. Neither cancels tracks'.

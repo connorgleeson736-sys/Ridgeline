@@ -98,7 +98,11 @@ final class MapViewController: UIViewController {
         } else { NSLog("Razorback: the route database could not be opened") }
         terrain.onTeAraroa = { [weak self] t in self?.trackSheet.teAraroa = t }
         // Offline maps: the paint and region bar, saved regions in the drawer, Te Araroa.
+        Weather.setUp()
         let offline = OfflineUi(root, mapHost, terrain); offlineUi = offline
+        // Offline downloads' weather, brought up to date while there is signal (now and on each return to the app).
+        offline.refreshWeather()
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak offline] _ in offline?.refreshWeather() }
         offline.routes = planner?.controller
         offline.teAraroaData = { [weak self] in self?.trackSheet.teAraroa }
         offline.onHighlight = { [weak self] line in if let p = self?.planner { p.highlightTrack(line, nil) } else { self?.highlightTrack(line, nil) } }

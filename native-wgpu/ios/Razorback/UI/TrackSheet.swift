@@ -828,11 +828,11 @@ final class TrackSheet: NSObject {
                 list.arrangedSubviews.forEach { $0.removeFromSuperview() }
                 let loading = UIView(); loading.pin(self.label("Loading…", 13, NativeUi.muted), top: 8, leading: 2, bottom: 8, trailing: 0); list.addArrangedSubview(loading)
                 note.text = ""
-                Weather.forecast(h.p, h.h) { [weak self] days in
+                Weather.forecast(h.p, h.h) { [weak self] got in
                     guard let self = self, id == self.request, at[pick].h == h.h else { return }
                     list.arrangedSubviews.forEach { $0.removeFromSuperview() }
-                    guard let days = days, !days.isEmpty else {
-                        let w = UIView(); w.pin(self.label("The forecast could not be loaded.", 13, NativeUi.muted), top: 8, leading: 2, bottom: 8, trailing: 0); list.addArrangedSubview(w); return
+                    guard let days = got?.days, !days.isEmpty else {
+                        let w = UIView(); w.pin(self.label("The forecast could not be loaded, and no copy is saved on this phone.", 13, NativeUi.muted), top: 8, leading: 2, bottom: 8, trailing: 0); list.addArrangedSubview(w); return
                     }
                     for (i, d) in days.prefix(7).enumerated() {
                         let row = NativeUi.row(spacing: 10); row.alignment = .center
@@ -843,13 +843,13 @@ final class TrackSheet: NSObject {
                         name.setContentHuggingPriority(.defaultLow, for: .horizontal)
                         let fig = NativeUi.column(); fig.alignment = .trailing
                         let a = self.label("\(d.hi)° / \(d.lo)°", 14); a.textAlignment = .right
-                        let b = self.label("\(d.rain) mm · \(d.from) \(d.wind)", 11.5, NativeUi.muted); b.textAlignment = .right
+                        let b = self.label("\(d.rain) mm · \(d.from) \(d.wind) km/h", 11.5, NativeUi.muted); b.textAlignment = .right
                         fig.addArrangedSubview(a); fig.addArrangedSubview(b)
                         row.addArrangedSubview(icon); row.addArrangedSubview(name); row.addArrangedSubview(fig)
                         let w = UIView(); w.pin(row, top: 7, leading: 2, bottom: 7, trailing: 2)
                         list.addArrangedSubview(w); list.addArrangedSubview(self.rule())
                     }
-                    note.text = "At \(TrackSheet.metres(h.h))\(at.count == 1 ? ", the highest point" : "") · wind km/h · MET Norway (CC BY 4.0)"
+                    note.text = "MET Norway (CC BY 4.0) · " + Weather.issuedNote(got)
                 }
             }
             showPick()
