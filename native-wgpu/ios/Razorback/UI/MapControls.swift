@@ -1,6 +1,6 @@
 import UIKit
 
-/// The map's chrome (MapControls.kt): the kea launcher and locate button (top left),
+/// The map's chrome (MapControls.kt): the menu launcher and locate button (top left),
 /// the 2D/3D switch (top), compass and layers button (top right), the scale bar (bottom
 /// left) and the compact attribution (bottom right). There are no zoom buttons.
 enum MapControls {
@@ -18,14 +18,18 @@ enum MapControls {
                                      art.widthAnchor.constraint(equalToConstant: size), art.heightAnchor.constraint(equalToConstant: size)])
         return b
     }
-    /// The kea launcher (opens the planner).
+    /// The menu launcher (three lines; opens search and saved routes).
     static func logo(_ assets: AssetSource, _ action: @escaping () -> Void) -> ActionButton {
-        let b = ActionButton(type: .custom)
-        b.backgroundColor = NativeUi.surface; b.layer.cornerRadius = 10
-        if let data = assets.data("ui/ridgeline-kea.png"), let image = UIImage(data: data) { b.setImage(image, for: .normal) }
-        b.imageView?.contentMode = .scaleAspectFill; b.contentHorizontalAlignment = .fill; b.contentVerticalAlignment = .fill
-        b.clipsToBounds = true; b.accessibilityLabel = "Razorback Maps — open planner"; b.action = action
+        let b = iconButton("Razorback Maps — open planner", menuIcon, action)
+        b.layer.cornerRadius = 10
         return b
+    }
+    /// Three horizontal lines with round ends.
+    static let menuIcon: (CGContext, CGRect) -> Void = { c, b in
+        let u = b.width / 24
+        c.setStrokeColor(NativeUi.ink.cgColor); c.setLineWidth(2.2 * u); c.setLineCap(.round)
+        for y: CGFloat in [6, 12, 18] { c.move(to: CGPoint(x: b.minX + 4 * u, y: b.minY + y * u)); c.addLine(to: CGPoint(x: b.minX + 20 * u, y: b.minY + y * u)) }
+        c.strokePath()
     }
     /// Capacitor's locate icon: ring, centre dot and four ticks.
     static func locateIcon(_ color: @escaping () -> UIColor) -> (CGContext, CGRect) -> Void {

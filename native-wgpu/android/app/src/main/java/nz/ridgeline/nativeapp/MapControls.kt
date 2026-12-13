@@ -9,7 +9,7 @@ import android.view.View
 import android.widget.*
 import kotlin.math.*
 
-/** Capacitor map chrome: kea launcher and locate button (top left), 2D/3D
+/** Capacitor map chrome: menu launcher and locate button (top left), 2D/3D
  * switch (top), compass and layers button (top right), scale bar (bottom
  * left) and compact attribution (bottom right). There are no zoom buttons. */
 internal object MapControls {
@@ -24,12 +24,24 @@ internal object MapControls {
         setPadding(0,0,0,0);setOnClickListener{action()}
     }
 
+    /** The menu launcher (three lines; opens search and saved routes). */
     fun logo(context:Context,action:()->Unit)=ImageButton(context).apply{
-        val bitmap=runCatching{context.assets.open("ui/ridgeline-kea.png").use(BitmapFactory::decodeStream)}.getOrNull()
-        if(bitmap!=null)setImageBitmap(bitmap)
-        scaleType=ImageView.ScaleType.CENTER_CROP;contentDescription="Ridgeline — open planner"
-        background=NativeUi.pressable(context,tile(context,10));clipToOutline=true;elevation=dp(context,2).toFloat()
+        setImageDrawable(MenuIcon(context));scaleType=ImageView.ScaleType.CENTER;contentDescription="Ridgeline — open planner"
+        background=NativeUi.pressable(context,tile(context,10));elevation=dp(context,2).toFloat()
         setPadding(0,0,0,0);setOnClickListener{action()}
+    }
+
+    /** Three horizontal lines with round ends. */
+    class MenuIcon(private val context:Context):Drawable(){
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND}
+        override fun getIntrinsicWidth()=dp(context,24);override fun getIntrinsicHeight()=dp(context,24)
+        override fun draw(canvas:Canvas){
+            val b=bounds;val u=b.width()/24f
+            paint.color=NativeUi.ink;paint.strokeWidth=2.2f*u
+            for(y in listOf(6f,12f,18f))canvas.drawLine(b.left+4*u,b.top+y*u,b.left+20*u,b.top+y*u,paint)
+        }
+        override fun setAlpha(alpha:Int){paint.alpha=alpha};override fun setColorFilter(filter:ColorFilter?){paint.colorFilter=filter}
+        @Deprecated("Deprecated in Java") override fun getOpacity()=PixelFormat.TRANSLUCENT
     }
 
     /** Capacitor's locate icon: ring, centre dot and four ticks. */
