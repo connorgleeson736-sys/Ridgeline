@@ -67,6 +67,15 @@ final class TerrainView: UIView {
             guard let self = self, self.handle != 0 else { return }
             rl_release_unused(self.handle); self.refreshResidency(); self.loader.memoryPressure(); self.cameraChanged = true
         }
+        // iOS allows no GPU work in the background: frames stop when the app leaves the
+        // screen, and after the background the renderer starts afresh (TerrainView.kt
+        // surfaceDestroyed / surfaceCreated). Uploads and overlay paints the system
+        // dropped meanwhile were recorded as done: tiles showed another tile's imagery
+        // or none, and tracks went missing, until the app was closed.
+        let centre = NotificationCenter.default
+        centre.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.suspend(background: false) }
+        centre.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.suspend(background: true) }
+        centre.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.resume() }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
     /// Dark mode on or off (the phone, or Layers > Advanced > Theme): the sky follows.
@@ -110,6 +119,8 @@ final class TerrainView: UIView {
     }
     // ---- Lines over the map (routes, a tapped track), the inspected point, framing ----
     private var routePacket: [UInt8]?
+    /// The lines last given (sent again to a renderer started afresh).
+    private var lastRoutes: [UInt8]?
     /// Lines drawn over the map: points, colour (ARGB) and selected waypoint (-1 none);
     /// [shape]: the first path's points along a followed track (TerrainView.routes).
     func routes(_ paths: [([Coordinate], Int32, Int32)], _ shape: [Bool] = []) {
@@ -119,7 +130,7 @@ final class TerrainView: UIView {
         w.int(paths.count)
         for (points, color, selected) in paths { w.int(points.count); w.int(color); w.int(selected); for p in points { w.double(p.longitude); w.double(p.latitude) } }
         if let f = flags { w.int(f.count); w.append(f.map { $0 ? UInt8(1) : 0 }) }
-        routePacket = w.bytes
+        routePacket = w.bytes; lastRoutes = w.bytes
         requestFrame()
     }
     private var inspection: (Int, Coordinate?) = (0, nil)
@@ -473,14 +484,59 @@ final class TerrainView: UIView {
         super.layoutSubviews()
         let (w, h) = pixelSize
         metalLayer.drawableSize = CGSize(width: CGFloat(w), height: CGFloat(h))
-        if handle == 0 && w > 1 && h > 1 {
-            NSLog("Razorback: creating the renderer (%d x %d)", w, h)
-            // Layers > Advanced > GPU textures (applies when the renderer starts).
-            rl_texture_backend(0) // Automatic (the choice left Advanced)
-            handle = rl_create(Unmanaged.passUnretained(metalLayer).toOpaque(), w, h)
-            NSLog("Razorback: renderer %lld", handle)
-            if handle != 0 { start() } else { NSLog("Razorback: the renderer could not start") }
-        }
+        if handle == 0 && w > 1 && h > 1 && !suspended { createRenderer(w, h) }
+        cameraChanged = true
+    }
+    private func createRenderer(_ w: Int32, _ h: Int32) {
+        NSLog("Razorback: creating the renderer (%d x %d)", w, h)
+        // Layers > Advanced > GPU textures (applies when the renderer starts).
+        rl_texture_backend(0) // Automatic (the choice left Advanced)
+        handle = rl_create(Unmanaged.passUnretained(metalLayer).toOpaque(), w, h)
+        NSLog("Razorback: renderer %lld", handle)
+        if handle != 0 { start() } else { NSLog("Razorback: the renderer could not start") }
+    }
+    // ---- The app leaving and returning to the screen ----
+    /// The app is not active: no frames (and so no GPU work) until it is again.
+    private var suspended = false
+    /// The app went to the background: the renderer starts afresh on its return.
+    private var rebuildWanted = false
+    private func suspend(background: Bool) {
+        suspended = true
+        if background { rebuildWanted = true }
+        link?.isPaused = true
+    }
+    private func resume() {
+        guard suspended else { return }
+        suspended = false
+        // A frame still on the render queue: the renderer is rebuilt when it finishes.
+        if rebuildWanted && !rendering { rebuild() }
+        if handle == 0 { setNeedsLayout() }
+        requestFrame()
+    }
+    /// A new renderer for the same layer, given everything again: style, demand, lines,
+    /// tint, markers, names; tiles upload again from the loader's caches.
+    private func rebuild() {
+        rebuildWanted = false
+        guard handle != 0 else { return }
+        NSLog("Razorback: restarting the renderer after the background")
+        heartbeat?.invalidate(); heartbeat = nil
+        link?.invalidate(); link = nil
+        // Calls still queued with the old handle (line packets) do nothing once it is gone.
+        rl_destroy(handle); handle = 0
+        styleApplied = false; demandPacket = nil; appliedDemand = nil
+        routePacket = lastRoutes
+        appliedCoverage = coverage.0 == 0 ? 0 : -1
+        appliedInspection = -1; appliedGps = -1; appliedScale = -1; appliedPrepare = -1
+        appliedLayers = nil; appliedPlacement = nil; curvePose = nil; labelPose = nil
+        labelVisible = nil; labelVisiblePrevious = nil; labelVisibilityRevision = -1
+        refusedLines = nil; lineRefusals = 0
+        submittedPose = nil; markerPose = nil; pinPose = nil; adaptiveAt = 0
+        resident.removeAll(); coverageIndex = (ResidentCoverage.Index([]), ResidentCoverage.Index([]))
+        residencyGeneration += 1; residencyWanted = false
+        focusCoverDirty = true; recenterPending = true
+        let (w, h) = pixelSize
+        metalLayer.drawableSize = CGSize(width: CGFloat(w), height: CGFloat(h))
+        if w > 1 && h > 1 { createRenderer(w, h) }
         cameraChanged = true
     }
     private func start() {
@@ -499,7 +555,7 @@ final class TerrainView: UIView {
         }, box)
         // While the map sleeps, a look once a second: planning, idle preparation, coverage.
         heartbeat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self = self, let link = self.link, link.isPaused else { return }
+            guard let self = self, !self.suspended, let link = self.link, link.isPaused else { return }
             self.idleFrames = TerrainView.IDLE_FRAMES - 1; link.isPaused = false
         }
         // Room above the loader's limits (96 images, 48 terrain tiles) for the view's
@@ -612,6 +668,7 @@ final class TerrainView: UIView {
     private var adaptiveAt = 0.0
     func requestFrame() {
         drawPending = true; idleFrames = 0
+        if suspended { return }
         if let link = link, link.isPaused { link.isPaused = false }
     }
     // ---- Detail focus and recentring (TerrainView.kt surfaceFocus, recenter) ----
@@ -674,6 +731,7 @@ final class TerrainView: UIView {
     private var residencyGeneration = 0
     @objc private func frame(_ link: CADisplayLink) {
         guard handle != 0 else { return }
+        if suspended { link.isPaused = true; return }
         let started = CACurrentMediaTime()
         let animating = gestures.step()
         // Replan when the camera moved (leading edge, then at most every 50 ms: PlanCadence), and now and then.
@@ -744,6 +802,7 @@ final class TerrainView: UIView {
     /// the camera drawn and what follows it on screen.
     private func finish(_ job: FrameJob, _ result: FrameResult, _ generation: Int) {
         rendering = false
+        if rebuildWanted && !suspended { rebuild(); requestFrame(); return }
         guard handle == job.handle else { return }
         // Applied, unless the style changed meanwhile (the next frame applies the new one).
         if result.styleApplied, let applied = job.style, applied == stylePacket(loader.settings) { styleApplied = true; labelPose = nil }
