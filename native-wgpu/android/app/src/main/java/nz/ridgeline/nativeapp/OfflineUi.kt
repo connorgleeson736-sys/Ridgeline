@@ -101,7 +101,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private var regionBar:View?=null
     /** Closing the Paint and Region page: with a painting not yet downloaded or saved, asks first. */
     private fun closeRegion(){
-        if(area.isEmpty()){closeBar();discardDraft();return}
+        // Nothing painted, or a draft or saved painting left as it was opened: closes without asking.
+        if(area.isEmpty()||(unchanged!=null&&area.encode()==unchanged)){closeBar();discardDraft();return}
         val e=editing
         if(e!=null)Popups.dialog(activity,"Discard your changes?","Your changes to ${e.name} have not been saved.",buttons=listOf(
             Popups.Button("Keep editing"),Popups.Button("Discard",Popups.Kind.DANGER){closeBar();discardDraft()}))
@@ -134,7 +135,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun discardDraft(){
         root.removeCallbacks(draftRun)
         if(!area.isEmpty())area.replace(emptyMap())
-        forgetLines();draftId=null
+        forgetLines();draftId=null;unchanged=null
         runCatching{draftWriter.execute{prefs.edit().remove("cells").apply()}}
     }
 
@@ -143,6 +144,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private val draftPrefs=activity.getSharedPreferences("offline-drafts",0)
     /** The draft the Paint tab is showing (saved again in its place), or null. */
     private var draftId:String?=null
+    /** The painting as a draft or saved region was opened (or last saved as a draft): closing
+     * with it unchanged does not ask to discard. Null for a new painting. */
+    private var unchanged:String?=null
     private fun drafts():List<Draft> = runCatching{
         val a=org.json.JSONArray(draftPrefs.getString("list","[]"))
         (0 until a.length()).map{val o=a.getJSONObject(it);Draft(o.getString("id"),o.getString("name"),o.getString("cells"),o.getLong("saved"))}
@@ -158,7 +162,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val all=drafts();val id=draftId?:java.util.UUID.randomUUID().toString()
         val title=name.trim().ifBlank{all.firstOrNull{it.id==id}?.name?:("Draft "+java.text.SimpleDateFormat("d MMM",java.util.Locale.getDefault()).format(java.util.Date()))}
         storeDrafts(listOf(Draft(id,title,area.encode(),System.currentTimeMillis()))+all.filter{it.id!=id})
-        draftId=id;regionName=name.trim()
+        draftId=id;regionName=name.trim();unchanged=area.encode()
         Popups.toast(activity,"Draft saved: $title",false)
         refreshRegions()
     }
@@ -170,7 +174,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // map shows it and no "hold to paint" hint covers it.
         area.replace(cells);forgetLines();topoTab=false;regionName=d.name
         startRegion();draftId=d.id
-        showBrush();areaChanged(true)
+        showBrush();areaChanged(true);unchanged=area.encode()
         PaintedArea.boundsOf(cells)?.let{b->terrain.focus(listOf(Coordinate(b.west,b.south),Coordinate(b.east,b.north)),17.0,animate=true,glide=true)}
     }
     private fun dropDraft(id:String){storeDrafts(drafts().filter{it.id!=id});if(draftId==id)draftId=null;refreshRegions()}
@@ -565,7 +569,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         closeBar()
         val base=runCatching{MapSettings.Base.valueOf(meta.basemap)}.getOrDefault(MapSettings.Base.LINZ)
         editing=Editing(region.id,region.name,base,meta.overlays,area.snapshot())
-        area.replace(cells);forgetLines();topoTab=false
+        area.replace(cells);forgetLines();topoTab=false;unchanged=if(meta.cells!=null)area.encode() else null
         // A rectangle opens on the Region tab (Paint and Te Araroa a tab away), as it was made.
         if(meta.cells==null)editing?.let{e->
             e.rect=meta.bounds;e.zoomBefore=zoomChoice;e.labelsBefore=regionOverlays
@@ -592,7 +596,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** Ends an edit without saving (or after Save changes started): the user's own painting returns. */
     private fun endEditing(){
-        val e=editing?:return;editing=null
+        val e=editing?:return;editing=null;unchanged=null
         if(e.rect!=null){zoomChoice=e.zoomBefore;regionOverlays=e.labelsBefore}
         area.replace(e.draft);forgetLines();undoButton?.let{it.isEnabled=area.canUndo();it.alpha=if(it.isEnabled)1f else .45f};scheduleEstimate();refreshOverlay(true)
     }

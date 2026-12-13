@@ -120,7 +120,8 @@ final class OfflineUi: NSObject {
     private weak var regionBar: UIView?
     /// Closing the Paint and Region page: with a painting not yet downloaded or saved, asks first.
     private func closeRegion() {
-        if area.isEmpty() { closeBar(); discardDraft(); return }
+        // Nothing painted, or a draft or saved painting left as it was opened: closes without asking.
+        if area.isEmpty() || (unchanged != nil && area.encode() == unchanged) { closeBar(); discardDraft(); return }
         if let e = editing {
             _ = Popups.dialog("Discard your changes?", message: "Your changes to \(e.name) have not been saved.", buttons: [
                 Popups.Button("Keep editing"), Popups.Button("Discard", .danger) { [weak self] in self?.closeBar(); self?.discardDraft() }])
@@ -164,7 +165,7 @@ final class OfflineUi: NSObject {
     private func discardDraft() {
         draftWork?.cancel(); draftWork = nil
         if !area.isEmpty() { area.replace([:]) }
-        forgetLines(); draftId = nil
+        forgetLines(); draftId = nil; unchanged = nil
         prefs.removeObject(forKey: "cells")
     }
 
@@ -173,6 +174,9 @@ final class OfflineUi: NSObject {
     private let draftPrefs = UserDefaults(suiteName: "offline-drafts") ?? .standard
     /// The draft the Paint tab is showing (saved again in its place), or nil.
     private var draftId: String?
+    /// The painting as a draft or saved region was opened (or last saved as a draft): closing
+    /// with it unchanged does not ask to discard. Nil for a new painting.
+    private var unchanged: String?
     private func drafts() -> [Draft] {
         guard let data = draftPrefs.data(forKey: "list"), let list = try? JSONDecoder().decode([Draft].self, from: data) else { return [] }
         return list.sorted { $0.saved > $1.saved }
@@ -186,7 +190,7 @@ final class OfflineUi: NSObject {
         let f = DateFormatter(); f.dateFormat = "d MMM"
         let title = !trimmed.isEmpty ? trimmed : all.first { $0.id == id }?.name ?? "Draft " + f.string(from: Date())
         storeDrafts([Draft(id: id, name: title, cells: area.encode(), saved: Int64(Date().timeIntervalSince1970 * 1000))] + all.filter { $0.id != id })
-        draftId = id; regionName = trimmed
+        draftId = id; regionName = trimmed; unchanged = area.encode()
         toast("Draft saved: \(title)", long: false)
         refreshRegions()
     }
@@ -198,7 +202,7 @@ final class OfflineUi: NSObject {
         // map shows it and no "hold to paint" hint covers it.
         area.replace(cells); forgetLines(); topoTab = false; regionName = d.name
         startRegion(); draftId = d.id
-        showBrush(); areaChanged(true)
+        showBrush(); areaChanged(true); unchanged = area.encode()
         if let b = PaintedArea.boundsOf(cells) { terrain.focus([Coordinate(b.west, b.south), Coordinate(b.east, b.north)], maximumZoom: 17, animate: true, glide: true) }
     }
     private func dropDraft(_ id: String) { storeDrafts(drafts().filter { $0.id != id }); if draftId == id { draftId = nil }; refreshRegions() }
@@ -1403,7 +1407,7 @@ final class OfflineUi: NSObject {
         if cells.isEmpty && meta.cells != nil { toast("This region cannot be edited.", long: false); return }
         closeBar()
         editing = Editing(id: region.id, name: region.name, base: MapSettings.Base(rawValue: meta.basemap) ?? .LINZ, overlays: meta.overlays, draft: area.snapshot())
-        area.replace(cells); forgetLines(); topoTab = false
+        area.replace(cells); forgetLines(); topoTab = false; unchanged = meta.cells != nil ? area.encode() : nil
         // A rectangle opens on the Region tab (Paint and Te Araroa a tab away), as it was made.
         if meta.cells == nil, var e = editing {
             let base = e.base
@@ -1436,7 +1440,7 @@ final class OfflineUi: NSObject {
     /// Ends an edit without saving (or after Save changes started): the user's own painting returns.
     private func endEditing() {
         guard let e = editing else { return }
-        editing = nil
+        editing = nil; unchanged = nil
         if e.rect != nil { zoomChoice = e.zoomBefore; regionOverlays = e.labelsBefore }
         area.replace(e.draft); forgetLines(); undoButton?.isEnabled = area.canUndo(); undoButton?.alpha = area.canUndo() ? 1 : 0.45
         scheduleEstimate(); refreshOverlay(true)
