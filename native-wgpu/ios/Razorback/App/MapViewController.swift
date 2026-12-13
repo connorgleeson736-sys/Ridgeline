@@ -358,6 +358,10 @@ final class MapViewController: UIViewController {
         return out
     }
     override var prefersStatusBarHidden: Bool { false }
+    /// A swipe up from the screen's bottom edge (a bottom bar at its lowest stop sits just
+    /// above the home indicator) goes to the app first: the home indicator only lights up,
+    /// and a second swipe goes home. Swiping a low bar up no longer closed the app.
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .bottom }
     override var preferredStatusBarStyle: UIStatusBarStyle { .default }
 }
 
