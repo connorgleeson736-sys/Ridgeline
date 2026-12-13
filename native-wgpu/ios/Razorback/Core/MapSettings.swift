@@ -21,7 +21,7 @@ final class MapSettings {
         /// DOC hunting permit areas (served live by DOC).
         var hunting = false
         /// Te Araroa: the trail, its food stops, shops and places to stay (bundled).
-        var teAraroa = true
+        var teAraroa = false
         /// The map zoom where NZ Topo changes from Topo250 to Topo50 (NaN: LINZ's own; TopoLayers).
         var topoSwitch: Float = .nan
         /// The user's own waypoints as pins on the map.
@@ -76,7 +76,7 @@ final class MapSettings {
             hillshade: bool("hillshade", false), relief: relief.isFinite ? relief.coerceIn(1, 2) : 1,
             sky: storedSky == Int32(bitPattern: 0xffbdcbd0) && !bool("clearSkyDefault", false) ? CLEAR_SKY : storedSky,
             threeD: bool("threeD", pitch > 1), lastPhoto: base("lastPhoto") == .TOPO ? .LINZ : base("lastPhoto"),
-            hunting: bool("hunting", false), teAraroa: bool("teAraroa", true),
+            hunting: bool("hunting", false), teAraroa: bool("teAraroa", false),
             topoSwitch: topo.isFinite ? topo.coerceIn(TopoLayers.MIN_SWITCH, TopoLayers.MAX_SWITCH) : .nan,
             waypoints: bool("waypoints", true))
         if s.base == .TOPO { s.threeD = false }

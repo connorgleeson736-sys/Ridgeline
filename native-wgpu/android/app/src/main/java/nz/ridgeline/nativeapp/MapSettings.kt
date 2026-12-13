@@ -8,7 +8,7 @@ internal class MapSettings(context:Context){
         /** DOC hunting permit areas (served live by DOC). */
         val hunting:Boolean=false,
         /** Te Araroa: the trail, its food stops, shops and places to stay (bundled). */
-        val teAraroa:Boolean=true,
+        val teAraroa:Boolean=false,
         /** The map zoom where NZ Topo changes from Topo250 to Topo50 (NaN: LINZ's own; TopoLayers). */
         val topoSwitch:Float=Float.NaN,
         /** The user's own waypoints as pins. */
@@ -20,7 +20,7 @@ internal class MapSettings(context:Context){
     private val prefs=context.getSharedPreferences("map-layers",0)
     @Volatile var state=State(
         base=runCatching{Base.valueOf(prefs.getString("base","LINZ")!!)}.getOrDefault(Base.LINZ),natural=prefs.getBoolean("natural",true),
-        names=prefs.getBoolean("names",true),peaks=prefs.getBoolean("peaks",true),roads=prefs.getBoolean("roads",true),tracks=prefs.getBoolean("tracks",true),huts=prefs.getBoolean("huts",true),contours=prefs.getBoolean("contours",false),hunting=prefs.getBoolean("hunting",false),teAraroa=prefs.getBoolean("teAraroa",true),borders=prefs.getBoolean("borders",true),hillshade=prefs.getBoolean("hillshade",false),topoSwitch=prefs.getFloat("topoSwitch",Float.NaN).let{if(it.isFinite())it.coerceIn(TopoLayers.MIN_SWITCH,TopoLayers.MAX_SWITCH)else Float.NaN},waypoints=prefs.getBoolean("waypoints",true),relief=prefs.getFloat("relief",1f).takeIf{it.isFinite()}?.coerceIn(1f,2f)?:1f,sky=prefs.getInt("sky",CLEAR_SKY).let{if(it==0xffbdcbd0.toInt()&&!prefs.getBoolean("clearSkyDefault",false))CLEAR_SKY else it},threeD=prefs.getBoolean("threeD",context.getSharedPreferences("camera",0).getFloat("pitch",58f)>1),lastPhoto=runCatching{Base.valueOf(prefs.getString("lastPhoto","LINZ")!!)}.getOrDefault(Base.LINZ).takeUnless{it==Base.TOPO}?:Base.LINZ
+        names=prefs.getBoolean("names",true),peaks=prefs.getBoolean("peaks",true),roads=prefs.getBoolean("roads",true),tracks=prefs.getBoolean("tracks",true),huts=prefs.getBoolean("huts",true),contours=prefs.getBoolean("contours",false),hunting=prefs.getBoolean("hunting",false),teAraroa=prefs.getBoolean("teAraroa",false),borders=prefs.getBoolean("borders",true),hillshade=prefs.getBoolean("hillshade",false),topoSwitch=prefs.getFloat("topoSwitch",Float.NaN).let{if(it.isFinite())it.coerceIn(TopoLayers.MIN_SWITCH,TopoLayers.MAX_SWITCH)else Float.NaN},waypoints=prefs.getBoolean("waypoints",true),relief=prefs.getFloat("relief",1f).takeIf{it.isFinite()}?.coerceIn(1f,2f)?:1f,sky=prefs.getInt("sky",CLEAR_SKY).let{if(it==0xffbdcbd0.toInt()&&!prefs.getBoolean("clearSkyDefault",false))CLEAR_SKY else it},threeD=prefs.getBoolean("threeD",context.getSharedPreferences("camera",0).getFloat("pitch",58f)>1),lastPhoto=runCatching{Base.valueOf(prefs.getString("lastPhoto","LINZ")!!)}.getOrDefault(Base.LINZ).takeUnless{it==Base.TOPO}?:Base.LINZ
     // Natural colour, no soft shading and the clear sky (night in dark mode: TerrainView)
     // are fixed; peak names follow the place names switch.
     ).let{(if(it.base==Base.TOPO)it.copy(threeD=false)else it).copy(natural=true,hillshade=false,sky=CLEAR_SKY,peaks=it.names)};private set
