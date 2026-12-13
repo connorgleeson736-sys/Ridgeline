@@ -1013,38 +1013,15 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         card.background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(11).toFloat();setColor(NativeUi.surface);setStroke(if(on)dp(2)+dp(1)/2 else dp(1)+dp(1)/2,if(on)NativeUi.ink else NativeUi.line)}
         (card.findViewWithTag<View>("name") as? TextView)?.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
     }
-    /** Segmented choice (tabs, Line / Brush): the chosen one on a filled pill that slides
-     * to it ([from]: the pill starts there and slides over once laid out). */
+    /** Segmented choice (tabs, Line / Brush): the chosen one filled ([from] is unused: the
+     * tabs no longer slide a pill, as in the builds before 0.1.118). */
+    @Suppress("UNUSED_PARAMETER")
     private fun segmented(labels:List<String>,selected:()->Int,height:Int=34,size:Float=13f,from:Int?=null,choose:(Int)->Unit):LinearLayout{
-        val radius=dp(8).toFloat()
-        val row=object:LinearLayout(activity){
-            val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=NativeUi.ink}
-            var pillX=-1f;var pillW=0f;var anim:android.animation.ValueAnimator?=null
-            val rect=android.graphics.RectF()
-            override fun dispatchDraw(canvas:android.graphics.Canvas){
-                if(pillW>0f){rect.set(pillX,paddingTop.toFloat(),pillX+pillW,(height-paddingBottom).toFloat());canvas.drawRoundRect(rect,radius,radius,paint)}
-                super.dispatchDraw(canvas)
-            }
-            /** The pill to child [i]: slid there, or put there at once. */
-            fun pillTo(i:Int,slide:Boolean){
-                val v=getChildAt(i)?:return;if(v.width==0)return
-                val toX=v.left.toFloat();val toW=v.width.toFloat()
-                anim?.cancel()
-                if(!slide||pillX<0f){pillX=toX;pillW=toW;invalidate();return}
-                val fx=pillX;val fw=pillW
-                anim=android.animation.ValueAnimator.ofFloat(0f,1f).apply{duration=SheetMotion.SLIDE_MS;interpolator=SheetMotion.interpolator()
-                    addUpdateListener{val t=it.animatedValue as Float;pillX=fx+(toX-fx)*t;pillW=fw+(toW-fw)*t;invalidate()};start()}
-            }
-        }.apply{background=NativeUi.background(activity,NativeUi.chip,if(height<34)9 else 11);setPadding(dp(3),dp(3),dp(3),dp(3));setWillNotDraw(false)}
-        val views=labels.map{l->TextView(activity).apply{text=l;textSize=size;gravity=Gravity.CENTER;isClickable=true;maxLines=1;background=NativeUi.pressable(activity,null)}}
-        fun style(slide:Boolean){val sel=selected()
-            for((i,v)in views.withIndex()){val on=i==sel;v.setTextColor(if(on)NativeUi.onInk else NativeUi.ink);v.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)}
-            row.pillTo(sel,slide)}
-        for((i,v)in views.withIndex()){v.setOnClickListener{choose(i);style(true)};row.addView(v,LinearLayout.LayoutParams(0,dp(height),1f))}
-        style(false)
-        // Laid out: the pill in place, or sliding over from [from].
-        row.addOnLayoutChangeListener{_,l,_,r,_,ol,_,orr,_->if(r-l!=orr-ol){val start=from;if(start!=null&&row.pillX<0f&&start!=selected()){row.pillTo(start,false);row.post{row.pillTo(selected(),true)}}else row.pillTo(selected(),false)}}
-        row.tag=Runnable{style(true)};return row
+        val row=LinearLayout(activity).apply{background=NativeUi.background(activity,NativeUi.chip,if(height<34)9 else 11);setPadding(dp(3),dp(3),dp(3),dp(3))}
+        val views=labels.map{l->TextView(activity).apply{text=l;textSize=size;gravity=Gravity.CENTER;isClickable=true;maxLines=1}}
+        fun style(){for((i,v)in views.withIndex()){val on=i==selected();v.setTextColor(if(on)NativeUi.onInk else NativeUi.ink);v.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL);v.background=if(on)NativeUi.background(activity,NativeUi.ink,8)else NativeUi.pressable(activity,null)}}
+        for((i,v)in views.withIndex()){v.setOnClickListener{choose(i);style()};row.addView(v,LinearLayout.LayoutParams(0,dp(height),1f))}
+        style();row.tag=Runnable{style()};return row
     }
     /** Bold first line (the size), plain second (files, legs). */
     private fun twoLines(view:TextView,head:String,sub:String){

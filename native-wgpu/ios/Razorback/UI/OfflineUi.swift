@@ -977,17 +977,15 @@ final class OfflineUi: NSObject {
     /// Segmented choice (tabs; Whole trail / North / South): the chosen one filled.
     private func segmented(_ labels: [String], _ selected: @escaping () -> Int, height: CGFloat = 34, size: CGFloat = 13, from: Int? = nil, _ choose: @escaping (Int) -> Void) -> SegmentBox {
         let box = SegmentBox(); box.backgroundColor = NativeUi.chip; box.layer.cornerRadius = height < 34 ? 9 : 11
-        box.pill.backgroundColor = NativeUi.ink; box.pill.layer.cornerRadius = 8; box.pill.isHidden = true; box.addSubview(box.pill)
-        box.from = from
+        // The chosen tab filled, as in the builds before the sliding pill (which could miss its place).
         let row = UIStackView(); row.axis = .horizontal; row.distribution = .fillEqually
         box.pin(row, top: 3, leading: 3, bottom: 3, trailing: 3); box.row = row
         var views: [TapRow] = []
-        var placed = false
         func style() {
             let sel = selected()
-            box.pillTo(sel, slide: placed); placed = true
             for (i, v) in views.enumerated() {
                 let on = i == sel
+                v.backgroundColor = on ? NativeUi.ink : .clear
                 (v.viewWithTag(1) as? UILabel)?.textColor = on ? NativeUi.onInk : NativeUi.ink
                 (v.viewWithTag(1) as? UILabel)?.font = NativeUi.font(size, bold: on)
                 v.accessibilityTraits = on ? [.button, .selected] : .button
