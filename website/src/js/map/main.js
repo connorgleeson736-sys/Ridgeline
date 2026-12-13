@@ -458,6 +458,13 @@ async function main() {
   // A right-click; a phone's own long-touch menu (Chrome sends it as contextmenu at about
   // 0.5 s) is not shown over the map, and the 0.8 s hold above opens the card instead.
   const touchMenu = (e) => (e.pointerType && e.pointerType !== 'mouse') || hold != null || e.sourceCapabilities?.firesTouchEvents;
+  // On a computer, a double-click opens the place's card too (instead of zooming in; the
+  // wheel, a pinch on the trackpad and + still zoom).
+  map.on('dblclick', (e) => {
+    if (!canHold()) return;
+    e.preventDefault();
+    field.point([e.lngLat.lng, e.lngLat.lat]);
+  });
   map.on('contextmenu', (e) => {
     e.preventDefault(); e.originalEvent.preventDefault();
     if (touchMenu(e.originalEvent) || !canHold()) return;
@@ -475,7 +482,7 @@ async function main() {
       if (!forced && (store.get('tipPress', false) || !canHold() || sheet.isOpen)) return;
       store.set('tipPress', true);
       const touch = matchMedia('(pointer: coarse)').matches;
-      toast(el('span', { class: 'tip' }, el('b', {}, touch ? 'Press and hold the map' : 'Right-click the map'), el('br'), 'for a grid reference and height.'), 8000);
+      toast(el('span', { class: 'tip' }, el('b', {}, touch ? 'Press and hold the map' : 'Double-click the map'), el('br'), 'for a grid reference and height.'), 8000);
     }, forced ? 2500 : 8000);
   }
 
