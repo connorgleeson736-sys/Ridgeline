@@ -250,6 +250,9 @@ final class MapViewController: UIViewController {
         // Bars include the home indicator's strip, which the controls already keep above.
         let lift = max(0, cover - view.safeAreaInsets.bottom)
         for v in coverViews { v.transform = CGAffineTransform(translationX: 0, y: -lift) }
+        // The scale bar is hidden with a sheet at its full stop (over 70% of the map).
+        let hide = cover > view.bounds.height * 0.7
+        if (scale.alpha == 0) != hide { UIView.animate(withDuration: 0.15) { self.scale.alpha = hide ? 0 : 1 } }
         terrain.cover(Int(Double(cover) * terrain.pixelScaleValue))
     }
     private func wireTrackSheet(attribution: UIView, info: UIView) {

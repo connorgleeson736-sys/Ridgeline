@@ -285,10 +285,11 @@ class MainActivity:Activity(){
         val compass=MapControls.Compass(this){terrain.northUp()}
         mapHost.addView(compass,FrameLayout.LayoutParams(dp(34),dp(34),Gravity.TOP or Gravity.END).apply{marginEnd=dp(10);topMargin=dp(10)})
         mapHost.addView(MapControls.iconButton(this,MapControls.LayersIcon(this),"Map layers"){planner.dismissDrawer();layersUi.show()},FrameLayout.LayoutParams(dp(34),dp(34),Gravity.TOP or Gravity.END).apply{marginEnd=dp(10);topMargin=dp(52)})
-        // Keep the scale bar, "i" and credits clear of the route sheet's top edge.
+        // Keep the scale bar, "i" and credits clear of the route sheet's top edge; the scale
+        // bar is hidden with a sheet at its full stop (over 70% of the map).
         // They ride on the sheet's top edge as it moves (a translation: no relayout).
         trackSheet.onCover={cover->planner.onMapCover(cover)}
-        planner.onMapCover={cover->for(view in listOf(scale,info,attribution))view.translationY=-cover.toFloat();terrain.cover(cover)}
+        planner.onMapCover={cover->for(view in listOf(scale,info,attribution))view.translationY=-cover.toFloat();val hideScale=cover>mapHost.height*.7f;if(scale.tag!=hideScale){scale.tag=hideScale;scale.animate().alpha(if(hideScale)0f else 1f).setDuration(150).start()};terrain.cover(cover)}
         // Framing a track or route uses the map above the sheet's stop.
         trackSheet.onInset={terrain.bottomInset=it}
         // Offline bars move the map and its controls as the route and track bars do.

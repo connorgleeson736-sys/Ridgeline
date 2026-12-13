@@ -256,7 +256,10 @@ body.drawing #map .maplibregl-canvas { cursor: crosshair; }
 .maplibregl-ctrl-attrib.maplibregl-compact { background: var(--glass); color: var(--ink); font-size: 11px; }
 .maplibregl-ctrl-attrib a { color: inherit; }
 @media (prefers-color-scheme: dark) { .maplibregl-ctrl-attrib-button { filter: invert(1); } }
-body.sheet-open .maplibregl-ctrl-bottom-left, body.sheet-open .maplibregl-ctrl-bottom-right { visibility: hidden; }
+/* On phones the scale bar rides on the panel's top edge (js/map/main.js), hidden at its full stop; the credits wait. */
+body.sheet-open .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left.scale-hidden { visibility: hidden; }
+.maplibregl-ctrl-bottom-left { transition: opacity .15s; }
+.maplibregl-ctrl-bottom-left.scale-hidden { opacity: 0; }
 @media (min-width: 800px) { body.sheet-open .maplibregl-ctrl-bottom-left, body.sheet-open .maplibregl-ctrl-bottom-right { visibility: visible; } }
 @media (prefers-reduced-motion: reduce) { .sheet, .progress::before, .spinner { transition: none; animation: none; } }
 

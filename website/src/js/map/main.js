@@ -192,15 +192,23 @@ async function main() {
   // On phones, as the apps' view shift: the map's centre drawn in the middle of the part
   // the panel leaves uncovered (at most 70% covered), following the panel as it moves,
   // so a framed track rises with it. On computers the panel is a card beside the map.
-  const coverOf = () => {
+  const covered = () => {
     const s = $('sheet');
     if (s.hidden || matchMedia('(min-width: 800px)').matches) return 0;
-    return Math.round(Math.min(Math.max(0, innerHeight - s.getBoundingClientRect().top), innerHeight * 0.7));
+    return Math.max(0, innerHeight - s.getBoundingClientRect().top);
   };
+  const coverOf = () => Math.round(Math.min(covered(), innerHeight * 0.7));
+  // The scale bar rides on the panel's top edge, as in the apps; with the panel up
+  // to its full stop (over 70% of the map) it is hidden.
+  const scaleBox = document.querySelector('.maplibregl-ctrl-bottom-left');
   const follow = () => {
     if (document.body.classList.contains('promo')) return;
-    const h = coverOf(), own = map.getPadding();
+    const raw = covered(), h = coverOf(), own = map.getPadding();
     if (Math.abs(h - own.bottom) >= 1) map.setPadding({ ...own, bottom: h });
+    if (scaleBox) {
+      scaleBox.style.transform = raw ? `translateY(${-Math.round(raw)}px)` : '';
+      scaleBox.classList.toggle('scale-hidden', raw > innerHeight * 0.7);
+    }
   };
   new ResizeObserver(follow).observe($('sheet'));
   new MutationObserver(follow).observe($('sheet'), { attributes: true, attributeFilter: ['hidden'] });
