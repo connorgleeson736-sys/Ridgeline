@@ -119,55 +119,81 @@ async function frameTrack(lines, fill = 0.7, fillY = 0.6) {
   }, [lines, fill, fillY]);
 }
 
+/** The camera at [bearing] and [pitch], framed on the track; with [score], how good the view
+ * is: the share of the line in sight (the ground seen at each point of it is that point, not
+ * a ridge in front), weighted, and the share of the picture its outline covers. */
+async function look(lines, bounds, bearing, pitch, score = true) {
+  await page.evaluate(([bounds, bearing, pitch]) => window.bushlineMap.fitBounds(bounds, { padding: { top: 110, bottom: 110, left: 150, right: 150 }, pitch, bearing, duration: 0, maxZoom: 17 }), [bounds, bearing, pitch]);
+  await ready(score ? 800 : 2500);
+  await frameTrack(lines);
+  await ready(score ? 800 : 2500);
+  if (!score) return {};
+  return page.evaluate((lines) => {
+    const m = window.bushlineMap, W = m.getCanvas().clientWidth, H = m.getCanvas().clientHeight;
+    const all = lines.flat(), step = Math.max(1, Math.floor(all.length / 300)), pts = all.filter((_, i) => i % step === 0);
+    const r = Math.PI / 180, lat = pts[0][1];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of all) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+    const extent = Math.max((x1 - x0) * Math.cos(lat * r), y1 - y0) * 111_320;
+    const near = Math.max(40, extent * 0.012);
+    let seen = 0; const screen = [];
+    for (const p of pts) {
+      const q = m.project(p);
+      if (q.x < 0 || q.y < 0 || q.x > W || q.y > H) continue;
+      screen.push([q.x, q.y]);
+      const g = m.unproject(q), dx = (g.lng - p[0]) * Math.cos(lat * r) * 111_320, dy = (g.lat - p[1]) * 111_320;
+      if (Math.hypot(dx, dy) < near) seen++;
+    }
+    // The outline's area on screen (convex hull), as a share of the picture.
+    const h = screen.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]), cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const lower = [], upper = [];
+    for (const p of h) { while (lower.length > 1 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop(); lower.push(p); }
+    for (const p of h.reverse()) { while (upper.length > 1 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop(); upper.push(p); }
+    const hull = lower.slice(0, -1).concat(upper.slice(0, -1));
+    let area = 0; for (let i = 0; i < hull.length; i++) { const a = hull[i], b = hull[(i + 1) % hull.length]; area += a[0] * b[1] - b[0] * a[1]; }
+    const visible = seen / pts.length, spread = Math.min(1, Math.abs(area) / 2 / (W * H) / 0.25);
+    // Looking south a little preferred (the sunlit, north-facing slopes toward the camera).
+    const south = Math.cos((m.getBearing() - 180) * r) * 0.02;
+    return { visible, spread, score: visible * visible * 0.75 + spread * 0.25 + south };
+  }, lines);
+}
+
 let n = 0;
 for (const w of todo) {
   const t0 = Date.now();
-  const bearings = across(w.lines);
-  const res = await page.evaluate(([lines, bearings]) => {
-    const m = window.bushlineMap;
-    m.getSource('selection').setData({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } }] });
+  const across2 = across(w.lines);
+  const bounds = await page.evaluate((lines) => {
+    window.bushlineMap.getSource('selection').setData({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } }] });
     let w = 180, s = 90, e = -180, n = -90;
     for (const l of lines) for (const [x, y] of l) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
-    // A first framing from above (frameTrack then fits the track as drawn).
-    const pad = { top: 110, bottom: 110, left: 150, right: 150 };
-    // Looking south where it can (the sunlit, north-facing slopes toward the camera).
-    const order = bearings.slice().sort((a, b) => Math.abs(Math.abs(a) - 180) - Math.abs(Math.abs(b) - 180));
-    m.fitBounds([[w, s], [e, n]], { padding: pad, pitch: 52, bearing: order[0], duration: 0, maxZoom: 17 });
-    return { bounds: [[w, s], [e, n]], order, pad, lines };
-  }, [w.lines, bearings]);
-  await ready();
-  // From the other side when the ground between the camera and the walk is higher on
-  // this one (a ridge in front hides the line).
-  const swap = await page.evaluate(({ bounds, order, lines }) => {
-    const m = window.bushlineMap, [[w, s], [e, n]] = bounds, c = [(w + e) / 2, (s + n) / 2];
-    const span = Math.max((e - w) * Math.cos(c[1] * Math.PI / 180), n - s) * 0.6 + 0.004;
-    const side = (b) => { // mean ground height between the walk and the camera's side
-      const r = (b + 180) * Math.PI / 180; let sum = 0, k = 0;
-      for (const f of [0.35, 0.6, 0.85]) for (const o of [-0.4, 0, 0.4]) {
-        const p = [c[0] + Math.sin(r) * span * f / Math.cos(c[1] * Math.PI / 180) + Math.cos(r) * span * o, c[1] + Math.cos(r) * span * f - Math.sin(r) * span * o];
-        const h = m.queryTerrainElevation(p); if (Number.isFinite(h)) { sum += h; k++; }
-      }
-      return k ? sum / k : 0;
-    };
-    let line = 0, k = 0; // the walk's own height
-    for (const l of lines) for (let i = 0; i < l.length; i += Math.max(1, l.length >> 4)) { const h = m.queryTerrainElevation(l[i]); if (Number.isFinite(h)) { line += h; k++; } }
-    line = k ? line / k : 0;
-    return side(order[0]) - line > 150 && side(order[1]) < side(order[0]) - 100;
-  }, res);
-  if (swap) {
-    await page.evaluate(({ bounds, order, pad }) => window.bushlineMap.fitBounds(bounds, { padding: pad, pitch: 52, bearing: order[1], duration: 0, maxZoom: 17 }), res);
-    await ready();
+    return [[w, s], [e, n]];
+  }, w.lines);
+  // The camera's direction chosen by looking: eight bearings around the walk (and the two
+  // across its long axis), each framed on the track and scored on how much of the line
+  // shows (not behind a ridge) and how much of the picture it spreads over; then the
+  // best one's tilt. The old rule (across the long axis, from the south) hid parts of
+  // loops such as the Kepler behind their own ridges.
+  const candidates = [...new Set([...across2, ...[0, 45, 90, 135, 180, -135, -90, -45]].map((b) => Math.round(b)))];
+  const tried = [];
+  for (const bearing of candidates) tried.push({ bearing, pitch: 52, ...(await look(w.lines, bounds, bearing, 52)) });
+  tried.sort((a, b) => b.score - a.score);
+  let best = tried[0];
+  for (const pitch of [40, 62]) {
+    const t = { bearing: best.bearing, pitch, ...(await look(w.lines, bounds, best.bearing, pitch)) };
+    if (t.score > best.score) best = t;
   }
+  await look(w.lines, bounds, best.bearing, best.pitch, false);
   // Framed on the track as drawn; again once the nearer terrain has loaded (its heights move it).
   for (let pass = 0; pass < 3; pass++) {
     const off = await frameTrack(w.lines);
     await ready();
     if (off < 0.02) break;
   }
+  const view = `bearing ${best.bearing}°, tilt ${best.pitch}°, ${Math.round(best.visible * 100)}% of the line in sight`;
   const jpg = await page.screenshot({ type: 'jpeg', quality: QUALITY, timeout: 120_000 });
   writeFileSync(join(out, `${w.guid}.jpg`), jpg);
   n++;
-  console.log(`${n}/${todo.length} ${w.name}: ${Math.round(jpg.length / 1024)} kB${swap ? ', other side' : ''} in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  console.log(`${n}/${todo.length} ${w.name}: ${Math.round(jpg.length / 1024)} kB(${view}) in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 }
 await browser.close();
 server.close();
