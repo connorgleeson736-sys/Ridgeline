@@ -71,13 +71,13 @@ const crumbsNav = (items) => `<nav class="crumbs" aria-label="Breadcrumb"><ol>${
  * Until the map has loaded and opened the place, the text is shown on its own, as the
  * panel (heading, breadcrumbs and summary first), so it is read without the 3D map. */
 let mapTemplate = '';
-function mapPage({ path, title, description, h1, jsonld, open, view, panel, panelTitle = '', article, crumbs, sub = '', summary = '', image = '', fetches = [] }) {
+function mapPage({ path, title, description, h1, shareTitle = h1, jsonld, open, view, panel, panelTitle = '', article, crumbs, sub = '', summary = '', image = '', fetches = [] }) {
   let html = mapTemplate;
   const swap = (from, to) => { if (!html.includes(from)) throw new Error(`map page template: ${from}`); html = html.replace(from, to); };
   swap(/<title>[^<]*<\/title>/.exec(html)?.[0] || '<title>', `<title>${esc(title)}</title>`);
   swap(/<meta name="description" content="[^"]*">/.exec(html)?.[0] || '<meta name="description"', `<meta name="description" content="${esc(description)}">`);
   swap('<link rel="canonical" href="{{site.domain}}/">', `<link rel="canonical" href="{{site.domain}}${path}">`);
-  swap(/<meta property="og:title" content="[^"]*">/.exec(html)?.[0] || 'og:title', `<meta property="og:title" content="${esc(h1)}">`);
+  swap(/<meta property="og:title" content="[^"]*">/.exec(html)?.[0] || 'og:title', `<meta property="og:title" content="${esc(shareTitle)}">`);
   swap(/<meta property="og:description" content="[^"]*">/.exec(html)?.[0] || 'og:description', `<meta property="og:description" content="${esc(description)}">`);
   swap('<meta property="og:url" content="{{site.domain}}/">', `<meta property="og:url" content="{{site.domain}}${path}">`);
   // The place's own photo (DOC's) as its preview in search results and shared links; the
@@ -252,7 +252,7 @@ ${near.length ? `<h3>Walks nearby</h3>${linkList(near.map(([v, d]) => `<li><a hr
 ${hutsNear.length ? `<h3>Huts nearby</h3>${linkList(hutsNear.map(([h, d]) => `<li><a href="${hutUrl(h)}">${esc(h.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
 <p class="fine">Walk details from DOC (CC BY 4.0). <a href="${doc}" rel="noopener">DOC's page for this walk ↗</a></p>`;
     out.push({ rel: `walks/${w.slug}/index.html`, html: mapPage({
-      path: walkUrl(w), title: `${w.name} – 3D map and elevation profile`, description: desc, h1: w.name, image: shot || w.image,
+      path: walkUrl(w), title: `${w.name} – 3D map and elevation profile`, shareTitle: `${w.name} – 3D map and elevation profile`, description: desc, h1: w.name, image: shot || w.image,
       open: `w=${w.guid}`, view: viewOf(w.lines, w.point, 12.5), panel: 'walk', article,
       fetches: [`/data/{{dataVersion}}/walks/${w.guid}.json`, '/data/{{dataVersion}}/walks.json', walkQuery(w.guid), walkLineQuery(w.guid)],
       crumbs: [['Razorback Maps', '/'], ...regionCrumb(w.region), [w.name, walkUrl(w)]],
