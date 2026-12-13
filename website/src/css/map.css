@@ -101,7 +101,7 @@ body.loading .progress { opacity: 1; }
 .empty-state { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 28px 12px 12px; gap: 6px; }
 .empty-state .empty-art { color: rgb(163 170 177); margin-bottom: 4px; }
 .empty-state b { font-size: 15px; color: var(--ink); }
-.empty-state .btn.primary { background: var(--orange); border-color: var(--orange); color: #fff; }
+.empty-state .btn.primary { background: none; border: 0; box-shadow: none; color: var(--orange); font-weight: 600; min-height: 0; padding: 6px 10px; }
 .empty-state p { margin: 0 0 8px; color: var(--muted); font-size: 13.5px; line-height: 1.45; max-width: 290px; }
 @media (prefers-color-scheme: dark) { .empty-state .empty-art { color: rgb(120 126 134); } }
 .results { list-style: none; margin: 4px 0 0; padding: 0; }

@@ -407,7 +407,7 @@ export function attach(ctx) {
       ...[['routes', 'Routes'], ['offline', 'Offline maps']].map(([t, label]) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(t === tab), class: t === tab ? 'on' : '', onclick: () => choose(t) }, label)));
     if (tab === 'offline') {
       container.replaceChildren(tabs,
-        emptyState('map', 'No offline maps yet', 'Offline maps are in the Razorback Maps app. Download an area before you go: the map, terrain and track weather then work with no signal.',
+        emptyState('map', 'No offline maps yet', 'Download areas in the Razorback Maps app to use them with no signal.',
           el('a', { class: 'btn primary', href: '/about/#app' }, 'Get the app')));
       return;
     }
@@ -438,7 +438,7 @@ export function attach(ctx) {
     container.replaceChildren(...[
       create, file,
       tabs,
-      routes.length ? null : emptyState('route', 'No saved routes yet', 'Plan a route by tapping points on the map, or import a GPX file. Near a track, the route follows it. Saved routes show here.',
+      routes.length ? null : emptyState('route', 'No saved routes yet', 'Tap points on the map to plan one, or import a GPX file.',
         el('button', { class: 'btn primary', type: 'button', onclick: () => { ctx.closeDrawer(); newRoute(); } }, 'Plan a route')),
       ...routes.map((r) => {
         const more = el('button', { class: 'more', type: 'button', 'aria-label': `More for ${r.name}`, 'aria-haspopup': 'menu' }, icon('more', 20));
