@@ -500,6 +500,8 @@ final class TerrainView: UIView {
     private var suspended = false
     /// The app went to the background: the renderer starts afresh on its return.
     private var rebuildWanted = false
+    /// Frames in a row that could not be shown, and when the renderer was last recreated.
+    private var presentationFailures = 0, lastRecovery = 0.0
     private func suspend(background: Bool) {
         suspended = true
         if background { rebuildWanted = true }
@@ -518,7 +520,7 @@ final class TerrainView: UIView {
     private func rebuild() {
         rebuildWanted = false
         guard handle != 0 else { return }
-        NSLog("Razorback: restarting the renderer after the background")
+        NSLog("Razorback: restarting the renderer")
         heartbeat?.invalidate(); heartbeat = nil
         link?.invalidate(); link = nil
         // Calls still queued with the old handle (line packets) do nothing once it is gone.
@@ -804,6 +806,23 @@ final class TerrainView: UIView {
         rendering = false
         if rebuildWanted && !suspended { rebuild(); requestFrame(); return }
         guard handle == job.handle else { return }
+        // A GPU that stops presenting (device lost, a surface that keeps failing) gets a new
+        // renderer, as on Android (TerrainView.kt recoverGpu): the map no longer stays broken
+        // until the app is closed. A busy GPU or a covered screen only waits.
+        if let code = result.failure {
+            presentationFailures += 1
+            let n = presentationFailures
+            if code == -6 || (code == -5 && n >= 3) || (code == -4 && n >= 6) || (code == 0 && n >= 6) {
+                let now = CACurrentMediaTime()
+                if now - lastRecovery >= 2 && !suspended {
+                    lastRecovery = now; presentationFailures = 0
+                    NSLog("Razorback: renderer recovering (code %d)", code)
+                    rebuild(); requestFrame(); return
+                }
+            }
+            let wait = code == -2 ? 0.25 : min(0.25, 0.016 * Double(1 << min(n, 4)))
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.requestFrame() }
+        } else if result.drew { presentationFailures = 0 }
         // Applied, unless the style changed meanwhile (the next frame applies the new one).
         if result.styleApplied, let applied = job.style, applied == stylePacket(loader.settings) { styleApplied = true; labelPose = nil }
         if result.demandApplied, let d = job.demand { appliedDemand = d; if demandPacket == d { demandPacket = nil } }

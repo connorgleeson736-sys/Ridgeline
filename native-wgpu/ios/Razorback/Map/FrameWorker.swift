@@ -39,6 +39,9 @@ struct FrameResult {
     var tintApplied = false, inspectionApplied = false, gpsApplied = false, scaleApplied = false
     /// The GPU was busy: nothing done, try again next frame.
     var busy = false
+    /// The surface could not be acquired or the frame not shown: the renderer's code
+    /// (-6 device lost, -5 validation, -4 surface lost, 0 no session…), nil when it drew.
+    var failure: Int32?
     var uploaded = 0
     var geometryChanged = false
     /// Finished tiles still waiting (the admission budget ran out).
@@ -169,7 +172,8 @@ final class FrameWorker {
         result.drew = true
         let (w, h) = (job.width, job.height)
         rl_prepare_frame(handle, 4_000_000, job.idle ? 1 : 0)
-        guard rl_acquire(handle, w, h) > 0 else { result.moreWaiting = true; return result }
+        let acquired = rl_acquire(handle, w, h)
+        guard acquired > 0 else { result.moreWaiting = true; result.failure = acquired; return result }
         // Keep the eye clear of the terrain (TerrainView.kt): the renderer reports the
         // floor under the camera and the ground under the view's centre; out of a
         // gesture the camera is lifted above it.
@@ -206,7 +210,7 @@ final class FrameWorker {
             let n = Int(waypointBuffer.withUnsafeMutableBufferPointer { rl_waypoints(handle, $0.baseAddress, $0.count) })
             let r = ByteReader(waypointBuffer)
             result.waypoints = (0..<(max(0, min(n, 2048)) * 3)).map { r.float(at: $0 * 4) }
-        } else { result.moreWaiting = true }
+        } else { result.moreWaiting = true; result.failure = result.shown }
         return result
     }
 }
