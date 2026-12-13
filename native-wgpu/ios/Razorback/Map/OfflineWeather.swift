@@ -4,12 +4,10 @@ import Foundation
 /// walk inside a download, saved when it finishes and brought up to date while there is
 /// signal; and the wording that says how old a forecast is.
 extension Weather {
-    /// "Issued Sat 2 pm · checked 5 min ago", or with no signal (the saved copy) "Issued Sat 2 pm (yesterday)".
+    /// "Updated Sun 10:19 pm": when MET Norway made the forecast (as Yr shows it), live or saved.
     static func issuedNote(_ f: Forecast?) -> String {
         guard let f = f else { return "" }
-        let issued = f.issued > 0 ? "Issued \(clock(f.issued))" : "Saved \(clock(f.checked))"
-        if f.offline { return "\(issued) (\(NativeUi.ago(Int64(f.issued > 0 ? f.issued : f.checked))))" }
-        return issued + " · checked \(NativeUi.ago(Int64(f.checked)))"
+        return "Updated \(clock(f.issued > 0 ? f.issued : f.checked))"
     }
     /// A download's saved weather: how many walks, and when it was last brought up to date (ms).
     struct RegionWeather { let walks: Int; let updated: Int64 }

@@ -158,11 +158,10 @@ object Weather {
         return null
     }
 
-    /** "Issued Sat 2 pm · checked 5 min ago", or with no signal (the saved copy) "Issued Sat 2 pm (yesterday)". */
+    /** "Updated Sun 10:19 pm": when MET Norway made the forecast (as Yr shows it), live or saved. */
     fun issuedNote(f:Forecast?):String{
         f?:return ""
-        val issued=if(f.issued>0)"Issued ${clock(f.issued)}" else "Saved ${clock(f.checked)}"
-        return if(f.offline)"$issued (${NativeUi.ago(if(f.issued>0)f.issued else f.checked)})" else "$issued · checked ${NativeUi.ago(f.checked)}"
+        return "Updated ${clock(if(f.issued>0)f.issued else f.checked)}"
     }
     // ---- Weather saved with offline downloads ----
     private var dir:File?=null
