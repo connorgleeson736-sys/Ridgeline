@@ -17,7 +17,9 @@ const { chromium } = require('playwright');
 const here = new URL('..', import.meta.url).pathname;
 const out = process.argv[2] || join(here, 'walk-shots');
 const only = new Set(process.argv.slice(3));
-export const SIZE = [800, 600];
+// Square: search results show a square thumbnail, and a wide picture was cropped by
+// Google wherever it chose (the track then sat off to one side). SIZE=WxH to change.
+export const SIZE = (process.env.SIZE || '1000x1000').split('x').map(Number);
 const QUALITY = 72;
 
 // ---- dist/, served ----
@@ -69,7 +71,7 @@ page.on('pageerror', (e) => console.error('page error', String(e)));
 await page.goto(`${SITE}/?promo#8/-41.3/172.6/0/50`, { waitUntil: 'load' });
 await page.addStyleTag({ content: '#sheet,#drawer-cover{display:none!important}' });
 
-async function ready(quiet = 1500, limit = 180_000) {
+async function ready(quiet = 2500, limit = 180_000) {
   const start = Date.now(); let since = 0;
   while (Date.now() - start < limit) {
     const done = await page.evaluate(() => { const m = window.bushlineMap; return !!m && m.loaded() && m.areTilesLoaded() && !m.isMoving(); }).catch(() => false);
@@ -79,12 +81,43 @@ async function ready(quiet = 1500, limit = 180_000) {
   return false;
 }
 await ready();
-// The highlight a little bolder than on the map: these are seen small.
+// The highlight much bolder than on the map, these are seen small: a bright line in a dark
+// outline reads on snow, tussock and bush alike (the map's white halo vanished on snow).
 await page.evaluate(() => {
   const m = window.bushlineMap;
-  m.setPaintProperty('selection-halo', 'line-width', 8);
-  m.setPaintProperty('selection-line', 'line-width', 4.5);
+  m.setPaintProperty('selection-halo', 'line-color', 'rgb(28,22,12)');
+  m.setPaintProperty('selection-halo', 'line-opacity', 0.78);
+  m.setPaintProperty('selection-halo', 'line-width', 16);
+  m.setPaintProperty('selection-line', 'line-color', 'rgb(255,206,58)');
+  m.setPaintProperty('selection-line', 'line-width', 9);
+  // The sea: the photography is white past the coast (every coastal picture had a white
+  // sea). Ground at sea level, from the terrain's own heights, drawn sea blue over the
+  // photos; snow and lakes up in the hills keep theirs.
+  const sea = 'rgb(36,72,92)', layers = m.getStyle().layers.map((l) => l.id);
+  m.setPaintProperty('background', 'background-color', sea);
+  m.addLayer({ id: 'shot-sea', type: 'color-relief', source: 'terrain', paint: { 'color-relief-color': ['interpolate', ['linear'], ['elevation'], -1, sea, 0.3, sea, 1.2, 'rgba(36,72,92,0)'] } }, layers[layers.indexOf('topo50') + 1]);
 });
+
+/** After the camera tilts, the track as drawn: zoomed and moved until it fills [fill] of the
+ * picture's width or [fillY] of its height and its middle is the picture's middle (fitting
+ * the flat outline and then tilting left it small and low). */
+async function frameTrack(lines, fill = 0.7, fillY = 0.6) {
+  return page.evaluate(([lines, fill, fillY]) => {
+    const m = window.bushlineMap, W = m.getCanvas().clientWidth, H = m.getCanvas().clientHeight;
+    const all = lines.flat(), step = Math.max(1, Math.floor(all.length / 600)), pts = all.filter((_, i) => i % step === 0 || i === all.length - 1);
+    let off = 0;
+    for (let i = 0; i < 6; i++) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of pts) { const q = m.project(p); x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, scale = Math.min(W * fill / Math.max(1, x1 - x0), H * fillY / Math.max(1, y1 - y0));
+      off = Math.max(Math.abs(cx - W / 2) / W, Math.abs(cy - H / 2) / H, Math.abs(Math.log2(scale)) / 4);
+      if (off < 0.01) break;
+      const centre = m.unproject([cx, cy]);
+      m.jumpTo({ center: centre, zoom: Math.min(17, m.getZoom() + Math.log2(scale)) });
+    }
+    return off;
+  }, [lines, fill, fillY]);
+}
 
 let n = 0;
 for (const w of todo) {
@@ -95,8 +128,8 @@ for (const w of todo) {
     m.getSource('selection').setData({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } }] });
     let w = 180, s = 90, e = -180, n = -90;
     for (const l of lines) for (const [x, y] of l) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
-    // Room at the sides: search results crop the picture square, from its middle.
-    const pad = { top: 90, bottom: 50, left: 140, right: 140 };
+    // A first framing from above (frameTrack then fits the track as drawn).
+    const pad = { top: 110, bottom: 110, left: 150, right: 150 };
     // Looking south where it can (the sunlit, north-facing slopes toward the camera).
     const order = bearings.slice().sort((a, b) => Math.abs(Math.abs(a) - 180) - Math.abs(Math.abs(b) - 180));
     m.fitBounds([[w, s], [e, n]], { padding: pad, pitch: 52, bearing: order[0], duration: 0, maxZoom: 17 });
@@ -124,6 +157,12 @@ for (const w of todo) {
   if (swap) {
     await page.evaluate(({ bounds, order, pad }) => window.bushlineMap.fitBounds(bounds, { padding: pad, pitch: 52, bearing: order[1], duration: 0, maxZoom: 17 }), res);
     await ready();
+  }
+  // Framed on the track as drawn; again once the nearer terrain has loaded (its heights move it).
+  for (let pass = 0; pass < 3; pass++) {
+    const off = await frameTrack(w.lines);
+    await ready();
+    if (off < 0.02) break;
   }
   const jpg = await page.screenshot({ type: 'jpeg', quality: QUALITY, timeout: 120_000 });
   writeFileSync(join(out, `${w.guid}.jpg`), jpg);
