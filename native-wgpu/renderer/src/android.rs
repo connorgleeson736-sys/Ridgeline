@@ -348,6 +348,19 @@ pub unsafe extern "system" fn Java_nz_ridgeline_nativeapp_NativeBridge_uploadIma
     unsafe { session::upload_image_result(handle, z, x, y, data) }
 }
 #[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_nz_ridgeline_nativeapp_NativeBridge_replaceImageResult(
+    env: *mut jni::sys::JNIEnv,
+    _class: jni::sys::jclass,
+    handle: i64,
+    z: i32,
+    x: i32,
+    y: i32,
+    data: jni::sys::jobject,
+) -> i32 {
+    let data = unsafe { direct(env, data) };
+    unsafe { session::replace_image_result(handle, z, x, y, data) }
+}
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_nz_ridgeline_nativeapp_NativeBridge_uploadResult(
     env: *mut jni::sys::JNIEnv,
     _class: jni::sys::jclass,

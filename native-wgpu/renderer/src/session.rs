@@ -689,6 +689,10 @@ pub(crate) unsafe fn pick(handle: i64, x: f64, y: f64, output: Buf) -> u8 {
     }
 }
 unsafe fn upload_source(handle: i64, z: i32, x: i32, y: i32, data: Buf, geometry: bool) -> i32 {
+    unsafe { upload_source_mode(handle, z, x, y, data, geometry, false) }
+}
+/// [replace]: an image tile already held gets the new pixels (Renderer::replace_image).
+unsafe fn upload_source_mode(handle: i64, z: i32, x: i32, y: i32, data: Buf, geometry: bool, replace: bool) -> i32 {
     let env = &Env;
     // As JNI's with_env did: a panic or an unreadable buffer gives the default.
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<i32, BridgeError> {
@@ -721,7 +725,7 @@ unsafe fn upload_source(handle: i64, z: i32, x: i32, y: i32, data: Buf, geometry
             if if geometry {
                 state.renderer.touch_geometry(id)
             } else {
-                state.renderer.touch_image(id)
+                !replace && state.renderer.touch_image(id)
             } {
                 return Ok(1);
             }
@@ -744,6 +748,8 @@ unsafe fn upload_source(handle: i64, z: i32, x: i32, y: i32, data: Buf, geometry
                     );
                 }
                 result
+            } else if replace {
+                state.renderer.replace_image(id, bytes)
             } else {
                 state.renderer.upload_image(id, bytes)
             };
@@ -768,6 +774,9 @@ pub(crate) unsafe fn upload_geometry_result(handle: i64, z: i32, x: i32, y: i32,
 }
 pub(crate) unsafe fn upload_image_result(handle: i64, z: i32, x: i32, y: i32, data: Buf) -> i32 {
     unsafe { upload_source(handle, z, x, y, data, false) }
+}
+pub(crate) unsafe fn replace_image_result(handle: i64, z: i32, x: i32, y: i32, data: Buf) -> i32 {
+    unsafe { upload_source_mode(handle, z, x, y, data, false, true) }
 }
 pub(crate) unsafe fn upload_result(handle: i64, z: i32, x: i32, y: i32, heights: Buf, rgba: Buf) -> i32 {
     let geometry = unsafe { upload_source(handle, z, x, y, heights, true) };

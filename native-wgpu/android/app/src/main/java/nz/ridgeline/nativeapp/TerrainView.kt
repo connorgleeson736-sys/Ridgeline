@@ -405,7 +405,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
             val outcome=when(tile.kind){
                 GpuUploadQueue.Kind.COMBINED->NativeBridge.uploadResult(handle,id.z,id.x,id.y,tile.heights,tile.rgba)
                 GpuUploadQueue.Kind.GEOMETRY->if(tile.plane)NativeBridge.uploadPlaneResult(handle,id.z,id.x,id.y)else NativeBridge.uploadGeometryResult(handle,id.z,id.x,id.y,tile.heights)
-                GpuUploadQueue.Kind.IMAGE->NativeBridge.uploadImageResult(handle,id.z,id.x,id.y,tile.rgba)
+                GpuUploadQueue.Kind.IMAGE->if(tile.replace)NativeBridge.replaceImageResult(handle,id.z,id.x,id.y,tile.rgba)else NativeBridge.uploadImageResult(handle,id.z,id.x,id.y,tile.rgba)
             }
             uploads.acknowledge(tile,outcome)
             val ok=outcome==GpuUploadQueue.ACCEPTED
@@ -745,7 +745,8 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     }
     fun upload(z:Int,x:Int,y:Int,heights:ByteBuffer,rgba:ByteBuffer){if(uploads.offer(GpuUploadQueue.Tile(GpuUploadQueue.Id(z,x,y),heights,rgba)))requestFrame()}
     fun uploadGeometry(z:Int,x:Int,y:Int,data:ByteBuffer,plane:Boolean=false){if(uploads.offer(GpuUploadQueue.Tile(GpuUploadQueue.Id(z,x,y),data,GpuUploadQueue.EMPTY,GpuUploadQueue.Kind.GEOMETRY,plane)))requestFrame()}
-    fun uploadImage(z:Int,x:Int,y:Int,data:ByteBuffer){if(uploads.offer(GpuUploadQueue.Tile(GpuUploadQueue.Id(z,x,y),GpuUploadQueue.EMPTY,data,GpuUploadQueue.Kind.IMAGE)))requestFrame()}
+    /** [replace]: written over the tile already held (a coarse NZ Topo tile changing map). */
+    fun uploadImage(z:Int,x:Int,y:Int,data:ByteBuffer,replace:Boolean=false){if(uploads.offer(GpuUploadQueue.Tile(GpuUploadQueue.Id(z,x,y),GpuUploadQueue.EMPTY,data,GpuUploadQueue.Kind.IMAGE,replace=replace)))requestFrame()}
     internal fun checkMipmapContent(callback:(IntArray?)->Unit){gpu.post{
         val output=ByteBuffer.allocateDirect(108).order(ByteOrder.LITTLE_ENDIAN)
         val result=if(live&&handle!=0L&&NativeBridge.mipmapProof(handle,output))IntArray(27){output.int}else null

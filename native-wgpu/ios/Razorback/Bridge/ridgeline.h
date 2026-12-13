@@ -27,6 +27,8 @@ uint8_t rl_upload_geometry(int64_t handle, int32_t z, int32_t x, int32_t y, uint
 uint8_t rl_upload_image(int64_t handle, int32_t z, int32_t x, int32_t y, uint8_t *data, size_t data_len);
 int32_t rl_upload_geometry_result(int64_t handle, int32_t z, int32_t x, int32_t y, uint8_t *data, size_t data_len);
 int32_t rl_upload_image_result(int64_t handle, int32_t z, int32_t x, int32_t y, uint8_t *data, size_t data_len);
+/* Writes new pixels over an image tile already held (a coarse NZ Topo tile changing map), else uploads it. */
+int32_t rl_replace_image_result(int64_t handle, int32_t z, int32_t x, int32_t y, uint8_t *data, size_t data_len);
 int32_t rl_upload_result(int64_t handle, int32_t z, int32_t x, int32_t y, uint8_t *heights, size_t heights_len, uint8_t *rgba, size_t rgba_len);
 uint8_t rl_residency(int64_t handle, uint8_t *output, size_t output_len);
 uint8_t rl_mipmap_proof(int64_t handle, uint8_t *output, size_t output_len);

@@ -1107,6 +1107,39 @@ impl Renderer {
         }
         Ok(())
     }
+    /// Writes new pixels over an image tile already held (in place: no frame without it, as
+    /// when a coarse NZ Topo tile changes map), else uploads it as [upload_image] does.
+    pub fn replace_image(&mut self, id: TileId, rgba: &[u8]) -> Result<(), UploadError> {
+        if rgba.len() != 256 * 256 * 4 {
+            return Err(UploadError::InvalidImagery);
+        }
+        let Some(tile) = self.images.get(&id) else {
+            return self.upload_image(id, rgba);
+        };
+        let (texture, layer) = match &tile.array {
+            Some(slot) => (slot.texture(), slot.layer),
+            None => (tile._texture.clone(), 0),
+        };
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: 0, y: 0, z: layer },
+                aspect: wgpu::TextureAspect::All,
+            },
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(1024),
+                rows_per_image: Some(256),
+            },
+            wgpu::Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
+        );
+        self.mipmaps
+            .generate_layer(&self.device, &self.queue, &texture, rgba, layer);
+        self.touch_image(id);
+        Ok(())
+    }
     pub fn upload_image(&mut self, id: TileId, rgba: &[u8]) -> Result<(), UploadError> {
         if rgba.len() != 256 * 256 * 4 {
             return Err(UploadError::InvalidImagery);

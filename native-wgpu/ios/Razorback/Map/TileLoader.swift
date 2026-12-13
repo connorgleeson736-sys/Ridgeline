@@ -385,8 +385,9 @@ final class TileLoader {
             op.cancel(); jobs[source] = nil
         }
         let now = Date()
+        followTopo(wanted)
         for (source, rank) in wanted.sortedBy({ $0.1 }) {
-            if jobs[source] != nil || resident(source) { continue }
+            if jobs[source] != nil || resident(source) && !topoStale(source) { continue }
             // Finished before (the RAM tile cache): ready again with no work.
             if let kept = ramTiles.get(source) {
                 if !ready.contains(where: { $0.source == source }) { ready.append(Ready(source: source, bytes: kept)) }
@@ -399,6 +400,26 @@ final class TileLoader {
             if let retry = failures[source], retry > now { continue }
             schedule(source, rank < 8 ? .veryHigh : rank < 64 ? .high : .normal)
         }
+    }
+    // ---- NZ Topo's coarse tiles (TopoLayers.layer's low50) ----
+    /// For each coarse NZ Topo tile handed to the renderer: whether it came from Topo50 (the
+    /// view then at Topo50's zooms) or Topo250. One from the other map than the view's now is
+    /// fetched again; it stays on screen until its replacement is uploaded over it.
+    private var topoDrawn: [TileId: Bool] = [:]
+    private func topoCoarse(_ source: Source) -> Bool {
+        !source.geometry && settings.base == .TOPO && source.id.z < TopoLayers.firstTopo50(settings.topoSwitch, density)
+    }
+    private func topoStale(_ source: Source) -> Bool { topoCoarse(source) && topoDrawn[source.id] != imagery.topoLow50 }
+    /// Under the lock. Follows the view across Topo50's first zoom: coarse tiles of the other
+    /// map leave the RAM cache and the ready list, their downloads stop, and the request
+    /// fetches them from the view's map.
+    private func followTopo(_ wanted: [(Source, Int)]) {
+        let low = settings.base == .TOPO && (wanted.filter { !$0.0.geometry }.map { $0.0.id.z }.max() ?? 0) >= TopoLayers.firstTopo50(settings.topoSwitch, density)
+        if low == imagery.topoLow50 { return }
+        imagery.topoLow50 = low
+        ramTiles.removeAll { topoCoarse($0) }
+        ready.removeAll { topoCoarse($0.source) }
+        for (source, op) in jobs where topoCoarse(source) { op.cancel(); jobs[source] = nil }
     }
     /// Under the lock.
     private func schedule(_ source: Source, _ priority: Operation.QueuePriority) {
@@ -454,11 +475,11 @@ final class TileLoader {
         }
     }
     private func load(_ source: Source, _ op: Operation) {
-        lock.lock(); let generation = generations[source.geometry]!; lock.unlock()
+        lock.lock(); let generation = generations[source.geometry]!; let low = imagery.topoLow50; lock.unlock()
         do {
             let bytes = source.geometry ? try geometry(source.id, op) : try image(source.id)
             lock.lock()
-            if generations[source.geometry]! != generation {
+            if generations[source.geometry]! != generation || topoCoarse(source) && low != imagery.topoLow50 {
                 // Made for the map before a style change: dropped.
                 if jobs[source] === op { jobs[source] = nil }
                 lock.unlock()
@@ -512,7 +533,7 @@ final class TileLoader {
         lock.lock()
         for (source, op) in jobs where source.geometry ? geometry : images { op.cancel(); jobs[source] = nil }
         if geometry { generations[true]! += 1 }
-        if images { generations[false]! += 1 }
+        if images { generations[false]! += 1; topoDrawn.removeAll() }
         // The RAM tile cache holds the old map's tiles under the same names.
         if geometry || images { ramTiles.removeAll { $0.geometry ? geometry : images } }
         warm = warm.filter { !($0.geometry ? geometry : images) }; warmFor = nil
@@ -533,6 +554,10 @@ final class TileLoader {
         for r in ready { let rank = uploadRanks[r.source] ?? Int.max - 1; if best == nil || rank < bestRank { best = r; bestRank = rank } }
         return best
     }
+    /// [source]'s tile went up to the renderer: a coarse NZ Topo one records its map.
+    func drawn(_ source: Source) { lock.lock(); if topoCoarse(source) { topoDrawn[source.id] = imagery.topoLow50 }; lock.unlock() }
+    /// [source]'s ready tile replaces one of the other NZ Topo map already on screen.
+    func replaces(_ source: Source) -> Bool { lock.lock(); defer { lock.unlock() }; return topoStale(source) }
     /// Removes [source]'s finished tile (after its upload, or when it is not wanted).
     func takeReady(_ source: Source) { lock.lock(); ready.removeAll { $0.source == source }; lock.unlock() }
     func take(_ limit: Int) -> [Ready] {

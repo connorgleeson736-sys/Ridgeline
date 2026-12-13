@@ -114,20 +114,22 @@ final class FrameWorker {
         func elapsed() -> Int64 { Int64(DispatchTime.now().uptimeNanoseconds - uploadStart) }
         while let tile = loader.peekReady() {
             // A tile loaded ahead goes up only into spare room, never in place of the view's.
-            if result.resident.contains(tile.source) || (loader.isWarm(tile.source) && FrameWorker.room(result.resident, tile.source.geometry) <= 2) { loader.takeReady(tile.source); continue }
+            if result.resident.contains(tile.source) && !loader.replaces(tile.source) || (loader.isWarm(tile.source) && FrameWorker.room(result.resident, tile.source.geometry) <= 2) { loader.takeReady(tile.source); continue }
             let kind: UploadAdmission.Kind = tile.source.geometry ? .geometry : .image
             let index = tile.source.geometry ? job.coverage.geometry : job.coverage.images
             let urgent = !index.complete(tile.source.id, allowAncestors: true)
             let now = Int64(DispatchTime.now().uptimeNanoseconds)
             let minimum = !job.stationary && !urgent && admission.movementMinimum(kind, elapsed(), count, bytes, tile.bytes.count, backlog, geometryThisFrame, imagesThisFrame, now)
             if !minimum && !admission.allows(kind, elapsed(), count, bytes, tile.bytes.count, allowance, backlog, urgent: urgent, starvedIdle: job.stationary) { result.moreWaiting = true; break }
-            loader.takeReady(tile.source)
+            let replace = !tile.source.geometry && loader.replaces(tile.source)
+            loader.takeReady(tile.source); loader.drawn(tile.source)
             let id = tile.source.id
             let began = elapsed()
             // The renderer only reads the tile: no copy of its bytes.
             let status = tile.bytes.withUnsafeBytes { raw -> Int32 in
                 let p = UnsafeMutablePointer(mutating: raw.bindMemory(to: UInt8.self).baseAddress)
                 return tile.source.geometry ? rl_upload_geometry_result(handle, Int32(id.z), Int32(id.x), Int32(id.y), p, raw.count)
+                    : replace ? rl_replace_image_result(handle, Int32(id.z), Int32(id.x), Int32(id.y), p, raw.count)
                     : rl_upload_image_result(handle, Int32(id.z), Int32(id.x), Int32(id.y), p, raw.count)
             }
             admission.uploaded(kind, elapsed() - began)

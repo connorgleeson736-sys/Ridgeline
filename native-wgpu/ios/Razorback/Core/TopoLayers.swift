@@ -24,6 +24,8 @@ enum TopoLayers {
     static func firstTopo50(_ switchZoom: Float, _ density: Double) -> Int {
         !switchZoom.isFinite ? LINZ_FIRST_TOPO50 : round(tileZoom(Double(switchZoom), density))
     }
-    /// The LINZ tile set for a Topo tile at zoom [z].
-    static func layer(_ z: Int, _ switchZoom: Float, _ density: Double) -> String { z >= firstTopo50(switchZoom, density) ? TOPO50 : TOPO250 }
+    /// The LINZ tile set for a Topo tile at zoom [z]. [low50]: the view is at Topo50's zooms,
+    /// so its coarser tiles (distant ground when tilted, the backdrop shown while new ground
+    /// loads) are Topo50 too, never a patch of Topo250.
+    static func layer(_ z: Int, _ switchZoom: Float, _ density: Double, low50: Bool = false) -> String { low50 || z >= firstTopo50(switchZoom, density) ? TOPO50 : TOPO250 }
 }

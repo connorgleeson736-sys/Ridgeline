@@ -24,6 +24,8 @@ internal object TopoLayers {
     /** First tile zoom drawn from Topo50 for a chosen switch (NaN: LINZ's own). */
     fun firstTopo50(switch:Float,density:Double):Int=
         if(!switch.isFinite())LINZ_FIRST_TOPO50 else Math.round(tileZoom(switch.toDouble(),density)).toInt()
-    /** The LINZ tile set for a Topo tile at zoom [z]. */
-    fun layer(z:Int,switch:Float,density:Double)=if(z>=firstTopo50(switch,density))TOPO50 else TOPO250
+    /** The LINZ tile set for a Topo tile at zoom [z]. [low50]: the view is at Topo50's
+     * zooms, so its coarser tiles (distant ground when tilted, the backdrop shown while new
+     * ground loads) are Topo50 too, never a patch of Topo250. */
+    fun layer(z:Int,switch:Float,density:Double,low50:Boolean=false)=if(low50||z>=firstTopo50(switch,density))TOPO50 else TOPO250
 }

@@ -22,6 +22,8 @@ object NativeBridge {
  @JvmStatic external fun uploadPlaneResult(handle:Long,z:Int,x:Int,y:Int):Int
  @JvmStatic external fun uploadGeometryResult(handle:Long,z:Int,x:Int,y:Int,data:ByteBuffer):Int
  @JvmStatic external fun uploadImageResult(handle:Long,z:Int,x:Int,y:Int,data:ByteBuffer):Int
+ /** Writes new pixels over an image tile already held (a coarse NZ Topo tile changing map), else uploads it. */
+ @JvmStatic external fun replaceImageResult(handle:Long,z:Int,x:Int,y:Int,data:ByteBuffer):Int
  @JvmStatic external fun uploadResult(handle:Long,z:Int,x:Int,y:Int,heights:ByteBuffer,rgba:ByteBuffer):Int
  @JvmStatic external fun demand(handle:Long,input:ByteBuffer):Boolean
  @JvmStatic external fun residency(handle:Long,output:ByteBuffer):Boolean

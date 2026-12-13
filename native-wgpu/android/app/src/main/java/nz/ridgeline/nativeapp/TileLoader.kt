@@ -296,9 +296,27 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     private fun upload(source:Source,data:ByteBuffer) {
         val id=source.id
         if(source.geometry)view.uploadGeometry(id.z,id.x,id.y,data,plane=data===cartographicPlane)
-        else view.uploadImage(id.z,id.x,id.y,data)
+        else{val coarse=topoCoarse(source);view.uploadImage(id.z,id.x,id.y,data,replace=coarse&&topoDrawn[id]!=null&&topoDrawn[id]!=imagery.topoLow50);if(coarse)topoDrawn[id]=imagery.topoLow50}
     }
-    private fun resident(source:Source)=view.isResident(source.id.gpu(),source.geometry)
+    private fun resident(source:Source)=!topoStale(source)&&view.isResident(source.id.gpu(),source.geometry)
+    // ---- NZ Topo's coarse tiles (TopoLayers.layer's low50) ----
+    /** For each coarse NZ Topo tile drawn: whether it came from Topo50 (the view then at
+     * Topo50's zooms) or Topo250. A tile drawn from the other map than the view's now is
+     * fetched again; it stays on screen until its replacement is uploaded over it. */
+    private val topoDrawn=ConcurrentHashMap<Id,Boolean>()
+    private val density get()=context.resources.displayMetrics.density.toDouble()
+    private fun topoCoarse(source:Source)=!source.geometry&&mapSettings.state.base==MapSettings.Base.TOPO&&source.id.z<TopoLayers.firstTopo50(mapSettings.state.topoSwitch,density)
+    private fun topoStale(source:Source)=topoCoarse(source)&&topoDrawn[source.id]!=imagery.topoLow50
+    /** Follows the view across Topo50's first zoom: coarse tiles of the other map leave
+     * the memory cache, their downloads stop, and the plan fetches them from the view's map. */
+    private fun followTopo(ranked:Map<Source,Int>){
+        val state=mapSettings.state
+        val low=state.base==MapSettings.Base.TOPO&&(ranked.keys.filter{!it.geometry}.maxOfOrNull{it.id.z}?:0)>=TopoLayers.firstTopo50(state.topoSwitch,density)
+        if(low==imagery.topoLow50)return
+        imagery.topoLow50=low
+        synchronized(ready){val it=ready.entries.iterator();while(it.hasNext()){val row=it.next();if(topoCoarse(row.key)){readyBytes-=row.value.capacity();it.remove()}}}
+        for(task in jobs.values)if(topoCoarse(task.source))task.cancel()
+    }
     // Provisional terrain interiors currently staged, one owner task per tile.
     private val interiorOwners=ConcurrentHashMap<Source,Task>()
     companion object{
@@ -344,6 +362,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         private val finished=java.util.concurrent.atomic.AtomicBoolean(false)
         val consumer=transport.consumer(priority,speculative,imagery=!source.geometry)
         private val imageryGeneration=preferences.getLong("imageryGeneration",0)
+        /** The map coarse NZ Topo tiles came from when this started (TileLoader.followTopo). */
+        private val topoLow=imagery.topoLow50
         private val terrainMode=mapSettings.state.let{it.threeD to it.needsElevation()}
         val local=localImages.consumer(priority+if(speculative)10000 else 0)
         fun localInput(key:String,read:()->ByteArray?)=local.acquire("$imageryGeneration:$key",read)
@@ -384,7 +404,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 val data=try{val loaded=if(source.geometry)loadGeometry(source.id)else loadImage(source.id);checkPreparation();loaded}catch(ready:PreparedAvailable){ready.data}
                 preparation.checkpoint();failures.remove(source)
                 synchronized(ready){
-                    if(!eligible()||!source.geometry&&imageryGeneration!=preferences.getLong("imageryGeneration",0))throw PreparationAborted()
+                    if(!eligible()||!source.geometry&&imageryGeneration!=preferences.getLong("imageryGeneration",0)||topoCoarse(source)&&topoLow!=imagery.topoLow50)throw PreparationAborted()
                     ready.put(source,data)?.let{readyBytes-=it.capacity()};readyBytes+=data.capacity();trimReady()
                     if((source in wanted||source in warmWanted)&&!resident(source))upload(source,data)
                 }
@@ -492,6 +512,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         val needed=if(standIns.isEmpty())emptyMap() else CachedFallback.neededStandIns(standIns,plan.ranked.keys,{it.id.gpu()},{a,b->a.geometry==b.geometry})
         standIns.keys.retainAll(needed.keys)
         val ranked=if(needed.isEmpty())plan.ranked else LinkedHashMap(plan.ranked).also{m->for((s,r)in needed)m.merge(s,r){a,b->minOf(a,b)}}
+        followTopo(ranked)
         val prior=previousPose
         // Publish the whole camera generation before any freed network slot
         // is reused. Only memory lookups, queue operations and async scheduling
@@ -529,7 +550,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 val fallback=source in fallbackSources&&!standIns.containsKey(source)
                 // NZ Topo prints different maps per zoom (Topo250 out, Topo50 in):
                 // finer resident tiles never stand in for a wanted coarser one.
-                if(if(!source.geometry&&mapSettings.state.base==MapSettings.Base.TOPO)view.hasResidentTile(source.id.gpu(),false)else view.hasResidentCoverage(source.id.gpu(),source.geometry,!fallback))continue
+                if(!topoStale(source)&&if(!source.geometry&&mapSettings.state.base==MapSettings.Base.TOPO)view.hasResidentTile(source.id.gpu(),false)else view.hasResidentCoverage(source.id.gpu(),source.geometry,!fallback))continue
                 val old=synchronized(ready){ready[source]};if(old!=null){upload(source,old);continue}
                 if(source.geometry&&!mapSettings.state.needsElevation()){
                     val data=cartographicPlane
@@ -763,7 +784,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         clearWarm()
         synchronized(compositionLock){preferences.edit().putLong("imageryGeneration",preferences.getLong("imageryGeneration",0)+1).apply();compositionStore=null}
         synchronized(ready){val iter=ready.entries.iterator();while(iter.hasNext()){val row=iter.next();if(!row.key.geometry){readyBytes-=row.value.capacity();iter.remove()}}}
-        transport.invalidate();failures.clear();view.clearImages();cameraChanged()
+        transport.invalidate();failures.clear();topoDrawn.clear();view.clearImages();cameraChanged()
     }
     private fun demPixels(data: ByteArray): FloatArray {
         val options = BitmapFactory.Options().apply {

@@ -75,6 +75,10 @@ pub unsafe extern "C" fn rl_upload_image_result(handle: i64, z: i32, x: i32, y: 
     unsafe { session::upload_image_result(handle, z, x, y, Buf::new(data, data_len)) }
 }
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rl_replace_image_result(handle: i64, z: i32, x: i32, y: i32, data: *mut u8, data_len: usize) -> i32 {
+    unsafe { session::replace_image_result(handle, z, x, y, Buf::new(data, data_len)) }
+}
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rl_upload_result(handle: i64, z: i32, x: i32, y: i32, heights: *mut u8, heights_len: usize, rgba: *mut u8, rgba_len: usize) -> i32 {
     unsafe { session::upload_result(handle, z, x, y, Buf::new(heights, heights_len), Buf::new(rgba, rgba_len)) }
 }

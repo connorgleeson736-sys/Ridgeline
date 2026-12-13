@@ -263,7 +263,9 @@ internal class NativeImagery(
         checkPreparation()
         alternate(z,x,y)?.let{url->val ez=alternateZoom(z)
             // A Topo tile not to be had (offline): LINZ's combined map, as regions saved before the choice hold it.
-            val bytes=try{fetch(url)}catch(e:Exception){val combined=combinedTopo(url)?:throw e;try{fetch(combined)}catch(_:Exception){throw e}}
+            val bytes=try{fetch(url)}catch(e:Exception){
+                val coarse=topo250(url)?.takeIf{ez<TopoLayers.firstTopo50(settings().topoSwitch,density)}
+                coarse?.let{runCatching{fetch(it)}.getOrNull()}?:run{val combined=combinedTopo(coarse?:url)?:throw e;try{fetch(combined)}catch(_:Exception){throw e}}}
             return bitmap(bytes).using{source->if(z<=ez)fromBitmap(source)else crop(source,x,y,1 shl(z-ez)).using(fromBitmap)}}
         val selected=plan(z,x,y);val factor=selected.factor;val coarse=selected.coarse;val entry=selected.entry;val mode=selected.mode
         if(mode=="linz") return base(z,x,y).using(fromBitmap)
@@ -301,7 +303,11 @@ internal class NativeImagery(
      * (LINZ's z18 is its own 2x upscale of z17); Esri imagery stops at z18. */
     private val density=context.resources.displayMetrics.density.toDouble()
     /** NZ Topo's tile at zoom [z]: Topo250 or Topo50 by the chosen switch (TopoLayers). */
-    internal fun topoUrl(z:Int,x:Int,y:Int)=linz(z,x,y).replace("/aerial/","/${TopoLayers.layer(z,settings().topoSwitch,density)}/")
+    internal fun topoUrl(z:Int,x:Int,y:Int)=linz(z,x,y).replace("/aerial/","/${TopoLayers.layer(z,settings().topoSwitch,density,topoLow50)}/")
+    /** The view is at Topo50's zooms: coarser NZ Topo tiles come from Topo50 as well (TopoLayers.layer). */
+    @Volatile var topoLow50=false
+    /** A coarse Topo50 tile not to be had (offline: downloads keep Topo250 there): the Topo250 one. */
+    private fun topo250(url:String)=if(topoLow50&&"/${TopoLayers.TOPO50}/" in url)url.replace("/${TopoLayers.TOPO50}/","/${TopoLayers.TOPO250}/")else null
     private fun combinedTopo(url:String)=if("/${TopoLayers.TOPO50}/" in url||"/${TopoLayers.TOPO250}/" in url)url.replace(Regex("/nz-topo(50|250)-new-zealand-mainland-gridless/"),"/${TopoLayers.COMBINED}/")else null
     private fun alternateZoom(z:Int)=minOf(z,if(settings().base==MapSettings.Base.TOPO)TOPO_MAX_ZOOM else 18)
     private fun alternate(z:Int,x:Int,y:Int):String?{

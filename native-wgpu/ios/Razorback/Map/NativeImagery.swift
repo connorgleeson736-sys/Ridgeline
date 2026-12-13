@@ -216,7 +216,14 @@ final class NativeImagery {
     private func esri(_ z: Int, _ x: Int, _ y: Int) -> String { "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/\(z)/\(y)/\(x)" }
     private func alternateZoom(_ z: Int) -> Int { min(z, settings().base == .TOPO ? TOPO_MAX_ZOOM : 18) }
     /// NZ Topo's tile at zoom [z]: Topo250 or Topo50 by the chosen switch (TopoLayers).
-    func topoUrl(_ z: Int, _ x: Int, _ y: Int) -> String { linz(z, x, y).replacingOccurrences(of: "/aerial/", with: "/\(TopoLayers.layer(z, settings().topoSwitch, density))/") }
+    func topoUrl(_ z: Int, _ x: Int, _ y: Int) -> String { linz(z, x, y).replacingOccurrences(of: "/aerial/", with: "/\(TopoLayers.layer(z, settings().topoSwitch, density, low50: topoLow50))/") }
+    /// The view is at Topo50's zooms: coarser NZ Topo tiles come from Topo50 as well (TopoLayers.layer).
+    var topoLow50: Bool {
+        get { lowLock.lock(); defer { lowLock.unlock() }; return low50 }
+        set { lowLock.lock(); low50 = newValue; lowLock.unlock() }
+    }
+    private var low50 = false
+    private let lowLock = NSLock()
     private func alternate(_ z: Int, _ x: Int, _ y: Int) -> String? {
         let mode = settings().base
         if mode == .LINZ { return nil }
@@ -250,7 +257,13 @@ final class NativeImagery {
         precondition((0...22).contains(z))
         if let url = alternate(z, x, y) {
             let ez = alternateZoom(z)
-            let source = try tile(try fetch(url))
+            let bytes: Data
+            do { bytes = try fetch(url) } catch {
+                // A coarse Topo50 tile not to be had (offline: downloads keep Topo250 there): the Topo250 one.
+                guard settings().base == .TOPO, ez < TopoLayers.firstTopo50(settings().topoSwitch, density), url.contains("/\(TopoLayers.TOPO50)/") else { throw error }
+                bytes = try fetch(url.replacingOccurrences(of: "/\(TopoLayers.TOPO50)/", with: "/\(TopoLayers.TOPO250)/"))
+            }
+            let source = try tile(bytes)
             return z <= ez ? try draw(source) : try draw(source, x, y, 1 << (z - ez))
         }
         let p = plan(z, x, y)
