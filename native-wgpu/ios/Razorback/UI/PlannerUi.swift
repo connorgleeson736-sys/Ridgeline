@@ -583,7 +583,10 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         let results = NativeUi.column(); results.isHidden = true; searchResults = results
         let scroll = UIScrollView(); let inner = NativeUi.column()
         let regions = NativeUi.column(), waypointBox = NativeUi.column()
-        inner.addArrangedSubview(results); inner.addArrangedSubview(list); inner.addArrangedSubview(waypointBox); inner.addArrangedSubview(regions)
+        // No saved routes: what goes here, and a button to start one.
+        let empty = NativeUi.emptyState(.route, "No saved routes yet", "Plan a route by tapping points on the map, or import a GPX file. Saved routes show here.", "Plan a route") { [weak self] in self?.newRoute() }
+        empty.isHidden = true; routesEmpty = empty
+        inner.addArrangedSubview(results); inner.addArrangedSubview(list); inner.addArrangedSubview(empty); inner.addArrangedSubview(waypointBox); inner.addArrangedSubview(regions)
         scroll.pin(inner, top: 0, leading: 0, bottom: 0, trailing: 0); inner.widthAnchor.constraint(equalTo: scroll.widthAnchor).isActive = true
         scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
         column.addArrangedSubview(scroll)
@@ -599,10 +602,11 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             }
             buttonsWrap?.isHidden = self.combineFrom != nil; list?.isHidden = offline; waypointBox?.isHidden = offline || waypointBox?.arrangedSubviews.isEmpty != false
             regions?.isHidden = !offline
+            self.showRoutesEmpty()
             self.showUnfinished()
         }
         applyTab()
-        routesContent = [buttonsWrap, tabsWrap, list, waypointBox, regions]
+        routesContent = [buttonsWrap, tabsWrap, list, empty, waypointBox, regions]
         loadSearch()
         let width = min(300, root.bounds.width - 64)
         overlay.pin(sidebar, top: 10, leading: 10, bottom: 10, width: width, guide: overlay.safeAreaLayoutGuide)
@@ -730,6 +734,13 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         combineBanner?.superview?.superview?.isHidden = first == nil
         if let f = first { combineBanner?.text = "Combine \(f.name) with…" }
         routesButtons?.isHidden = from != nil
+        showRoutesEmpty()
+    }
+    private weak var routesEmpty: UIView?
+    /// The empty Routes tab's note: on that tab, not searching, with no saved routes.
+    private func showRoutesEmpty() {
+        let hidden = !searchQuery.isBlank || preferences.bool(forKey: "offlineTab") || !controller.state.records.isEmpty
+        if routesEmpty?.isHidden != hidden { routesEmpty?.isHidden = hidden }
     }
     /// A route: its preview, name and length; tap to open it, ⋯ for the rest.
     private func makeCard(_ row: RouteSummary) -> Card {

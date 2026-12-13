@@ -88,6 +88,41 @@ enum NativeUi {
         f.setLocalizedDateFormatFromTemplate(cal.component(.year, from: then) == cal.component(.year, from: today) ? "dMMM" : "dMMMyyyy")
         return f.string(from: then)
     }
+    /// The empty lists' line icons.
+    enum EmptyIcon { case route, map }
+    /// An empty list's note: a grey line icon, a title, a line on what goes here and a button to start.
+    static func emptyState(_ icon: EmptyIcon, _ title: String, _ body: String, _ action: String, _ start: @escaping () -> Void) -> UIView {
+        let art = DrawnView { c, b in
+            let u = b.width / 24
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: b.minX + x * u, y: b.minY + y * u) }
+            c.setStrokeColor(dynamic(rgb(163, 170, 177), rgb(120, 126, 134)).cgColor); c.setLineWidth(1.6 * u); c.setLineCap(.round); c.setLineJoin(.round)
+            switch icon {
+            case .route:
+                c.strokeEllipse(in: CGRect(x: b.minX + 3 * u, y: b.minY + 16 * u, width: 4 * u, height: 4 * u))
+                c.strokeEllipse(in: CGRect(x: b.minX + 17 * u, y: b.minY + 4 * u, width: 4 * u, height: 4 * u))
+                c.move(to: p(7, 18)); c.addLine(to: p(13, 18))
+                c.addArc(center: p(13, 15), radius: 3 * u, startAngle: .pi / 2, endAngle: -.pi / 2, clockwise: true)
+                c.addLine(to: p(11, 12))
+                c.addArc(center: p(11, 9), radius: 3 * u, startAngle: .pi / 2, endAngle: -.pi / 2, clockwise: false)
+                c.addLine(to: p(17, 6))
+            case .map:
+                c.addLines(between: [p(3, 6), p(9, 4), p(15, 6), p(21, 4), p(21, 18), p(15, 20), p(9, 18), p(3, 20)]); c.closePath()
+                c.move(to: p(9, 4)); c.addLine(to: p(9, 18)); c.move(to: p(15, 6)); c.addLine(to: p(15, 20))
+            }
+            c.strokePath()
+        }
+        art.isAccessibilityElement = false
+        let heading = text(title, 14.5, bold: true); heading.textAlignment = .center
+        let note = text(body, 12.5, color: muted); note.textAlignment = .center
+        let button = self.button("＋  " + action, start); button.titleLabel?.font = font(12.5, bold: true)
+        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
+        let stack = UIStackView(arrangedSubviews: [art, heading, note, button]); stack.axis = .vertical; stack.alignment = .center
+        stack.setCustomSpacing(10, after: art); stack.setCustomSpacing(5, after: heading); stack.setCustomSpacing(14, after: note)
+        art.widthAnchor.constraint(equalToConstant: 40).isActive = true; art.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        let wrap = UIView(); wrap.pin(stack, top: 26, leading: 10, bottom: 16, trailing: 10)
+        for l in [heading, note] { l.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        return wrap
+    }
     static func column(spacing: CGFloat = 0) -> UIStackView {
         let s = UIStackView(); s.axis = .vertical; s.spacing = spacing; s.alignment = .fill
         return s

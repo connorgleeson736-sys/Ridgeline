@@ -62,6 +62,33 @@ internal object NativeUi {
             days<=0->"today";days==1->"yesterday";days<7->"$days days ago"
             else->java.text.SimpleDateFormat(if(year)"d MMM" else "d MMM yyyy",java.util.Locale.getDefault()).format(java.util.Date(millis))}
     }
+    /** An empty list's note: a grey line icon, a title, a line on what goes here and a button to start. */
+    fun emptyState(context:Context,icon:EmptyIcon.Kind,title:String,body:String,action:String,start:()->Unit)=column(context).apply{
+        gravity=android.view.Gravity.CENTER_HORIZONTAL;setPadding(dp(context,10),dp(context,26),dp(context,10),dp(context,16))
+        addView(View(context).apply{background=EmptyIcon(icon);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(dp(context,40),dp(context,40)))
+        addView(text(context,title,14.5f).apply{setTypeface(null,Typeface.BOLD);gravity=android.view.Gravity.CENTER;setPadding(0,dp(context,10),0,0)})
+        addView(text(context,body,12.5f).apply{setTextColor(muted);gravity=android.view.Gravity.CENTER;setLineSpacing(0f,1.15f);setPadding(0,dp(context,5),0,0)})
+        addView(button(context,"＋  $action",action=start).apply{textSize=12.5f;setTypeface(null,Typeface.BOLD);setPadding(dp(context,16),0,dp(context,16),0)},LinearLayout.LayoutParams(-2,dp(context,40)).apply{topMargin=dp(context,14)})
+    }
+    /** The empty lists' line icons (24-unit box, grey). */
+    class EmptyIcon(private val kind:Kind):android.graphics.drawable.Drawable(){
+        enum class Kind{ROUTE,MAP}
+        private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{style=android.graphics.Paint.Style.STROKE;strokeCap=android.graphics.Paint.Cap.ROUND;strokeJoin=android.graphics.Paint.Join.ROUND}
+        override fun draw(canvas:android.graphics.Canvas){
+            val b=bounds;val u=b.width()/24f;canvas.save();canvas.translate(b.left.toFloat(),b.top.toFloat());canvas.scale(u,u)
+            paint.color=if(dark)Color.rgb(120,126,134) else Color.rgb(163,170,177);paint.strokeWidth=1.6f
+            val path=android.graphics.Path()
+            when(kind){
+                Kind.ROUTE->{canvas.drawCircle(5f,18f,2f,paint);canvas.drawCircle(19f,6f,2f,paint)
+                    path.moveTo(7f,18f);path.lineTo(13f,18f);path.arcTo(10f,12f,16f,18f,90f,-180f,false);path.lineTo(11f,12f);path.arcTo(8f,6f,14f,12f,90f,180f,false);path.lineTo(17f,6f)}
+                Kind.MAP->{path.moveTo(3f,6f);path.lineTo(9f,4f);path.lineTo(15f,6f);path.lineTo(21f,4f);path.lineTo(21f,18f);path.lineTo(15f,20f);path.lineTo(9f,18f);path.lineTo(3f,20f);path.close()
+                    path.moveTo(9f,4f);path.lineTo(9f,18f);path.moveTo(15f,6f);path.lineTo(15f,20f)}
+            }
+            canvas.drawPath(path,paint);canvas.restore()
+        }
+        override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:android.graphics.ColorFilter?){}
+        @Deprecated("Drawable API") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
+    }
     fun column(context:Context)=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL}
     fun space(parent:LinearLayout,height:Int=10){parent.addView(View(parent.context),LinearLayout.LayoutParams(1,dp(parent.context,height)))}
     fun divider(parent:LinearLayout){parent.addView(View(parent.context).apply{setBackgroundColor(line)},LinearLayout.LayoutParams(-1,dp(parent.context,1)).apply{topMargin=dp(parent.context,10);bottomMargin=dp(parent.context,10)})}

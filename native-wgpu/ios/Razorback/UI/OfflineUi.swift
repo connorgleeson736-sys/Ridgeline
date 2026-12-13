@@ -1203,7 +1203,13 @@ final class OfflineUi: NSObject {
                 let wrap = UIView(); wrap.pin(heading, top: 16, leading: 0, bottom: 2, trailing: 0); list.addArrangedSubview(wrap)
                 for d in saved { list.addArrangedSubview(self.draftCard(d, close)) }
             }
-            if rows.isEmpty { return }
+            if rows.isEmpty {
+                // Nothing saved: what goes here, and a button to start a download.
+                if saved.isEmpty {
+                    list.addArrangedSubview(NativeUi.emptyState(.map, "No offline maps yet", "Download an area before you go. The map, terrain and track weather then work with no signal.", "Download an area") { [weak self] in close(); self?.startRegion() })
+                }
+                return
+            }
             let heading = NativeUi.text("Saved regions", 17, bold: true)
             let wrap = UIView(); wrap.pin(heading, top: 16, leading: 0, bottom: 2, trailing: 0); list.addArrangedSubview(wrap)
             for region in rows { list.addArrangedSubview(self.regionCard(region, close)) }

@@ -625,7 +625,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                 list.addView(NativeUi.text(activity,"Drafts",17f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setPadding(0,dp(16),0,dp(2))})
                 for(d in saved)list.addView(draftCard(d,close))
             }
-            if(rows.isEmpty())return@regions
+            if(rows.isEmpty()){
+                // Nothing saved: what goes here, and a button to start a download.
+                if(saved.isEmpty())list.addView(NativeUi.emptyState(activity,NativeUi.EmptyIcon.Kind.MAP,"No offline maps yet","Download an area before you go. The map, terrain and track weather then work with no signal.","Download an area"){close();startRegion()})
+                return@regions
+            }
             list.addView(NativeUi.text(activity,"Saved regions",17f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setPadding(0,dp(16),0,dp(2))})
             for(region in rows)list.addView(regionCard(region,close))
         }

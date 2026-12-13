@@ -343,7 +343,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         if(stamp!=profileFocus)requestProfile(state.points,true,false)
     }
     fun newRoute(){dismissDrawer();controller.newRoute()}
-    fun dismissDrawer():Boolean{val view=drawer?:return false;combineFrom=null;combineBanner=null;routesButtons=null;root.removeView(view);drawer=null;drawerList=null;searchResults=null;routesContent=emptyList();main.removeCallbacks(searchRun);drawerStamp=null;drawerCards.clear();combineButton=null;closeAllButton=null;return true}
+    fun dismissDrawer():Boolean{val view=drawer?:return false;combineFrom=null;combineBanner=null;routesButtons=null;root.removeView(view);drawer=null;drawerList=null;searchResults=null;routesContent=emptyList();routesEmpty=null;main.removeCallbacks(searchRun);drawerStamp=null;drawerCards.clear();combineButton=null;closeAllButton=null;return true}
     private fun fitOpened(){
         val state=controller.state;val all=ArrayList<Coordinate>();all.addAll(state.points)
         for(id in state.opened)if(id!=state.id)passive[id]?.let(all::addAll)
@@ -525,7 +525,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         val regions=NativeUi.column(activity)
         // Waypoints under the saved routes (Routes tab).
         val waypointBox=NativeUi.column(activity)
-        sidebar.addView(ScrollView(activity).apply{addView(NativeUi.column(activity).apply{addView(results);addView(drawerList);addView(waypointBox);addView(regions)})},LinearLayout.LayoutParams(-1,0,1f))
+        // No saved routes: what goes here, and a button to start one.
+        val empty=NativeUi.emptyState(activity,NativeUi.EmptyIcon.Kind.ROUTE,"No saved routes yet","Plan a route by tapping points on the map, or import a GPX file. Saved routes show here.","Plan a route"){newRoute()}.apply{visibility=View.GONE};routesEmpty=empty
+        sidebar.addView(ScrollView(activity).apply{addView(NativeUi.column(activity).apply{addView(results);addView(drawerList);addView(empty);addView(waypointBox);addView(regions)})},LinearLayout.LayoutParams(-1,0,1f))
         savedWaypoints(waypointBox){dismissDrawer()}
         savedRegions(regions){dismissDrawer()}
         val list=drawerList!!
@@ -535,12 +537,13 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
                 v.background=if(on)NativeUi.background(activity,NativeUi.ink,8) else NativeUi.pressable(activity,null)}
             list.visibility=if(offline)View.GONE else View.VISIBLE;waypointBox.visibility=list.visibility
             regions.visibility=if(offline)View.VISIBLE else View.GONE
+            showRoutesEmpty()
             showUnfinished()
         }
         routesTabView.setOnClickListener{preferences.edit().putBoolean("offlineTab",false).apply();applyTab()}
         offlineTabView.setOnClickListener{preferences.edit().putBoolean("offlineTab",true).apply();applyTab()}
         applyTab()
-        routesContent=listOf(buttons,tabs,list,regions)
+        routesContent=listOf(buttons,tabs,list,empty,regions)
         loadSearch()
         overlay.addView(sidebar,FrameLayout.LayoutParams(minOf(dp(300),activity.resources.displayMetrics.widthPixels-dp(64)),-1,Gravity.START).apply{setMargins(dp(10),dp(10),0,dp(10))})
         // Above any bottom bar (they are raised 12 dp), as the layers panel: the menu
@@ -595,6 +598,13 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             (b.parent as? View)?.visibility=if(first!=null)View.VISIBLE else View.GONE
             if(first!=null)b.text="Combine ${first.name} with…"}
         routesButtons?.visibility=if(from!=null)View.GONE else View.VISIBLE
+        showRoutesEmpty()
+    }
+    private var routesEmpty:View?=null
+    /** The empty Routes tab's note: on that tab, not searching, with no saved routes. */
+    private fun showRoutesEmpty(){
+        val v=if(searchQuery.isBlank()&&!preferences.getBoolean("offlineTab",false)&&controller.state.records.isEmpty())View.VISIBLE else View.GONE
+        routesEmpty?.let{if(it.visibility!=v)it.visibility=v}
     }
     /** A route's ⋯: Close (when open), Rename, Combine with…, Export GPX and Delete. */
     private fun routeMenu(anchor:View,id:String){
