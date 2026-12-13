@@ -245,7 +245,7 @@ export function buildSeoPages({ here, appAssets, domain, mapHtml, tilesUrl = '' 
     // DOC's own summary of the walk, quoted (credited below).
     // Its 3D picture first: search results and shared links take it as the page's image.
     const shot = shotUrl(w.guid);
-    const article = `${shot ? `<img class="place-shot" src="${esc(shot)}" width="800" height="600" alt="${esc(w.name)} in 3D, its track highlighted">` : ''}${w.intro ? `<p class="intro">${esc(w.intro)}</p>` : ''}<h3>About ${esc(the(w.name))}</h3><p>${about}</p>
+    const article = `${shot ? `<img class="place-shot" src="${esc(shot)}" width="1000" height="1000" alt="${esc(w.name)} in 3D, its track highlighted">` : ''}${w.intro ? `<p class="intro">${esc(w.intro)}</p>` : ''}<h3>About ${esc(the(w.name))}</h3><p>${about}</p>
 ${w.huts.length ? `<h3>Huts on ${esc(the(w.name))}</h3>${linkList(w.huts.map((h) => `<li><a href="${hutUrl(h)}">${esc(h.name)}</a>${h.bookable ? ' <span class="muted">bookable</span>' : ''}</li>`))}` : ''}
 ${secs.length ? `<h3>On Te Araroa</h3>${linkList(secs.map((s) => `<li><a href="${taUrl(s)}">Section ${s.n}: ${esc(s.name)}</a></li>`))}` : ''}
 ${near.length ? `<h3>Walks nearby</h3>${linkList(near.map(([v, d]) => `<li><a href="${walkUrl(v)}">${esc(v.name)}</a> <span class="muted">${km(d)} away</span></li>`))}` : ''}
