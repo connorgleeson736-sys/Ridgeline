@@ -11,7 +11,7 @@ final class TerrainView: UIView {
     private var link: CADisplayLink?
     private var revision: Int64 = 0
     /// The camera (CameraPose's default: Aoraki/Mount Cook, as the Android app first opens).
-    var pose = CameraPose() { didSet { if pose != oldValue { cameraChanged = true; moved = CACurrentMediaTime(); onCamera() } } }
+    var pose = TerrainView.savedPose() { didSet { if pose != oldValue { cameraChanged = true; moved = CACurrentMediaTime(); onCamera() } } }
     /// When the camera last moved (idle preparation waits 0.65 s after it).
     private var moved = 0.0
     private var cameraChanged = true { didSet { if cameraChanged { requestFrame() } } }
@@ -512,6 +512,7 @@ final class TerrainView: UIView {
     /// Frames in a row that could not be shown, and when the renderer was last recreated.
     private var presentationFailures = 0, lastRecovery = 0.0
     private func suspend(background: Bool) {
+        savePose()
         suspended = true
         if background { rebuildWanted = true }
         link?.isPaused = true
@@ -585,6 +586,26 @@ final class TerrainView: UIView {
         rl_overlay_budget(handle, gb <= 3.2 ? 24 : gb <= 4.2 ? 40 : 48)
     }
     // ---- Power saving and resolution while moving (Layers > Advanced) ----
+    // ---- Where the map was, for the next start (TerrainView.kt cameraPreferences) ----
+    private static let cameraPreferences = UserDefaults(suiteName: "camera") ?? .standard
+    /// The camera saved when the app last left the screen; the default view if none, or
+    /// if what was saved is outside New Zealand or not a usable pose.
+    static func savedPose() -> CameraPose {
+        let p = cameraPreferences, d = CameraPose()
+        guard p.object(forKey: "lon") != nil else { return d }
+        let pose = CameraPose(longitude: p.double(forKey: "lon"), latitude: p.double(forKey: "lat"), zoom: p.double(forKey: "zoom"),
+                              bearing: p.float(forKey: "bearing"), pitch: p.float(forKey: "pitch"), elevation: p.float(forKey: "elevation"))
+        let ok = (165.0...180.0).contains(pose.longitude) && (-49.0 ... -33.0).contains(pose.latitude) && (4.0...19.0).contains(pose.zoom)
+            && pose.bearing.isFinite && (0...85).contains(pose.pitch) && pose.elevation.isFinite
+        return ok ? pose : d
+    }
+    /// Keeps the camera for the next start: whenever the app leaves the screen (closing it
+    /// from the app switcher gives no later chance), as Android's savePose.
+    func savePose() {
+        let p = TerrainView.cameraPreferences
+        p.set(pose.longitude, forKey: "lon"); p.set(pose.latitude, forKey: "lat"); p.set(pose.zoom, forKey: "zoom")
+        p.set(pose.bearing, forKey: "bearing"); p.set(pose.pitch, forKey: "pitch"); p.set(pose.elevation, forKey: "elevation")
+    }
     private static let displayPreferences = UserDefaults(suiteName: "display") ?? .standard
     /// Layers > Advanced > GPU textures: 0 automatic, 1 compatibility, 2 texture arrays
     /// (TerrainView.kt textureBackend); read when the renderer starts.
