@@ -51,10 +51,17 @@ export function attach(map, { compass, toast, store }) {
 
   // Safari's rotate gesture (two fingers turning on the trackpad). Its pinch arrives
   // as ctrlKey wheel events too, which MapLibre zooms with, so only the turn is used.
-  let startBearing = 0;
+  // On an iPhone or iPad the same events come from fingers on the screen, which
+  // MapLibre's own touch handler already pinches and turns (as on Android): there the
+  // turn is left alone, since jumpTo stops MapLibre's handlers and so cut the pinch off.
+  // preventDefault still keeps Safari from zooming the page itself.
+  let startBearing = 0, touches = 0;
+  const count = (e) => { touches = e.touches.length; };
+  for (const t of ['touchstart', 'touchend', 'touchcancel']) box.addEventListener(t, count, { capture: true, passive: true });
   box.addEventListener('gesturestart', (e) => { e.preventDefault(); startBearing = map.getBearing(); });
   box.addEventListener('gesturechange', (e) => {
     e.preventDefault();
+    if (touches > 0) return;
     if (Math.abs(e.rotation) > 2) map.jumpTo({ bearing: startBearing - e.rotation }, { originalEvent: e });
   });
   box.addEventListener('gestureend', (e) => e.preventDefault());

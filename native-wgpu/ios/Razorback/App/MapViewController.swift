@@ -215,8 +215,8 @@ final class MapViewController: UIViewController {
             self.mapTap(x, y)
         }
         planner.onProfilePoint = { terrain.inspect($0) }
-        planner.onMapCover = { [weak self] in self?.mapCover($0) }
-        planner.onMapInset = { terrain.bottomInset = Int(Double($0) * terrain.pixelScaleValue) }
+        planner.onMapCover = { [weak self] in self?.mapCover($0, strip: true) }
+        planner.onMapInset = { [weak self] in guard let self = self else { return }; terrain.bottomInset = Int(Double(self.belowSafeArea($0)) * terrain.pixelScaleValue) }
         sheet.onLine = { line, part in planner.highlightTrack(line, part) }
         sheet.onClosed = { [weak planner] in planner?.returnToRoute(); planner?.relayout() }
         sheet.saveRoute = { name, line in sheet.hide(); planner.importLine(name, line) }
@@ -269,7 +269,10 @@ final class MapViewController: UIViewController {
     /// The scale bar, "i" and credits ride on a sheet's top edge; the map's centre of
     /// perspective moves to the map above it.
     private var coverViews: [UIView] = []
-    private func mapCover(_ cover: CGFloat) {
+    /// The home strip under a bar pinned to the safe area's foot (the route and track
+    /// bars): their skirt covers it too, so the map they hide is that much taller.
+    private func belowSafeArea(_ h: CGFloat) -> CGFloat { h > 0 ? h + view.safeAreaInsets.bottom : 0 }
+    private func mapCover(_ cover: CGFloat, strip: Bool = false) {
         // Bars are measured from the safe area's foot, where the controls stand too: lifted
         // by the whole cover (less the home strip put the scale under the bar's top edge).
         let lift = max(0, cover)
@@ -277,7 +280,10 @@ final class MapViewController: UIViewController {
         // The scale bar is hidden with a sheet at its full stop (over 70% of the map).
         let hide = cover > view.bounds.height * 0.7
         if (scale.alpha == 0) != hide { UIView.animate(withDuration: 0.15) { self.scale.alpha = hide ? 0 : 1 } }
-        terrain.cover(Int(Double(cover) * terrain.pixelScaleValue))
+        // The map's covered height runs to the screen's foot: the route and track bars
+        // measure from the safe area's, and the strip beneath was left out (the centre
+        // of perspective sat that much low, framing behind the bar).
+        terrain.cover(Int(Double(strip ? belowSafeArea(cover) : cover) * terrain.pixelScaleValue))
     }
     private func wireTrackSheet(attribution: UIView, info: UIView) {
         let sheet = trackSheet!, terrain = self.terrain, scale = self.scale
@@ -288,8 +294,8 @@ final class MapViewController: UIViewController {
         // The scale bar, "i" and credits ride on the sheet's top edge; the map's centre
         // of perspective moves to the map above it.
         coverViews = [scale, info, attribution]
-        sheet.onCover = { [weak self] cover in self?.mapCover(cover) }
-        sheet.onInset = { terrain.bottomInset = Int(Double($0) * terrain.pixelScaleValue) }
+        sheet.onCover = { [weak self] cover in self?.mapCover(cover, strip: true) }
+        sheet.onInset = { [weak self] in guard let self = self else { return }; terrain.bottomInset = Int(Double(self.belowSafeArea($0)) * terrain.pixelScaleValue) }
         if let layers = terrain.layers {
             sheet.mapLine = { name, at, cb in layers.trackLine(name, at, cb) }
             sheet.walkRoute = { guid, page, cb in layers.walkRoute(guid, page, cb) }

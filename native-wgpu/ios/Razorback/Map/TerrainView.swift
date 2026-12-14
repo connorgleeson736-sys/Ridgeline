@@ -31,13 +31,17 @@ final class TerrainView: UIView {
         super.init(frame: .zero)
         loader.density = Double(UIScreen.main.scale)
         loader.prepare()
-        let raster = self.raster, loader = self.loader
+        let raster = self.raster, loader = self.loader, focus = self.surfaceFocus
         let deps = MapLayers.Dependencies(
             fetch: { url, rank, done in loader.layerFetch(url, rank, done) },
             vectorUrl: { loader.vectorUrl($0, $1, $2) },
             warm: { loader.warm($0) },
             settings: { loader.settings },
-            plan: { state, budget, target, maxZoom in TerrainView.planFocused(state, budget, target, maxZoom) },
+            plan: { state, budget, target, maxZoom in
+                // The ground under the view's centre (as Android's MapLayers): tilted over
+                // hills, the finest lines go where the picture is, not the sea-level pivot.
+                let f = focus.current(state.pose, state.width, state.height, state.scale, TerrainView.millis())
+                return TerrainView.planFocused(state, budget, target, maxZoom, f) },
             atlas: { raster.atlas($0) },
             nameFont: { assets.data(MapLayerRules.TA_FONT).flatMap { PaintedNameFont.font($0, "Te Araroa") } },
             assets: assets)
@@ -303,12 +307,12 @@ final class TerrainView: UIView {
     private(set) var teAraroa: TeAraroa?
 
     /// The renderer's overlay tiles for a tilted view (MapLayers' 3D selection), in points.
-    private static func planFocused(_ state: MapLayers.ViewState, _ budget: Int, _ target: Double, _ maxZoom: Int) -> [TileId] {
+    private static func planFocused(_ state: MapLayers.ViewState, _ budget: Int, _ target: Double, _ maxZoom: Int, _ focus: SurfaceFocus?) -> [TileId] {
         let w = Int32(max(1, (Double(state.width) / state.scale).rounded())), h = Int32(max(1, (Double(state.height) / state.scale).rounded()))
         var buffer = [UInt8](repeating: 0, count: 32 * 12)
         let p = state.pose
         let n = buffer.withUnsafeMutableBufferPointer { b in
-            rl_plan_focused(w, h, p.longitude, p.latitude, p.zoom, p.bearing, p.pitch, p.elevation, Int32(budget), target, Int32(maxZoom), 1.0, .nan, .nan, .nan, b.baseAddress, b.count)
+            rl_plan_focused(w, h, p.longitude, p.latitude, p.zoom, p.bearing, p.pitch, p.elevation, Int32(budget), target, Int32(maxZoom), 1.0, focus?.longitude ?? .nan, focus?.latitude ?? .nan, focus?.range ?? .nan, b.baseAddress, b.count)
         }
         let r = ByteReader(buffer)
         return (0..<Int(max(0, n))).map { TileId(Int(r.int(at: $0 * 12)), Int(r.int(at: $0 * 12 + 4)), Int(r.int(at: $0 * 12 + 8))) }
@@ -571,9 +575,14 @@ final class TerrainView: UIView {
         // Android's value on most phones (TerrainView.kt: memoryClass/2 up to 128): up to
         // 160 images and 192 terrain tiles within 128 images' and 192 heights' memory.
         rl_tile_budget(handle, Int32(TerrainView.tileBudget))
-        // The overlay texture pool from the device's memory (TerrainView.kt overlayLayers).
+        // The overlay texture pool (roads, tracks and other map lines are painted into
+        // one texture per visible image tile). Android's steps (TerrainView.kt
+        // overlayLayers) gave a 4 GB iPhone 24 MiB, about 62 tiles: tilted, and more so
+        // with higher imagery detail, the view had more image tiles than that, so tiles
+        // took the textures in turn and lines flickered or went missing. iPhones have no
+        // Android-style memory pressure at this size (16 MiB more), so one step up.
         let gb = Double(ProcessInfo.processInfo.physicalMemory) / Double(1 << 30)
-        rl_overlay_budget(handle, gb <= 3.2 ? 16 : gb <= 4.2 ? 24 : gb <= 6.2 ? 40 : 48)
+        rl_overlay_budget(handle, gb <= 3.2 ? 24 : gb <= 4.2 ? 40 : 48)
     }
     // ---- Power saving and resolution while moving (Layers > Advanced) ----
     private static let displayPreferences = UserDefaults(suiteName: "display") ?? .standard
@@ -863,7 +872,8 @@ final class TerrainView: UIView {
             let sample = surfaceFocus.needsSample(rendered, Int(w), Int(h), pixelScale, now, focusCoverDirty, gestures.active)
             if sample || shouldRecenter {
                 let point = centrePoint(w, h)
-                if surfaceFocus.update(rendered, Int(w), Int(h), pixelScale, now, point) { cameraChanged = true }
+                // A new focus replans the terrain and the map lines (Android: onCamera).
+                if surfaceFocus.update(rendered, Int(w), Int(h), pixelScale, now, point) { cameraChanged = true; layers?.refresh() }
                 focusCoverDirty = false
                 if shouldRecenter {
                     recenterPending = false
