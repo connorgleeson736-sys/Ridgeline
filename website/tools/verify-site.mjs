@@ -36,6 +36,13 @@ check(r.status === 200, `/js/${jsHash}/map/main.js (${r.status})`);
 check((r.headers.get('content-type') || '').includes('javascript'), `main.js is JavaScript (${r.headers.get('content-type')})`);
 check((r.headers.get('cache-control') || '').includes('immutable'), `main.js is cached for a year (${r.headers.get('cache-control')})`);
 
+const dataDir = readdirSync(join(here, 'dist/data')).find((d) => /^[0-9a-f]{10}$/.test(d));
+if (dataDir) {
+  const file = readdirSync(join(here, 'dist/data', dataDir))[0];
+  r = await get(`/data/${dataDir}/${file}`);
+  check(r.status === 200 && (r.headers.get('cache-control') || '').includes('immutable'), `/data/${dataDir}/${file} is served and cached for a year (${r.status})`);
+}
+
 r = await get('/about/');
 check(r.status === 200 && (await r.text()).includes('Privacy policy'), `/about/ (${r.status})`);
 r = await get('/about');
