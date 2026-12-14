@@ -42,7 +42,8 @@ final class OfflineUi: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
     /// The open bar's scrolling content and the constraints the keyboard changes. Typing in a
-    /// box, the bar opens to its top stop and keeps its foot at the screen's foot, so its paper
+    /// box, the bar rises as far as its content needs (at most to just under the status bar,
+    /// with no stretched gaps) and keeps its foot at the screen's foot, so its paper
     /// runs on behind the keyboard (no gap at the keyboard's rounded corners); the content above
     /// the keyboard scrolls the box into view. Nothing else moves.
     private var barBottom: NSLayoutConstraint?
@@ -716,7 +717,7 @@ final class OfflineUi: NSObject {
         root.pin(panel, leading: 0, trailing: 0)
         let foot = panel.bottomAnchor.constraint(equalTo: root.bottomAnchor); foot.isActive = true
         barBottom = foot; barScroll = scroll; barScrollFoot = scrollFoot; barTyping = 0
-        barFull = panel.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 12)
+        barFull = panel.topAnchor.constraint(greaterThanOrEqualTo: root.safeAreaLayoutGuide.topAnchor, constant: 12)
         // With the keyboard up the bar keeps below the status bar: its content scrolls instead.
         panel.topAnchor.constraint(greaterThanOrEqualTo: root.safeAreaLayoutGuide.topAnchor).isActive = true
         // A fraction of the whole height under the top bar, as Android (its root includes the gesture area).

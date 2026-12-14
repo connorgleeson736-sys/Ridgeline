@@ -57,6 +57,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         if drawing { content.insertArrangedSubview(toolsWrap, at: 0); content.setCustomSpacing(8, after: toolsWrap) }
         else if let i = content.arrangedSubviews.firstIndex(of: spacer) { content.insertArrangedSubview(toolsWrap, at: i + 1) }
         sheet.peekContent = drawing ? { [weak self] in (self?.tools.bounds.height ?? 0) > 0 ? (self?.tools.bounds.height ?? 0) + 16 : 48 } : { nil }
+        sheet.peekView = { [weak self] in self?.toolsWrap }
     }
     private let rangeBadges: [UILabel]
     // Wiring (MainActivity).
@@ -663,11 +664,6 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             let distance = km < 1 ? "\(Int((km * 1000).rounded())) m away" : km < 100 ? String(format: "%.1f km away", km) : "\(Int(km.rounded())) km away"
             let detail = NativeUi.text([PlaceSearch.label(place.kind), place.detail, distance].filter { !$0.isBlank }.joined(separator: " · "), 11.5, color: NativeUi.detail); detail.numberOfLines = 2
             col.addArrangedSubview(detail)
-            if !place.link.isBlank {
-                let page = link("DOC page") { if let u = URL(string: place.link) { UIApplication.shared.open(u) } }
-                page.titleLabel?.font = NativeUi.font(12.5); page.heightAnchor.constraint(equalToConstant: 30).isActive = true
-                col.addArrangedSubview(page)
-            }
             row.pin(col, top: 8, leading: 2, bottom: 8, trailing: 2)
             list.addArrangedSubview(row); list.addArrangedSubview(NativeUi.divider())
         }

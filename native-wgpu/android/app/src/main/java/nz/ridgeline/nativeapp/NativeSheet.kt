@@ -40,6 +40,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         background=android.graphics.drawable.GradientDrawable().apply{setColor(NativeUi.paper);val r=NativeUi.dp(context,20).toFloat();cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)};clipToOutline=true;elevation=NativeUi.dp(context,12).toFloat();visibility=View.GONE
     }
     val content=NativeUi.column(context).apply{setPadding(dp(16),0,dp(16),dp(8))}
+    private val scroll by lazy{ScrollView(context).apply{isFillViewport=true;addView(content)}}
     private val grip=FrameLayout(context).apply{contentDescription="Resize route panel";isClickable=true;isFocusable=true}
     /** The route's "Saving…" / "✓ Saved": small, before the × on the grip row. */
     val status=android.widget.TextView(context).apply{textSize=12f;maxLines=1;gravity=Gravity.CENTER_VERTICAL;visibility=View.GONE
@@ -90,7 +91,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         grip.addView(status,FrameLayout.LayoutParams(-2,dp(ROW_DP),Gravity.END or Gravity.BOTTOM).apply{marginEnd=dp(46)})
         // The name leaves room for the status and × at the end.
         status.addOnLayoutChangeListener{_,l,_,r,_,ol,_,orr,_->if(r-l!=orr-ol)placeHeader()}
-        panel.addView(ScrollView(context).apply{isFillViewport=true;addView(content)},LinearLayout.LayoutParams(-1,0,1f))
+        panel.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         root.addView(panel,FrameLayout.LayoutParams(-1,dp(COMPACT_DP),Gravity.BOTTOM))
         root.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->if(visible&&!dragging&&!sliding)settle(level,false)}
         // A tap on the grip row: compact ⇄ expanded.
@@ -112,6 +113,8 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     private fun begin(rawY:Float){
         panel.animate().cancel();sliding=false
         val now=shown();startY=rawY;startLevel=level;dragging=true;tracker.clear();tracker.add(rawY)
+        // Pulled up from the lowest stop: the name and stats come back as it rises.
+        if(level==0)lowStop(false)
         // Laid out at the tallest stop while dragged, slid down to where it was.
         val top=stops()[2];height(top);panel.translationY=top-now
     }
@@ -128,7 +131,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         val dy=startY-rawY
         if(cancel){settle(level);return}
         // A tap on the grip (no movement) works as a click.
-        if(!moved&&abs(dy)<dp(4)){val rename=onRename;if(downOnTitle&&rename!=null)rename() else grip.performClick();return}
+        if(!moved&&abs(dy)<dp(4)){val rename=onRename;if(downOnTitle&&rename!=null&&startLevel>0)rename() else grip.performClick();return}
         settle(SheetMotion.release(stops(),shown(),tracker.speed(),dy,startLevel,NativeUi.dp(context,1).toFloat(),false))
     }
     /** The grip takes every touch (to drag); a tap on the low name, pencil included, renames. */
@@ -142,13 +145,27 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     var compactContent:()->Int={0}
     /** While drawing: the height below the grip the lowest stop keeps (the tools row); null: the handle strip only. */
     var peekContent:()->Int?={null}
+    /** While drawing: the view kept at the lowest stop (the tools row), raised to just under the
+     * handle; everything else (the name, the stats) fades away there. */
+    var peekView:()->View?={null}
+    /** The lowest stop shows no text: the handle only, or while drawing the tools row alone,
+     * raised to just under the handle. */
+    private fun lowStop(low:Boolean){
+        SheetMotion.stripHeader(header(),low)
+        val keep=if(peekContent()!=null)peekView() else null
+        val others=(0 until content.childCount).map{content.getChildAt(it)}.filter{it!==keep}
+        if(keep!=null){SheetMotion.stripHeader(others,low);SheetMotion.stripHeader(listOf(scroll),false)}
+        else{SheetMotion.stripHeader(listOf(scroll),low);SheetMotion.stripHeader(others,false)}
+        val raise=if(low&&keep!=null)-dp(PEEK_RAISE_DP).toFloat() else 0f
+        if(scroll.translationY!=raise)scroll.animate().translationY(raise).setDuration(SheetMotion.SLIDE_MS).start()
+    }
     /** The grip row's header (name, status, ×, back): faded at the handle-only lowest stop. */
     private fun header()=(1 until grip.childCount).map{grip.getChildAt(it)}
     /** Heights shown at the peek, compact and expanded stops. */
     private fun stops():IntArray{val h=(root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:context.resources.displayMetrics.heightPixels
         // At least the stats and tools as laid out (larger phone fonts), at most half the screen.
         val compact=min(max(dp(COMPACT_DP),dp(GRIP_DP)+compactContent()),(h*.5).toInt())
-        return intArrayOf(peekContent()?.let{dp(GRIP_DP)+it}?:dp(SheetMotion.STRIP_DP),compact,min(h-dp(80),max(compact+dp(80),(h*.64).toInt())))}
+        return intArrayOf(peekContent()?.let{dp(GRIP_DP-PEEK_RAISE_DP)+it}?:dp(SheetMotion.STRIP_DP),compact,min(h-dp(80),max(compact+dp(80),(h*.64).toInt())))}
     fun expanded()=level==2
     fun lowered()=level==0
     /** Applies the current stop again (map size and cover). */
@@ -177,7 +194,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         onInset(target.toInt())
         grip.contentDescription="Resize route panel · ${when(level){2->"expanded";1->"compact";else->"lowered"}}"
         placeHeader()
-        SheetMotion.stripHeader(header(),level==0&&peekContent()==null)
+        lowStop(level==0)
         fun go(translation:Float,end:()->Unit={}){
             if(!animate){panel.animate().cancel();sliding=false;panel.translationY=translation;cover();end();return}
             sliding=true;SheetMotion.slide(panel,translation,update={cover()}){sliding=false;end()}
@@ -218,6 +235,8 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         const val HANDLE_TOP_DP=12
         /** Grip row: the handle above a [ROW_DP] row of name, status and ×. */
         const val GRIP_DP=44
+        /** How far the content rises at the lowest stop while drawing: the name row's height. */
+        const val PEEK_RAISE_DP=GRIP_DP-18
         const val ROW_DP=28
     }
 }

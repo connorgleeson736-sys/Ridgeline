@@ -31,6 +31,14 @@ final class KeyboardCloser: NSObject, UIGestureRecognizerDelegate {
         let centre = NotificationCenter.default
         centre.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in self?.shown = true }
         centre.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { [weak self] _ in self?.shown = false }
+        // Every box the keyboard opens for gets a bar above it with a keyboard-down button.
+        for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification] {
+            centre.addObserver(forName: name, object: nil, queue: .main) { note in
+                guard let input = note.object as? UIResponder & UITextInputTraits else { return }
+                if let f = input as? UITextField, f.inputAccessoryView == nil { f.inputAccessoryView = KeyboardBar(); f.reloadInputViews() }
+                else if let t = input as? UITextView, t.isEditable, t.inputAccessoryView == nil { t.inputAccessoryView = KeyboardBar(); t.reloadInputViews() }
+            }
+        }
     }
     @objc func tapped(_ g: UITapGestureRecognizer) { g.view?.endEditing(true) }
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -41,4 +49,25 @@ final class KeyboardCloser: NSObject, UIGestureRecognizerDelegate {
         return true
     }
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
+/// The bar above the keyboard: a keyboard-down button at its right end that closes it.
+final class KeyboardBar: UIInputView {
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 40), inputViewStyle: .keyboard)
+        allowsSelfSizing = true
+        let b = UIButton(type: .system)
+        b.setImage(UIImage(systemName: "keyboard.chevron.compact.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)), for: .normal)
+        b.tintColor = .label; b.accessibilityLabel = "Hide keyboard"
+        b.addAction(UIAction { [weak self] _ in self?.window?.endEditing(true) }, for: .touchUpInside)
+        b.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(b)
+        NSLayoutConstraint.activate([
+            b.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -8),
+            b.centerYAnchor.constraint(equalTo: centerYAnchor),
+            b.widthAnchor.constraint(equalToConstant: 48), b.heightAnchor.constraint(equalToConstant: 40),
+            heightAnchor.constraint(equalToConstant: 40),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
 }

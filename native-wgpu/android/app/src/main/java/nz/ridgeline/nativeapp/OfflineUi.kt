@@ -1002,11 +1002,12 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(under!=null)panel.addView(under,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6);marginStart=dp(16);marginEnd=dp(16)})
         val limit={((root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)*(if(tall)tallFraction?:maxFraction else maxFraction)}
         panel.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->if(lowered&&abs(panel.translationY-(panel.height-peek()))>1f)panel.translationY=(panel.height-peek()).toFloat();report()}
-        // Typing in a box: the bar opens to its top stop and its paper runs on behind the keyboard
+        // Typing in a box: the bar rises as far as its content needs (at most to just under the top)
+        // and its paper runs on behind the keyboard
         // (no gap at the keyboard's corners); the content scrolls so the box sits just above it.
         var typing=0
         val full={((root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:activity.resources.displayMetrics.heightPixels)-dp(GRIP_DP)-(under?.let{it.height+dp(6)}?:0)-dp(24)-typing}
-        val scroll=object:ScrollView(activity){override fun onMeasure(w:Int,h:Int){super.onMeasure(w,if(typing>0)MeasureSpec.makeMeasureSpec(full().coerceAtLeast(dp(80)),MeasureSpec.EXACTLY) else MeasureSpec.makeMeasureSpec(limit().toInt(),MeasureSpec.AT_MOST))}}.apply{addView(content)}
+        val scroll=object:ScrollView(activity){override fun onMeasure(w:Int,h:Int){super.onMeasure(w,if(typing>0)MeasureSpec.makeMeasureSpec(full().coerceAtLeast(dp(80)),MeasureSpec.AT_MOST) else MeasureSpec.makeMeasureSpec(limit().toInt(),MeasureSpec.AT_MOST))}}.apply{addView(content)}
         panel.addView(scroll,LinearLayout.LayoutParams(-1,-2).apply{marginStart=dp(16);marginEnd=dp(16)})
         panel.setOnApplyWindowInsetsListener{v,insets->
             if(android.os.Build.VERSION.SDK_INT>=30){val ime=insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom

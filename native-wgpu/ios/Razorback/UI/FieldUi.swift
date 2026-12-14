@@ -310,7 +310,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         let right = muted("", 12); right.numberOfLines = 1
         let head = title(topo ?? "Outside Topo50"); head.accessibilityLabel = topo.map { "Topo50 grid reference \($0)" } ?? "Outside Topo50"
         content.addArrangedSubview(headRow(head, right))
-        let line = muted("NZTM \(NzGrid.nztmText(g)) · \(NzGrid.latLonText(p))", 11.5)
+        let line = muted("NZTM \(NzGrid.nztmText(g))\n\(NzGrid.latLonText(p))", 11.5)
         content.addArrangedSubview(padded(line, top: 2, bottom: 10))
         var height: Double?
         let away = here().map { FieldGeo.distance(FieldGeo.meters($0, p)) + " away" }

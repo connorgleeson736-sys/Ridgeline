@@ -35,6 +35,7 @@ final class NativeSheet: NSObject {
     private var titled = false
     private var lowConstraints: [NSLayoutConstraint] = []
     private let skirt = UIView()
+    private weak var scroll: UIScrollView?
     /// 0 peek, 1 compact, 2 expanded.
     private var level = 1
     private var startLevel = 1
@@ -52,6 +53,12 @@ final class NativeSheet: NSObject {
     var compactContent: () -> CGFloat = { 0 }
     /// While drawing: the height below the grip the lowest stop keeps (the tools row); nil: the handle strip only.
     var peekContent: () -> CGFloat? = { nil }
+    /// While drawing: the view kept at the lowest stop (the tools row), raised to just under the
+    /// handle; everything else (the name, the stats) fades away there.
+    var peekView: () -> UIView? = { nil }
+    private var scrollTop: NSLayoutConstraint?
+    /// How far the content rises at the lowest stop while drawing: the name row's height.
+    private static let PEEK_RAISE: CGFloat = GRIP_DP - 18
     func lowered() -> Bool { level == 0 }
 
     init(_ root: UIView) {
@@ -85,7 +92,8 @@ final class NativeSheet: NSObject {
         content.widthAnchor.constraint(equalTo: scroll.widthAnchor, constant: -32).isActive = true
         // The content fills at least the sheet (its chart and spacer share the room).
         let fill = content.heightAnchor.constraint(greaterThanOrEqualTo: scroll.heightAnchor, constant: -8); fill.priority = .defaultHigh; fill.isActive = true
-        panel.pin(scroll, leading: 0, bottom: 0, trailing: 0); scroll.topAnchor.constraint(equalTo: grip.bottomAnchor).isActive = true
+        panel.pin(scroll, leading: 0, bottom: 0, trailing: 0)
+        let top = scroll.topAnchor.constraint(equalTo: grip.bottomAnchor); top.isActive = true; scrollTop = top; self.scroll = scroll
         panel.pin(skirt, leading: 0, trailing: 0, height: 120); skirt.topAnchor.constraint(equalTo: panel.bottomAnchor).isActive = true
         grip.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapGrip(_:))))
         let pan = UIPanGestureRecognizer(target: self, action: #selector(pan(_:))); pan.delegate = self
@@ -102,7 +110,7 @@ final class NativeSheet: NSObject {
         let h = inner()
         // At least the stats and tools as laid out, at most half the screen.
         let compact = min(max(NativeSheet.COMPACT_DP, NativeSheet.GRIP_DP + compactContent()), (h * 0.5).rounded())
-        return [peekContent().map { NativeSheet.GRIP_DP + $0 } ?? SheetMotion.strip, compact, min(h - 80, max(compact + 80, (h * 0.64).rounded()))]
+        return [peekContent().map { NativeSheet.GRIP_DP - NativeSheet.PEEK_RAISE + $0 } ?? SheetMotion.strip, compact, min(h - 80, max(compact + 80, (h * 0.64).rounded()))]
     }
     private func laidOut() -> CGFloat { heightConstraint?.constant ?? NativeSheet.COMPACT_DP }
     private func drawnShift() -> CGFloat { (panel.layer.presentation() ?? panel.layer).affineTransform().ty }
@@ -138,7 +146,7 @@ final class NativeSheet: NSObject {
         let st = stops(), target = st[level], from = shown()
         onInset(target)
         placeHeader()
-        SheetMotion.stripHeader([close, title, status, backArrow], hidden: level == 0 && peekContent() == nil)
+        lowStop(level == 0)
         panel.layer.removeAllAnimations()
         func go(_ ty: CGFloat, _ end: (() -> Void)? = nil) {
             if !animate { follower.stop(); shift(ty); coverNow(ty); end?(); return }
@@ -160,11 +168,25 @@ final class NativeSheet: NSObject {
             height(st[1]); onSnap(false); shift(st[1] - from); go(rest)
         }
     }
+    /// The lowest stop shows no text: the handle only, or while drawing the tools row alone,
+    /// raised to just under the handle. (Below the stop the sheet runs on under the home bar,
+    /// where the name and stats would otherwise show.)
+    private func lowStop(_ low: Bool) {
+        SheetMotion.stripHeader([close, title, status, backArrow], hidden: low)
+        let keep = peekContent() != nil ? peekView() : nil
+        if let k = keep { SheetMotion.stripHeader(content.arrangedSubviews.filter { $0 !== k }, hidden: low); if let s = scroll { SheetMotion.stripHeader([s], hidden: false) } }
+        else { if let s = scroll { SheetMotion.stripHeader([s], hidden: low) }; SheetMotion.stripHeader(content.arrangedSubviews, hidden: false) }
+        let raise = low && keep != nil ? -NativeSheet.PEEK_RAISE : 0
+        if scrollTop?.constant != raise {
+            scrollTop?.constant = raise
+            if panel.window != nil { UIView.animate(withDuration: SheetMotion.slideTime) { self.panel.layoutIfNeeded() } }
+        }
+    }
     /// Tapping the low sheet's name: renames the route.
     var onRename: (() -> Void)?
     @objc private func tapGrip(_ g: UITapGestureRecognizer) {
         // A tap on the name renames; elsewhere on the grip row it resizes.
-        if let rename = onRename, !title.isHidden {
+        if let rename = onRename, !title.isHidden, level > 0 {
             let p = g.location(in: panel), f = title.frame
             let used = min(f.width, title.intrinsicContentSize.width)
             if p.y >= f.minY - 6 && p.y <= f.maxY + 6 && p.x >= f.minX - 8 && p.x <= f.minX + used + 12 { rename(); return }
@@ -178,6 +200,8 @@ final class NativeSheet: NSObject {
             // Caught mid-slide: it stays where it is drawn. Laid out tall while dragged.
             let now = shown()
             dragging = true; startLevel = level; follower.stop(); panel.layer.removeAllAnimations()
+            // Pulled up from the lowest stop: the name and stats come back as it rises.
+            if level == 0 { lowStop(false) }
             height(st[2]); shift(st[2] - now)
         case .changed:
             let ty = (st[2] - (st[startLevel] - g.translation(in: root).y)).coerceIn(0, st[2] - st[0])

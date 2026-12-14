@@ -53,7 +53,7 @@ enum LayerCover {
 
 /// MapLibre-style plane coverage; no height envelope, terrain raycast or renderer selection.
 enum FlatSelection {
-    static func plan(_ width: Int, _ height: Int, _ pose: CameraPose, _ target: Double, _ budget: Int, _ maxZoom: Int, roundZoom: Bool = false) -> [TileId]? {
+    static func plan(_ width: Int, _ height: Int, _ pose: CameraPose, _ target: Double, _ budget: Int, _ maxZoom: Int, roundZoom: Bool = false, ring withRing: Bool = false) -> [TileId]? {
         if width <= 0 || height <= 0 || pose.pitch > 5 || target <= 0 { return nil }
         var corners: [CameraMath.Anchor] = []
         for (x, y) in [(0.0, 0.0), (Double(width), 0.0), (0.0, Double(height)), (Double(width), Double(height))] {
@@ -90,7 +90,30 @@ enum FlatSelection {
             if children.isEmpty || selected.count + children.count - 1 > cap { blocked.insert(parent); continue }
             selected.remove(at: selected.firstIndex(of: parent)!); selected.append(contentsOf: children)
         }
-        return selected.sortedBy(distance)
+        var out = selected.sortedBy(distance)
+        if !withRing { return out }
+        // A ring a quarter of the view beyond each edge, a zoom coarser (a few large tiles), last:
+        // what a pan brings in has something drawn at once instead of black while its own
+        // tiles load. The view's own tiles keep their full detail.
+        var outer: [Double] = []
+        for (x, y) in [(-0.25, -0.25), (1.25, -0.25), (-0.25, 1.25), (1.25, 1.25)] {
+            guard let a = CameraMath.anchor(pose, width, height, 1.0, x * Double(width), y * Double(height), 0.0) else { return out }
+            if outer.isEmpty { outer = [a.mx, a.my, a.mx, a.my] } else { outer = [min(outer[0], a.mx), min(outer[1], a.my), max(outer[2], a.mx), max(outer[3], a.my)] }
+        }
+        let ring = [max((165.0 + 180) / 360, outer[0]), max(CameraMath.mercatorY(-33.0), outer[1]), min(1.0, outer[2]), min(CameraMath.mercatorY(-49.0), outer[3])]
+        let zr = max(0, (out.map { $0.z }.max() ?? z) - 1), n = 1 << zr
+        if ring[0] < ring[2] && ring[1] < ring[3] {
+            let x0 = jint(floor(ring[0] * Double(n))).coerceIn(0, n - 1), x1 = jint(floor(ring[2] * Double(n))).coerceIn(0, n - 1)
+            let y0 = jint(floor(ring[1] * Double(n))).coerceIn(0, n - 1), y1 = jint(floor(ring[3] * Double(n))).coerceIn(0, n - 1)
+            var extra: [TileId] = []
+            for y in y0...y1 { for x in x0...x1 {
+                // Only tiles reaching past the view (those inside it are covered in detail).
+                let inside = Double(x) / Double(n) >= box[0] && Double(x + 1) / Double(n) <= box[2] && Double(y) / Double(n) >= box[1] && Double(y + 1) / Double(n) <= box[3]
+                if !inside { extra.append(TileId(zr, x, y)) }
+            } }
+            if extra.count <= max(8, cap / 4) { out += extra.sortedBy(distance) }
+        }
+        return out
     }
 }
 

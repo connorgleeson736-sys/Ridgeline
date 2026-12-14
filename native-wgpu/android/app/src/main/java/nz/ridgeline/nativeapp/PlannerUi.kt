@@ -157,7 +157,6 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             row.addView(NativeUi.text(activity,place.name,14f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.ink);maxLines=2})
             val distance=if(result.distanceKm<1)"${(result.distanceKm*1000).roundToInt()} m away" else if(result.distanceKm<100)String.format(java.util.Locale.ROOT,"%.1f km away",result.distanceKm)else"${result.distanceKm.roundToInt()} km away"
             row.addView(NativeUi.text(activity,listOf(PlaceSearch.label(place.kind),place.detail,distance).filter{it.isNotBlank()}.joinToString(" · "),11.5f).apply{setTextColor(NativeUi.detail);maxLines=2})
-            if(place.link.isNotBlank())row.addView(link("DOC page"){runCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(place.link)))}.onFailure{toast("No browser is available.")}}.apply{textSize=12.5f},LinearLayout.LayoutParams(-2,dp(30)))
             row.setOnClickListener{
                 hideKeyboard();dismissDrawer()
                 val point=Coordinate(place.longitude,place.latitude)
@@ -235,6 +234,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             if((panel.indexOfChild(tools)==0)!=drawing){panel.removeView(tools)
                 panel.addView(tools,if(drawing)0 else panel.indexOfChild(spacer)+1,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(if(drawing)2 else 6);bottomMargin=dp(if(drawing)6 else 0)})}
             sheet.peekContent=if(drawing)({tools.height.takeIf{it>0}?.let{it+dp(14)}?:dp(48)}) else ({null})
+            sheet.peekView={tools}
         }
         // The compact stop shows the stats and tools whole, however tall the phone's font makes them.
         sheet.compactContent={if(statRow.height>0&&tools.height>0)statRow.height+dp(6)+tools.height+dp(10)else 0}

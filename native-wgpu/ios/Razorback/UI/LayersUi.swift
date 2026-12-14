@@ -360,6 +360,19 @@ final class StepSlider: UISlider {
         super.traitCollectionDidChange(previous)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previous) { restyle() }
     }
+    /// A touch anywhere on the track moves the thumb there at once (a tap sets the value), then
+    /// drags on from there, as Android's SeekBar.
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        let t = thumbRect(forBounds: bounds, trackRect: trackRect(forBounds: bounds), value: minimumValue)
+        let end = thumbRect(forBounds: bounds, trackRect: trackRect(forBounds: bounds), value: maximumValue)
+        let span = end.midX - t.midX
+        if span > 0 {
+            let f = Float(((touch.location(in: self).x - t.midX) / span).coerceIn(0, 1))
+            value = minimumValue + f * (maximumValue - minimumValue); moved()
+        }
+        _ = super.beginTracking(touch, with: event)
+        return true
+    }
     @objc private func moved() { let v = Int(value.rounded()); if v != last { last = v; change(v, false) } }
     @objc private func released() { let v = Int(value.rounded()); value = Float(v); last = v; change(v, true) }
 }

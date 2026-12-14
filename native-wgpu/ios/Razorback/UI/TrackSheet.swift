@@ -259,7 +259,9 @@ final class TrackSheet: NSObject {
     private func cover(_ ty: CGFloat) { onCover(visible && !panel.isHidden ? max(0, full() - ty) : 0) }
     private let slide = SlideFollower()
     func place(_ animate: Bool) {
-        SheetMotion.stripHeader(Array(grip.subviews.dropFirst()), hidden: level == -1)
+        // Lowest: the handle only. Below it the sheet runs on under the home bar, where the name,
+        // photo and figures would otherwise show: they fade away with the header.
+        SheetMotion.stripHeader(Array(grip.subviews.dropFirst()) + top.subviews.filter { $0 !== grip } + [bodyScroll], hidden: level == -1)
         root.layoutIfNeeded()
         if heightConstraint?.constant != full() { heightConstraint?.constant = full(); root.layoutIfNeeded() }
         let shown = stop(level), target = max(0, full() - shown)
@@ -287,6 +289,8 @@ final class TrackSheet: NSObject {
             let drawn = (panel.layer.presentation() ?? panel.layer).affineTransform().ty
             dragging = true; slide.stop(); panel.layer.removeAllAnimations()
             panel.transform = CGAffineTransform(translationX: 0, y: drawn); startShift = drawn
+            // Pulled up from the lowest stop: what faded comes back as it rises.
+            if level == -1 { SheetMotion.stripHeader(top.subviews.filter { $0 !== grip } + [bodyScroll], hidden: false) }
         case .changed:
             let y = (startShift + g.translation(in: root).y).coerceIn(0, max(0, full() - peek()))
             panel.transform = CGAffineTransform(translationX: 0, y: y); cover()

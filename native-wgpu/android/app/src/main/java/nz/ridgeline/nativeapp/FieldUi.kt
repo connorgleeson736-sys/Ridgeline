@@ -338,7 +338,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         val g=NzGrid.nztm(p);val topo=NzGrid.topo50(g)
         val right=muted("",12f)
         content.addView(headRow(title(topo?:"Outside Topo50"),right))
-        content.addView(muted("NZTM ${NzGrid.nztmText(g)} · ${NzGrid.latLonText(p)}",11.5f).apply{setPadding(0,dp(2),0,dp(10));setTextIsSelectable(true)})
+        content.addView(muted("NZTM ${NzGrid.nztmText(g)}\n${NzGrid.latLonText(p)}",11.5f).apply{setPadding(0,dp(2),0,dp(10));setTextIsSelectable(true)})
         var height:Double?=null
         val away=here()?.let{FieldGeo.distance(FieldGeo.meters(it,p))+" away"}
         fun detail(){right.text=listOfNotNull(height?.let(FieldGeo::height),away).joinToString(" · ")}

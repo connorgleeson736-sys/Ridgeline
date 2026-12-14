@@ -228,7 +228,7 @@ final class TileLoader {
         // NZ Topo at the phone's own pixels when flat; half the detail target when tilted
         // (its small printed letters), as Android.
         if !state.threeD, let flat = FlatSelection.plan(key.width, key.height, pose, topo ? TOPO_TARGET_PX / max(1.0, density) : detail,
-                                                       topo ? max(budget, limit) : budget, maxZoom, roundZoom: !geometry) { return flat }
+                                                       topo ? max(budget, limit) : budget, maxZoom, roundZoom: !geometry, ring: !geometry) { return flat }
         return rendererPlan(pose, key.width, key.height, budget, detail * (topo ? 0.5 : 1), maxZoom, 1.0, focus: key.surfaceFocus)
     }
     private struct PlanRows { let rows: [(Bool, [(TileId, Int)], TileId?)] }
