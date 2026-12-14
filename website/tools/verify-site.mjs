@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = fileURLToPath(new URL('..', import.meta.url));
-const base = new URL(process.argv[2] || 'https://razorbackmaps.co.nz/');
+if (!/^https:\/\//.test(process.argv[2] || '')) { console.error('usage: verify-site.mjs https://<host>/ [--www]'); process.exit(2); }
+const base = new URL(process.argv[2]);
 const www = process.argv.includes('--www');
 const failures = [];
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures.push(what); };

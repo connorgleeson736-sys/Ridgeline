@@ -57,10 +57,10 @@ if (!fromR2) {
 const files = [];
 const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else files.push(relative(dist, p).split('\\').join('/')); } };
 walk(dist);
-fileCount = files.length - files.filter((f) => rules.has(f)).length;
-const manifest = {}, byHash = new Map();
 // _headers and _redirects are rules, not files: they go in the assets config.
 const rules = new Set(['_headers', '_redirects']);
+fileCount = files.length - files.filter((f) => rules.has(f)).length;
+const manifest = {}, byHash = new Map();
 for (const f of files) {
   if (rules.has(f)) continue;
   const bytes = readFileSync(join(dist, f));

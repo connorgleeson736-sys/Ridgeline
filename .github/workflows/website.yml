@@ -53,9 +53,12 @@ jobs:
           SITE_WORKER: razorback-preview
           SKIP_DOMAINS: '1'
         run: |
+          set -o pipefail
           out=$(node tools/deploy-prod.mjs | tail -1)
           echo "$out"
-          echo "url=$(node -e "console.log(JSON.parse(process.argv[1]).preview)" "$out")" >> "$GITHUB_OUTPUT"
+          url=$(node -e "console.log(JSON.parse(process.argv[1]).preview)" "$out")
+          case "$url" in https://razorback-preview.*.workers.dev/) ;; *) echo "::error::no preview address ($url)"; exit 1;; esac
+          echo "url=$url" >> "$GITHUB_OUTPUT"
       - name: Check the preview
         run: |
           sleep 15
