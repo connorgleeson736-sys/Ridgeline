@@ -360,6 +360,9 @@ final class TerrainView: UIView {
                     let wait = min(30.0, 0.25 * Double(1 << min(self.lineRefusals, 7))); self.lineRefusals += 1
                     self.refusedLines = (ids, CACurrentMediaTime() + wait)
                     NSLog("Razorback: overlay lines refused (%d)", result)
+                    // Tried again once the wait is over (as Android): left until the next batch,
+                    // the roads and trails stayed missing until the map moved.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait + 0.02) { [weak self] in self?.prepareMapLines() }
                     return
                 }
                 self.lineRefusals = 0; self.refusedLines = nil
