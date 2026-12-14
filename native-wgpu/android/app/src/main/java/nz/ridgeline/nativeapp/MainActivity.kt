@@ -22,6 +22,7 @@ class MainActivity:Activity(){
     private lateinit var layersUi:LayersUi
     private lateinit var mapLayers:MapLayers
     private lateinit var field:FieldUi
+    private var capture:CaptureMode?=null
     /** A track kept drawn under a waypoint opened from it. */
     private var keptTrack=false
     /** The trail is loaded: its pages can open (set up once the sheet exists). */
@@ -108,6 +109,8 @@ class MainActivity:Activity(){
         setContentView(root)
         // Behind the status and navigation bars (the root's padding): the app's background.
         root.setBackgroundColor(NativeUi.paper);systemBars()
+        // Scripted flyovers for ad footage: debuggable and capture builds only (CaptureMode).
+        if(CaptureMode.enabled(this))capture=CaptureMode(this,root,terrain).also{it.register()}
         loader=TileLoader(this,terrain)
         mapLayers=MapLayers(terrain,loader)
         // Te Araroa (bundled): read once off the main thread, then drawn and opened.
@@ -338,7 +341,7 @@ class MainActivity:Activity(){
         if(::location.isInitialized&&grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})location.permission(request)
         if(::field.isInitialized){if(grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})field.permission(request)else field.permissionDenied(request)}}
     override fun onActivityResult(request:Int,result:Int,data:android.content.Intent?){super.onActivityResult(request,result,data);if(::field.isInitialized)field.result(request,result,data);if(::planner.isInitialized)planner.result(request,result,data);if(::offlineUi.isInitialized)offlineUi.result(request,result,data)}
-    override fun onPause(){resumed=false;if(::mapLayers.isInitialized)mapLayers.setActive(false);if(::location.isInitialized)location.stop();if(::planner.isInitialized)planner.pause();if(::terrain.isInitialized)terrain.setActive(false);if(::loader.isInitialized)loader.setActive(false);super.onPause()}
+    override fun onPause(){resumed=false;capture?.stop();if(::mapLayers.isInitialized)mapLayers.setActive(false);if(::location.isInitialized)location.stop();if(::planner.isInitialized)planner.pause();if(::terrain.isInitialized)terrain.setActive(false);if(::loader.isInitialized)loader.setActive(false);super.onPause()}
     override fun onTrimMemory(level:Int){
         super.onTrimMemory(level)
         if(level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW||level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL||level>=android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND){
@@ -360,5 +363,5 @@ class MainActivity:Activity(){
         override fun onAvailable(n:android.net.Network){failureShown=false}
     }
     private companion object{const val FAILURE_MILLIS=4000L}
-    override fun onDestroy(){if(::field.isInitialized)field.close();runCatching{getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(network)};if(::trackSheet.isInitialized)trackSheet.close();if(::mapLayers.isInitialized)mapLayers.close();if(::planner.isInitialized)planner.close();if(::loader.isInitialized)loader.close();if(::terrain.isInitialized)terrain.close();super.onDestroy()}
+    override fun onDestroy(){capture?.close();if(::field.isInitialized)field.close();runCatching{getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(network)};if(::trackSheet.isInitialized)trackSheet.close();if(::mapLayers.isInitialized)mapLayers.close();if(::planner.isInitialized)planner.close();if(::loader.isInitialized)loader.close();if(::terrain.isInitialized)terrain.close();super.onDestroy()}
 }

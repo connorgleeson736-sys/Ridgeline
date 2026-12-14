@@ -21,6 +21,10 @@ on:
         description: Also build the Play Store bundle (all three ABIs; slower)
         type: boolean
         default: false
+      capture:
+        description: Scripted flyovers for recording ad footage (CaptureMode, adb broadcasts)
+        type: boolean
+        default: false
 concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
@@ -74,7 +78,7 @@ jobs:
           RIDGELINE_BUILD_TYPE: performance
           RIDGELINE_TESTS_NONBLOCKING: '1'
           RIDGELINE_SKIP_CHECKS: '1'
-          RIDGELINE_GRADLE_PROPERTIES: -PridgelineApplicationId=nz.ridgeline.nativeapp.fullaudit
+          RIDGELINE_GRADLE_PROPERTIES: -PridgelineApplicationId=nz.ridgeline.nativeapp.fullaudit${{ inputs.capture && ' -PridgelineCapture=true' || '' }}
         run: native-wgpu/tools/build-android.sh
       - name: Same signer as installed test builds
         if: steps.keys.outputs.ready == 'true'
