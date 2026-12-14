@@ -35,6 +35,9 @@ async function call(method, url, body, headers = {}, bearer = auth) {
   }
 }
 const json = async (r) => (await r.json()).result;
+// Each file's type travels with its upload (Cloudflare serves it from that).
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.tsv': 'text/tab-separated-values; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.xml': 'application/xml', '.txt': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.ico': 'image/x-icon', '.gz': 'application/gzip', '.md': 'text/markdown; charset=utf-8' };
+const typeOf = (f) => TYPES[extname(f).toLowerCase()] || 'application/octet-stream';
 // The only paths that run the Worker (each counts as a Worker request); every other
 // request is a static asset, served by Cloudflare without it.
 const RUN_WORKER_FIRST = ['/api/*', '/tiles/*', '/ctiles/*', '/ctiles-q95/*', '/shade/*', '/packs/*'];
@@ -64,7 +67,8 @@ const manifest = {}, byHash = new Map();
 for (const f of files) {
   if (rules.has(f)) continue;
   const bytes = readFileSync(join(dist, f));
-  const hash = createHash('sha256').update(bytes).update(extname(f)).digest('hex').slice(0, 32);
+  // The type is part of the hash: a file first stored with another type is sent again.
+  const hash = createHash('sha256').update(bytes).update(extname(f)).update(typeOf(f)).digest('hex').slice(0, 32);
   manifest[`/${f}`] = { hash, size: bytes.length };
   byHash.set(hash, f);
 }
@@ -74,7 +78,7 @@ for (const bucket of session.buckets || []) {
   const form = new FormData();
   for (const hash of bucket) {
     const f = byHash.get(hash);
-    form.append(hash, new Blob([readFileSync(join(dist, f)).toString('base64')], { type: 'application/octet-stream' }), hash);
+    form.append(hash, new Blob([readFileSync(join(dist, f)).toString('base64')], { type: typeOf(f) }), hash);
     uploaded++;
   }
   const r = await call('POST', `${api}/workers/assets/upload?base64=true`, form, {}, { Authorization: `Bearer ${session.jwt}` });

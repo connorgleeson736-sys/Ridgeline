@@ -42,6 +42,7 @@ if (dataDir) {
   const file = readdirSync(join(here, 'dist/data', dataDir))[0];
   r = await get(`/data/${dataDir}/${file}`);
   check(r.status === 200 && (r.headers.get('cache-control') || '').includes('immutable'), `/data/${dataDir}/${file} is served and cached for a year (${r.status})`);
+  if (file.endsWith('.json')) check((r.headers.get('content-type') || '').includes('json'), `${file} is JSON (${r.headers.get('content-type')})`);
 }
 
 r = await get('/about/');
@@ -52,6 +53,14 @@ r = await get('/map');
 check(r.status === 301 && new URL(r.headers.get('location') || '', base).pathname === '/', `/map → / from _redirects (${r.status} ${r.headers.get('location')})`);
 r = await get('/privacy');
 check(r.status === 301 && (r.headers.get('location') || '').includes('/about/#privacy'), `/privacy → /about/#privacy (${r.status})`);
+
+const cssFile = readdirSync(join(here, 'dist/css')).find((d) => /^[0-9a-f]{10}$/.test(d));
+if (cssFile) {
+  const name = readdirSync(join(here, 'dist/css', cssFile)).find((f) => f.endsWith('.css'));
+  if (name) { r = await get(`/css/${cssFile}/${name}`); check(r.status === 200 && (r.headers.get('content-type') || '').startsWith('text/css'), `/css/${cssFile}/${name} is CSS (${r.status} ${r.headers.get('content-type')})`); }
+}
+r = await get('/img/kea-192.png');
+check(r.status === 200 && r.headers.get('content-type') === 'image/png', `/img/kea-192.png is PNG (${r.status} ${r.headers.get('content-type')})`);
 
 r = await get('/robots.txt');
 check(r.status === 200 && (await r.text()) === robots, '/robots.txt matches this build');
