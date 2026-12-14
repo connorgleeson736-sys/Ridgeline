@@ -3,6 +3,10 @@
 //   NODE_ENV=production SITE_URL=https://razorbackmaps.co.nz OVERVIEW_URL=https://tiles.razorbackmaps.co.nz node build.mjs
 //   CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=… node tools/deploy-prod.mjs
 // The test copy (tools/deploy-test.mjs, workers.dev) is separate and unaffected.
+// SKIP_DOMAINS=1 with another SITE_WORKER: a preview on that Worker's workers.dev
+// address, attaching no domains (the workflow checks it before the real deploy).
+// Runs from GitHub Actions (.github/workflows/website.yml): the upload's one-time key
+// is refused through a proxy that injects the account token.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, extname } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -31,6 +35,11 @@ async function call(method, url, body, headers = {}, bearer = auth) {
   }
 }
 const json = async (r) => (await r.json()).result;
+// The only paths that run the Worker (each counts as a Worker request); every other
+// request is a static asset, served by Cloudflare without it.
+const RUN_WORKER_FIRST = ['/api/*', '/tiles/*', '/ctiles/*', '/ctiles-q95/*', '/shade/*', '/packs/*'];
+const skipDomains = process.env.SKIP_DOMAINS === '1';
+if (skipDomains && script === 'razorback-maps') throw new Error('SKIP_DOMAINS is for a preview Worker: set SITE_WORKER');
 
 // Guard: a production build (its own address, indexable).
 const robots = readFileSync(join(dist, 'robots.txt'), 'utf8');
@@ -48,9 +57,12 @@ if (!fromR2) {
 const files = [];
 const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else files.push(relative(dist, p).split('\\').join('/')); } };
 walk(dist);
-fileCount = files.length;
+fileCount = files.length - files.filter((f) => rules.has(f)).length;
 const manifest = {}, byHash = new Map();
+// _headers and _redirects are rules, not files: they go in the assets config.
+const rules = new Set(['_headers', '_redirects']);
 for (const f of files) {
+  if (rules.has(f)) continue;
   const bytes = readFileSync(join(dist, f));
   const hash = createHash('sha256').update(bytes).update(extname(f)).digest('hex').slice(0, 32);
   manifest[`/${f}`] = { hash, size: bytes.length };
@@ -76,12 +88,22 @@ if (!buckets.some((b) => b.name === signups)) await call('POST', `${api}/r2/buck
 const form = new FormData();
 form.append('metadata', new Blob([JSON.stringify({
   main_module: 'prod.js', compatibility_date: '2026-10-01',
-  assets: { jwt: completion, config: { html_handling: 'auto-trailing-slash', not_found_handling: '404-page' } },
+  assets: { jwt: completion, config: {
+    html_handling: 'auto-trailing-slash', not_found_handling: '404-page', run_worker_first: RUN_WORKER_FIRST,
+    _headers: readFileSync(join(dist, '_headers'), 'utf8'), _redirects: readFileSync(join(dist, '_redirects'), 'utf8'),
+  } },
   bindings: [{ type: 'assets', name: 'ASSETS' }, { type: 'r2_bucket', name: 'OVERVIEWS', bucket_name: overviewBucket }, { type: 'r2_bucket', name: 'SIGNUPS', bucket_name: signups }],
 })], { type: 'application/json' }));
 for (const m of ['prod.js', 'doc-alerts.js', 'te-araroa.js', 'avalanche.js', 'weather.js', 'metservice.js', 'notify.js', 'edge-cache.js']) form.append(m, new Blob([readFileSync(join(here, 'worker', m), 'utf8')], { type: 'application/javascript+module' }), m);
 await call('PUT', `${api}/workers/scripts/${script}`, form);
 } else await call('POST', `${api}/workers/scripts/${script}/subdomain`, JSON.stringify({ enabled: false, previews_enabled: false }), { 'Content-Type': 'application/json' });
+
+if (skipDomains) {
+  await call('POST', `${api}/workers/scripts/${script}/subdomain`, JSON.stringify({ enabled: true, previews_enabled: false }), { 'Content-Type': 'application/json' });
+  const sub = (await json(await call('GET', `${api}/workers/subdomain`))).subdomain;
+  console.log(JSON.stringify({ files: fileCount, preview: `https://${script}.${sub}.workers.dev/` }));
+  process.exit(0);
+}
 
 // ---- Domains ----
 const zone = (await json(await call('GET', `https://api.cloudflare.com/client/v4/zones?name=${domain}`)))[0];
@@ -91,6 +113,19 @@ for (const hostname of [domain, `www.${domain}`]) {
   if (attached.some((d) => d.hostname === hostname && d.service === script)) continue;
   await call('PUT', `${api}/workers/domains`, JSON.stringify({ environment: 'production', hostname, service: script, zone_id: zone.id }), { 'Content-Type': 'application/json' });
 }
+// www → the domain: files never run the Worker, so a zone redirect rule does it.
+// Best effort: a token without the zone's rules permission only warns.
+try {
+  const phase = `https://api.cloudflare.com/client/v4/zones/${zone.id}/rulesets/phases/http_request_dynamic_redirect/entrypoint`;
+  const current = await fetch(phase, { headers: auth }).then((r) => (r.ok ? r.json() : null)).then((b) => b?.result?.rules || []).catch(() => []);
+  const ref = 'www-to-domain';
+  if (!current.some((r) => r.ref === ref)) {
+    const rule = { ref, description: `www.${domain} to ${domain}`, expression: `(http.host eq "www.${domain}")`, action: 'redirect',
+      action_parameters: { from_value: { status_code: 301, preserve_query_string: true, target_url: { expression: `concat("https://${domain}", http.request.uri.path)` } } } };
+    const keep = current.map(({ id, version, last_updated, ...r }) => r);
+    await call('PUT', phase, JSON.stringify({ rules: [...keep, rule] }), { 'Content-Type': 'application/json' });
+  }
+} catch (e) { console.warn(`warning: www redirect rule not set (${e.message})`); }
 const r2domains = (await json(await call('GET', `${api}/r2/buckets/${overviewBucket}/domains/custom`))).domains || [];
 if (!r2domains.some((d) => d.domain === tilesDomain)) await call('POST', `${api}/r2/buckets/${overviewBucket}/domains/custom`, JSON.stringify({ domain: tilesDomain, zoneId: zone.id, enabled: true, minTLS: '1.2' }), { 'Content-Type': 'application/json' });
 console.log(JSON.stringify({ files: fileCount, site: `https://${domain}/`, tiles: `https://${tilesDomain}/` }));

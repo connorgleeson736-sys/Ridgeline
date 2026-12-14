@@ -111,27 +111,39 @@ CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... node tools/deploy-test.mjs
 
 ## Launch (production)
 
-razorbackmaps.co.nz (on Cloudflare since 19 November 2026) is served by the Worker
-`razorback-maps` from the R2 bucket `razorback-site`, like the test copy, with the
-overview imagery and shading corrections straight from R2 on
-`tiles.razorbackmaps.co.nz` (no Worker; files carry a year's Cache-Control).
-`www.` redirects to the domain; the Worker's workers.dev address is off. Sign-ups go
-to the private bucket `razorback-signups`.
+razorbackmaps.co.nz (on Cloudflare since 19 November 2026) is the Worker
+`razorback-maps` with the site as **Workers static assets**: pages, scripts, data and
+pictures are served by Cloudflare without running the Worker (free, unlimited and
+not counted against the 100,000 Worker requests a day), with `_headers` and
+`_redirects` applied. The Worker (`worker/prod.js`) runs only for `/api/*` and the
+overview paths (`RUN_WORKER_FIRST` in `tools/deploy-prod.mjs`). The overview imagery
+and shading corrections come straight from R2 on `tiles.razorbackmaps.co.nz` (no
+Worker; files carry a year's Cache-Control). `www.` redirects to the domain by a zone
+redirect rule. Sign-ups go to the private bucket `razorback-signups`.
+
+**Deploying** runs on GitHub Actions (`.github/workflows/website.yml`), because the
+assets upload needs Cloudflare's one-time upload key, which this project's cloud
+sessions' proxy replaces with the account token. Push a commit whose message
+contains `[deploy-site]` (or run the workflow by hand). It builds the site, deploys
+it to the preview Worker `razorback-preview` on workers.dev and checks it
+(`tools/verify-site.mjs`), then deploys the live site and checks it again, putting
+the previous Worker version back if that fails (`tools/worker-version.mjs`).
+It needs the repository secret `CLOUDFLARE_API_TOKEN`: a Cloudflare API token with
+Account · Workers Scripts edit, Account · Workers R2 Storage edit, Zone · Workers
+Routes edit, Zone · Zone read and Zone · Single Redirect edit on razorbackmaps.co.nz.
+
+By hand, from a computer without that proxy:
 
 ```bash
-SITE_URL=https://razorbackmaps.co.nz OVERVIEW_URL=https://tiles.razorbackmaps.co.nz SITE_EMAIL=support@razorbackmaps.co.nz node build.mjs
-SITE_BUCKET=razorback-site SITE_WORKER=razorback-maps SIGNUP_BUCKET=razorback-signups node tools/deploy-test.mjs
-SITE_FROM=r2 node tools/deploy-prod.mjs     # domains, www, tiles.<domain>; first time only
+NODE_ENV=production SITE_URL=https://razorbackmaps.co.nz OVERVIEW_URL=https://tiles.razorbackmaps.co.nz node build.mjs
+CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... node tools/deploy-prod.mjs
+node tools/verify-site.mjs https://razorbackmaps.co.nz/ --www
 ```
 
-(with CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN set). Build the test copy
-afterwards with `NOINDEX=1 SITE_URL=https://bushline-maps.<subdomain>.workers.dev`:
-the two builds share `dist/`.
-
-`tools/deploy-prod.mjs` without `SITE_FROM=r2` deploys the pages as Workers static
-assets instead (free and unlimited, not counted as Worker requests). It needs
-Cloudflare's one-time upload key on the upload request, which a proxy that injects
-the account token replaces, so run it from a normal computer.
+Before the move to static assets the site was served through the Worker from the R2
+bucket `razorback-site` (`tools/deploy-test.mjs` with `SITE_BUCKET=razorback-site
+SITE_WORKER=razorback-maps SIGNUP_BUCKET=razorback-signups`); the bucket is kept, so
+that older Worker version still works if it is put back.
 
 Still to do:
 
