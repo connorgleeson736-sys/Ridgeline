@@ -328,6 +328,27 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         const val MAX_PAINTED_TILES=30_000
         /** DOC walks saved with one download (their details, lines, pages and alerts). */
         const val MAX_REGION_WALKS=200
+        /** DOC walks whose files are asked for together. */
+        private const val WALK_BATCH=8
+        /** Whether a DOC walk's line runs through the area: a painted cell (or one beside it)
+         * or, with no painting, the region's bounds; sampled every ~150 m along the line. */
+        internal fun walkInArea(w:DocTracks.WalkLine,b:Bounds,cells:Map<Int,Int>?):Boolean{
+            val grid=PaintedArea.GRID.toDouble()
+            fun inside(lon:Double,lat:Double):Boolean{
+                if(cells==null)return lon in b.west..b.east&&lat in b.south..b.north
+                val x=floor((lon+180)/360*grid).toInt();val y=floor(CameraMath.mercatorY(lat)*grid).toInt()
+                for(dy in -1..1)for(dx in -1..1)if(PaintedArea.key(x+dx,y+dy) in cells)return true
+                return false
+            }
+            for(path in w.paths)for(i in path.indices){
+                val a=path[i];val c=path.getOrNull(i+1)?:a
+                val metres=hypot((c.longitude-a.longitude)*cos(Math.toRadians(a.latitude)),c.latitude-a.latitude)*111_320
+                val n=maxOf(1,ceil(metres/150).toInt())
+                for(k in 0 until n){val t=k.toDouble()/n
+                    if(inside(a.longitude+(c.longitude-a.longitude)*t,a.latitude+(c.latitude-a.latitude)*t))return true}
+            }
+            return false
+        }
         /** A walker's extras ask for "$STEP3/12" to report their progress (nothing is fetched). */
         const val STEP="razorback-step:"
         /** Image tiles in one region (was 2,000). */
@@ -1057,6 +1078,9 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                         else stored(url)?:try{fetch(url)}catch(e:Exception){if(e is IllegalStateException&&downloadCancel.get())throw e;null}}}
                 // DOC's walks in the area: their lines, the walk list, and each walk's details,
                 // line, page and alerts, so a tapped track opens with its profile offline.
+                // Only walks whose line runs through the area itself (DOC's data squares are about
+                // 30 x 40 km, so every walk touching them was saved before, up to 200, often most
+                // of them outside the area); their files are fetched eight walks at a time.
                 run{
                     stage("DOC tracks",0,1)
                     fun keep(url:String)=stored(url)?:try{fetch(url)}catch(e:Exception){if(e is IllegalStateException&&downloadCancel.get())throw e;null}
@@ -1064,12 +1088,24 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                     val guids=LinkedHashSet<String>()
                     val dataTiles=DocWalks.dataTiles(bounds.west,bounds.south,bounds.east,bounds.north,painted)
                     for((i,xy) in dataTiles.withIndex()){checkActive();val (x,y)=xy;stage("Finding DOC tracks",i,dataTiles.size)
-                        keep(DocWalks.linesUrl(DocWalks.DATA_ZOOM,x,y))?.let{runCatching{DocTracks.parseWalkLines(String(it,Charsets.UTF_8))}.getOrNull()}?.forEach{guids+=it.guid}}
+                        keep(DocWalks.linesUrl(DocWalks.DATA_ZOOM,x,y))?.let{runCatching{DocTracks.parseWalkLines(String(it,Charsets.UTF_8))}.getOrNull()}
+                            ?.forEach{if(it.guid !in guids&&walkInArea(it,bounds,painted))guids+=it.guid}}
                     val walks=guids.take(MAX_REGION_WALKS)
-                    for((i,g) in walks.withIndex()){checkActive();stage("DOC tracks",i,walks.size)
-                        keep(DocTracks.walkByGuidUrl(g));keep(DocTracks.lineUrl(g))
-                        keep(infos[g]?.page?.takeIf{it.startsWith("https://")}?:"https://www.doc.govt.nz/link/${g.replace("-","")}.aspx")
-                        keep("https://www.doc.govt.nz/api/alerts/guid/${g.lowercase()}")}
+                    fun files(g:String)=listOf(DocTracks.walkByGuidUrl(g),DocTracks.lineUrl(g),
+                        infos[g]?.page?.takeIf{it.startsWith("https://")}?:"https://www.doc.govt.nz/link/${g.replace("-","")}.aspx",
+                        "https://www.doc.govt.nz/api/alerts/guid/${g.lowercase()}")
+                    for(start in walks.indices step WALK_BATCH){checkActive()
+                        val chunk=walks.subList(start,minOf(walks.size,start+WALK_BATCH));val urls=chunk.flatMap(::files)
+                        // Those not on the phone are all asked for at once (the transport runs them
+                        // side by side), then kept in order as each arrives.
+                        val keys=offline.keysOf(urls);val have=offline.existing(keys)
+                        val lease=transport.consumer(1000,true)
+                        try{
+                            for((u,k) in urls.zip(keys))if(k !in have)lease.acquire(resourceKey(u))
+                            regionSources.set(lease)
+                            for((i,u) in urls.withIndex()){checkActive();if(i%4==0)stage("DOC tracks",start+i/4,walks.size);keep(u)}
+                        }finally{regionSources.set(null);lease.release(true)}
+                    }
                 }
                 for(line in profiles)for(fine in listOf(false,true)){
                     val plan=RouteProfile.plan(line,fine,null)

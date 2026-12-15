@@ -8,6 +8,29 @@ extension TileLoader {
     static let MAX_PAINTED_TILES = 30_000
     /// DOC walks saved with one download (their details, lines, pages and alerts).
     static let MAX_REGION_WALKS = 200
+    /// DOC walks whose files are fetched together.
+    static let WALK_BATCH = 8
+    /// Whether a DOC walk's line runs through the area: a painted cell (or one beside it) or,
+    /// with no painting, the region's bounds; sampled every ~150 m along the line.
+    static func walkInArea(_ w: DocTracks.WalkLine, _ b: GeoBounds, _ cells: [Int: Int]?) -> Bool {
+        let grid = Double(PaintedArea.GRID)
+        func inside(_ lon: Double, _ lat: Double) -> Bool {
+            guard let cells = cells else { return lon >= b.west && lon <= b.east && lat >= b.south && lat <= b.north }
+            let x = Int(floor((lon + 180) / 360 * grid)), y = Int(floor(CameraMath.mercatorY(lat) * grid))
+            for dy in -1...1 { for dx in -1...1 where cells[PaintedArea.key(x + dx, y + dy)] != nil { return true } }
+            return false
+        }
+        for path in w.paths { for i in path.indices {
+            let a = path[i], c = i + 1 < path.count ? path[i + 1] : a
+            let metres = hypot((c.longitude - a.longitude) * cos(a.latitude * .pi / 180), c.latitude - a.latitude) * 111_320
+            let n = max(1, Int(ceil(metres / 150)))
+            for k in 0..<n {
+                let t = Double(k) / Double(n)
+                if inside(a.longitude + (c.longitude - a.longitude) * t, a.latitude + (c.latitude - a.latitude) * t) { return true }
+            }
+        } }
+        return false
+    }
     /// Image tiles in one region.
     static let MAX_REGION_TILES = 30_000
     /// Network requests a minute while a region downloads: under LINZ's standard-key
@@ -227,6 +250,9 @@ extension TileLoader {
                 }
                 // DOC's walks in the area: their lines, the walk list, and each walk's details,
                 // line, page and alerts, so a tapped track opens with its profile offline.
+                // Only walks whose line runs through the area itself (DOC's data squares are about
+                // 30 x 40 km, so every walk touching them was saved before, up to 200, often most
+                // of them outside the area); their files are fetched eight walks at a time.
                 stage("DOC tracks", 0, 1)
                 func keep(_ url: String) throws -> Data? { do { return try get(url) } catch { if state.cancelled { throw error }; return nil } }
                 let infos = try keep(DocWalks.listUrl()).map { DocWalks.parseList(String(decoding: $0, as: UTF8.self)) } ?? [:]
@@ -235,17 +261,32 @@ extension TileLoader {
                 for (i, (x, y)) in dataTiles.enumerated() {
                     try active(); stage("Finding DOC tracks", i, dataTiles.count)
                     if let body = try keep(DocWalks.linesUrl(DocWalks.DATA_ZOOM, x, y)) {
-                        for w in DocTracks.parseWalkLines(String(decoding: body, as: UTF8.self)) where seenGuid.insert(w.guid).inserted { guids.append(w.guid) }
+                        for w in DocTracks.parseWalkLines(String(decoding: body, as: UTF8.self)) where !seenGuid.contains(w.guid) && TileLoader.walkInArea(w, bounds, painted) {
+                            seenGuid.insert(w.guid); guids.append(w.guid)
+                        }
                     }
                 }
                 let walks = Array(guids.prefix(TileLoader.MAX_REGION_WALKS))
-                for (i, g) in walks.enumerated() {
-                    try active(); stage("DOC tracks", i, walks.count)
-                    _ = try keep(DocTracks.walkByGuidUrl(g)); _ = try keep(DocTracks.lineUrl(g))
+                func files(_ g: String) -> [String] {
                     let page = infos[g].map { $0.page }.flatMap { $0.hasPrefix("https://") ? $0 : nil } ?? "https://www.doc.govt.nz/link/\(g.replacingOccurrences(of: "-", with: "")).aspx"
-                    _ = try keep(page)
-                    _ = try keep("https://www.doc.govt.nz/api/alerts/guid/\(g.lowercased())")
+                    return [DocTracks.walkByGuidUrl(g), DocTracks.lineUrl(g), page, "https://www.doc.govt.nz/api/alerts/guid/\(g.lowercased())"]
                 }
+                for start in stride(from: 0, to: walks.count, by: TileLoader.WALK_BATCH) {
+                    try active(); stage("DOC tracks", start, walks.count)
+                    // Side by side, each on its own thread within the same pace (as the map's files).
+                    let group = DispatchGroup()
+                    for url in walks[start..<min(walks.count, start + TileLoader.WALK_BATCH)].flatMap(files) {
+                        group.enter()
+                        prefetchQueue.async {
+                            Thread.current.threadDictionary[TileLoader.REGION] = batch
+                            _ = try? get(url)
+                            Thread.current.threadDictionary[TileLoader.REGION] = nil
+                            group.leave()
+                        }
+                    }
+                    group.wait()
+                }
+                try active()
                 for line in profiles { for fine in [false, true] {
                     for t in RouteProfile.plan(line, fine, nil).tiles {
                         if fine && t.z > detail { continue }
