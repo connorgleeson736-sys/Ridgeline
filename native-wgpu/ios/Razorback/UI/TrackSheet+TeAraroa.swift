@@ -388,7 +388,6 @@ extension TrackSheet {
     func alerts(_ box: UIStackView, _ list: [TeAraroa.Alert]?, _ noun: String, _ failed: String, _ page: String, _ d: TeAraroa?, _ saved: Date? = nil, remember: Bool = true) {
         if remember { lastAlerts = { [weak self, weak box] in if let self = self, let box = box { self.alerts(box, list, noun, failed, page, d, saved, remember: false) } } }
         box.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        avalanche.view.removeFromSuperview()
         let snow = avalanche.shown
         func padded(_ v: UIView, _ top: CGFloat, _ bottom: CGFloat) -> UIView { let w = UIView(); w.pin(v, top: top, leading: 12, bottom: bottom, trailing: 12); return w }
         let wx = wxNow
@@ -407,12 +406,6 @@ extension TrackSheet {
         let snowMajor = snow && avalanche.rating >= 3
         let major = !wx.isEmpty || snowMajor || (list?.contains(where: isMajor) ?? false)
         let ink = major ? redInk : amber
-        func addSnow(_ to: UIStackView) {
-            guard snow else { return }
-            let w = padded(avalanche.view, 0, 8)
-            if snowMajor { w.backgroundColor = redItem }
-            to.addArrangedSubview(w)
-        }
         /// One row of the box: ▸ and its title (small type under it), opening to its text.
         func item(_ to: UIStackView, _ titleIn: String, _ meta: String, _ red: Bool, _ fillText: (UIStackView, UIColor) -> Void) {
             let c = red ? redInk : amber
@@ -443,6 +436,16 @@ extension TrackSheet {
             let wrap = NativeUi.column(); if red { wrap.backgroundColor = redItem }
             wrap.addArrangedSubview(line); wrap.addArrangedSubview(head); wrap.addArrangedSubview(textWrap)
             to.addArrangedSubview(wrap)
+        }
+        /// The avalanche warning: one folded row, as the other alerts (red from danger 3).
+        func addSnow(_ to: UIStackView) {
+            guard let a = avalanche.info else { return }
+            item(to, a.title, a.meta, snowMajor) { t, c in
+                t.addArrangedSubview(label(a.body, 13, c))
+                if let d = a.danger { t.addArrangedSubview(label(d, 13, c)) }
+                let more = links(["NZ Avalanche Advisory. \(a.issued). ", ("Full advisory ↗", { [weak self] in self?.open(a.page) } as () -> Void)], size: 12, color: c); more.alpha = 0.85
+                t.addArrangedSubview(more)
+            }
         }
         func addWx(_ to: UIStackView) {
             for w in wx {

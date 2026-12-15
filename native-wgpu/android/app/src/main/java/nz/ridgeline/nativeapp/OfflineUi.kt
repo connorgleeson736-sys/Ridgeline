@@ -661,7 +661,6 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val size=String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0)
         val sub=if(unfinished(region))"$size · ${percentOf(region)?.let{"$it% downloaded"}?:"part downloaded"}" else meta?.saved?.let{"$size · saved ${NativeUi.ago(it)}"}?:size
         details.addView(NativeUi.text(activity,sub,11.5f).apply{setTextColor(if(unfinished(region))NativeUi.orange else NativeUi.detail)})
-        if(!unfinished(region))Weather.regionLine(region.id)?.let{details.addView(NativeUi.text(activity,it,11.5f).apply{setTextColor(NativeUi.detail);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})}
         row.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(10)})
         val active=downloading&&region.status.startsWith("Downloading")
         when{

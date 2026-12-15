@@ -186,12 +186,19 @@ final class NativeSheet: NSObject {
     var onRename: (() -> Void)?
     @objc private func tapGrip(_ g: UITapGestureRecognizer) {
         // A tap on the name renames; elsewhere on the grip row it resizes.
-        if let rename = onRename, !title.isHidden, level > 0 {
-            let p = g.location(in: panel), f = title.frame
-            let used = min(f.width, title.intrinsicContentSize.width)
-            if p.y >= f.minY - 6 && p.y <= f.maxY + 6 && p.x >= f.minX - 8 && p.x <= f.minX + used + 12 { rename(); return }
-        }
+        if renameAt(g.location(in: panel)) { return }
         settle(level == 1 ? 2 : 1)
+    }
+    /// Renames when [p] (in the panel) is on the name: its whole row's height, from just left
+    /// of it to a little past its end (at least 120 pt, so a short name is easy to hit), never
+    /// over the ×. A finger that moves a little while tapping starts the drag instead of the
+    /// tap, so the drag's end asks here too (pan below).
+    private func renameAt(_ p: CGPoint) -> Bool {
+        guard let rename = onRename, !title.isHidden, level > 0 else { return false }
+        let f = title.frame, used = min(f.width, title.intrinsicContentSize.width)
+        let end = min(max(f.minX + used + 16, f.minX + 120), close.frame.minX)
+        guard abs(p.y - f.midY) <= NativeSheet.ROW_DP / 2, p.x >= f.minX - 10, p.x <= end else { return false }
+        rename(); return true
     }
     @objc private func pan(_ g: UIPanGestureRecognizer) {
         let st = stops()
@@ -210,6 +217,9 @@ final class NativeSheet: NSObject {
             if !dragging { return }
             dragging = false
             if g.state != .ended { settle(level); return }
+            // Hardly moved: a tap on the name that the drag caught first.
+            let t = g.translation(in: root)
+            if hypot(t.x, t.y) < 10 && renameAt(g.location(in: panel)) { settle(startLevel); return }
             settle(SheetMotion.release(st, shown: shown(), speed: -g.velocity(in: root).y, moved: -g.translation(in: root).y, level: startLevel, closable: false))
         default: break
         }

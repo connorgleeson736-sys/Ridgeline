@@ -3,15 +3,9 @@ package nz.ridgeline.nativeapp
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.text.TextUtils
-import android.view.Gravity
-import android.view.View
-import android.widget.*
 
 /** The track summary's avalanche notice (no map layer): the advisory's regions and forecasts, fetched at most every 30 minutes and kept on the
  * phone for the next start (and to show offline, marked with their issue time). */
@@ -59,14 +53,16 @@ internal object AvalancheFeed {
     fun open(context:Context,url:String){runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}}
 }
 
-/** On a track's or route's summary: today's danger where the line enters a rated region,
- * and whether it reaches the band rated. Hidden when no region on the line is rated. */
+/** On a track's or route's summary: today's danger where the line enters a rated region and
+ * climbs to within [NEAR] metres of a rated elevation band (a valley walk under a rated alpine
+ * band shows nothing). Shown by the track sheet as one folded row of its alerts box. */
 internal class AvalancheNotice(private val activity:Activity){
-    private fun dp(v:Int)=NativeUi.dp(activity,v)
-    val view=NativeUi.column(activity).apply{setPadding(dp(12),dp(10),dp(12),dp(10));visibility=View.GONE}
+    /** What the row shows: its title and small type, then (opened) the text and the advisory. */
+    class Info(val title:String,val meta:String,val body:String,val danger:String?,val issued:String,val page:String)
     private var line:List<Coordinate> = emptyList();private var highest:Double?=null
+    var info:Info?=null;private set
     /** Whether a warning is showing; [onChange] when that or its text changes. */
-    var shown=false;private set
+    val shown get()=info!=null
     /** Today's danger rating shown (0: none); 3 and up is a major alert (red, as on the website). */
     var rating=0;private set
     var onChange:()->Unit={}
@@ -76,29 +72,32 @@ internal class AvalancheNotice(private val activity:Activity){
         if(points.size>=2)AvalancheFeed.want(activity)
         show()
     }
+    private fun set(next:Info?,r:Int){
+        val same=next?.let{listOf(it.title,it.meta,it.body,it.danger,it.issued)}==info?.let{listOf(it.title,it.meta,it.body,it.danger,it.issued)}
+        info=next;rating=r;if(!same)onChange()
+    }
     private fun show(){
-        val data=AvalancheFeed.data
+        val data=AvalancheFeed.data;val high=highest
+        // The route's height is needed to judge the bands: nothing until its profile is in.
+        if(data==null||line.size<2||high==null){set(null,0);return}
         val step=maxOf(1,line.size/400)
-        val hits=if(data==null)emptyList()else line.filterIndexed{i,_->i%step==0||i==line.lastIndex}.mapNotNull{data.regionAt(it)}.distinctBy{it.id}
-        val rated=hits.mapNotNull{r->data!!.forecast(r)?.takeIf{it.current()&&it.rating>0}?.let{r to it}}.maxByOrNull{it.second.rating}
-        if(rated==null){view.visibility=View.GONE;rating=0;if(shown){shown=false;onChange()};return}
-        val (region,f)=rated;rating=f.rating
-        view.removeAllViews()
-        val tint=Avalanche.colour(f.rating)
-        view.background=NativeUi.background(activity,(tint and 0x00ffffff) or (0x26 shl 24),12)
-        val head=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
-        head.addView(View(activity).apply{background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(tint);setStroke(dp(1),Color.argb(90,0,0,0))}},LinearLayout.LayoutParams(dp(12),dp(12)).apply{marginEnd=dp(8)})
-        head.addView(NativeUi.text(activity,"Avalanche danger: ${f.rating} ${Avalanche.name(f.rating)}",14f).apply{setTypeface(null,Typeface.BOLD)})
-        view.addView(head)
-        val top=f.bands.indexOfFirst{it.rating==f.rating}.takeIf{it>=0}
-        val where=top?.let{f.bands[it].label(it)}
-        val reach=highest?.let{" This route reaches ${FieldGeo.height(it)}."}.orEmpty()
-        val band=highest?.let{Avalanche.bandAt(f,it)}
-        val within=if(band!=null&&top!=null&&band<=top)" It enters the rated band." else ""
-        view.addView(NativeUi.text(activity,"${region.title}${where?.let{" · $it"}.orEmpty()}.$reach$within",13f).apply{setPadding(0,dp(6),0,0)})
-        f.dangers.firstOrNull()?.let{d->view.addView(NativeUi.text(activity,d.lineSequence().first(),12.5f).apply{setTextColor(NativeUi.muted);maxLines=2;ellipsize=TextUtils.TruncateAt.END;setPadding(0,dp(3),0,0)})}
-        view.addView(TextView(activity).apply{text="${AvalancheFeed.issued(f)} · Full advisory ›";textSize=12.5f;setTextColor(NativeUi.link);setPadding(0,dp(6),0,0)
-            isClickable=true;setOnClickListener{AvalancheFeed.open(activity,region.page)}})
-        view.visibility=View.VISIBLE;shown=true;onChange()
+        val hits=line.filterIndexed{i,_->i%step==0||i==line.lastIndex}.mapNotNull{data.regionAt(it)}.distinctBy{it.id}
+        // Per region: the highest rating among the bands the route comes near (band 0 is the
+        // highest; the route is near every band from the one at its top plus NEAR down).
+        val best=hits.mapNotNull{r->val f=data.forecast(r)?.takeIf{it.current()&&it.rating>0}?:return@mapNotNull null
+            val from=Avalanche.bandAt(f,high+NEAR)
+            val bands=f.bands.withIndex().filter{from==null||it.index>=from}
+            val top=bands.filter{it.value.rating>0}.maxByOrNull{it.value.rating}?:return@mapNotNull null
+            Triple(r,f,top)}.maxByOrNull{it.third.value.rating}
+        if(best==null){set(null,0);return}
+        val (region,f,band)=best;val r=band.value.rating
+        val inside=Avalanche.bandAt(f,high)?.let{it<=band.index}?:true
+        val body="This route reaches ${FieldGeo.height(high)}"+if(inside)", in the rated band." else ", close to the rated band."
+        set(Info("Avalanche danger: $r ${Avalanche.name(r)}","${region.title} · ${band.value.label(band.index)}",body,
+            f.dangers.firstOrNull()?.lineSequence()?.first(),AvalancheFeed.issued(f),region.page),r)
+    }
+    companion object{
+        /** Metres below a rated band that still count as close to it. */
+        const val NEAR=150.0
     }
 }

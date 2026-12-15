@@ -90,59 +90,53 @@ final class AvalancheFeed {
     }
 }
 
-/// On a track's or route's summary: today's danger where the line enters a rated region,
-/// and whether it reaches the band rated. Hidden when no region on the line is rated.
+/// On a track's or route's summary: today's avalanche danger, shown by the track sheet as one
+/// folded row of its alerts box (TrackSheet+TeAraroa alerts).
 final class AvalancheNotice {
-    /// The notice with [top] and [bottom] space around it; hidden (taking no space) when none.
-    let view = UIView()
-    private let box = UIView()
-    private let column = NativeUi.column()
+    /// What the row shows: its title and small type, then (opened) the text and the advisory.
+    struct Info: Equatable { let title: String, meta: String, body: String, danger: String?, issued: String, page: String }
+    /// Metres below a rated band that still count as close to it.
+    static let NEAR = 150.0
     private var line: [Coordinate] = [], highest: Double?
+    private(set) var info: Info?
     /// Whether a warning is showing; [onChange] when that or its text changes.
-    private(set) var shown = false
+    var shown: Bool { info != nil }
     /// Today's danger rating shown (0: none); 3 and up is a major alert (red, as on the website).
     private(set) var rating = 0
     var onChange: () -> Void = {}
-    private func hideNotice() { view.isHidden = true; rating = 0; if shown { shown = false; onChange() } }
-    init(top: CGFloat = 6, bottom: CGFloat = 0) {
-        box.layer.cornerRadius = 12; view.isHidden = true
-        view.pin(box, top: top, leading: 0, bottom: bottom, trailing: 0)
-        box.pin(column, top: 10, leading: 12, bottom: 10, trailing: 12)
-        AvalancheFeed.shared.listen { [weak self] in self?.show() }
-    }
+    init() { AvalancheFeed.shared.listen { [weak self] in self?.show() } }
     func update(_ points: [Coordinate], _ high: Double?) {
         line = points; highest = high
         if points.count >= 2 { AvalancheFeed.shared.want() }
         show()
     }
+    private func set(_ next: Info?, _ r: Int) {
+        let changed = next != info
+        info = next; rating = r
+        if changed { onChange() }
+    }
+    /// Today's danger where the line enters a rated region and climbs to within NEAR metres
+    /// of a rated elevation band (a valley walk under a rated alpine band shows nothing).
     private func show() {
-        guard let data = AvalancheFeed.shared.data, !line.isEmpty else { hideNotice(); return }
+        // The route's height is needed to judge the bands: nothing until its profile is in.
+        guard let data = AvalancheFeed.shared.data, line.count >= 2, let high = highest else { set(nil, 0); return }
         let step = max(1, line.count / 400)
         var seen = Set<Int>(), hits: [Avalanche.Region] = []
         for (i, p) in line.enumerated() where i % step == 0 || i == line.count - 1 { if let r = data.regionAt(p), seen.insert(r.id).inserted { hits.append(r) } }
-        let rated = hits.compactMap { r -> (Avalanche.Region, Avalanche.Forecast)? in data.forecast(r).flatMap { $0.current() && $0.rating > 0 ? (r, $0) : nil } }.max { $0.1.rating < $1.1.rating }
-        guard let pair = rated else { hideNotice(); return }
-        let (region, f) = pair; rating = f.rating
-        column.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let tint = NativeUi.argb(Avalanche.colour(f.rating))
-        box.backgroundColor = tint.withAlphaComponent(0.15)
-        let head = NativeUi.row(spacing: 8)
-        head.addArrangedSubview(AvalancheFeed.dot(f.rating, 12))
-        head.addArrangedSubview(NativeUi.text("Avalanche danger: \(f.rating) \(Avalanche.name(f.rating))", 14, bold: true))
-        column.addArrangedSubview(head)
-        let top = f.bands.firstIndex { $0.rating == f.rating }
-        let whereText = top.map { " · " + f.bands[$0].label($0) } ?? ""
-        let reach = highest.map { " This route reaches \(FieldGeo.height($0))." } ?? ""
-        let band = highest.flatMap { Avalanche.bandAt(f, $0) }
-        let within = band != nil && top != nil && band! <= top! ? " It enters the rated band." : ""
-        let body = NativeUi.text("\(region.title)\(whereText).\(reach)\(within)", 13)
-        let bodyWrap = UIView(); bodyWrap.pin(body, top: 6, leading: 0, bottom: 0, trailing: 0); column.addArrangedSubview(bodyWrap)
-        if let d = f.dangers.first {
-            let l = NativeUi.text(d.components(separatedBy: "\n").first ?? d, 12.5, color: NativeUi.muted); l.numberOfLines = 2
-            let wrap = UIView(); wrap.pin(l, top: 3, leading: 0, bottom: 0, trailing: 0); column.addArrangedSubview(wrap)
+        // Per region: the highest rating among the bands the route comes near (band 0 is the
+        // highest; the route is near every band from the one at its top plus NEAR down).
+        var best: (Avalanche.Region, Avalanche.Forecast, Int)?
+        for r in hits {
+            guard let f = data.forecast(r), f.current(), f.rating > 0 else { continue }
+            let from = Avalanche.bandAt(f, high + AvalancheNotice.NEAR) ?? 0
+            guard let top = f.bands.indices.filter({ $0 >= from && f.bands[$0].rating > 0 }).max(by: { f.bands[$0].rating < f.bands[$1].rating }) else { continue }
+            if best == nil || f.bands[top].rating > best!.1.bands[best!.2].rating { best = (r, f, top) }
         }
-        let link = AvalancheFeed.link("\(AvalancheFeed.issued(f)) · Full advisory ›", region.page)
-        let wrap = UIView(); wrap.pin(link, top: 4, leading: 0, bottom: 0, trailing: 0); column.addArrangedSubview(wrap)
-        view.isHidden = false; shown = true; onChange()
+        guard case let (region, f, band)? = best else { set(nil, 0); return }
+        let r = f.bands[band].rating
+        let inside = Avalanche.bandAt(f, high).map { $0 <= band } ?? true
+        let body = "This route reaches \(FieldGeo.height(high))" + (inside ? ", in the rated band." : ", close to the rated band.")
+        set(Info(title: "Avalanche danger: \(r) \(Avalanche.name(r))", meta: "\(region.title) · \(f.bands[band].label(band))", body: body,
+                 danger: f.dangers.first.map { $0.components(separatedBy: "\n").first ?? $0 }, issued: AvalancheFeed.issued(f), page: region.page), r)
     }
 }

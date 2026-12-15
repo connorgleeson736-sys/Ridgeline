@@ -1270,7 +1270,6 @@ final class OfflineUi: NSObject {
         let partial = unfinished(region)
         let sub = partial ? "\(size) · " + (percentOf(region).map { "\($0)% downloaded" } ?? "part downloaded") : meta?.saved.map { "\(size) · saved \(NativeUi.ago($0))" } ?? size
         details.addArrangedSubview(NativeUi.text(sub, 11.5, color: partial ? NativeUi.orange : NativeUi.detail))
-        if !partial, let wx = Weather.regionLine(region.id) { let l = NativeUi.text(wx, 11.5, color: NativeUi.detail); l.numberOfLines = 1; l.lineBreakMode = .byTruncatingTail; details.addArrangedSubview(l) }
         details.setContentHuggingPriority(.defaultLow, for: .horizontal); details.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         line.addArrangedSubview(details)
         let active = downloading && region.status.hasPrefix("Downloading")

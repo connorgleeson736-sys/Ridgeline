@@ -131,15 +131,23 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         val dy=startY-rawY
         if(cancel){settle(level);return}
         // A tap on the grip (no movement) works as a click.
-        if(!moved&&abs(dy)<dp(4)){val rename=onRename;if(downOnTitle&&rename!=null&&startLevel>0)rename() else grip.performClick();return}
+        // A tap on the name renames: allowed the system's touch slop (a finger moves a few dp
+        // while tapping; at 4 dp many taps on the name only nudged the bar).
+        val slop=android.view.ViewConfiguration.get(context).scaledTouchSlop
+        val rename=onRename
+        if(!moved&&downOnTitle&&rename!=null&&startLevel>0&&abs(dy)<slop){settle(startLevel);rename();return}
+        if(!moved&&abs(dy)<dp(4)){grip.performClick();return}
         settle(SheetMotion.release(stops(),shown(),tracker.speed(),dy,startLevel,NativeUi.dp(context,1).toFloat(),false))
     }
     /** The grip takes every touch (to drag); a tap on the low name, pencil included, renames. */
     private var downOnTitle=false
     private fun onTitle(x:Float,y:Float):Boolean{
         if(title.visibility!=View.VISIBLE||onRename==null||y<title.top)return false
-        val end=title.left+title.paddingLeft+title.layout.let{l->if(l==null||l.lineCount==0)title.width.toFloat() else l.getLineWidth(0)}+dp(12)
-        return x>=title.left-dp(8)&&x<=end
+        // From just left of the name to a little past its end (at least 120 dp: a short name is
+        // easy to hit), never over the ×.
+        val text=title.layout.let{l->if(l==null||l.lineCount==0)title.width.toFloat() else l.getLineWidth(0)}
+        val end=minOf(maxOf(title.left+title.paddingLeft+text+dp(16),title.left+dp(120).toFloat()),title.right.toFloat())
+        return x>=title.left-dp(10)&&x<=end
     }
     /** Height the compact stop must show below the grip (stats and tools), when known. */
     var compactContent:()->Int={0}

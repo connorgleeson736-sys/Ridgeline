@@ -46,7 +46,7 @@ final class TrackSheet: NSObject {
     var stats: [StatLabel] = ["Distance", "Ascent", "Descent", "Highest"].map { StatLabel($0) }
     let statsRow = UIStackView()
     /// Today's avalanche danger where the line enters a rated region (AvalancheNotice).
-    let avalanche = AvalancheNotice(top: 6, bottom: 4)
+    let avalanche = AvalancheNotice()
     /// The last alerts shown, to show again with or without the avalanche warning.
     var lastAlerts: (() -> Void)?
     let body = NativeUi.column()

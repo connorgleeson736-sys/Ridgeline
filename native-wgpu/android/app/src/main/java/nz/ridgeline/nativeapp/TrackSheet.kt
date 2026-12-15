@@ -1304,7 +1304,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
      * type), opening to its text (DOC's with its date). One alert alone starts open. */
     private fun alerts(box:LinearLayout,list:List<TeAraroa.Alert>?,noun:String,failed:String,page:String,d:TeAraroa?,saved:Long?=null,remember:Boolean=true){
         if(remember)lastAlerts={alerts(box,list,noun,failed,page,d,saved,false)}
-        box.removeAllViews();(avalanche.view.parent as? ViewGroup)?.removeView(avalanche.view)
+        box.removeAllViews()
         val snow=avalanche.shown
         val wx=wxNow
         if(list!=null&&list.isEmpty()&&saved==null&&!snow&&wx.isEmpty()){box.visibility=View.GONE;return}
@@ -1322,8 +1322,6 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         val major=wx.isNotEmpty()||snowMajor||(list?.any(::isMajor)==true)
         val ink=if(major)redInk else amber
         fun head(text:CharSequence)=label(text,13f,ink,true).apply{setPadding(dp(12),dp(9),dp(12),dp(7))}
-        fun addSnow(to:LinearLayout){if(snow){avalanche.view.background=if(snowMajor)NativeUi.background(activity,redItem,12)else avalanche.view.background
-            to.addView(avalanche.view,LinearLayout.LayoutParams(-1,-2).apply{marginStart=dp(12);marginEnd=dp(12);bottomMargin=dp(8)})}}
         /** One row of the box: ▸ and its title (small type under it), opening to [text]. */
         fun item(to:LinearLayout,title:String,meta:String,red:Boolean,fillText:(LinearLayout,Int)->Unit){
             val c=if(red)redInk else amber
@@ -1342,6 +1340,12 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
             wrap.addView(View(activity).apply{setBackgroundColor(rule)},LinearLayout.LayoutParams(-1,dp(1)))
             wrap.addView(head);wrap.addView(text);to.addView(wrap)
         }
+        /** The avalanche warning: one folded row, as the other alerts (red from danger 3). */
+        fun addSnow(to:LinearLayout){val a=avalanche.info?:return
+            item(to,a.title,a.meta,snowMajor){t,c->
+                t.addView(label(a.body,13f,c).apply{setLineSpacing(0f,1.3f)})
+                a.danger?.let{t.addView(label(it,13f,c).apply{setLineSpacing(0f,1.3f);setPadding(0,dp(4),0,0)})}
+                t.addView(links("NZ Avalanche Advisory. ${a.issued}. ","Full advisory ↗" to {open(a.page)}).apply{setTextColor(c);textSize=12f;alpha=.85f;setPadding(0,dp(6),0,0)})}}
         fun addWx(to:LinearLayout)=wx.forEach{w->item(to,Weather.title(w),Weather.span(w),true){t,c->
             if(w.headline.isNotBlank()&&w.headline!=w.event)t.addView(label(w.headline,13f,c,true).apply{setLineSpacing(0f,1.3f)})
             if(w.description.isNotBlank())t.addView(label(w.description,13f,c).apply{setLineSpacing(0f,1.3f);setPadding(0,dp(4),0,0)})
