@@ -113,7 +113,7 @@ const regionAt = (d, p) => d.regions.find((r) => contains(r, p)) || null;
 const issued = (f) => `Issued ${new Date(f.edited).toLocaleString('en-NZ', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}`;
 
 /** Metres below a rated band that still count as close to it (the apps' AvalancheNotice.NEAR). */
-export const NEAR = 150;
+export const NEAR = 50;
 /** Today's danger where a line ([lon, lat] points) enters a rated region and climbs to
  * within NEAR metres of a rated band ([high]: its highest point); a valley walk under a
  * rated alpine band shows nothing. One folded row of the alerts box, as the apps; null
