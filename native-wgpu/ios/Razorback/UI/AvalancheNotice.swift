@@ -96,7 +96,7 @@ final class AvalancheNotice {
     /// What the row shows: its title and small type, then (opened) the text and the advisory.
     struct Info: Equatable { let title: String, meta: String, body: String, danger: String?, issued: String, page: String }
     /// Metres below a rated band that still count as close to it.
-    static let NEAR = 50.0
+    static let NEAR = 150.0
     private var line: [Coordinate] = [], highest: Double?
     private(set) var info: Info?
     /// Whether a warning is showing; [onChange] when that or its text changes.

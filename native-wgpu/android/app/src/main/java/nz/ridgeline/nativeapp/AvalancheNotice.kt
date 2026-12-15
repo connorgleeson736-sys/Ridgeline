@@ -98,6 +98,6 @@ internal class AvalancheNotice(private val activity:Activity){
     }
     companion object{
         /** Metres below a rated band that still count as close to it. */
-        const val NEAR=50.0
+        const val NEAR=150.0
     }
 }
