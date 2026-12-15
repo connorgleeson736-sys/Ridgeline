@@ -58,7 +58,24 @@ export class Sheet {
     this.root.addEventListener('focusout', () => setTimeout(update, 60));
     vv?.addEventListener('resize', update);
   }
-  get isOpen() { return !this.root.hidden; }
+  get isOpen() { return !this.root.hidden && !this.closing; }
+  /** Slides the panel in from the foot of the screen (show) or out to it (close), as the
+   * apps' bars (SheetMotion: 0.22 s, slowing to a stop); onMove each frame, so the map's
+   * centre and scale bar ride with it. On computers the card rises a little and fades in. */
+  slide(entering, done) {
+    this.motion?.cancel(); this.motion = null;
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (still || !this.root.animate) { done?.(); this.onMove?.(); return; }
+    const wide = matchMedia('(min-width: 800px)').matches;
+    const away = wide ? { transform: 'translateY(12px)', opacity: 0 } : { transform: 'translateY(100%)' };
+    const here = wide ? { transform: 'none', opacity: 1 } : { transform: 'none' };
+    const a = this.root.animate(entering ? [away, here] : [here, away],
+      { duration: wide ? 160 : 220, easing: entering ? 'cubic-bezier(.2, .7, .3, 1)' : 'cubic-bezier(.4, 0, .8, .4)', fill: entering ? 'none' : 'forwards' });
+    this.motion = a;
+    const tick = () => { if (this.motion !== a) return; this.onMove?.(); requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+    a.onfinish = () => { if (this.motion !== a) return; this.motion = null; done?.(); a.cancel(); this.onMove?.(); };
+  }
   /** Shows a panel: {kind, title, subtitle, size, render(body, alive) → cleanup}. `push`: Back returns here. */
   open(panel, { push = false } = {}) {
     const cur = this.isOpen ? this.current : null;
@@ -97,6 +114,9 @@ export class Sheet {
     backTo(this.back, prev?.backLabel || prev?.title);
     this.body.replaceChildren();
     this.body.scrollTop = 0;
+    // Hidden (or sliding away): it slides in; already up, the new panel takes its place.
+    const entering = this.root.hidden || this.closing;
+    this.closing = false;
     this.root.hidden = false;
     this.root.dataset.kind = panel.kind || '';
     // Left at full, the next panel stays full.
@@ -107,6 +127,7 @@ export class Sheet {
     // A panel that adds nothing of its own (a region's: its page's text is all of it)
     // changes no children for the observer: take the page's text now.
     this.syncExtra();
+    if (entering) this.slide(true); else if (this.motion) { this.motion.cancel(); this.motion = null; }
     requestAnimationFrame(() => this.root.focus({ preventScroll: true }));
   }
   /** Keeps `node` at the end of the first panel `test` accepts (and of it alone). */
@@ -130,7 +151,7 @@ export class Sheet {
   }
   pop() { const prev = this.stack.pop(); if (prev) this.show(prev, { restored: true }); else this.close(); }
   close() {
-    if (this.root.hidden) return;
+    if (this.root.hidden || this.closing) return;
     // A panel opened over one that stays (an open route, its keep()): × goes back to it.
     const at = this.stack.findLastIndex((p) => p.keep?.());
     if (at >= 0 && this.current !== this.stack[at]) {
@@ -144,8 +165,9 @@ export class Sheet {
     this.cleanup = null;
     this.current = null;
     this.stack = [];
-    this.root.hidden = true;
+    this.closing = true;
     document.body.classList.remove('sheet-open');
+    this.slide(false, () => { if (this.closing) { this.closing = false; this.root.hidden = true; } });
     this.onClose();
   }
   /** compact, expanded, full, or fit (its content's height: the field tools' bars). */

@@ -210,6 +210,8 @@ async function main() {
       scaleBox.classList.toggle('scale-hidden', raw > innerHeight * 0.7);
     }
   };
+  // Each frame while it slides in or out (a transform: no resize to observe).
+  sheet.onMove = follow;
   new ResizeObserver(follow).observe($('sheet'));
   new MutationObserver(follow).observe($('sheet'), { attributes: true, attributeFilter: ['hidden'] });
   addEventListener('resize', follow);

@@ -111,27 +111,36 @@ export function want() {
 }
 const regionAt = (d, p) => d.regions.find((r) => contains(r, p)) || null;
 const issued = (f) => `Issued ${new Date(f.edited).toLocaleString('en-NZ', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}`;
-const dot = (r) => el('span', { class: 'av-dot', style: `background:${colour(r)}` });
 
-/** Today's danger where a line ([lon, lat] points) enters a rated region, and whether
- * it reaches the band rated ([high]: its highest point); null when none is rated. */
+/** Metres below a rated band that still count as close to it (the apps' AvalancheNotice.NEAR). */
+export const NEAR = 150;
+/** Today's danger where a line ([lon, lat] points) enters a rated region and climbs to
+ * within NEAR metres of a rated band ([high]: its highest point); a valley walk under a
+ * rated alpine band shows nothing. One folded row of the alerts box, as the apps; null
+ * when none applies or the line's height is not known yet. */
 export function notice(d, line, high) {
-  if (!d || line.length < 2) return null;
+  if (!d || line.length < 2 || high == null) return null;
   const step = Math.max(1, Math.floor(line.length / 400));
   const hits = [];
   line.forEach((p, i) => { if (i % step && i !== line.length - 1) return; const r = regionAt(d, p); if (r && !hits.includes(r)) hits.push(r); });
-  const rated = hits.map((r) => [r, d.forecasts.get(r.id)]).filter(([, f]) => current(f) && f.rating > 0).sort((a, b) => b[1].rating - a[1].rating)[0];
-  if (!rated) return null;
-  const [region, f] = rated;
-  const top = f.bands.findIndex((b) => b.rating === f.rating);
-  const where = top >= 0 ? bandLabel(f.bands[top], top) : null;
-  const reach = high != null ? ` This route reaches ${height(high)}.` : '';
-  const band = high != null ? bandAt(f, high) : null;
-  const within = band != null && top >= 0 && band <= top ? ' It enters the rated band.' : '';
-  const tint = colour(f.rating);
-  return el('div', { class: 'av-notice', style: `--av:${tint}`, 'data-rating': String(f.rating) },
-    el('p', { class: 'av-head' }, dot(f.rating), el('b', {}, `Avalanche danger: ${f.rating} ${name(f.rating)}`)),
-    el('p', {}, `${region.title}${where ? ` · ${where}` : ''}.${reach}${within}`),
-    f.dangers[0] ? el('p', { class: 'av-danger' }, f.dangers[0].split('\n')[0]) : null,
-    el('a', { href: region.page, target: '_blank', rel: 'noopener' }, `${issued(f)} · Full advisory ›`));
+  // Per region: the highest rating among the bands the line comes near (band 0 is the
+  // highest; the line is near every band from the one at its top plus NEAR down).
+  let best = null;
+  for (const r of hits) {
+    const f = d.forecasts.get(r.id);
+    if (!current(f) || !(f.rating > 0)) continue;
+    const from = bandAt(f, high + NEAR) ?? 0;
+    let top = -1;
+    f.bands.forEach((b, i) => { if (i >= from && b.rating > 0 && (top < 0 || b.rating > f.bands[top].rating)) top = i; });
+    if (top >= 0 && (!best || f.bands[top].rating > best.f.bands[best.top].rating)) best = { r, f, top };
+  }
+  if (!best) return null;
+  const { r: region, f, top } = best, rating = f.bands[top].rating;
+  const at = bandAt(f, high), inside = at == null || at <= top;
+  return el('details', { class: 'doc-alert av-alert', 'data-rating': String(rating) },
+    el('summary', {}, `Avalanche danger: ${rating} ${name(rating)}`, el('span', { class: 'alert-meta' }, `${region.title} · ${bandLabel(f.bands[top], top)}`)),
+    el('div', { class: 'doc-alert-body' },
+      el('p', {}, `This route reaches ${height(high)}, ${inside ? 'in' : 'close to'} the rated band.`),
+      f.dangers[0] ? el('p', {}, f.dangers[0].split('\n')[0]) : null,
+      el('p', { class: 'muted' }, `NZ Avalanche Advisory. ${issued(f)}. `, el('a', { href: region.page, target: '_blank', rel: 'noopener' }, 'Full advisory ↗'))));
 }
