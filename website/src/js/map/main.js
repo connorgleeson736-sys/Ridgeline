@@ -361,7 +361,13 @@ async function main() {
   // The map stays usable with the drawer open (pan, zoom); a tap on the map closes it.
 
 
-  map.on('load', () => {
+  // The map shows once its first tiles are in (MapLibre's load). One request that never
+  // ends (a phone's connection stalling) held that back for good, with "Bringing the
+  // mountains into view…" over a map that was ready: 12 s after its style, it shows anyway.
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
     $('map-status').hidden = true;
     // Credits collapsed behind the (i), as in the app.
     document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
@@ -370,7 +376,10 @@ async function main() {
     }
     overlays.refresh();
     openAddress();
-  });
+  };
+  map.on('load', start);
+  const late = () => setTimeout(() => { if (!started) { console.warn('Map: first tiles still loading after 12 s; shown anyway'); start(); } }, 12_000);
+  if (map.isStyleLoaded()) late(); else map.once('style.load', late);
   // The place in the address (a walk, hut or Te Araroa page, or a shared route) opens as
   // soon as the map's style is ready: its data does not wait for the map's first tiles
   // (the map's load event does, many seconds on a phone).
