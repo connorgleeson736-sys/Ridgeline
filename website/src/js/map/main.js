@@ -148,10 +148,10 @@ async function main() {
     attributionControl: false,
     canvasContextAttributes: { antialias: false, alpha: false, preserveDrawingBuffer: false, powerPreference: 'default' },
     // A right-drag (or Ctrl-drag) turns with left and right and tilts with up and down,
-    // around the ground point first pressed, as Google Earth does. MapLibre's default
-    // turned the map like a steering wheel around the screen's middle, so a drag that
-    // crossed the middle turned the other way.
-    dragRotate: { around: 'pointer' }, pitchWithRotate: true, touchPitch: true,
+    // around the screen's middle, at the same speed wherever the pointer is. MapLibre's
+    // default turned the map like a steering wheel around the middle, so a drag that
+    // crossed it turned the other way.
+    dragRotate: { around: 'center', movement: 'linear' }, pitchWithRotate: true, touchPitch: true,
     locale: { 'NavigationControl.ZoomIn': 'Zoom in', 'NavigationControl.ZoomOut': 'Zoom out' },
   });
   window.bushlineMap = map;
