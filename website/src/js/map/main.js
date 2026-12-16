@@ -147,7 +147,11 @@ async function main() {
     anisotropicFilterPitch: 35,
     attributionControl: false,
     canvasContextAttributes: { antialias: false, alpha: false, preserveDrawingBuffer: false, powerPreference: 'default' },
-    dragRotate: true, pitchWithRotate: true, touchPitch: true,
+    // A right-drag (or Ctrl-drag) turns with left and right and tilts with up and down,
+    // around the ground point first pressed, as Google Earth does. MapLibre's default
+    // turned the map like a steering wheel around the screen's middle, so a drag that
+    // crossed the middle turned the other way.
+    dragRotate: { around: 'pointer' }, pitchWithRotate: true, touchPitch: true,
     locale: { 'NavigationControl.ZoomIn': 'Zoom in', 'NavigationControl.ZoomOut': 'Zoom out' },
   });
   window.bushlineMap = map;
