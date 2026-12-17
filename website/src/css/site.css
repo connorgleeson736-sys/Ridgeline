@@ -68,10 +68,25 @@ p { margin: 0 0 1em; }
 .hero h1 { max-width: 13ch; text-shadow: 0 2px 24px rgb(0 0 0 / 35%); }
 .hero p.lead { font-size: clamp(1.1rem, 2vw, 1.3rem); max-width: 40ch; color: rgb(255 255 255 / 92%); }
 .hero .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+/* The Routeburn hero: a phone on the left of the picture, so on wide screens the words sit
+   on the right, over the darkened mountains; on narrow ones the track and lake fill it. */
+.hero.phone-left picture img { object-position: 68% 40%; }
+@media (min-width: 900px) {
+  .hero.phone-left { align-items: center; }
+  .hero.phone-left picture img { object-position: left 60%; }
+  .hero.phone-left::after { background: linear-gradient(270deg, rgb(12 13 16 / 70%) 0%, rgb(12 13 16 / 45%) 38%, rgb(12 13 16 / 0%) 62%), linear-gradient(180deg, rgb(12 13 16 / 0%) 60%, rgb(12 13 16 / 25%) 100%); }
+  .hero.phone-left .wrap { padding: 64px 0; }
+  .hero.phone-left .hero-copy { margin-left: auto; width: min(40%, 500px); }
+}
+/* Wide screens: taller, so less of the picture (the phone's graph) is cropped. */
+@media (min-width: 1600px) { .hero.phone-left { min-height: min(86vh, 900px); } }
 .eyebrow { display: inline-block; font-size: .8rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--tussock); margin-bottom: 14px; }
 
 /* Sections */
 section { padding: 88px 0; }
+/* The previews run straight on to the app card below them. */
+#features { padding-bottom: 24px; }
+#features + .app-section { padding-top: 40px; }
 section.alt { background: var(--surface); border-block: 1px solid var(--line); }
 .section-head { max-width: 640px; margin-bottom: 44px; }
 .section-head p { color: var(--muted); font-size: 1.1rem; }
