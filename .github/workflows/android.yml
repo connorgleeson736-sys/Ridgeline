@@ -7,6 +7,7 @@
 #   ANDROID_UPLOAD_KEY_ALIAS   its key alias
 #   ANDROID_UPLOAD_KEY_PASSWORD  optional: the key's own password, if not the store's
 #   LINZ_API_KEY               the LINZ Basemaps key compiled into the app
+#   ESRI_API_KEY               the Esri (ArcGIS Location Platform) key for World Imagery, compiled in
 # Runs when the app's version changes (build.gradle.kts) and on demand.
 name: Android
 on:
@@ -36,6 +37,7 @@ jobs:
       ANDROID_TEST_KEYSTORE: ${{ secrets.ANDROID_TEST_KEYSTORE }}
       ANDROID_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
       LINZ_API_KEY: ${{ secrets.LINZ_API_KEY }}
+      ESRI_API_KEY: ${{ secrets.ESRI_API_KEY }}
       # The certificate installed test builds were signed with (its SHA-256).
       TEST_SIGNER: c4e30ed357e8ed59b0bbc6cbd5725277cd196bfb091a9f3b07e270b91300fe46
     steps:
@@ -64,6 +66,9 @@ jobs:
           if [ -z "$ANDROID_TEST_KEYSTORE" ]; then echo "::notice::Add the ANDROID_TEST_KEYSTORE secret (see the workflow's header) to build signed APKs."; echo "ready=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
           [ -n "$LINZ_API_KEY" ] || echo "::warning::LINZ_API_KEY is empty: LINZ imagery will not load."
+          k="$(printf %s "$ESRI_API_KEY" | tr -cd 'A-Za-z0-9._-')"
+          if [ -z "$k" ]; then echo "::warning title=Esri key missing::ESRI_API_KEY is empty: satellite gaps use Esri's public address."; else
+            echo "ESRI_API_KEY: ${#k} characters; Esri's answer for one World Imagery tile with it: $(curl -s -o /dev/null -w '%{http_code}' "https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/10/641/1007?token=$k")"; fi
           printf %s "$ANDROID_TEST_KEYSTORE" | base64 -d > "$RUNNER_TEMP/test.keystore"
           if [ -n "$ANDROID_UPLOAD_KEYSTORE" ]; then printf %s "$ANDROID_UPLOAD_KEYSTORE" | base64 -d > "$RUNNER_TEMP/upload.keystore"; fi
       # The APK first, so it is ready to download as soon as it is built; the tests run after.

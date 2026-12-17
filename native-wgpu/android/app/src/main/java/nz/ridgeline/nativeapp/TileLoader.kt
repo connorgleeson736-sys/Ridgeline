@@ -358,7 +358,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         private const val DOWNLOAD_REQUESTS_PER_MINUTE=900
         private const val KEEP_BATCH=48
         private const val PARK_MILLIS=1500L
-        private val WARM_ORIGINS=listOf("https://basemaps.linz.govt.nz/","https://services.arcgisonline.com/")
+        private val WARM_ORIGINS=listOf("https://basemaps.linz.govt.nz/",if(EsriImagery.key.isEmpty())"https://services.arcgisonline.com/" else EsriImagery.KEYED_ORIGIN)
     }
     // Connection health: when Android's default network changes, pooled
     // connections belong to the old network. Drop them, repeat stalled

@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 75
     env:
       LINZ_API_KEY: ${{ secrets.LINZ_API_KEY }}
+      ESRI_API_KEY: ${{ secrets.ESRI_API_KEY }}
     steps:
       - uses: actions/checkout@v4
       # The emulator needs several GB free: drop toolchains this job never uses.

@@ -10,6 +10,7 @@
 #   ASC_ISSUER_ID         the Issuer ID shown above the keys list
 #   ASC_PRIVATE_KEY       the whole AuthKey_<KeyID>.p8 file, BEGIN and END lines included
 #   LINZ_API_KEY          as for the other builds
+#   ESRI_API_KEY          likewise (optional: without it, Esri's public address)
 # The API key needs the Admin role, which is what allows cloud-managed signing.
 # After an upload: App Store Connect > TestFlight > Internal Testing adds testers, who
 # install it with Apple's TestFlight app.
@@ -84,6 +85,7 @@ jobs:
         timeout-minutes: 40
         env:
           LINZ_API_KEY: ${{ secrets.LINZ_API_KEY }}
+          ESRI_API_KEY: ${{ secrets.ESRI_API_KEY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -100,6 +102,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             LINZ_API_KEY="$(printf %s "$LINZ_API_KEY" | tr -d '[:space:]')" \
+            ESRI_API_KEY="$(printf %s "$ESRI_API_KEY" | tr -cd 'A-Za-z0-9._-')" \
             2>&1 | tee "$RUNNER_TEMP/archive.log" | grep -E "error:|warning: .*(sign|provision)|\*\* ARCHIVE" || true
           grep -q "\*\* ARCHIVE SUCCEEDED \*\*" "$RUNNER_TEMP/archive.log"
           P="$RUNNER_TEMP/Razorback.xcarchive/Products/Applications/Razorback.app/Info.plist"

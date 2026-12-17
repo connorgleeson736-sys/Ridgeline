@@ -10,6 +10,8 @@ val explicitLabel=providers.gradleProperty("ridgelineAppLabel").orNull
 // property (-PlinzApiKey=...), compiled into BuildConfig: never committed.
 val linzApiKey=providers.environmentVariable("LINZ_API_KEY").orElse(providers.gradleProperty("linzApiKey")).getOrElse("").trim()
 require(Regex("[A-Za-z0-9_-]*").matches(linzApiKey)){"LINZ_API_KEY has unexpected characters"}
+// The Esri (ArcGIS Location Platform) key for World Imagery, likewise: ESRI_API_KEY or -PesriApiKey=...
+val esriApiKey=providers.environmentVariable("ESRI_API_KEY").orElse(providers.gradleProperty("esriApiKey")).getOrElse("").filter{(it.isLetterOrDigit()&&it.code<128)||it in "._-"}
 android {
  namespace="nz.ridgeline.nativeapp"
  compileSdk=36
@@ -17,7 +19,7 @@ android {
   manifestPlaceholders["ridgelineAppLabel"] = explicitLabel ?: if (sideBySide) "Razorback Maps Performance" else "Razorback Maps"
   minSdk=26; targetSdk=36; versionCode = 126; versionName="0.1.125-razorback"; ndk {abiFilters+=providers.gradleProperty("ridgelineAbis").getOrElse("arm64-v8a").split(",")} }
  buildFeatures {buildConfig=true}
- defaultConfig {buildConfigField("String","LINZ_API_KEY","\"$linzApiKey\"")}
+ defaultConfig {buildConfigField("String","LINZ_API_KEY","\"$linzApiKey\"");buildConfigField("String","ESRI_API_KEY","\"$esriApiKey\"")}
  // Scripted flyovers for recording ad footage (CaptureMode), in a non-debuggable build:
  // -PridgelineCapture=true. Off by default; debuggable builds always have it.
  defaultConfig {buildConfigField("boolean","CAPTURE",providers.gradleProperty("ridgelineCapture").map(String::toBoolean).getOrElse(false).toString())}
@@ -88,6 +90,7 @@ val generateDebugTrust=tasks.register("generateDebugSessionTrust") {
             """<domain-config cleartextTrafficPermitted="false">
                 <domain includeSubdomains="false">basemaps.linz.govt.nz</domain>
                 <domain includeSubdomains="false">services.arcgisonline.com</domain>
+                <domain includeSubdomains="false">ibasemaps-api.arcgis.com</domain>
                 <domain includeSubdomains="false">s3.amazonaws.com</domain>
                 <trust-anchors><certificates src="system"/><certificates src="@raw/ridgeline_session_ca"/></trust-anchors>
             </domain-config>"""

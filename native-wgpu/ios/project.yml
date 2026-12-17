@@ -46,6 +46,8 @@ targets:
         UIAppFonts: [Roboto-Regular.ttf, Roboto-Medium.ttf, Roboto-Bold.ttf]
         # From the build environment (xcodebuild exposes LINZ_API_KEY as a build setting).
         LINZApiKey: $(LINZ_API_KEY)
+        # Likewise the Esri (ArcGIS Location Platform) key for World Imagery.
+        ESRIApiKey: $(ESRI_API_KEY)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: nz.razorbackmaps.app

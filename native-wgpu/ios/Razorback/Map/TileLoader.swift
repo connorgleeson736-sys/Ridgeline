@@ -579,7 +579,7 @@ final class TileLoader {
         // On a region download's thread a stored file joins that region (an edit or resume reuses it, nothing fetched).
         if let body = region?.fetched(text) { return (body, 200) }
         if let stored = offline.read(text) { region?.join(text); note(TileLoader.millis() + 7 * 86_400_000); return (stored, 200) }
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: EsriImagery.network(url))
         if offlineOnly && region == nil { request.cachePolicy = .returnCacheDataDontLoad }
         let hadCached = session.configuration.urlCache?.cachedResponse(for: request) != nil
         // A region download keeps under the map server's request limit (its network requests:
@@ -662,7 +662,7 @@ final class TileLoader {
         offlineReads.async { [weak self] in
             guard let self = self else { done(nil); return }
             if let stored = self.offline.read(url) { done(stored); return }
-            var request = URLRequest(url: u)
+            var request = URLRequest(url: EsriImagery.network(u))
             if self.offlineOnly { request.cachePolicy = .returnCacheDataDontLoad }
             let t = self.session.dataTask(with: request) { data, response, error in
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0

@@ -1,0 +1,15 @@
+package nz.ridgeline.nativeapp
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class EsriImageryTest {
+    private val tile="https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/16/300/700"
+    @Test fun keyedOnlyForImageryWithAKey() {
+        assertEquals("https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/16/300/700?token=AAPTk-1_x.y",EsriImagery.network(tile,"AAPTk-1_x.y"))
+        assertEquals(tile,EsriImagery.network(tile,""))
+        for(u in listOf("https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/1/2/3.webp?api=k","https://services1.arcgis.com/x/ArcGIS/rest/services/DOC/FeatureServer/0/query"))
+            assertEquals(u,EsriImagery.network(u,"k"))
+    }
+    @Test fun cleansStrayCharacters() { assertEquals("AAPTk-1_x.y",EsriImagery.clean(" AAPTk-1_x.y\n\"")) }
+}
