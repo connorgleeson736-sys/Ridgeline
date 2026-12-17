@@ -8,7 +8,7 @@
 //! - Lines sit exactly on whatever terrain mesh is drawn; no CPU draping.
 //! - With no line data, no texture is allocated and no per-frame work is done.
 use crate::TileId;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -94,6 +94,71 @@ impl Group {
 }
 fn intersects(a: [f64; 4], b: [f64; 4]) -> bool {
     a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
+}
+
+fn covers(a: TileId, b: TileId) -> bool {
+    a.z <= b.z && (b.x >> (b.z - a.z)) == a.x && (b.y >> (b.z - a.z)) == a.y
+}
+/// The texture tiles for [lined] (visible image tiles with lines, finest and nearest
+/// first) when the pool holds [capacity]: each tile its own while they fit, else
+/// groups of neighbours share a texture painted for their ancestor. Each merge is
+/// the one whose nearest member comes latest in the order (then the one taking in
+/// most), so sharing (coarser lines) falls on the furthest tiles. Returns the
+/// texture tiles in order (each at its nearest member's place) and each tile's.
+pub(crate) fn share(lined: &[TileId], capacity: usize) -> (Vec<TileId>, HashMap<TileId, TileId>) {
+    let mut keys: Vec<TileId> = lined.to_vec();
+    let mut key_of: HashMap<TileId, TileId> = lined.iter().map(|t| (*t, *t)).collect();
+    let parent = |t: TileId| TileId { z: t.z - 1, x: t.x / 2, y: t.y / 2 };
+    let mut guard = 0;
+    while keys.len() > capacity && guard < 4096 {
+        guard += 1;
+        // (target, positions taken in) for the best merge.
+        let mut best: Option<(TileId, Vec<usize>)> = None;
+        for i in 0..keys.len() {
+            if keys[i].z == 0 {
+                continue;
+            }
+            let p = parent(keys[i]);
+            // An existing key covering the parent takes it in; else the parent.
+            let target = keys.iter().copied().find(|k| covers(*k, p)).unwrap_or(p);
+            let absorbed: Vec<usize> = (0..keys.len()).filter(|&j| covers(target, keys[j])).collect();
+            if absorbed.len() < 2 {
+                continue;
+            }
+            let better = match &best {
+                None => true,
+                Some((_, b)) => absorbed[0] > b[0] || absorbed[0] == b[0] && absorbed.len() > b.len(),
+            };
+            if better {
+                best = Some((target, absorbed));
+            }
+        }
+        // No two keys share a parent yet: the last one moves up a level.
+        let (target, absorbed) = match best {
+            Some(b) => b,
+            None => match (0..keys.len()).rev().find(|&i| keys[i].z > 0) {
+                Some(i) => (parent(keys[i]), vec![i]),
+                None => break,
+            },
+        };
+        let at = absorbed[0];
+        let gone: HashSet<TileId> = absorbed.iter().map(|&j| keys[j]).collect();
+        for k in key_of.values_mut() {
+            if gone.contains(k) {
+                *k = target;
+            }
+        }
+        let mut next = Vec::with_capacity(keys.len());
+        for (j, k) in keys.iter().enumerate() {
+            if j == at {
+                next.push(target);
+            } else if !gone.contains(k) {
+                next.push(*k);
+            }
+        }
+        keys = next;
+    }
+    (keys, key_of)
 }
 
 #[repr(C)]
@@ -194,6 +259,9 @@ pub(crate) struct Overlay {
     /// per frame while the line data is unchanged.
     near: HashMap<TileId, (Vec<Arc<Group>>, u64)>,
     near_revision: u64,
+    /// The last sharing worked out: (tiles with lines in order, pool size, texture
+    /// tiles in order, each tile's texture tile). Reused while the view is unchanged.
+    shared: Option<(Vec<TileId>, usize, Vec<TileId>, HashMap<TileId, TileId>)>,
     frame: u64,
     /// A visible tile still shows an outdated (or no) overlay.
     pub pending: bool,
@@ -270,6 +338,7 @@ impl Overlay {
             by_tile: HashMap::new(),
             near: HashMap::new(),
             near_revision: 0,
+            shared: None,
             frame: 0,
             pending: false,
             renders: 0,
@@ -386,8 +455,26 @@ impl Overlay {
             self.pending = false;
         }
     }
+    /// The groups near a tile (padded by 5%), with a hash of their identities.
+    fn near_groups(&self, tile: TileId) -> (Vec<Arc<Group>>, u64) {
+        let b = tile.bounds();
+        let pad = (b[2] - b[0]) * 0.05;
+        let near: Vec<Arc<Group>> = self
+            .groups
+            .iter()
+            .filter(|g| intersects(g.bounds, [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad]))
+            .cloned()
+            .collect();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for g in &near {
+            (g.key, g.hash).hash(&mut hasher);
+        }
+        (near, hasher.finish())
+    }
     /// Choose and, within a per-frame budget, paint overlay textures for the
-    /// visible image tiles (finest first). Returns slot+1 per tile with an overlay.
+    /// visible image tiles (finest first). Returns per image tile with an overlay
+    /// its slot (+1, negative for the 256 px tier) and where the image tile sits in
+    /// that texture: [scale, x, y] (an ancestor's texture when shared, else 1, 0, 0).
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -395,11 +482,11 @@ impl Overlay {
         tiles: impl Iterator<Item = TileId>,
         logical_zoom: f64,
         center: [f64; 2],
-    ) -> HashMap<TileId, f32> {
-        let mut result = HashMap::new();
+    ) -> HashMap<TileId, (f32, [f32; 3])> {
+        let mut shown = HashMap::new();
         self.pending = false;
         if self.groups.is_empty() {
-            return result;
+            return shown;
         }
         if self.gpu.is_none() {
             self.create(device);
@@ -415,45 +502,60 @@ impl Overlay {
             let b = t.bounds();
             ((b[0] + b[2]) / 2. - center[0]).hypot((b[1] + b[3]) / 2. - center[1])
         };
-        order.sort_by(|a, b| b.z.cmp(&a.z).then(distance(a).total_cmp(&distance(b))).then(a.x.cmp(&b.x)).then(a.y.cmp(&b.y)));
+        let by_priority = |a: &TileId, b: &TileId| b.z.cmp(&a.z).then(distance(a).total_cmp(&distance(b))).then(a.x.cmp(&b.x)).then(a.y.cmp(&b.y));
+        order.sort_by(by_priority);
         order.dedup();
-        let mut batch: Vec<Segment> = Vec::new();
-        let mut paints: Vec<(usize, std::ops::Range<u32>)> = Vec::new();
-        // (tile, groups, fingerprint, current slot, rank among tiles with lines)
-        let mut work: Vec<(TileId, Vec<Arc<Group>>, u64, Option<usize>, usize)> = Vec::new();
-        // Each visible tile with lines by its place in that order (finest first).
-        let mut ranks: HashMap<TileId, usize> = HashMap::new();
-        let mut rank = 0;
         let mut previous = std::mem::take(&mut self.near);
         if self.near_revision != self.revision {
             previous.clear();
             self.near_revision = self.revision;
         }
+        // The visible image tiles with lines, in that order.
+        let mut lined: Vec<TileId> = Vec::new();
+        let mut unlined: Vec<TileId> = Vec::new();
         for tile in order {
-            let (near, groups_hash) = previous.remove(&tile).unwrap_or_else(|| {
-                let b = tile.bounds();
-                let pad = (b[2] - b[0]) * 0.05;
-                let near: Vec<Arc<Group>> = self
-                    .groups
-                    .iter()
-                    .filter(|g| intersects(g.bounds, [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad]))
-                    .cloned()
-                    .collect();
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                for g in &near {
-                    (g.key, g.hash).hash(&mut hasher);
-                }
-                (near, hasher.finish())
-            });
-            let near = &self.near.entry(tile).or_insert((near, groups_hash)).0;
-            if near.is_empty() {
-                if let Some(slot) = self.by_tile.remove(&tile) {
-                    self.slots[slot].tile = None;
-                }
+            let entry = previous.remove(&tile).unwrap_or_else(|| self.near_groups(tile));
+            let has_lines = !entry.0.is_empty();
+            self.near.insert(tile, entry);
+            if has_lines { lined.push(tile) } else { unlined.push(tile) }
+        }
+        // More tiles with lines than textures (tilted, at a high imagery detail, the
+        // view can draw more image tiles than the pool holds): the last of them share
+        // a texture painted for an ancestor, coarsened from the back of the order
+        // until all fit. Each tile used to need a texture of its own, and those left
+        // without one (changing from frame to frame as the view moved) showed no
+        // roads or tracks.
+        let capacity = (self.big + self.small) as usize;
+        let (keys, key_of) = match &self.shared {
+            Some((l, c, k, m)) if *l == lined && *c == capacity => (k.clone(), m.clone()),
+            _ => {
+                let (k, m) = share(&lined, capacity);
+                self.shared = Some((lined.clone(), capacity, k.clone(), m.clone()));
+                (k, m)
+            }
+        };
+        let key_set: HashSet<TileId> = keys.iter().copied().collect();
+        for tile in unlined {
+            if key_set.contains(&tile) {
                 continue;
             }
-            rank += 1;
-            ranks.insert(tile, rank - 1);
+            if let Some(slot) = self.by_tile.remove(&tile) {
+                self.slots[slot].tile = None;
+            }
+        }
+        let mut result: HashMap<TileId, f32> = HashMap::new();
+        let mut batch: Vec<Segment> = Vec::new();
+        let mut paints: Vec<(usize, std::ops::Range<u32>)> = Vec::new();
+        // (tile, groups, fingerprint, current slot, rank among tiles with lines)
+        let mut work: Vec<(TileId, Vec<Arc<Group>>, u64, Option<usize>, usize)> = Vec::new();
+        // Each texture's tile by its place in that order (finest first).
+        let ranks: HashMap<TileId, usize> = keys.iter().enumerate().map(|(i, t)| (*t, i)).collect();
+        for (rank, &tile) in keys.iter().enumerate() {
+            if !self.near.contains_key(&tile) {
+                let entry = previous.remove(&tile).unwrap_or_else(|| self.near_groups(tile));
+                self.near.insert(tile, entry);
+            }
+            let (near, groups_hash) = self.near[&tile].clone();
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             (band as i64, tile.z, tile.x, tile.y, groups_hash).hash(&mut hasher);
             let fingerprint = hasher.finish();
@@ -465,18 +567,16 @@ impl Overlay {
                     continue;
                 }
             }
-            work.push((tile, near.clone(), fingerprint, existing, rank - 1));
+            work.push((tile, near, fingerprint, existing, rank));
         }
         // Tiles with no overlay at all are painted before stale ones are
         // refreshed, so lines never go missing while others are repainted.
         work.sort_by_key(|w| (w.3.is_some(), w.4));
-        self.missing = 0;
-        let capacity = (self.big + self.small) as usize;
         for (tile, near, fingerprint, existing, rank) in work {
             if paints.len() >= RENDERS_PER_FRAME || batch.len() >= SEGMENTS_PER_FRAME {
                 // Show the previous texture of this tile until it is repainted.
                 self.pending = true;
-                if let Some(slot) = existing {
+                if let Some(slot) = existing.filter(|s| self.slots[*s].tile == Some(tile)) {
                     result.insert(tile, self.encode(slot));
                 }
                 continue;
@@ -497,7 +597,6 @@ impl Overlay {
                 .or_else(|| if rank < capacity { self.steal(&ranks, rank) } else { None });
             let Some(slot) = slot else {
                 // Every texture already serves a nearer, finer tile this frame.
-                self.missing += 1;
                 continue;
             };
             if let Some(old) = existing {
@@ -508,9 +607,7 @@ impl Overlay {
             if let Some(old) = self.slots[slot].tile {
                 if old != tile {
                     self.by_tile.remove(&old);
-                    if result.remove(&old).is_some() {
-                        self.missing += 1;
-                    }
+                    result.remove(&old);
                 }
             }
             let start = batch.len() as u32;
@@ -523,11 +620,28 @@ impl Overlay {
             self.by_tile.insert(tile, slot);
             result.insert(tile, self.encode(slot));
         }
-        self.shown = result.len();
+        // Each image tile: its texture's slot and its place within that texture. While
+        // a shared ancestor's texture is being painted, a texture the tile still has of
+        // its own is shown.
+        self.missing = 0;
+        for tile in &lined {
+            let key = key_of[tile];
+            if let Some(&slot) = result.get(&key) {
+                let d = tile.z - key.z;
+                let s = 1. / (1u64 << d) as f64;
+                let place = [s as f32, ((tile.x - (key.x << d)) as f64 * s) as f32, ((tile.y - (key.y << d)) as f64 * s) as f32];
+                shown.insert(*tile, (slot, place));
+            } else if let Some(&own) = self.by_tile.get(tile).filter(|_| key != *tile) {
+                shown.insert(*tile, (self.encode(own), [1., 0., 0.]));
+            } else {
+                self.missing += 1;
+            }
+        }
+        self.shown = shown.len();
         if !paints.is_empty() {
             self.paint(device, queue, &batch, &paints);
         }
-        result
+        shown
     }
     /// The slot of the visible tile that comes last, if it comes after [rank].
     fn steal(&self, ranks: &HashMap<TileId, usize>, rank: usize) -> Option<usize> {
@@ -838,5 +952,32 @@ mod packet_tests {
         assert!((g4 - 1e-3 * 512. * 16. / 2.).abs() < 1e-3, "{g4}");
         assert!((g6 / g4 - 4.).abs() < 1e-3, "{g6} {g4}");
         assert_eq!(s4, s6);
+    }
+}
+
+#[cfg(test)]
+mod share_tests {
+    use super::{covers, share};
+    use crate::TileId;
+    #[test]
+    fn shares_only_when_short_and_only_the_furthest() {
+        // A 10 x 8 block of zoom-14 tiles, nearest first (row-major from the top left).
+        let tiles: Vec<TileId> = (0..8u32).flat_map(|y| (0..10u32).map(move |x| TileId { z: 14, x: 16000 + x, y: 10400 + y })).collect();
+        // Room for all: each its own.
+        let (keys, of) = share(&tiles, 80);
+        assert_eq!(keys, tiles);
+        assert!(tiles.iter().all(|t| of[t] == *t));
+        // Room for 32: at most 32 textures, every tile covered by its own, and the
+        // first (nearest) tiles keep theirs.
+        let (keys, of) = share(&tiles, 32);
+        assert!(keys.len() <= 32, "{} textures", keys.len());
+        for t in &tiles {
+            assert!(keys.contains(&of[t]) && covers(of[t], *t));
+        }
+        assert!(tiles[..8].iter().all(|t| of[t] == *t), "the nearest keep textures of their own");
+        // Far too little room: still every tile covered, by coarser ancestors.
+        let (keys, of) = share(&tiles, 4);
+        assert!(keys.len() <= 4);
+        assert!(tiles.iter().all(|t| covers(of[t], *t)));
     }
 }

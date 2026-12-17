@@ -1,7 +1,7 @@
-//! A full overlay pool and a camera that moves: the tiles nearest the new
-//! view's centre must get their lines, taken from tiles further out, instead
-//! of the tiles that happened to hold the textures keeping them while new
-//! ground stayed without tracks. Actual GPU execution.
+//! A full overlay pool and a camera that moves: every visible tile keeps its
+//! lines (the furthest share textures painted for their ancestors), and the
+//! tiles nearest the new view's centre get textures of their own, taken from
+//! tiles further out. Actual GPU execution.
 use ridgeline_renderer::{CartographicPath, Renderer, TileId};
 fn main() {
     pollster::block_on(run());
@@ -59,17 +59,25 @@ async fn run() {
         }
         r.render(&target, centre, 11., 0., 0., 500.);
     };
-    // Columns 4-9 in view: the pool fills with the first 32 of them.
+    // Columns 4-9 in view: more tiles than the pool's 32 textures. The last of them
+    // share textures painted for their ancestors, so none goes without its lines.
     settle(&mut r, centre(7));
-    let (_, missing_a) = r.overlay_coverage();
-    assert!(missing_a > 0, "the view needs more textures than the pool has ({missing_a} missing)");
+    let (shown_a, missing_a) = r.overlay_coverage();
+    let shared = r.overlay_tiles().iter().filter(|t| t.z < 14).count();
+    assert_eq!(missing_a, 0, "every tile shows its lines ({shown_a} shown, {missing_a} missing)");
+    assert!(shown_a > 32 && shared > 0, "more tiles than textures, the furthest sharing ({shown_a} shown, {shared} shared textures)");
     // Move west, centred between columns 2 and 3: columns 1-3 are new ground.
     settle(&mut r, centre(3));
     let held = r.overlay_tiles();
     // Every tile within two tiles of the new centre has its lines.
     let near: Vec<TileId> = (1..=4).flat_map(|c| (2..=5).map(move |row| tile(c, row))).collect();
-    let without = near.iter().filter(|t| !held.contains(t)).count();
+    // Lines from a texture of its own or one shared with neighbours (an ancestor's).
+    let covered = |t: &TileId| held.iter().any(|h| h.z <= t.z && (t.x >> (t.z - h.z)) == h.x && (t.y >> (t.z - h.z)) == h.y);
+    let without = near.iter().filter(|t| !covered(t)).count();
+    let own = near.iter().filter(|t| held.contains(t)).count();
     let (shown, missing) = r.overlay_coverage();
     assert_eq!(without, 0, "tiles by the centre have their lines ({without} of 16 without; {shown} shown, {missing} missing)");
-    println!("PASS overlay priority: new ground takes textures from later tiles ({shown} shown, {missing} missing beyond the pool) ({})", if gles { "GLES" } else { "Vulkan" });
+    assert!(own >= 12, "most tiles by the centre have textures of their own ({own} of 16)");
+    assert_eq!(missing, 0, "every tile shows its lines after the move ({missing} missing)");
+    println!("PASS overlay priority: {shown_a} tiles with lines from 32 textures (the furthest share), none missing; after the move all 16 tiles by the centre show theirs, {own} from textures of their own ({shown} shown) ({})", if gles { "GLES" } else { "Vulkan" });
 }

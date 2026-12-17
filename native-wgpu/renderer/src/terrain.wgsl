@@ -8,15 +8,15 @@ struct Scene { matrix: mat4x4<f32>, grade: vec4<f32>, metrics: vec4<f32>, style:
 @group(3) @binding(0) var overlay: texture_2d_array<f32>;
 @group(3) @binding(1) var overlay_sampler: sampler;
 @group(3) @binding(2) var overlay_small: texture_2d_array<f32>;
-struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) @interpolate(flat) clip: vec4<f32>, @location(2) @interpolate(flat) image: vec4<f32>, @location(4) ground:vec3<f32>, @location(5) @interpolate(flat) demzoom:f32, @location(6) @interpolate(flat) overlay:f32 };
-@vertex fn vs(@builtin(vertex_index) vertex_index:u32, @location(0) vertex: vec2<f32>, @location(1) tile: vec4<f32>, @location(2) clip: vec4<f32>, @location(3) image: vec4<f32>) -> Out {
+struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) @interpolate(flat) clip: vec4<f32>, @location(2) @interpolate(flat) image: vec4<f32>, @location(4) ground:vec3<f32>, @location(5) @interpolate(flat) demzoom:f32, @location(6) @interpolate(flat) overlay:f32, @location(7) @interpolate(flat) olay:vec3<f32> };
+@vertex fn vs(@builtin(vertex_index) vertex_index:u32, @location(0) vertex: vec2<f32>, @location(1) tile: vec4<f32>, @location(2) clip: vec4<f32>, @location(5) olay: vec3<f32>, @location(3) image: vec4<f32>) -> Out {
  var o:Out;
  let height=textureLoad(heights,vec2<i32>(round(vertex*128.)),0).r - select(0.,scene.metrics.z,vertex_index>=16641u);
  let world=vec2<f32>(tile.x+vertex.x*tile.z,tile.y-vertex.y*tile.z);
  o.position=scene.matrix*vec4<f32>(world,(height*scene.metrics.w-scene.metrics.y)*scene.metrics.x,1.);
  o.ground=vec3<f32>(world,height*scene.metrics.x);
  o.demzoom=min(18.,max(0.,log2(scene.style.y/tile.z)-1.));
- o.overlay=tile.w;o.uv=vertex.xy;o.clip=clip;o.image=image;return o;
+ o.overlay=tile.w;o.olay=olay;o.uv=vertex.xy;o.clip=clip;o.image=image;return o;
 }
 // NZ Topo (printed maps), as MapLibre draws raster-resampling "nearest":
 // shrunk tiles are bilinear from the nearest mip level (LINEAR_MIPMAP_NEAREST),
@@ -78,13 +78,16 @@ fn slope_bands(rgb:vec3<f32>,normal:vec3<f32>)->vec3<f32>{
 
 // Topographic lines painted for this image tile (overlay.rs), laid over the
 // graded photo like MapLibre's terrain drape. Slot 0 means no overlay.
-// Positive slots are 512 px textures, negative ones the 256 px tier.
+// Positive slots are 512 px textures, negative ones the 256 px tier. [olay]
+// places the image tile within the texture: scale, then offset (a texture
+// shared with neighbours, painted for an ancestor, when the pool is short).
 fn drape(i:Out,c:vec4<f32>,dx:vec2<f32>,dy:vec2<f32>)->vec4<f32>{
  if(abs(i.overlay)<0.5){return c;}
- let uv=clamp(i.uv*i.image.xy+i.image.zw,vec2<f32>(0.),vec2<f32>(1.));
+ let uv=clamp(i.uv*i.image.xy+i.image.zw,vec2<f32>(0.),vec2<f32>(1.))*i.olay.x+i.olay.yz;
+ let odx=dx*i.olay.x;let ody=dy*i.olay.x;
  var o:vec4<f32>;
- if(i.overlay>0.){o=textureSampleGrad(overlay,overlay_sampler,uv,i32(i.overlay-0.5),dx,dy);}
- else{o=textureSampleGrad(overlay_small,overlay_sampler,uv,i32(-i.overlay-0.5),dx,dy);}
+ if(i.overlay>0.){o=textureSampleGrad(overlay,overlay_sampler,uv,i32(i.overlay-0.5),odx,ody);}
+ else{o=textureSampleGrad(overlay_small,overlay_sampler,uv,i32(-i.overlay-0.5),odx,ody);}
  return o+c*(1.-o.a);
 }
 

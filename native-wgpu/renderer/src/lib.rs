@@ -116,7 +116,7 @@ pub struct Renderer {
     scene: wgpu::Buffer,
     last_scene: Option<Scene>,
     map_style: MapStyle,
-    last_instances: Vec<[f32; 14]>,
+    last_instances: Vec<[f32; 17]>,
     pub scene_uploads: u64,
     pub instance_uploads: u64,
     scene_bind: wgpu::BindGroup,
@@ -219,7 +219,7 @@ pub struct Renderer {
     adaptive_levels: HashMap<TileId, u8>,
     /// Per terrain tile this frame: its blocks' steps (two bits each) and which are in view.
     block_plans: HashMap<TileId, (u128, u64)>,
-    instance_scratch: Vec<[f32; 14]>,
+    instance_scratch: Vec<[f32; 17]>,
     visible_scratch: Vec<ridgeline_core::surface::SurfacePatch>,
     route_anchor: [f64; 2],
     route_waypoints: Vec<Option<[f64; 3]>>,
@@ -378,9 +378,9 @@ impl Renderer {
                         attributes: &wgpu::vertex_attr_array![0=>Float32x2],
                     }),
                     Some(wgpu::VertexBufferLayout {
-                        array_stride: 56,
+                        array_stride: 68,
                         step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x2],
+                        attributes: &wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x2,5=>Float32x3],
                     }),
                 ],
             },
@@ -622,7 +622,7 @@ impl Renderer {
             .unwrap();
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("tile instances"),
-            size: 256 * 56,
+            size: 256 * 68,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -2143,6 +2143,7 @@ impl Renderer {
         let mut data = std::mem::take(&mut self.instance_scratch);
         data.clear();
         data.extend(rows.iter().map(|row| {
+            let (slot, place) = overlay_slots.get(&row.image).copied().unwrap_or((0., [1., 0., 0.]));
             let b = row.geometry.bounds();
             let region = row.bounds();
             let size = b[2] - b[0];
@@ -2152,7 +2153,7 @@ impl Renderer {
                 ((b[0] - center[0]) * world) as f32,
                 ((center[1] - b[1]) * world) as f32,
                 (size * world) as f32,
-                overlay_slots.get(&row.image).copied().unwrap_or(0.),
+                slot,
                 ((region[0] - b[0]) / size) as f32,
                 ((region[1] - b[1]) / size) as f32,
                 ((region[2] - b[0]) / size) as f32,
@@ -2166,13 +2167,16 @@ impl Renderer {
                     .as_ref()
                     .map_or(0., |a| a.layer as f32),
                 self.tiles[&row.geometry].height_layer as f32,
+                place[0],
+                place[1],
+                place[2],
             ]
         }));
         if data.len() > self.instance_capacity {
             self.instance_capacity = data.len().next_power_of_two();
             self.instances = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("tile instances"),
-                size: (self.instance_capacity * 56) as u64,
+                size: (self.instance_capacity * 68) as u64,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
