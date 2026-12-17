@@ -17,7 +17,7 @@ android {
  compileSdk=36
  defaultConfig { applicationId = explicitId ?: if (sideBySide) "nz.co.razorbackmaps.performance" else "nz.co.razorbackmaps"
   manifestPlaceholders["ridgelineAppLabel"] = explicitLabel ?: if (sideBySide) "Razorback Maps Performance" else "Razorback Maps"
-  minSdk=26; targetSdk=36; versionCode = 127; versionName="1.0.0"; ndk {abiFilters+=providers.gradleProperty("ridgelineAbis").getOrElse("arm64-v8a").split(",")} }
+  minSdk=26; targetSdk=36; versionCode = 128; versionName="1.0.0"; ndk {abiFilters+=providers.gradleProperty("ridgelineAbis").getOrElse("arm64-v8a").split(",")} }
  buildFeatures {buildConfig=true}
  defaultConfig {buildConfigField("String","LINZ_API_KEY","\"$linzApiKey\"");buildConfigField("String","ESRI_API_KEY","\"$esriApiKey\"")}
  // Scripted flyovers for recording ad footage (CaptureMode), in a non-debuggable build:
@@ -70,7 +70,9 @@ android {
 kotlin {compilerOptions {jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)}}
 dependencies { testImplementation("junit:junit:4.13.2"); testImplementation("org.json:json:20250517"); testImplementation("com.squareup.okhttp3:mockwebserver3:5.3.2"); implementation("com.squareup.okhttp3:okhttp:5.3.2")
  // The app's baseline profile (src/main/baseline-prof.txt) installed on first launch of a sideloaded APK.
- implementation("androidx.profileinstaller:profileinstaller:1.4.0") }
+ implementation("androidx.profileinstaller:profileinstaller:1.4.0")
+ // Google Play Billing (subscriptions). Adds the BILLING permission Play Console looks for.
+ implementation("com.android.billingclient:billing:9.2.1") }
 
 // Optional managed-environment trust for local debug tests only. No CA is
 // committed, and normal builds retain system trust without a session anchor.
