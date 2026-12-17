@@ -334,7 +334,10 @@ No phone speedup or real-terrain visual parity has been established.
 Install JDK21, Node22+, Python3, Rust1.99.1, SDK platform36, build-tools35.0.0,
 NDK29.0.14206865. Cargo.lock pins Rust dependencies; Gradle8.13 wrapper pins the
 Gradle archive checksum. Kotlin2.2.21 / Android Gradle Plugin8.13.2 are pinned.
-The Android package is `nz.ridgeline.nativeapp`, with separate private data.
+The Android application ID (the Play Store ID) is `nz.co.razorbackmaps`; the Kotlin
+package stays `nz.ridgeline.nativeapp`, so launch with
+`adb shell am start -n nz.co.razorbackmaps/nz.ridgeline.nativeapp.MainActivity`. Test APKs
+use `nz.ridgeline.nativeapp.fullaudit`.
 
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi

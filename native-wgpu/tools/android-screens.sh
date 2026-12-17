@@ -4,7 +4,7 @@
 # Elements are found by their accessibility text, as the iOS test finds them.
 set -uo pipefail
 OUT="${1:-shots}"; mkdir -p "$OUT"
-PKG="${RIDGELINE_PACKAGE:-nz.ridgeline.nativeapp}"
+PKG="${RIDGELINE_PACKAGE:-nz.co.razorbackmaps}"
 W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1); H=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f2)
 shot(){ adb exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; }
 dump(){ adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/.ui.xml" >/dev/null 2>&1; }

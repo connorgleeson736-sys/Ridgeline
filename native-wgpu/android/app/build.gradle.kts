@@ -13,7 +13,7 @@ require(Regex("[A-Za-z0-9_-]*").matches(linzApiKey)){"LINZ_API_KEY has unexpecte
 android {
  namespace="nz.ridgeline.nativeapp"
  compileSdk=36
- defaultConfig { applicationId = explicitId ?: if (sideBySide) "nz.ridgeline.nativeapp.performance" else "nz.ridgeline.nativeapp"
+ defaultConfig { applicationId = explicitId ?: if (sideBySide) "nz.co.razorbackmaps.performance" else "nz.co.razorbackmaps"
   manifestPlaceholders["ridgelineAppLabel"] = explicitLabel ?: if (sideBySide) "Razorback Maps Performance" else "Razorback Maps"
   minSdk=26; targetSdk=36; versionCode = 126; versionName="0.1.125-razorback"; ndk {abiFilters+=providers.gradleProperty("ridgelineAbis").getOrElse("arm64-v8a").split(",")} }
  buildFeatures {buildConfig=true}
