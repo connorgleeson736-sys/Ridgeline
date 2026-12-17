@@ -31,7 +31,11 @@ jobs:
           def call(method, url, what, ok404=False, **kw):
               r = requests.request(method, url, headers=H, timeout=60, **kw)
               if r.status_code == 404 and ok404: print(f"{what}: not there yet"); return None
-              if not r.ok: sys.exit(f"{what}: HTTP {r.status_code} {r.text[:1500]}")
+              if not r.ok:
+                  # Plain text: the secret's own lines ("{", "}") are masked in logs, so raw JSON would be blanked.
+                  try: e = r.json().get("error", {}); msg = e.get("message", "") + " | " + " | ".join(str(d.get("fieldViolations", d.get("reason", ""))) for d in e.get("details", []))
+                  except Exception: msg = r.text[:800]
+                  sys.exit(f"{what}: HTTP {r.status_code} " + msg.replace("{", "(").replace("}", ")"))
               print(f"{what}: HTTP {r.status_code}"); return r.json() if r.content else {}
           def money(units, nanos, cur): return {"currencyCode": cur, "units": str(units), "nanos": nanos}
           def regions(units, nanos):
