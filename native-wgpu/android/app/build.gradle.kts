@@ -17,7 +17,7 @@ android {
  compileSdk=36
  defaultConfig { applicationId = explicitId ?: if (sideBySide) "nz.co.razorbackmaps.performance" else "nz.co.razorbackmaps"
   manifestPlaceholders["ridgelineAppLabel"] = explicitLabel ?: if (sideBySide) "Razorback Maps Performance" else "Razorback Maps"
-  minSdk=26; targetSdk=36; versionCode = 126; versionName="0.1.125-razorback"; ndk {abiFilters+=providers.gradleProperty("ridgelineAbis").getOrElse("arm64-v8a").split(",")} }
+  minSdk=26; targetSdk=36; versionCode = 127; versionName="1.0.0"; ndk {abiFilters+=providers.gradleProperty("ridgelineAbis").getOrElse("arm64-v8a").split(",")} }
  buildFeatures {buildConfig=true}
  defaultConfig {buildConfigField("String","LINZ_API_KEY","\"$linzApiKey\"");buildConfigField("String","ESRI_API_KEY","\"$esriApiKey\"")}
  // Scripted flyovers for recording ad footage (CaptureMode), in a non-debuggable build:
@@ -50,6 +50,8 @@ android {
   getByName("release") {
    if(upload!=null)signingConfig=signingConfigs.getByName("upload")
    isMinifyEnabled=true; isShrinkResources=true
+   // The native library's symbol table in the Play bundle, for readable crash reports.
+   ndk {debugSymbolLevel="SYMBOL_TABLE"}
    proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"),"proguard-rules.pro")
   }
   create("performance") {

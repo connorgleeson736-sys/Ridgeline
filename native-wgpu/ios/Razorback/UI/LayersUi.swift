@@ -147,7 +147,7 @@ final class LayersUi {
     private func basic(_ parent: UIStackView) {
         let state = settings.state
         let bases = UIStackView(); bases.axis = .horizontal; bases.spacing = 6; bases.distribution = .fillEqually; bases.alignment = .top
-        for (label, mode) in [("LINZ aerial", MapSettings.Base.LINZ), ("Satellite", .SATELLITE), ("NZ Topo · 2D", .TOPO)] {
+        for (label, mode) in [("LINZ aerial", MapSettings.Base.LINZ), ("NZ Topo · 2D", .TOPO)] {
             let selected = state.base == mode
             let card = TapRow { [weak self] in self?.settings.change { var s = $0; s.base = mode; return s }; self?.render() }
             card.backgroundColor = NativeUi.surface; card.layer.cornerRadius = 8

@@ -81,6 +81,7 @@ jobs:
           # all three ABIs only when the Play bundle is asked for.
           RIDGELINE_ABIS: ${{ inputs.play_bundle && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a' }}
           RIDGELINE_BUILD_TYPE: performance
+          RIDGELINE_KEEP_SYMBOLS: ${{ inputs.play_bundle && '1' || '0' }}
           RIDGELINE_TESTS_NONBLOCKING: '1'
           RIDGELINE_SKIP_CHECKS: '1'
           RIDGELINE_GRADLE_PROPERTIES: -PridgelineApplicationId=nz.ridgeline.nativeapp.fullaudit${{ inputs.capture && ' -PridgelineCapture=true' || '' }}

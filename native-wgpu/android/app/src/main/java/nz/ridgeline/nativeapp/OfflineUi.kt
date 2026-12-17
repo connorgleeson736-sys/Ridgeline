@@ -1405,7 +1405,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private var refreshTopoInfo:()->Unit={}
     private val zooms=listOf(13,14,15,16,17)
     private val zoomNames=listOf("Overview","Standard","Detailed","Very detailed","Maximum")
-    private val regionBases=listOf(MapSettings.Base.LINZ,MapSettings.Base.SATELLITE,MapSettings.Base.TOPO)
+    // Esri's satellite map is no longer offered (Esri fills LINZ's gaps within LINZ aerial).
+    private val regionBases=listOf(MapSettings.Base.LINZ,MapSettings.Base.TOPO)
+    private fun regionMapName(base:MapSettings.Base)=when(base){MapSettings.Base.LINZ->"LINZ aerial";MapSettings.Base.SATELLITE->"Satellite";MapSettings.Base.TOPO->"NZ Topo"}
     private var zoomChoice=prefs.getInt("regionZoom",2).coerceIn(0,4);private var regionOverlays=prefs.getBoolean("regionOverlays",true)
     /** The maps a region download saves (in the order aerial, satellite, Topo); the map's own layer at first. */
     private fun regionMaps():List<MapSettings.Base>{
@@ -1450,8 +1452,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         fun pick(title:String,items:List<String>,selected:Int,chosen:(Int)->Unit){
             Popups.choose(activity,title,items,selected,chosen=chosen)
         }
-        val baseNames=listOf("LINZ aerial","Satellite","NZ Topo")
-        val baseNotes=listOf("Photos of the ground, sharpest in most places","Esri imagery, where LINZ has gaps","The Topo50 map at full detail")
+        val baseNames=regionBases.map(::regionMapName)
+        val baseNotes=listOf("Photos of the ground, sharpest in most places","The Topo50 map at full detail")
         // Maps: any of them, saved together in one region. The map shows one of those ticked.
         lateinit var mapValue:TextView;lateinit var pageValue:TextView;lateinit var detailValue:TextView
         lateinit var detailRow:View;lateinit var includeRow:View
@@ -1460,7 +1462,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         fun applyPage(){if(pageSize==CUSTOM)overlay.custom()else overlay.page(pageSize,landscape);pageValue.text=pageText();pagePicked()}
         fun topoOnly(){
             val maps=regionMaps();val topo=maps.all{it==MapSettings.Base.TOPO}
-            mapValue.text=maps.joinToString(", "){baseNames[regionBases.indexOf(it)]}
+            mapValue.text=maps.joinToString(", "){regionMapName(it)}
             detailValue.text=if(topo)"Full detail (NZ Topo)" else zoomNames[zoomChoice]
             detailRow.isClickable=!topo;includeRow.visibility=if(topo)View.GONE else View.VISIBLE
             (includeRow.parent as? android.view.ViewGroup)?.let{g->val i=g.indexOfChild(includeRow);g.getChildAt(i-1)?.visibility=includeRow.visibility}
@@ -1510,7 +1512,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         topoOnly()
         val line=NativeUi.text(activity,"",12.5f);topoInfo=line
         line.setOnClickListener{val maps=regionMaps();val imagery=maps.any{it!=MapSettings.Base.TOPO}
-            infoCard(line,"Saved with this region",listOfNotNull("The maps ticked: "+maps.joinToString(", "){listOf("LINZ aerial","Satellite","NZ Topo")[regionBases.indexOf(it)]},
+            infoCard(line,"Saved with this region",listOfNotNull("The maps ticked: "+maps.joinToString(", "){regionMapName(it)},
                 "DOC tracks you can tap, with their profiles",if(imagery&&regionOverlays)"Labels, tracks and huts" else null,if(imagery)"Elevation for 3D and profiles" else null))}
         fun bounds():TileLoader.Bounds{
             if(coordsEdited){

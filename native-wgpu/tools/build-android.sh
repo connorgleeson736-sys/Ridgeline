@@ -19,6 +19,10 @@ RIDGELINE_NONBLOCKING="${RIDGELINE_TESTS_NONBLOCKING:-0}";RIDGELINE_CHECKS_FAILE
 # RIDGELINE_SKIP_CHECKS=1: the APK only (the GitHub build runs the checks in a step of its own, after the APK is saved).
 RIDGELINE_SKIP="${RIDGELINE_SKIP_CHECKS:-0}"
 checks(){ if [[ "$RIDGELINE_NONBLOCKING" == 1 ]];then "$@"||RIDGELINE_CHECKS_FAILED+=("$1 ${*: -1}");else "$@";fi;}
+# RIDGELINE_KEEP_SYMBOLS=1 (the Play bundle): the libraries keep their symbol table; the
+# Android build strips the copy in the app and keeps the table for Play Console's crash
+# reports (release's ndk.debugSymbolLevel).
+RIDGELINE_KEEP="${RIDGELINE_KEEP_SYMBOLS:-0}";[[ "$RIDGELINE_KEEP" == 1 ]]&&export CARGO_PROFILE_RELEASE_STRIP=none
 case "$RIDGELINE_PROFILE" in release) RIDGELINE_RELEASE_FLAG=(--release);; debug) RIDGELINE_RELEASE_FLAG=();; *) exit 2;; esac
 node "$RIDGELINE_NATIVE_ROOT/tools/package-assets.mjs"
 [[ "$RIDGELINE_SKIP" == 1 ]]||checks "$RIDGELINE_CARGO" test --locked --manifest-path "$RIDGELINE_NATIVE_ROOT/Cargo.toml" --workspace
@@ -34,7 +38,7 @@ for RIDGELINE_ABI in "${RIDGELINE_ABI_LIST[@]}"; do
  RIDGELINE_LIB_DIR="$RIDGELINE_NATIVE_ROOT/android/app/src/main/jniLibs/$RIDGELINE_ABI"
  mkdir -p "$RIDGELINE_LIB_DIR"
  cp "$RIDGELINE_NATIVE_ROOT/target/$RIDGELINE_TARGET/$RIDGELINE_PROFILE/libridgeline_renderer.so" "$RIDGELINE_LIB_DIR/"
- "$RIDGELINE_LLVM/llvm-strip" --strip-unneeded "$RIDGELINE_LIB_DIR/libridgeline_renderer.so"
+ [[ "$RIDGELINE_KEEP" == 1 ]]||"$RIDGELINE_LLVM/llvm-strip" --strip-unneeded "$RIDGELINE_LIB_DIR/libridgeline_renderer.so"
 done
 # Incremental APK ZIPs can retain deleted Full-pack bodies as unused bytes.
 # Recreate packaging only; compilation and dependency caches remain reusable.

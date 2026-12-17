@@ -588,6 +588,7 @@ final class TileLoader {
         let done = DispatchSemaphore(value: 0)
         var result: (Data, Int)?, failure: Error?, headers: [String: String] = [:]
         let fetchStarted = CACurrentMediaTime()
+        let keyed = EsriImagery.keyed(text)
         let task = session.dataTask(with: request) { data, response, error in
             if let e = error { failure = e } else {
                 let http = response as? HTTPURLResponse
@@ -602,6 +603,10 @@ final class TileLoader {
         httpMetrics.record(status: failure == nil ? result?.1 : nil, bytes: result?.0.count ?? 0, millis: Int64((CACurrentMediaTime() - fetchStarted) * 1000), fromCache: hadCached)
         if let f = failure { throw f }
         guard let r = result else { throw HttpError(status: 0) }
+        // The Esri key refused (expired, revoked or restricted): again with the public address.
+        if keyed && EsriImagery.rejection(status: r.1, contentType: headers.first { $0.key.lowercased() == "content-type" }?.value) {
+            EsriImagery.refuse(); return try fetch(url)
+        }
         let now = TileLoader.millis()
         note(HttpFreshness.deadline(headers, received: now, now: now))
         if r.1 >= 400 && r.1 != 404 { logRefusal(url, r.1, r.0, headers) }

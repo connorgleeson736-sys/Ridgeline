@@ -15,5 +15,10 @@ class EsriImageryTest {
         assertEquals(true,EsriImagery.keyed(tile,"k"));assertEquals(false,EsriImagery.keyed(tile,""))
         assertEquals(false,EsriImagery.keyed("https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/1/2/3.webp","k"))
     }
+    @Test fun rejections() {
+        for(s in listOf(401,403,498,499))assertEquals(true,EsriImagery.rejection(s,"image/jpeg"))
+        assertEquals(true,EsriImagery.rejection(200,"application/json;charset=UTF-8"))
+        assertEquals(false,EsriImagery.rejection(200,"image/jpeg"));assertEquals(false,EsriImagery.rejection(404,"text/html"))
+    }
     @Test fun cleansStrayCharacters() { assertEquals("AAPTk-1_x.y",EsriImagery.clean(" AAPTk-1_x.y\n\"")) }
 }

@@ -9,6 +9,8 @@ let NIGHT_SKY: Int32 = 0x000d1a26
 /// Immutable render/layer policy; readers never query preferences in frame loops
 /// (MapSettings.kt). Stored in the same keys as the Android app's preferences.
 final class MapSettings {
+    /// SATELLITE (Esri's World Imagery as the whole map) is no longer offered: a saved
+    /// choice of it opens as LINZ aerial, whose gaps Esri still fills. Kept for saved regions.
     enum Base: String { case LINZ, SATELLITE, TOPO }
     struct State: Hashable {
         var base: Base = .LINZ
@@ -65,7 +67,7 @@ final class MapSettings {
         self.prefs = prefs
         func bool(_ k: String, _ d: Bool) -> Bool { prefs.object(forKey: k) == nil ? d : prefs.bool(forKey: k) }
         func float(_ k: String, _ d: Float) -> Float { (prefs.object(forKey: k) as? NSNumber)?.floatValue ?? d }
-        func base(_ k: String) -> Base { Base(rawValue: prefs.string(forKey: k) ?? "LINZ") ?? .LINZ }
+        func base(_ k: String) -> Base { let b = Base(rawValue: prefs.string(forKey: k) ?? "LINZ") ?? .LINZ; return b == .SATELLITE ? .LINZ : b }
         let topo = float("topoSwitch", .nan)
         let relief = float("relief", 1)
         let storedSky = (prefs.object(forKey: "sky") as? NSNumber)?.int32Value ?? CLEAR_SKY
@@ -91,6 +93,7 @@ final class MapSettings {
         let before = state
         var after = update(before)
         after.peaks = after.names
+        if after.base == .SATELLITE { after.base = .LINZ }
         after.threeD = after.threeD && after.base != .TOPO
         after.lastPhoto = after.base != .TOPO ? after.base : before.lastPhoto
         if after == before { return }

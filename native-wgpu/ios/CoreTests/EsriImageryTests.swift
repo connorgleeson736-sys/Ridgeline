@@ -18,5 +18,10 @@ final class EsriImageryTests: XCTestCase {
         XCTAssertTrue(EsriImagery.keyed(tile, key: "k")); XCTAssertFalse(EsriImagery.keyed(tile, key: ""))
         XCTAssertFalse(EsriImagery.keyed("https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/1/2/3.webp", key: "k"))
     }
+    func testRejections() {
+        for s in [401, 403, 498, 499] { XCTAssertTrue(EsriImagery.rejection(status: s, contentType: "image/jpeg")) }
+        XCTAssertTrue(EsriImagery.rejection(status: 200, contentType: "application/json;charset=UTF-8"))
+        XCTAssertFalse(EsriImagery.rejection(status: 200, contentType: "image/jpeg")); XCTAssertFalse(EsriImagery.rejection(status: 404, contentType: "text/html"))
+    }
     func testCleansStrayCharacters() { XCTAssertEqual(EsriImagery.clean(" AAPTk-1_x.y\n\""), "AAPTk-1_x.y") }
 }

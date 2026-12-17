@@ -111,7 +111,7 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
     private fun basic(parent:LinearLayout){
         val state=settings.state
         val bases=LinearLayout(activity).apply{setPadding(0,dp(12),0,0)}
-        for((label,mode)in listOf("LINZ aerial" to MapSettings.Base.LINZ,"Satellite" to MapSettings.Base.SATELLITE,"NZ Topo · 2D" to MapSettings.Base.TOPO)){
+        for((label,mode)in listOf("LINZ aerial" to MapSettings.Base.LINZ,"NZ Topo · 2D" to MapSettings.Base.TOPO)){
             val selected=state.base==mode
             val card=NativeUi.column(activity).apply{
                 setPadding(dp(6),dp(6),dp(6),dp(6));isClickable=true;isSelected=selected;contentDescription=label

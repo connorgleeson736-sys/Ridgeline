@@ -73,8 +73,9 @@ const coarse = matchMedia('(pointer: coarse)').matches;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const DEFAULTS = { base: 'aerial', natural: true, threeD: true, relief: 1, names: true, peaks: true, roads: true, tracks: true, huts: true, contours: false, hunting: false, teAraroa: true };
 const settings = { ...DEFAULTS, ...store.get('settings', {}) };
-// Satellite (Esri) only with Esri's licence (build ESRI_IMAGERY=1).
-if (settings.base === 'satellite' && !config.esri) settings.base = 'aerial';
+// The Satellite map (Esri's World Imagery as the whole map) is no longer offered: a saved
+// choice of it opens as LINZ aerial, whose gaps Esri still fills (build ESRI_IMAGERY=1).
+if (settings.base === 'satellite') settings.base = 'aerial';
 const saveSettings = () => store.set('settings', settings);
 /** Where NZ Topo changes from Topo250 to Topo50: the chosen map zoom, or LINZ's own. */
 let autoTopoSwitch = 11.5;
@@ -683,7 +684,7 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
   }
   panel.append(
     el('div', { class: 'heading' }, el('h2', {}, 'Map layers'), el('button', { class: 'icon-button', type: 'button', 'aria-label': 'Close layers', onclick: () => close() }, '✕')),
-    el('div', { class: 'bases' }, base('aerial', 'LINZ aerial'), config.esri ? base('satellite', 'Satellite') : null, base('topo', 'NZ Topo · 2D')),
+    el('div', { class: 'bases' }, base('aerial', 'LINZ aerial'), base('topo', 'NZ Topo · 2D')),
     naturalBox,
     el('h3', {}, 'Topographic overlays'),
     topoNote,

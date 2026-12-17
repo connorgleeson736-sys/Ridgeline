@@ -139,11 +139,18 @@ internal class HttpTileBackend(private val client:OkHttpClient,
             launch(hedgeClient(),primary=false)
         }
         private fun launch(http:OkHttpClient,primary:Boolean){
+            val keyed=EsriImagery.keyed(key.url)
             val call=http.newCall(EsriImagery.request(key.url).header("User-Agent","Ridgeline-Native/0.1.0").build())
             synchronized(this){if(finished||cancelled)return;calls.add(call);pending++;if(primary)primaryCall=call else hedgePool=http}
             call.enqueue(object:Callback{
                 override fun onFailure(call:Call,e:IOException){metrics?.delivered(call,e);complete(call,Result.failure(e))}
                 override fun onResponse(call:Call,response:Response){
+                    if(keyed&&EsriImagery.rejection(response.code,response.header("Content-Type"))){
+                        // The key was refused: again with the public address (launched before this
+                        // call completes, so the race is not finished by its failure).
+                        response.close();EsriImagery.refuse();launch(http,primary)
+                        complete(call,Result.failure(TileHttpException(response.code)));return
+                    }
                     synchronized(this@Race){headers=true}
                     response.use{
                         val result=runCatching{read(it,false)}

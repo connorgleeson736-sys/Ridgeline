@@ -2018,7 +2018,8 @@ final class OfflineUi: NSObject {
     private var refreshTopoInfo: () -> Void = {}
     private let zooms = [13, 14, 15, 16, 17]
     private let zoomNames = ["Overview", "Standard", "Detailed", "Very detailed", "Maximum"]
-    private let regionBases: [MapSettings.Base] = [.LINZ, .SATELLITE, .TOPO]
+    // Esri's satellite map is no longer offered (Esri fills LINZ's gaps within LINZ aerial).
+    private let regionBases: [MapSettings.Base] = [.LINZ, .TOPO]
     private var zoomChoice = 2, regionOverlays = true
     /// PDF quality High (the default): NZ Topo lossless at its tiles' own size; Standard: smaller JPEG files.
     private var pdfHigh: Bool { prefs.object(forKey: "pdfHigh") as? Bool ?? true }
@@ -2084,8 +2085,8 @@ final class OfflineUi: NSObject {
         func pick(_ title: String, _ items: [String], _ selected: Int, _ chosen: @escaping (Int) -> Void) {
             choose(title, items, selected: selected, chosen)
         }
-        let baseNames = ["LINZ aerial", "Satellite", "NZ Topo"]
-        let baseNotes = ["Photos of the ground, sharpest in most places", "Esri imagery, where LINZ has gaps", "The Topo50 map at full detail"]
+        let baseNames = ["LINZ aerial", "NZ Topo"]
+        let baseNotes = ["Photos of the ground, sharpest in most places", "The Topo50 map at full detail"]
         // Maps: any of them, saved together in one region. The map shows one of those ticked.
         let mapValue = value(), pageValue = value(), detailValue = value()
         var detailRow: UIView!, includeRow: UIView!
@@ -2181,7 +2182,7 @@ final class OfflineUi: NSObject {
         onTap(line) { [weak self, weak line] in
             guard let self = self, let l = line else { return }
             let maps = self.regionMaps(), imagery = maps.contains { $0 != .TOPO }
-            let names = maps.compactMap { m in self.regionBases.firstIndex(of: m).map { ["LINZ aerial", "Satellite", "NZ Topo"][$0] } }.joined(separator: ", ")
+            let names = maps.compactMap { m in self.regionBases.firstIndex(of: m).map { ["LINZ aerial", "NZ Topo"][$0] } }.joined(separator: ", ")
             self.infoCard(l, "Saved with this region", ["The maps ticked: " + names, "DOC tracks you can tap, with their profiles"]
                 + (imagery && self.regionOverlays ? ["Labels, tracks and huts"] : []) + (imagery ? ["Elevation for 3D and profiles"] : []))
         }
