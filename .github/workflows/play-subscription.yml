@@ -26,7 +26,7 @@ jobs:
           from google.auth.transport.requests import Request
           creds = service_account.Credentials.from_service_account_info(json.loads(os.environ["PLAY_JSON"]), scopes=["https://www.googleapis.com/auth/androidpublisher"])
           creds.refresh(Request()); H = {"Authorization": f"Bearer {creds.token}"}
-          pkg = os.environ["PKG"]; PRODUCT = "razorback_maps"; RV = "2022/02"
+          pkg = os.environ["PKG"]; PRODUCT = "razorback_maps"; RV = "2025/03"
           api = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{pkg}"
           def call(method, url, what, ok404=False, **kw):
               r = requests.request(method, url, headers=H, timeout=60, **kw)
@@ -39,7 +39,10 @@ jobs:
               print(f"{what}: HTTP {r.status_code}"); return r.json() if r.content else {}
           def money(units, nanos, cur): return {"currencyCode": cur, "units": str(units), "nanos": nanos}
           def regions(units, nanos):
+              global RV
               conv = call("POST", f"{api}/pricing:convertRegionPrices", f"convert NZ${units}.{nanos//10_000_000:02d}", json={"price": money(units, nanos, "NZD")})
+              # The regions (and their currencies) the conversion used.
+              RV = conv.get("regionVersion", {}).get("version", RV); print("  regions version", RV)
               out = []
               for code, p in sorted(conv.get("convertedRegionPrices", {}).items()):
                   price = money(units, nanos, "NZD") if code == "NZ" else p["price"]
