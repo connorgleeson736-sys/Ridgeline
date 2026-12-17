@@ -23,6 +23,7 @@ const DEFAULTS = { base: 'aerial', natural: true, threeD: true, relief: 1, names
 export const SCENES = {
   'hero-tongariro': { size: [1600, 900], view: '11.85/-39.136/175.634/232/60', settings: { relief: 1.6 } },
   // The Routeburn Track lit, looking north-east past Lake Mackenzie (a feature graphic's background).
+  'rb-feature2': { size: [1024, 500], view: '12/-44.77/168.17/56/64', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.5, -44.770, 168.172, 56, 64], hideSheet: true },
   'rb-feature': { size: [1024, 500], view: '12/-44.77/168.17/48/68', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.45, -44.772, 168.175, 48, 70], hideSheet: true },
   // The phone in front of it: the Routeburn's panel (distance, climb, elevation graph).
   'rb-phone': { size: [430, 932], view: '12/-44.77/168.17/48/68', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'] },
