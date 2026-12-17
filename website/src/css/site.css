@@ -68,20 +68,19 @@ p { margin: 0 0 1em; }
 .hero h1 { max-width: 13ch; text-shadow: 0 2px 24px rgb(0 0 0 / 35%); }
 .hero p.lead { font-size: clamp(1.1rem, 2vw, 1.3rem); max-width: 40ch; color: rgb(255 255 255 / 92%); }
 .hero .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
-/* The Routeburn hero: a phone on the left of the picture, so on wide screens the words sit
-   just right of it; on narrow ones the track and lake fill it. The picture is drawn from its
-   left edge at the hero's width, or its height × 1.848 when that is wider; the phone's right
-   edge is 31.3% of the way across it. */
-.hero.phone-left picture img { object-position: 68% 40%; }
+/* The Routeburn hero: a phone on the left of a wide picture (2.6:1), fitted to the hero's
+   height on most screens so the whole phone shows; the words sit just right of it. The
+   picture is drawn from its left edge at the hero's height × 2.6 (or its width, when wider);
+   the phone's right edge is 19.9% of the way across. On phones the track and lake fill it. */
+.hero.phone-left picture img { object-position: 37% 30%; }
 @media (min-width: 900px) {
   .hero.phone-left { --hh: min(86vh, 760px); height: var(--hh); min-height: 0; align-items: center; }
-  .hero.phone-left picture img { object-position: left 60%; }
-  .hero.phone-left::after { background: linear-gradient(90deg, rgb(12 13 16 / 0%) 26%, rgb(12 13 16 / 55%) 40%, rgb(12 13 16 / 50%) 72%, rgb(12 13 16 / 15%) 100%); }
-  .hero.phone-left .wrap { width: auto; margin: 0; padding: 48px 32px 48px calc(max(31.3%, var(--hh) * .5784) + 44px); }
-  .hero.phone-left .hero-copy { max-width: 520px; }
+  .hero.phone-left picture img { object-position: left 30%; }
+  .hero.phone-left::after { background: linear-gradient(90deg, rgb(12 13 16 / 0%) 14%, rgb(12 13 16 / 55%) 26%, rgb(12 13 16 / 50%) 62%, rgb(12 13 16 / 10%) 100%); }
+  .hero.phone-left .wrap { width: auto; margin: 0; padding: 48px 32px 48px calc(max(19.9%, var(--hh) * .5174) + 48px); }
+  .hero.phone-left .hero-copy { max-width: 540px; }
 }
-/* Wide screens: taller, so less of the picture (the phone's graph) is cropped. */
-@media (min-width: 1600px) { .hero.phone-left { --hh: min(86vh, 900px); } }
+@media (min-width: 1600px) { .hero.phone-left { --hh: min(86vh, 860px); } }
 .eyebrow { display: inline-block; font-size: .8rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--tussock); margin-bottom: 14px; }
 
 /* Sections */

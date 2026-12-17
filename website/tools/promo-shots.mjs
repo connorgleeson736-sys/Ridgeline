@@ -26,6 +26,8 @@ export const SCENES = {
   'rb-feature2': { size: [1024, 500], view: '12/-44.77/168.17/56/64', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.5, -44.770, 168.172, 56, 64], hideSheet: true },
   // The website's hero (about page): the same, without the map's labels (the words go over it).
   'rb-hero': { size: [1024, 500], view: '12/-44.77/168.17/56/64', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.5, -44.770, 168.172, 56, 64], hideSheet: true, settings: { names: false, peaks: false, huts: false, roads: false } },
+  // Wider (the hero is fitted by its height on most screens): the same view and camera, cropped on the left.
+  'rb-hero-wide': { size: [1776, 500], view: '12/-44.77/168.17/56/64', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.5, -44.770, 168.172, 56, 64], hideSheet: true, settings: { names: false, peaks: false, huts: false, roads: false } },
   'rb-feature': { size: [1024, 500], view: '12/-44.77/168.17/48/68', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.45, -44.772, 168.175, 48, 70], hideSheet: true },
   // The phone in front of it: the Routeburn's panel (distance, climb, elevation graph).
   'rb-phone': { size: [430, 932], view: '12/-44.77/168.17/48/68', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'] },
