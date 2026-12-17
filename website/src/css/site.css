@@ -69,17 +69,19 @@ p { margin: 0 0 1em; }
 .hero p.lead { font-size: clamp(1.1rem, 2vw, 1.3rem); max-width: 40ch; color: rgb(255 255 255 / 92%); }
 .hero .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
 /* The Routeburn hero: a phone on the left of the picture, so on wide screens the words sit
-   on the right, over the darkened mountains; on narrow ones the track and lake fill it. */
+   just right of it; on narrow ones the track and lake fill it. The picture is drawn from its
+   left edge at the hero's width, or its height × 1.848 when that is wider; the phone's right
+   edge is 31.3% of the way across it. */
 .hero.phone-left picture img { object-position: 68% 40%; }
 @media (min-width: 900px) {
-  .hero.phone-left { align-items: center; }
+  .hero.phone-left { --hh: min(86vh, 760px); height: var(--hh); min-height: 0; align-items: center; }
   .hero.phone-left picture img { object-position: left 60%; }
-  .hero.phone-left::after { background: linear-gradient(270deg, rgb(12 13 16 / 70%) 0%, rgb(12 13 16 / 45%) 38%, rgb(12 13 16 / 0%) 62%), linear-gradient(180deg, rgb(12 13 16 / 0%) 60%, rgb(12 13 16 / 25%) 100%); }
-  .hero.phone-left .wrap { padding: 64px 0; }
-  .hero.phone-left .hero-copy { margin-left: auto; width: min(40%, 500px); }
+  .hero.phone-left::after { background: linear-gradient(90deg, rgb(12 13 16 / 0%) 26%, rgb(12 13 16 / 55%) 40%, rgb(12 13 16 / 50%) 72%, rgb(12 13 16 / 15%) 100%); }
+  .hero.phone-left .wrap { width: auto; margin: 0; padding: 48px 32px 48px calc(max(31.3%, var(--hh) * .5784) + 44px); }
+  .hero.phone-left .hero-copy { max-width: 520px; }
 }
 /* Wide screens: taller, so less of the picture (the phone's graph) is cropped. */
-@media (min-width: 1600px) { .hero.phone-left { min-height: min(86vh, 900px); } }
+@media (min-width: 1600px) { .hero.phone-left { --hh: min(86vh, 900px); } }
 .eyebrow { display: inline-block; font-size: .8rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--tussock); margin-bottom: 14px; }
 
 /* Sections */
