@@ -59,7 +59,7 @@ jobs:
                   if other: p["otherRegionsConfig"] = {"usdPrice": other["usdPrice"], "eurPrice": other["eurPrice"], "newSubscriberAvailability": True}
                   return p
               body = {"packageName": pkg, "productId": PRODUCT,
-                      "listings": [{"languageCode": "en-US", "title": "Razorback Maps",
+                      "listings": [{"languageCode": "en-AU", "title": "Razorback Maps",
                                     "description": "3D topo maps of NZ, offline maps, DOC tracks, huts and routes",
                                     "benefits": ["3D topo maps of all of NZ", "Offline maps for no signal", "Every DOC track, hut and route", "Mountain weather and Te Araroa"]}],
                       "basePlans": [plan("yearly", "P1Y", 39, 990_000_000), plan("monthly", "P1M", 6, 990_000_000)]}
