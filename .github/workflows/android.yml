@@ -68,7 +68,7 @@ jobs:
           [ -n "$LINZ_API_KEY" ] || echo "::warning::LINZ_API_KEY is empty: LINZ imagery will not load."
           k="$(printf %s "$ESRI_API_KEY" | tr -cd 'A-Za-z0-9._-')"
           if [ -z "$k" ]; then echo "::warning title=Esri key missing::ESRI_API_KEY is empty: satellite gaps use Esri's public address."; else
-            echo "ESRI_API_KEY: ${#k} characters; Esri's answer for one World Imagery tile with it: $(curl -s -o /dev/null -w '%{http_code}' "https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/10/641/1007?token=$k")"; fi
+            echo "ESRI_API_KEY: ${#k} characters; Esri's answer for one World Imagery tile with it: $(curl -s -o /dev/null -w '%{http_code}' -H "Referer: https://razorbackmaps.co.nz/" "https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/10/641/1007?token=$k")"; fi
           printf %s "$ANDROID_TEST_KEYSTORE" | base64 -d > "$RUNNER_TEMP/test.keystore"
           if [ -n "$ANDROID_UPLOAD_KEYSTORE" ]; then printf %s "$ANDROID_UPLOAD_KEYSTORE" | base64 -d > "$RUNNER_TEMP/upload.keystore"; fi
       # The APK first, so it is ready to download as soon as it is built; the tests run after.

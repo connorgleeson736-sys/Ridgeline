@@ -14,5 +14,9 @@ final class EsriImageryTests: XCTestCase {
             XCTAssertEqual(EsriImagery.network(u, key: "k"), u)
         }
     }
+    func testRefererOnlyWhenKeyed() {
+        XCTAssertTrue(EsriImagery.keyed(tile, key: "k")); XCTAssertFalse(EsriImagery.keyed(tile, key: ""))
+        XCTAssertFalse(EsriImagery.keyed("https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/1/2/3.webp", key: "k"))
+    }
     func testCleansStrayCharacters() { XCTAssertEqual(EsriImagery.clean(" AAPTk-1_x.y\n\""), "AAPTk-1_x.y") }
 }

@@ -12,9 +12,18 @@ enum EsriImagery {
         String(key.unicodeScalars.filter { ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || "-_.".unicodeScalars.contains($0) }.map(Character.init))
     }
     static let key = clean(Bundle.main.object(forInfoDictionaryKey: "ESRIApiKey") as? String ?? "")
+    /// Sent with keyed requests: the key's allowed referrer in ArcGIS, so a copied key
+    /// does not work on another website (a browser sends that site's own address).
+    static let REFERER = "https://razorbackmaps.co.nz/"
+    static func keyed(_ url: String, key: String = EsriImagery.key) -> Bool { !key.isEmpty && url.hasPrefix(PUBLIC) }
     /// The address to request for [url]: keyed when it is a World Imagery tile and a key is set.
     static func network(_ url: String, key: String = EsriImagery.key) -> String {
-        key.isEmpty || !url.hasPrefix(PUBLIC) ? url : KEYED + url.dropFirst(PUBLIC.count) + "?token=" + key
+        keyed(url, key: key) ? KEYED + url.dropFirst(PUBLIC.count) + "?token=" + key : url
     }
-    static func network(_ url: URL) -> URL { URL(string: network(url.absoluteString)) ?? url }
+    /// [url]'s request: its network address, with [REFERER] when keyed.
+    static func request(_ url: URL) -> URLRequest {
+        var r = URLRequest(url: URL(string: network(url.absoluteString)) ?? url)
+        if keyed(url.absoluteString) { r.setValue(REFERER, forHTTPHeaderField: "Referer") }
+        return r
+    }
 }

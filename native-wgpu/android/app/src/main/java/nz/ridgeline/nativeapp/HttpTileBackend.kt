@@ -20,7 +20,7 @@ internal class HttpTileBackend(private val client:OkHttpClient,
         publisher.lookup(key)?.let{return it}
         escapeRead(key)?.let{return it}
         val policy=if(key.offline)CacheControl.FORCE_CACHE else CacheControl.Builder().onlyIfCached().build()
-        val request=Request.Builder().url(EsriImagery.network(key.url)).header("User-Agent","Ridgeline-Native/0.1.0").cacheControl(policy).build()
+        val request=EsriImagery.request(key.url).header("User-Agent","Ridgeline-Native/0.1.0").cacheControl(policy).build()
         client.newCall(request).execute().use{response->
             if(response.code==504){
                 if(!key.offline&&publisher.hasStored(request)){
@@ -139,7 +139,7 @@ internal class HttpTileBackend(private val client:OkHttpClient,
             launch(hedgeClient(),primary=false)
         }
         private fun launch(http:OkHttpClient,primary:Boolean){
-            val call=http.newCall(Request.Builder().url(EsriImagery.network(key.url)).header("User-Agent","Ridgeline-Native/0.1.0").build())
+            val call=http.newCall(EsriImagery.request(key.url).header("User-Agent","Ridgeline-Native/0.1.0").build())
             synchronized(this){if(finished||cancelled)return;calls.add(call);pending++;if(primary)primaryCall=call else hedgePool=http}
             call.enqueue(object:Callback{
                 override fun onFailure(call:Call,e:IOException){metrics?.delivered(call,e);complete(call,Result.failure(e))}

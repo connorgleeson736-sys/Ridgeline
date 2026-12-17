@@ -11,7 +11,13 @@ internal object EsriImagery {
     /** Only a key's own characters: a stray newline or quote from the build would make every tile fail. */
     fun clean(key:String)=key.filter{(it.isLetterOrDigit()&&it.code<128)||it=='-'||it=='_'||it=='.'}
     val key=clean(BuildConfig.ESRI_API_KEY)
+    /** Sent with keyed requests: the key's allowed referrer in ArcGIS, so a copied key
+     * does not work on another website (a browser sends that site's own address). */
+    const val REFERER="https://razorbackmaps.co.nz/"
+    fun keyed(url:String,key:String=this.key)=key.isNotEmpty()&&url.startsWith(PUBLIC)
     /** The address to request for [url]: keyed when it is a World Imagery tile and a key is set. */
     fun network(url:String,key:String=this.key):String=
-        if(key.isEmpty()||!url.startsWith(PUBLIC))url else KEYED+url.substring(PUBLIC.length)+"?token="+key
+        if(!keyed(url,key))url else KEYED+url.substring(PUBLIC.length)+"?token="+key
+    /** [url]'s request: its network address, with [REFERER] when keyed. */
+    fun request(url:String):okhttp3.Request.Builder=okhttp3.Request.Builder().url(network(url)).apply{if(keyed(url))header("Referer",REFERER)}
 }

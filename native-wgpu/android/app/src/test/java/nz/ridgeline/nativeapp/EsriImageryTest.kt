@@ -11,5 +11,9 @@ class EsriImageryTest {
         for(u in listOf("https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/1/2/3.webp?api=k","https://services1.arcgis.com/x/ArcGIS/rest/services/DOC/FeatureServer/0/query"))
             assertEquals(u,EsriImagery.network(u,"k"))
     }
+    @Test fun refererOnlyWhenKeyed() {
+        assertEquals(true,EsriImagery.keyed(tile,"k"));assertEquals(false,EsriImagery.keyed(tile,""))
+        assertEquals(false,EsriImagery.keyed("https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/1/2/3.webp","k"))
+    }
     @Test fun cleansStrayCharacters() { assertEquals("AAPTk-1_x.y",EsriImagery.clean(" AAPTk-1_x.y\n\"")) }
 }
