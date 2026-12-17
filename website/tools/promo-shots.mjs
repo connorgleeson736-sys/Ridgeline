@@ -22,6 +22,11 @@ const DEFAULTS = { base: 'aerial', natural: true, threeD: true, relief: 1, names
 // after: the view set once the panel has framed its line; sheet: the panel's size.
 export const SCENES = {
   'hero-tongariro': { size: [1600, 900], view: '11.85/-39.136/175.634/232/60', settings: { relief: 1.6 } },
+  // The Routeburn Track lit, looking north-east past Lake Mackenzie (a feature graphic's background).
+  'rb-feature': { size: [1024, 500], view: '12/-44.77/168.17/48/68', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.45, -44.772, 168.175, 48, 70], hideSheet: true },
+  // The phone in front of it: the Routeburn's panel (distance, climb, elevation graph).
+  'rb-phone': { size: [430, 932], view: '12/-44.77/168.17/48/68', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'] },
+  'rb-match': { size: [1222, 826], view: '12/-44.77/168.17/35/68', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.35, -44.772, 168.168, 38, 68], hideSheet: true },
   // Google Play feature graphic (1024x500): Aoraki/Mt Cook, the map's own labels off.
   'feature-hooker': { size: [1024, 500], view: '12.3/-43.655/170.112/18/72', settings: { relief: 1.6, names: false, peaks: false, roads: false, tracks: false, huts: false, teAraroa: false } },
   'feature-mueller': { size: [1024, 500], view: '12.4/-43.700/170.118/58/70', settings: { relief: 1.6, names: false, peaks: false, roads: false, tracks: false, huts: false, teAraroa: false } },
@@ -415,6 +420,8 @@ for (const [name, scene] of Object.entries(SCENES)) {
     await page.evaluate((v) => window.bushlinePromo.view(v), scene.after);
     await ready(page);
   }
+  // [hideSheet]: the map alone (the panel's line stays lit).
+  if (scene.hideSheet) await page.evaluate(() => { document.getElementById('sheet').style.visibility = 'hidden'; });
   const ok = await ready(page, 4000);
   // A large software-rendered frame takes a while to capture.
   await page.screenshot({ path: join(out, `${name}.png`), timeout: 300_000, animations: 'disabled' });
