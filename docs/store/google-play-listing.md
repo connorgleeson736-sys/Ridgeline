@@ -11,6 +11,8 @@ Plan your next tramp on a 3D topo map of Aotearoa New Zealand, then bring it alo
 
 Try everything free for 7 days, then subscribe for NZ$39.99 a year or NZ$6.99 a month, and cancel anytime in Google Play.
 
+Explore the map free in your browser at razorbackmaps.co.nz.
+
 EVERY DOC TRACK AND HUT
 • Every DOC walk and tramping track on the map, with its distance, total climb and the huts along it
 • Track details, alerts and times in one tap
