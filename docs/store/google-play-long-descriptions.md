@@ -2,7 +2,7 @@
 
 ## A. Feature list
 
-Plan your next tramp on a 3D topo map of Aotearoa New Zealand. See the real shape of the land under every track, how much you'll climb, and the huts on the way, then take the map with you where there's no signal.
+Plan your next tramp on a 3D topo map of Aotearoa New Zealand, then bring it along. See the real shape of the land under every track, how much you'll climb and the huts on the way: at home before you go, and on the track when there's no signal.
 
 EVERY DOC TRACK AND HUT
 • Every DOC walk and tramping track on the map, with its distance, total climb and the huts along it
@@ -40,7 +40,7 @@ PRIVATE BY DESIGN
 • No account, no ads and no analytics
 • Your routes, recordings and location stay on your phone
 
-Map data: LINZ (CC BY 4.0), Esri World Imagery, Department of Conservation, MetService, MET Norway, NZ Mountain Safety Council (NZ Avalanche Advisory) and Te Araroa Trust. Razorback Maps is independent and is not affiliated with or endorsed by these organisations.
+Razorback Maps is independent and is not affiliated with or endorsed by the Department of Conservation, LINZ, MetService, the NZ Avalanche Advisory or Te Araroa Trust.
 
 Always carry a proper map and compass, check DOC alerts and the weather before you go, and tell someone your plans. Maps and track information can be out of date; use your own judgement in the outdoors.
 
