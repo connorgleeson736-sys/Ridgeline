@@ -37,7 +37,7 @@ gripdown(){ local p x y; unstick; p=$(find starts "$1"); [ -z "$p" ] && { echo "
 type_text(){ adb shell input text "$(printf %s "$1" | sed 's/ /%s/g')"; }
 
 # Only some groups of screens (faster previews): SCREENS="drafts route" (first, route, offline,
-# drafts, hut, weather, field, tips, dark), or "[screens: drafts route]" in the commit message. All by default.
+# drafts, hut, weather, field, tips, paywall, dark), or "[screens: drafts route]" in the commit message. All by default.
 [ -z "${SCREENS:-}" ] && SCREENS=$(printf %s "${COMMIT_MESSAGE:-}" | grep -o '\[screens: [a-z ]*\]' | head -1 | sed 's/^\[screens: //;s/\]$//')
 want(){ [ -z "${SCREENS:-}" ] || [[ " $SCREENS " == *" $1 "* ]]; }
 [ -n "${SCREENS:-}" ] && echo "Screens: $SCREENS"
@@ -216,6 +216,13 @@ if tapon ends "open planner"; then sleep 2; tapon eq "Routes"; sleep 1; tapon co
 fi
 adb shell am force-stop "$PKG"; sleep 1
 adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" -e tip press; sleep 25; shot 42-press-tip
+fi
+if want paywall; then
+# The paywall (test builds show it with sample prices only when asked).
+adb shell am force-stop "$PKG"; sleep 1
+adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" -e paywall preview >/dev/null; sleep 12; shot 50-paywall
+adb shell am force-stop "$PKG"; sleep 1
+adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 15
 fi
 if want dark; then
 # Dark: Layers > Advanced > Dark (the app restarts in dark).

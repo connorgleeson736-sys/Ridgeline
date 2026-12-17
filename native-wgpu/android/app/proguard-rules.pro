@@ -8,5 +8,3 @@
 # Readable stack traces with the mapping file: keep line numbers, hide source file names.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
-# Google Play Billing: kept until the app uses it, so the bundle still carries the client.
--keep class com.android.billingclient.api.BillingClient { *; }

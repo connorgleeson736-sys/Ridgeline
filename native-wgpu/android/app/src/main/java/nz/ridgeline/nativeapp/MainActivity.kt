@@ -322,7 +322,8 @@ class MainActivity:Activity(){
         if(!loader.mapSettings.state.threeD)terrain.dimension(false)
         if(loader.mapSettings.state.base==MapSettings.Base.TOPO)terrain.maxZoom=16.0
         terrain.configure(loader.mapSettings.state)
-        if(android.os.Build.VERSION.SDK_INT>=33)onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(!layersUi.dismiss()&&!field.back()&&!trackSheet.back()&&!offlineUi.back()&&!planner.back())finish()}
+        setupPaywall(root)
+        if(android.os.Build.VERSION.SDK_INT>=33)onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(paywall?.showing==true){finish();return@registerOnBackInvokedCallback};if(!layersUi.dismiss()&&!field.back()&&!trackSheet.back()&&!offlineUi.back()&&!planner.back())finish()}
     }
     override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
         if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN&&::layersUi.isInitialized)layersUi.touchDown(event.rawX,event.rawY)
@@ -330,13 +331,15 @@ class MainActivity:Activity(){
     }
     override fun onResume(){super.onResume();resumed=true;pressTip()
         if(themeChanged){themeChanged=false;if(dark(resources.configuration)!=NativeUi.dark){restartForTheme();return}}
-        if(::terrain.isInitialized)terrain.setActive(true);if(::loader.isInitialized)loader.setActive(true);if(::mapLayers.isInitialized)mapLayers.setActive(true);if(::planner.isInitialized)planner.resume()
+        if(paywall?.showing!=true)mapActive(true);if(::mapLayers.isInitialized)mapLayers.setActive(true);if(::planner.isInitialized)planner.resume()
+        // A subscription that ended (or started on another phone) is found on each return to the app.
+        subscription?.refresh()
         // Offline downloads' weather, brought up to date while there is signal.
         if(::offlineUi.isInitialized)offlineUi.refreshWeather()}
     @Deprecated("Legacy Android back dispatch")
     // API 33+ uses the OnBackInvokedDispatcher registered in onCreate above.
     @android.annotation.SuppressLint("GestureBackNavigation")
-    override fun onBackPressed(){if((!::layersUi.isInitialized||!layersUi.dismiss())&&(!::field.isInitialized||!field.back())&&(!::trackSheet.isInitialized||!trackSheet.back())&&(!::offlineUi.isInitialized||!offlineUi.back())&&(!::planner.isInitialized||!planner.back()))super.onBackPressed()}
+    override fun onBackPressed(){if(paywall?.showing==true){finish();return};if((!::layersUi.isInitialized||!layersUi.dismiss())&&(!::field.isInitialized||!field.back())&&(!::trackSheet.isInitialized||!trackSheet.back())&&(!::offlineUi.isInitialized||!offlineUi.back())&&(!::planner.isInitialized||!planner.back()))super.onBackPressed()}
     override fun onRequestPermissionsResult(request:Int,permissions:Array<out String>,grants:IntArray){super.onRequestPermissionsResult(request,permissions,grants)
         if(::location.isInitialized&&grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})location.permission(request)
         if(::field.isInitialized){if(grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})field.permission(request)else field.permissionDenied(request)}}
@@ -347,6 +350,33 @@ class MainActivity:Activity(){
         if(level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW||level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL||level>=android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND){
             if(::loader.isInitialized)loader.memoryPressure();if(::terrain.isInitialized)terrain.memoryPressure()
         }
+    }
+    private var paywall:PaywallUi?=null
+    private var subscription:Subscription?=null
+    private fun mapActive(on:Boolean){if(::terrain.isInitialized)terrain.setActive(on);if(::loader.isInitialized)loader.setActive(on)}
+    /** The whole app is a subscription (release builds): the paywall over the map until Google
+     * Play confirms one, or one confirmed in the last 30 days (out of signal). While it shows,
+     * the map stops drawing and loading. Test builds show it, with sample prices, only for
+     * screenshots ("-e paywall preview"). */
+    private fun setupPaywall(root:FrameLayout){
+        if(!BuildConfig.PAYWALL){
+            if(intent?.getStringExtra("paywall")=="preview")paywall=PaywallUi(this,root).also{it.plans(SubscriptionPlans.sample());it.show()}
+            return
+        }
+        if(capture!=null)return
+        lateinit var s:Subscription
+        fun showPaywall(){
+            val p=paywall?:PaywallUi(this,root).also{p->paywall=p
+                p.onBuy={s.buy(it)};p.onRestore={s.refresh(true)};p.onRetry={s.loadPlans()}}
+            if(!p.showing){p.plans(null);p.show();s.loadPlans();mapActive(false)}
+        }
+        s=Subscription(this,
+            onAccess={open->if(open){if(paywall?.showing==true){paywall?.hide();if(resumed)mapActive(true)}}else showPaywall()},
+            onPlans={paywall?.plans(it)},
+            onNote={paywall?.note(it)})
+        subscription=s
+        // Google Play is asked in onResume (at launch and on each return).
+        if(!s.trusted())showPaywall()
     }
     private lateinit var topNotes:LinearLayout
     private lateinit var tipsHost:FrameLayout
@@ -363,5 +393,5 @@ class MainActivity:Activity(){
         override fun onAvailable(n:android.net.Network){failureShown=false}
     }
     private companion object{const val FAILURE_MILLIS=4000L}
-    override fun onDestroy(){capture?.close();if(::field.isInitialized)field.close();runCatching{getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(network)};if(::trackSheet.isInitialized)trackSheet.close();if(::mapLayers.isInitialized)mapLayers.close();if(::planner.isInitialized)planner.close();if(::loader.isInitialized)loader.close();if(::terrain.isInitialized)terrain.close();super.onDestroy()}
+    override fun onDestroy(){subscription?.close();capture?.close();if(::field.isInitialized)field.close();runCatching{getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(network)};if(::trackSheet.isInitialized)trackSheet.close();if(::mapLayers.isInitialized)mapLayers.close();if(::planner.isInitialized)planner.close();if(::loader.isInitialized)loader.close();if(::terrain.isInitialized)terrain.close();super.onDestroy()}
 }

@@ -17,11 +17,14 @@ android {
  compileSdk=36
  defaultConfig { applicationId = explicitId ?: if (sideBySide) "nz.co.razorbackmaps.performance" else "nz.co.razorbackmaps"
   manifestPlaceholders["ridgelineAppLabel"] = explicitLabel ?: if (sideBySide) "Razorback Maps Performance" else "Razorback Maps"
-  minSdk=26; targetSdk=36; versionCode = 128; versionName="1.0.0"; ndk {abiFilters+=providers.gradleProperty("ridgelineAbis").getOrElse("arm64-v8a").split(",")} }
+  minSdk=26; targetSdk=36; versionCode = 129; versionName="1.0.0"; ndk {abiFilters+=providers.gradleProperty("ridgelineAbis").getOrElse("arm64-v8a").split(",")} }
  buildFeatures {buildConfig=true}
  defaultConfig {buildConfigField("String","LINZ_API_KEY","\"$linzApiKey\"");buildConfigField("String","ESRI_API_KEY","\"$esriApiKey\"")}
  // Scripted flyovers for recording ad footage (CaptureMode), in a non-debuggable build:
  // -PridgelineCapture=true. Off by default; debuggable builds always have it.
+ // The paywall (Subscription, PaywallUi): on in release (the Play bundle), off in test builds
+ // (debug and performance), which show it with sample prices only when asked ("-e paywall preview").
+ defaultConfig {buildConfigField("boolean","PAYWALL","false")}
  defaultConfig {buildConfigField("boolean","CAPTURE",providers.gradleProperty("ridgelineCapture").map(String::toBoolean).getOrElse(false).toString())}
  // Keys never live in the repository: they come from the environment (GitHub Actions
  // secrets in .github/workflows/android.yml, or a local file when building by hand).
@@ -52,12 +55,14 @@ android {
    isMinifyEnabled=true; isShrinkResources=true
    // The native library's symbol table in the Play bundle, for readable crash reports.
    ndk {debugSymbolLevel="SYMBOL_TABLE"}
+   buildConfigField("boolean","PAYWALL",providers.gradleProperty("ridgelinePaywall").getOrElse("true"))
    proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"),"proguard-rules.pro")
   }
   create("performance") {
    initWith(getByName("release"))
    isDebuggable=false; isJniDebuggable=false
    signingConfig=signingConfigs.getByName("debug")
+   buildConfigField("boolean","PAYWALL","false")
    matchingFallbacks+=listOf("release")
   }
  }
