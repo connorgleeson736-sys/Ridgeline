@@ -22,6 +22,12 @@ const DEFAULTS = { base: 'aerial', natural: true, threeD: true, relief: 1, names
 // after: the view set once the panel has framed its line; sheet: the panel's size.
 export const SCENES = {
   'hero-tongariro': { size: [1600, 900], view: '11.85/-39.136/175.634/232/60', settings: { relief: 1.6 } },
+  // Google Play feature graphic (1024x500): Aoraki/Mt Cook, the map's own labels off.
+  'feature-hooker': { size: [1024, 500], view: '12.3/-43.655/170.112/18/72', settings: { relief: 1.6, names: false, peaks: false, roads: false, tracks: false, huts: false, teAraroa: false } },
+  'feature-mueller': { size: [1024, 500], view: '12.4/-43.700/170.118/58/70', settings: { relief: 1.6, names: false, peaks: false, roads: false, tracks: false, huts: false, teAraroa: false } },
+  'feature-tasman': { size: [1024, 500], view: '11.6/-43.580/170.225/222/70', settings: { relief: 1.6, names: false, peaks: false, roads: false, tracks: false, huts: false, teAraroa: false } },
+  'feature-west': { size: [1024, 500], view: '11.4/-43.530/170.095/122/72', settings: { relief: 1.6, names: false, peaks: false, roads: false, tracks: false, huts: false, teAraroa: false } },
+  'feature-divide': { size: [1024, 500], view: '9.7/-43.720/170.200/312/68', settings: { relief: 1.6, names: false, peaks: false, roads: false, tracks: false, huts: false, teAraroa: false } },
   'walk-gillespie': { size: [430, 932], view: '10.6/-44.2/169.1/0/55', open: ['walk', '515e0210-ba1a-4750-8297-a892aba9a23e'], after: '10.3/-44.205/169.1/-8/56' },
   'route-aspiring': { size: [430, 932], view: '11.6/-44.4/168.7/10/60', route: 'mt-aspiring-via-bevan-col.gpx', after: '11.65/-44.395/168.70/14/63' },
   // The app's offline maps (Paint tab): painted cells over the 3D map and the paint panel.
