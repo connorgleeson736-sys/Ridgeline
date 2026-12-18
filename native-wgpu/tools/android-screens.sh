@@ -56,7 +56,8 @@ if [[ " ${SCREENS:-} " == *" video "* ]]; then
   # about 12 m a second once recording starts, so the recorded line shows at this zoom.
   fix(){ adb emu geo fix $(python3 -c "import math;i=$1;print(round(170.10+i*0.00012+0.0002*math.sin(i/12),6), round(-43.72-i*0.00006+0.0001*math.cos(i/15),6), 900+i)") >/dev/null 2>&1; }
   ( i=0; while [ ! -f "$OUT/.walk-stop" ]; do fix $i; [ -f "$OUT/.walk-go" ] && i=$((i+1)); sleep 1; done ) & WALK=$!
-  sleep 30; adb shell input tap $(at 8 12); sleep 75        # follow the walker; let the tiles finish
+  # 2D: the emulator's software GPU hides map lines under 3D terrain (real phones draw them).
+  sleep 30; adb shell input tap $(at 71 6); sleep 5; adb shell input tap $(at 8 12); sleep 75        # follow the walker; let the tiles finish
   adb shell rm -f /sdcard/fgs.mp4
   adb shell screenrecord --size 1080x2348 --bit-rate 8000000 --time-limit 150 /sdcard/fgs.mp4 & REC=$!
   sleep 2; adb shell pidof screenrecord >/dev/null || { adb shell screenrecord --size 736x1600 --bit-rate 8000000 --time-limit 150 /sdcard/fgs.mp4 & REC=$!; }
