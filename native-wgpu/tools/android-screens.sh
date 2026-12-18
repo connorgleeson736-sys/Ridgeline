@@ -58,7 +58,7 @@ if [[ " ${SCREENS:-} " == *" video "* ]]; then
   ( i=0; while [ ! -f "$OUT/.walk-stop" ]; do fix $i; i=$((i+1)); sleep 1; done ) & WALK=$!
   sleep 30; adb shell input tap $(at 8 12); sleep 75        # follow the walker; let the tiles finish
   adb shell rm -f /sdcard/fgs.mp4
-  adb shell screenrecord --size 1080x2348 --bit-rate 16000000 --time-limit 150 /sdcard/fgs.mp4 & REC=$!
+  adb shell screenrecord --size 1080x2348 --bit-rate 8000000 --time-limit 150 /sdcard/fgs.mp4 & REC=$!
   sleep 2; adb shell pidof screenrecord >/dev/null || { adb shell screenrecord --size 736x1600 --bit-rate 8000000 --time-limit 150 /sdcard/fgs.mp4 & REC=$!; }
   sleep 2
   tapon ends "open planner" && { sleep 1; tapon eq "Routes"; tapon contains "Create new"; sleep 1; }
@@ -68,7 +68,7 @@ if [[ " ${SCREENS:-} " == *" video "* ]]; then
     adb shell input keyevent 3; sleep 3                      # home: the walk keeps recording
     adb shell cmd statusbar expand-notifications; sleep 4; adb shell cmd statusbar collapse; sleep 1
     adb shell am start -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 5
-    adb shell input tap $(at 86 96); sleep 2; adb shell input keyevent 111; sleep 1
+    adb shell input tap $(at 86 96); sleep 3
     tapon eq "Save" && sleep 4
     echo "video: stopped at $SECONDS s"
   else echo "::error::no Record a GPS track button"; fi
