@@ -116,12 +116,14 @@ body.loading .progress { opacity: 1; }
 .layers-panel .heading { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; background: var(--paper); padding-top: 4px; z-index: 1; }
 .layers-panel h2 { font-size: 19px; font-weight: 700; margin: 8px 0; }
 .layers-panel h3 { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 14px 0 6px; }
-.bases { display: grid; gap: 6px; }
-.base { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; font-size: 14px; text-align: left; color: var(--ink); }
-.base[aria-pressed="true"] { border: 2px solid var(--ink); padding: 0 9px; font-weight: 700; }
-.swatch { width: 26px; height: 26px; border-radius: 6px; flex: none; }
-.swatch-aerial { background: linear-gradient(140deg, #3d5b3a, #6b7c55 40%, #a8a596 60%, #e8eef0 75%, #5d7488); }
-.swatch-topo { background: repeating-radial-gradient(circle at 30% 60%, #f3efe2 0 4px, #d9b98a 4px 5px), #f3efe2; }
+.bases { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.base { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; font-size: 13px; text-align: left; color: var(--ink); }
+.base .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.base[aria-pressed="true"] { border: 2px solid var(--ink); padding: 5px; }
+/* Crops of the real LINZ aerial and NZ Topo maps (Lake Mackenzie, Routeburn). */
+.swatch { height: 48px; border-radius: 4px; background: center / cover no-repeat; }
+.swatch-aerial { background-image: url(/img/layers/aerial.jpg); }
+.swatch-topo { background-image: url(/img/layers/topo.jpg); }
 .check { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 42px; cursor: pointer; font-size: 14px; border-radius: 6px; }
 .check input { width: 20px; height: 20px; accent-color: var(--ink); margin: 0 2px 0 0; flex: none; cursor: pointer; }
 .check.disabled { opacity: .45; cursor: default; }

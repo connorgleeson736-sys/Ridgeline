@@ -88,7 +88,7 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
                 // Applied on release: each change redraws NZ Topo from the other map.
                 override fun onStopTrackingTouch(bar:SeekBar?){val v=at(bar?.progress?:return);settings.change{it.copy(topoSwitch=v)};render()}
             })},LinearLayout.LayoutParams(-1,dp(40)))
-        val note=NativeUi.text(activity,String.format(java.util.Locale.ROOT,"Lower shows the detailed 1:50,000 map further out; higher keeps the 1:250,000 overview longer. The map is at zoom %.1f.",terrain.cameraPose.zoom),13f).apply{setTextColor(NativeUi.muted)}
+        val note=NativeUi.text(activity,String.format(java.util.Locale.ROOT,"The map is at zoom %.1f.",terrain.cameraPose.zoom),13f).apply{setTextColor(NativeUi.muted)}
         parent.addView(note)
         if(state.topoSwitch.isFinite())parent.addView(NativeUi.text(activity,"Reset to LINZ's",14f).apply{
             paintFlags=paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG;setTextColor(if(NativeUi.dark)Color.rgb(126,196,146)else Color.rgb(58,110,76));minHeight=dp(40);gravity=Gravity.CENTER_VERTICAL;isClickable=true

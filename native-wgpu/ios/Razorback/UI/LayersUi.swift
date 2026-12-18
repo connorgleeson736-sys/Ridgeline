@@ -197,7 +197,7 @@ final class LayersUi {
         }
         bar.accessibilityLabel = "Zoom where Topo50 replaces Topo250"; bar.heightAnchor.constraint(equalToConstant: 40).isActive = true
         parent.addArrangedSubview(bar)
-        note(parent, String(format: "Lower shows the detailed 1:50,000 map further out; higher keeps the 1:250,000 overview longer. The map is at zoom %.1f.", terrain.pose.zoom))
+        note(parent, String(format: "The map is at zoom %.1f.", terrain.pose.zoom))
         if state.topoSwitch.isFinite { link(parent, "Reset to LINZ's") { [weak self] in self?.settings.change { var s = $0; s.topoSwitch = .nan; return s }; self?.render() } }
     }
     /// Capacitor legend keys: dashed orange track, ochre hut dot, blaze-orange outline, the trail's red line.

@@ -649,7 +649,7 @@ async function main() {
 /** The layers card, with the app's wording; only the settings that matter. */
 function layers(map, panel, button, { setThreeD, overlays, labels, resize, closeDrawer }) {
   const toggles = [['roads', 'Roads & road names'], ['names', 'Place & water names'], ['tracks', 'Mapped walking tracks', 'tracks'], ['huts', 'Huts & bivouacs', 'huts'], ['contours', 'Contour lines & heights'], ['hunting', 'Hunting permit areas', 'hunting'], ['teAraroa', 'Te Araroa trail', 'te-araroa'], ['peaks', 'Peak labels']];
-  const base = (id, label) => el('button', { class: 'base', type: 'button', 'data-base': id, onclick: () => setBase(id) }, el('span', { class: `swatch swatch-${id}` }), label);
+  const base = (id, label) => el('button', { class: 'base', type: 'button', 'data-base': id, onclick: () => setBase(id) }, el('span', { class: `swatch swatch-${id}` }), el('span', { class: 'name' }, label));
   const reliefValue = el('output', {}, `${(+settings.relief).toFixed(1)}×`);
   const relief = el('input', { type: 'range', min: 1, max: 2, step: 0.1, value: settings.relief, 'aria-label': 'Terrain relief', oninput: (e) => { settings.relief = +e.target.value; reliefValue.textContent = `${settings.relief.toFixed(1)}×`; if (settings.threeD) map.setTerrain({ source: 'terrain', exaggeration: settings.relief }); saveSettings(); } });
   const topoNote = el('p', { class: 'note', hidden: true }, 'NZ Topo shows its own tracks, huts and names.');
@@ -660,7 +660,7 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
   const switchNow = el('span', { class: 'hint' });
   const switchBox = el('div', { class: 'topo-switch', hidden: true },
     el('label', { class: 'relief' }, el('span', {}, 'Topo50 from zoom'), switchValue, switchInput),
-    el('p', { class: 'note' }, 'Lower shows the detailed 1:50,000 map further out; higher keeps the 1:250,000 overview longer. ', switchNow, ' ', switchReset));
+    el('p', { class: 'note' }, switchNow, ' ', switchReset));
   function showTopoSwitch() {
     const v = topoSwitch(), auto = !Number.isFinite(settings.topoSwitch);
     switchInput.value = v; switchValue.textContent = `${v}${auto ? ' (LINZ)' : ''}`; switchReset.hidden = auto;
