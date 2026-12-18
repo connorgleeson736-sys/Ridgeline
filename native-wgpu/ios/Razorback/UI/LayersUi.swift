@@ -130,19 +130,12 @@ final class LayersUi {
         b.action = action
         parent.addArrangedSubview(b)
     }
-    /// The base map cards' swatches: aerial greens, or NZ Topo's contours on paper.
+    /// The base map cards' thumbnails: crops of the real LINZ aerial and NZ Topo maps (Lake Mackenzie, Routeburn).
     private static func swatch(_ topo: Bool) -> UIView {
-        if !topo {
-            let v = GradientView([NativeUi.rgb(122, 134, 96), NativeUi.rgb(83, 104, 74), NativeUi.rgb(35, 61, 52)])
-            v.layer.cornerRadius = 4; v.clipsToBounds = true
-            return v
-        }
-        return DrawnView { c, b in
-            c.addPath(UIBezierPath(roundedRect: b, cornerRadius: 4).cgPath); c.setFillColor(NativeUi.rgb(236, 234, 214).cgColor); c.fillPath()
-            c.setStrokeColor(NativeUi.rgb(196, 190, 160).cgColor); c.setLineWidth(1)
-            for i in 1...5 { let w = b.width * 0.13 * CGFloat(i), h = b.height * 0.13 * CGFloat(i)
-                c.strokeEllipse(in: CGRect(x: b.midX - w, y: b.midY - h * 0.6, width: 2 * w, height: 1.2 * h)) }
-        }
+        let v = UIImageView(image: UIImage(named: topo ? "layer_topo" : "layer_aerial"))
+        v.contentMode = .scaleAspectFill; v.layer.cornerRadius = 4; v.clipsToBounds = true; v.isAccessibilityElement = false
+        v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal); v.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return v
     }
     private func basic(_ parent: UIStackView) {
         let state = settings.state
@@ -154,7 +147,7 @@ final class LayersUi {
             card.layer.borderWidth = selected ? 2 : 1; card.layer.borderColor = (selected ? NativeUi.ink : NativeUi.line).cgColor
             card.accessibilityLabel = label; card.isAccessibilityElement = true; card.accessibilityTraits = selected ? [.button, .selected] : .button
             let inner = NativeUi.column()
-            let sw = LayersUi.swatch(mode == .TOPO); sw.heightAnchor.constraint(equalToConstant: 32).isActive = true
+            let sw = LayersUi.swatch(mode == .TOPO); sw.heightAnchor.constraint(equalToConstant: 48).isActive = true
             inner.addArrangedSubview(sw)
             let name = NativeUi.text(label, 13); name.numberOfLines = 1; name.lineBreakMode = .byTruncatingTail
             let nameWrap = UIView(); nameWrap.pin(name, top: 6, leading: 0, bottom: 0, trailing: 0)

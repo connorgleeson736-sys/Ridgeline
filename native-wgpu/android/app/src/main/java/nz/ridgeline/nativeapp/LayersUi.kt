@@ -101,15 +101,11 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
             progressTintList=android.content.res.ColorStateList.valueOf(NativeUi.ink);thumbTintList=progressTintList
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{override fun onProgressChanged(bar:SeekBar?,v:Int,user:Boolean){shown.text=format(v);if(user)change(v)};override fun onStartTrackingTouch(bar:SeekBar?){};override fun onStopTrackingTouch(bar:SeekBar?){} })},LinearLayout.LayoutParams(-1,dp(40)))
     }
-    private fun swatch(topo:Boolean):android.graphics.drawable.Drawable=if(!topo)android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,intArrayOf(Color.rgb(122,134,96),Color.rgb(83,104,74),Color.rgb(35,61,52))).apply{cornerRadius=dp(4).toFloat()}
-        else object:android.graphics.drawable.Drawable(){
-            private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            override fun draw(canvas:android.graphics.Canvas){val b=bounds;paint.style=android.graphics.Paint.Style.FILL;paint.color=Color.rgb(236,234,214);canvas.drawRoundRect(android.graphics.RectF(b),dp(4).toFloat(),dp(4).toFloat(),paint)
-                paint.style=android.graphics.Paint.Style.STROKE;paint.strokeWidth=dp(1).toFloat();paint.color=Color.rgb(196,190,160)
-                for(i in 1..5){val w=b.width()*.13f*i;val h=b.height()*.13f*i;canvas.drawOval(b.exactCenterX()-w,b.exactCenterY()-h*.6f,b.exactCenterX()+w,b.exactCenterY()+h*.6f,paint)}}
-            override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:android.graphics.ColorFilter?){}
-            @Deprecated("Drawable API") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
-        }
+    /** The base map cards' thumbnails: crops of the real LINZ aerial and NZ Topo maps (Lake Mackenzie, Routeburn). */
+    private fun swatch(topo:Boolean)=ImageView(activity).apply{
+        setImageResource(if(topo)R.drawable.layer_topo else R.drawable.layer_aerial);scaleType=ImageView.ScaleType.CENTER_CROP
+        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        outlineProvider=object:android.view.ViewOutlineProvider(){override fun getOutline(v:View,o:android.graphics.Outline){o.setRoundRect(0,0,v.width,v.height,dp(4).toFloat())}};clipToOutline=true}
     private fun basic(parent:LinearLayout){
         val state=settings.state
         val bases=LinearLayout(activity).apply{setPadding(0,dp(12),0,0)}
@@ -118,7 +114,7 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
             val card=NativeUi.column(activity).apply{
                 setPadding(dp(6),dp(6),dp(6),dp(6));isClickable=true;isSelected=selected;contentDescription=label
                 background=NativeUi.pressable(activity,android.graphics.drawable.GradientDrawable().apply{setColor(NativeUi.surface);cornerRadius=dp(8).toFloat();setStroke(dp(if(selected)2 else 1),if(selected)NativeUi.ink else NativeUi.line)})
-                addView(View(activity).apply{background=swatch(mode==MapSettings.Base.TOPO)},LinearLayout.LayoutParams(-1,dp(32)))
+                addView(swatch(mode==MapSettings.Base.TOPO),LinearLayout.LayoutParams(-1,dp(48)))
                 addView(NativeUi.text(activity,label,13f).apply{setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.END;setPadding(0,dp(6),0,0)})
                 setOnClickListener{settings.change{it.copy(base=mode)};render()}
             }
