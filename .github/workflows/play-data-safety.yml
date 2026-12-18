@@ -1,0 +1,31 @@
+# Google Play Data safety, from docs/store/play-data-safety.csv: the app collects and shares
+# no user data (GPS stays on the phone; weather is asked for a hut or map point, not the
+# user's position; purchases are Google Play's). Replaces the form's answers.
+name: Play data safety
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths: [.github/workflows/play-data-safety.yml, docs/store/play-data-safety.csv]
+permissions: {contents: read}
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    env:
+      PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      PKG: nz.co.razorbackmaps
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q google-auth requests
+      - shell: python
+        run: |
+          import json, os, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+          creds = service_account.Credentials.from_service_account_info(json.loads(os.environ["PLAY_JSON"]), scopes=["https://www.googleapis.com/auth/androidpublisher"])
+          creds.refresh(Request())
+          csv = open("docs/store/play-data-safety.csv", newline="").read()
+          r = requests.post(f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{os.environ['PKG']}/dataSafety",
+                            headers={"Authorization": f"Bearer {creds.token}"}, json={"safetyLabels": csv})
+          print("data safety:", r.status_code, r.text[:1500].replace("\n", " "))
+          if r.status_code >= 300: raise SystemExit(1)
