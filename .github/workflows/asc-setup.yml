@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [claude/youthful-hypatia-lrzouw]
-    paths: [.github/workflows/asc-setup.yml]
+    paths: [.github/workflows/asc-setup.yml, docs/store/review-notes.md]
 permissions: {contents: read}
 jobs:
   setup:
@@ -17,6 +17,7 @@ jobs:
       ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
       BUNDLE: nz.razorbackmaps.app
     steps:
+      - uses: actions/checkout@v4
       - run: pip install -q "pyjwt[crypto]" requests
       - shell: python
         run: |
@@ -82,18 +83,28 @@ jobs:
           ver = next(v for v in vs if v["attributes"]["appStoreState"] in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"))
           call("PATCH", f"/v1/appStoreVersions/{ver['id']}", {"data": {"type": "appStoreVersions", "id": ver["id"], "attributes": {"copyright": "2026 Razorback Maps", "releaseType": "MANUAL"}}}, label="copyright, manual release")
 
+          # App Review notes (docs/store/review-notes.md); the contact is added in App Store Connect.
+          md = open("docs/store/review-notes.md").read()
+          notes = md.split("<!-- app-store -->")[1].split("<!-- /app-store -->")[0].strip()
+          print("review notes:", len(notes), "characters")
+          rd = call("GET", f"/v1/appStoreVersions/{ver['id']}/appStoreReviewDetail")
+          ra = {"notes": notes, "demoAccountRequired": False}
+          if rd and rd.get("data"): call("PATCH", f"/v1/appStoreReviewDetails/{rd['data']['id']}", {"data": {"type": "appStoreReviewDetails", "id": rd["data"]["id"], "attributes": ra}}, label="review notes")
+          else: call("POST", "/v1/appStoreReviewDetails", {"data": {"type": "appStoreReviewDetails", "attributes": ra,
+                     "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": ver["id"]}}}}}, label="review notes")
+
           # Price: free (the subscription is the paid part), base territory New Zealand.
           have = call("GET", f"/v1/apps/{app_id}/appPriceSchedule?include=manualPrices", label="current price schedule")
           pts = call("GET", f"/v1/apps/{app_id}/appPricePoints?filter[territory]=NZL&limit=200")["data"]
           free = next((p for p in pts if float(p["attributes"]["customerPrice"]) == 0), None)
-          if free:
+          if free and not (have and have.get("data")):
               call("POST", "/v1/appPriceSchedules", {"data": {"type": "appPriceSchedules", "relationships": {
                   "app": {"data": {"type": "apps", "id": app_id}},
                   "baseTerritory": {"data": {"type": "territories", "id": "NZL"}},
                   "manualPrices": {"data": [{"type": "appPrices", "id": "${free}"}]}}},
                   "included": [{"type": "appPrices", "id": "${free}", "attributes": {"startDate": None},
                                 "relationships": {"appPricePoint": {"data": {"type": "appPricePoints", "id": free["id"]}}}}]}, label="price: free")
-          else: print("no free price point found")
+          else: print("price: already set" if free else "no free price point found")
 
           # Availability: every territory, and new ones as Apple adds them.
           cur = call("GET", f"/v1/apps/{app_id}/appAvailabilityV2", label="current availability")
