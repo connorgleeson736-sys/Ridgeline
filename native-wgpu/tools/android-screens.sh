@@ -195,9 +195,10 @@ if tapon eq "Record a GPS track"; then sleep 3
   # GPS fixes along a short line (the emulator's location), a waypoint on the way, then Save.
   # A winding 1.5 km walk (24 fixes, climbing), so the track, its distance and its profile show.
   for i in $(seq 0 23); do adb emu geo fix $(python3 -c "import math;i=$i;print(round(170.10+i*0.00055+0.0006*math.sin(i/2.5),6), round(-43.72-i*0.00035+0.0004*math.cos(i/3),6), 900+i*9)") >/dev/null 2>&1; sleep 3
-    [ "$i" = 1 ] && tapon eq "Show GPS location"
+    # By position: while recording, the UI dump never settles, so names can't be found.
+    [ "$i" = 1 ] && adb shell input tap $(at 8 12)
     [ "$i" = 12 ] && shot 38c-recording-fixes; done
-  tapon starts "Stop GPS location"; sleep 1; tapon eq "Show GPS location"; sleep 6
+  adb shell input tap $(at 8 12); sleep 1; adb shell input tap $(at 8 12); sleep 6
   sleep 2; shot 38c2-recording-walked
   if tapon eq "Waypoint"; then sleep 2; tapon eq "Save" && sleep 2; shot 38d-after-waypoint; fi
   { tapon eq "Stop & save" || adb shell input tap $(at 81 96); } && { sleep 2; shot 39-recording-save; tapon eq "Save" && { sleep 6; shot 39b-recording-saved; }; }

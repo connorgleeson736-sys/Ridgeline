@@ -28,12 +28,13 @@ final class PaywallUi: UIView {
     /// Every plan's terms laid on top of each other, only the selected one shown: the box is
     /// as tall as the longest, so picking another plan doesn't move the page.
     private let termsBox = UIView()
+    /// The map's foot fading into the page (light or dark).
+    private let fade = GradientView([])
 
     init() {
         super.init(frame: .zero)
         backgroundColor = NativeUi.paper
         hero.contentMode = .scaleAspectFill; hero.clipsToBounds = true; hero.isAccessibilityElement = false
-        let fade = GradientView([UIColor.black.withAlphaComponent(0.2), .clear, .clear, NativeUi.paper.withAlphaComponent(0.6), NativeUi.paper])
         fade.isUserInteractionEnabled = false
         if let g = fade.layer as? CAGradientLayer { g.startPoint = CGPoint(x: 0.5, y: 0); g.endPoint = CGPoint(x: 0.5, y: 1) }
         hero.pin(fade, top: 0, leading: 0, bottom: 0, trailing: 0)
@@ -100,6 +101,14 @@ final class PaywallUi: UIView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Layer colours (CGColor) don't follow light and dark by themselves: set again on a change.
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { render() }
+    }
+    override func didMoveToWindow() { super.didMoveToWindow(); if window != nil { render() } }
+    private func cg(_ c: UIColor) -> CGColor { c.resolvedColor(with: traitCollection).cgColor }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let h = content.systemLayoutSizeFitting(CGSize(width: bounds.width - 48, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
@@ -132,6 +141,8 @@ final class PaywallUi: UIView {
     }
 
     private func render() {
+        let paper = NativeUi.paper.resolvedColor(with: traitCollection)
+        (fade.layer as? CAGradientLayer)?.colors = [UIColor.black.withAlphaComponent(0.2), .clear, .clear, paper.withAlphaComponent(0.6), paper].map { $0.cgColor }
         planBox.arrangedSubviews.forEach { $0.removeFromSuperview() }
         termsBox.subviews.forEach { $0.removeFromSuperview() }
         if let list = plans {
@@ -163,12 +174,16 @@ final class PaywallUi: UIView {
 
     private func row(_ p: SubscriptionPlans.Plan, _ on: Bool, _ badge: String?, _ pick: @escaping () -> Void) -> UIView {
         let box = TapRow(pick)
-        box.backgroundColor = NativeUi.surface; box.layer.cornerRadius = 14
-        box.layer.borderWidth = on ? 2 : 1.5; box.layer.borderColor = (on ? NativeUi.orange : NativeUi.line).cgColor
+        // The border on a view behind the content (a layer's own border is drawn over its
+        // subviews, and would cross the badge).
+        let frame = UIView(); frame.isUserInteractionEnabled = false
+        frame.backgroundColor = NativeUi.surface; frame.layer.cornerRadius = 14
+        frame.layer.borderWidth = on ? 2 : 1.5; frame.layer.borderColor = cg(on ? NativeUi.orange : NativeUi.line)
+        box.pin(frame, top: 0, leading: 0, bottom: 0, trailing: 0)
         box.isAccessibilityElement = true; box.accessibilityLabel = "\(p.name), \(p.price), \(p.detail)"; box.accessibilityTraits = on ? [.button, .selected] : .button
         box.heightAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
         let radio = DrawnView { c, b in
-            c.setStrokeColor((on ? NativeUi.orange : NativeUi.line).cgColor)
+            c.setStrokeColor((on ? NativeUi.orange : NativeUi.line).resolvedColor(with: UITraitCollection.current).cgColor)
             let w: CGFloat = on ? 6 : 2; c.setLineWidth(w); c.strokeEllipse(in: b.insetBy(dx: w / 2, dy: w / 2))
         }
         radio.backgroundColor = .clear; radio.widthAnchor.constraint(equalToConstant: 20).isActive = true; radio.heightAnchor.constraint(equalToConstant: 20).isActive = true
