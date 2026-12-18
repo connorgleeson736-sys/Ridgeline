@@ -96,11 +96,13 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "Version $VERSION, build ${{ github.run_number }}"
           # The app's own build number, checked before the upload (Apple refuses a repeat).
+          # The paywall is on: the App Store build is the subscription app (TestFlight purchases are free).
           xcodebuild archive -project Razorback.xcodeproj -scheme Razorback -configuration Release \
             -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Razorback.xcarchive" \
             DEVELOPMENT_TEAM="$(printf %s "$APPLE_TEAM_ID" | tr -d '[:space:]')" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            RAZORBACK_PAYWALL=YES \
             LINZ_API_KEY="$(printf %s "$LINZ_API_KEY" | tr -d '[:space:]')" \
             ESRI_API_KEY="$(printf %s "$ESRI_API_KEY" | tr -cd 'A-Za-z0-9._-')" \
             2>&1 | tee "$RUNNER_TEMP/archive.log" | grep -E "error:|warning: .*(sign|provision)|\*\* ARCHIVE" || true
@@ -108,6 +110,7 @@ jobs:
           P="$RUNNER_TEMP/Razorback.xcarchive/Products/Applications/Razorback.app/Info.plist"
           echo "Archived: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$P") ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$P"))"
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$P")" = "${{ github.run_number }}" ]
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :RazorbackPaywall' "$P")" = "YES" ]
       - name: Export and upload to TestFlight
         working-directory: native-wgpu/ios
         env:
