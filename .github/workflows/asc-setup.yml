@@ -61,13 +61,19 @@ jobs:
                        "userGeneratedContent", "healthOrWellnessTopics", "seventeenPlus"}
               patch = {k: "NONE" for k in a if k in freq}
               patch.update({k: False for k in a if k in flags})
-              for _ in range(12):
+              for _ in range(25):
                   ok, errs = call2("PATCH", f"/v1/ageRatingDeclarations/{d['id']}", {"data": {"type": "ageRatingDeclarations", "id": d["id"], "attributes": patch}})
                   if ok is not None: print("age rating: none of the listed content;", len(patch), "answers"); break
-                  bad = {e.get("source", {}).get("pointer", "").rsplit("/", 1)[-1] for e in errs} & set(patch)
+                  import re
                   print("age rating refused:", "; ".join(e.get("detail", "") for e in errs)[:400])
-                  if not bad: break
-                  for k in bad: patch.pop(k)
+                  changed = False
+                  for e in errs:
+                      det = e.get("detail", ""); ptr = e.get("source", {}).get("pointer", "").rsplit("/", 1)[-1]
+                      m = re.search(r"attribute '(\w+)'", det)
+                      if "must provide a value" in det and m and m.group(1) not in patch: patch[m.group(1)] = False; changed = True
+                      elif ptr in patch and patch[ptr] is False: patch[ptr] = "NONE"; changed = True
+                      elif ptr in patch: patch.pop(ptr); changed = True
+                  if not changed: break
               print("attributes now:", {k: v for k, v in (call("GET", f"/v1/appInfos/{info['id']}/ageRatingDeclaration") or {}).get("data", {}).get("attributes", {}).items() if v not in (None,)})
           print("age rating (computed):", {k: v for k, v in info["attributes"].items() if "ge" in k.lower() and "Rating" in k})
 
@@ -95,8 +101,8 @@ jobs:
           if not (cur and cur.get("data")):
               call("POST", "/v2/appAvailabilities", {"data": {"type": "appAvailabilities", "attributes": {"availableInNewTerritories": True},
                   "relationships": {"app": {"data": {"type": "apps", "id": app_id}},
-                                    "territoryAvailabilities": {"data": [{"type": "territoryAvailabilities", "id": "$" + t["id"]} for t in terr]}}},
-                  "included": [{"type": "territoryAvailabilities", "id": "$" + t["id"], "attributes": {"available": True},
+                                    "territoryAvailabilities": {"data": [{"type": "territoryAvailabilities", "id": "${" + t["id"] + "}"} for t in terr]}}},
+                  "included": [{"type": "territoryAvailabilities", "id": "${" + t["id"] + "}", "attributes": {"available": True},
                                 "relationships": {"territory": {"data": {"type": "territories", "id": t["id"]}}}} for t in terr]},
                   label=f"availability: {len(terr)} territories")
           else: print("availability already set:", cur["data"]["attributes"])
