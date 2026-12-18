@@ -1,4 +1,4 @@
-# Google Play: replaces one line of the en-AU full description (the website line), leaving
+# Google Play: replaces one line (here: puts the original website line back) of the en-AU full description (the website line), leaving
 # the rest of the listing as it is. Opens an edit, patches the listing, commits.
 name: Play description line
 on:
@@ -13,8 +13,8 @@ jobs:
     env:
       PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
       PKG: nz.co.razorbackmaps
-      OLD: "Explore the map free in your browser at razorbackmaps.co.nz."
-      NEW: "Plan on the big screen at razorbackmaps.co.nz, then take it into the hills with the app."
+      OLD: "Plan on the big screen at razorbackmaps.co.nz, then take it into the hills with the app."
+      NEW: "Explore the map free in your browser at razorbackmaps.co.nz."
     steps:
       - run: pip install -q google-auth requests
       - shell: python
