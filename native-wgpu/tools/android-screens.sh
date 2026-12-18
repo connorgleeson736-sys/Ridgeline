@@ -193,8 +193,10 @@ if tapon eq "Record a GPS track"; then sleep 3
   tapon eq "Not now"; sleep 6; shot 38-recording
   tapon eq "Close"; sleep 2; shot 38b-recording-chip; tapon starts "Recording"; sleep 2
   # GPS fixes along a short line (the emulator's location), a waypoint on the way, then Save.
-  for i in 0 1 2 3 4 5 6 7; do adb emu geo fix $(python3 -c "print(170.10+$i*0.0004, -43.72-$i*0.0003)") 900 >/dev/null 2>&1; sleep 3; done
-  sleep 2; shot 38c-recording-fixes
+  # A winding 1.5 km walk (24 fixes, climbing), so the track, its distance and its profile show.
+  for i in $(seq 0 23); do adb emu geo fix $(python3 -c "import math;i=$i;print(round(170.10+i*0.00055+0.0006*math.sin(i/2.5),6), round(-43.72-i*0.00035+0.0004*math.cos(i/3),6), 900+i*9)") >/dev/null 2>&1; sleep 3
+    [ "$i" = 12 ] && shot 38c-recording-fixes; done
+  sleep 2; shot 38c2-recording-walked
   if tapon eq "Waypoint"; then sleep 2; tapon eq "Save" && sleep 2; shot 38d-after-waypoint; fi
   { tapon eq "Stop & save" || adb shell input tap $(at 81 96); } && { sleep 2; shot 39-recording-save; tapon eq "Save" && { sleep 6; shot 39b-recording-saved; }; }
   adb shell pidof "$PKG" >/dev/null && echo "running after saving a recording" || echo "::error::the app closed after saving a recording"
