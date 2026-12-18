@@ -44,6 +44,10 @@ jobs:
           NODE_ENV: production
           SITE_URL: https://razorbackmaps.co.nz
           OVERVIEW_URL: https://tiles.razorbackmaps.co.nz
+          # Store links (repository variables), set at launch: badges on the About page and the iPhone app banner.
+          APP_STORE_URL: ${{ vars.APP_STORE_URL }}
+          APP_STORE_ID: ${{ vars.APP_STORE_ID }}
+          PLAY_URL: ${{ vars.PLAY_URL }}
         run: node build.mjs
       - name: Tests
         run: npm test

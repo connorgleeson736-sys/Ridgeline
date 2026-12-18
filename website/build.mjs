@@ -27,6 +27,10 @@ export const SITE = {
   email: process.env.SITE_EMAIL || 'support@razorbackmaps.co.nz',
   // Google Play listing and the closed test's opt-in page, once they exist.
   playUrl: process.env.PLAY_URL || '',
+  // The App Store listing and its numeric id, once the iOS app is live. With a store's link set,
+  // the About page shows its badge; with the id, Safari on iPhone shows the app banner.
+  appStoreUrl: process.env.APP_STORE_URL || '',
+  appStoreId: process.env.APP_STORE_ID || '',
   betaUrl: process.env.BETA_URL || '',
   updated: '10 December 2026',
 };
@@ -277,8 +281,17 @@ const startModules = (() => {
 
 // ---- Pages: shared header and footer, site values, versioned asset paths ----
 const partials = Object.fromEntries(readdirSync(join(src, '_partials')).map((f) => [f.replace('.html', ''), readFileSync(join(src, '_partials', f), 'utf8')]));
+// Store links: a badge for each live store; the email sign-up until both apps are out.
+const badges = [
+  SITE.appStoreUrl && `<a class="store-badge" href="${SITE.appStoreUrl}"><img src="/img/badges/app-store.svg" alt="Download on the App Store" width="144" height="48"></a>`,
+  SITE.playUrl && `<a class="store-badge" href="${SITE.playUrl}"><img src="/img/badges/google-play.png" alt="Get it on Google Play" width="161" height="48"></a>`,
+].filter(Boolean).join('\n');
+const bothLive = Boolean(SITE.appStoreUrl && SITE.playUrl);
 const render = (html) => html
   .replace(/\{\{>\s*(\w+)\s*\}\}/g, (_, name) => partials[name] ?? '')
+  .replace(/\{\{appBanner\}\}\n?/g, SITE.appStoreId ? `<meta name="apple-itunes-app" content="app-id=${SITE.appStoreId}">\n` : '')
+  .replace(/\{\{storeBadges\}\}/g, badges ? `<div class="store-badges">${badges}</div>` : '')
+  .replace(/<!-- until-live -->([\s\S]*?)<!-- \/until-live -->/g, (_, inner) => (bothLive ? '' : inner))
   .replace(/\{\{site\.(\w+)\}\}/g, (_, key) => SITE[key] ?? '')
   .replace(/\{\{year\}\}/g, '2026')
   .replace(/\/data\/\{\{dataVersion\}\}\/([\w.-]+)/g, (_, name) => (dataFiles[name] ? `/data/${dataFiles[name]}/${name}` : `/data/${name}`))

@@ -74,6 +74,8 @@
       <div class="app-band with-phone">
         <div>
           <h2>Take it on your next adventure.</h2>
+          {{storeBadges}}
+          <!-- until-live -->
           <form class="notify" data-notify novalidate>
             <label class="visually-hidden" for="notify-email">Email</label>
             <input id="notify-email" type="email" name="email" placeholder="Your email" autocomplete="email" required>
@@ -82,11 +84,12 @@
             <button class="button" type="submit">Get notified</button>
             <p class="notify-status" role="status"></p>
           </form>
+          <!-- /until-live -->
         </div>
         <div class="brand-mark" aria-hidden="true">
           <img src="/img/kea-512.png?v=3" alt="" width="512" height="512" loading="lazy" decoding="async">
           <p>Razorback <b>Maps</b></p>
-          <span>Coming soon on Android and iPhone</span>
+          <!-- until-live --><span>Coming soon on Android and iPhone</span><!-- /until-live -->
         </div>
       </div>
     </div>

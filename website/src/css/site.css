@@ -162,6 +162,9 @@ details p { margin: 12px 0 0; color: var(--muted); }
 .trio p { margin: 0; color: var(--muted); }
 @media (max-width: 860px) { .trio { grid-template-columns: 1fr; max-width: 360px; margin: 0 auto; gap: 48px; } }
 .app-band { grid-template-columns: 1fr; max-width: 760px; margin: 0 auto; text-align: center; }
+.store-badges { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 24px; }
+.store-badge img { display: block; height: 48px; width: auto; }
+@media (max-width: 860px) { .store-badges { justify-content: center; gap: 10px; } .store-badge img { height: 42px; } }
 .notify { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 24px; }
 .notify input[type=email] { flex: 1 1 240px; max-width: 320px; min-height: 48px; padding: 0 16px; border-radius: 12px; border: 1px solid rgb(255 255 255 / 30%); background: rgb(255 255 255 / 10%); color: #fff; font: inherit; }
 .notify input[type=email]::placeholder { color: rgb(255 255 255 / 60%); }
