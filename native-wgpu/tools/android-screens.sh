@@ -58,12 +58,12 @@ if [[ " ${SCREENS:-} " == *" video "* ]]; then
   ( i=0; while [ ! -f "$OUT/.walk-stop" ]; do fix $i; i=$((i+1)); sleep 1; done ) & WALK=$!
   sleep 30; adb shell input tap $(at 8 12); sleep 75        # follow the walker; let the tiles finish
   adb shell rm -f /sdcard/fgs.mp4
-  adb shell screenrecord --size 1080x2348 --bit-rate 16000000 --time-limit 90 /sdcard/fgs.mp4 & REC=$!
-  sleep 2; adb shell pidof screenrecord >/dev/null || { adb shell screenrecord --size 736x1600 --bit-rate 8000000 --time-limit 90 /sdcard/fgs.mp4 & REC=$!; }
+  adb shell screenrecord --size 1080x2348 --bit-rate 16000000 --time-limit 150 /sdcard/fgs.mp4 & REC=$!
+  sleep 2; adb shell pidof screenrecord >/dev/null || { adb shell screenrecord --size 736x1600 --bit-rate 8000000 --time-limit 150 /sdcard/fgs.mp4 & REC=$!; }
   sleep 2
   tapon ends "open planner" && { sleep 1; tapon eq "Routes"; tapon contains "Create new"; sleep 1; }
   if tapon eq "Record a GPS track"; then sleep 2
-    tapon eq "Not now"; sleep 1; tapon eq "Close"; sleep 1; tapon starts "Recording"; sleep 5
+    tapon eq "Not now"; sleep 6
     adb shell cmd statusbar expand-notifications; sleep 4; adb shell cmd statusbar collapse; sleep 1
     adb shell input keyevent 3; sleep 3                      # home: the walk keeps recording
     adb shell cmd statusbar expand-notifications; sleep 4; adb shell cmd statusbar collapse; sleep 1
