@@ -52,30 +52,27 @@ want first && { sleep 25; shot 02-map-45s; }
 # notification, leave the app while it keeps recording, come back, stop and save.
 if [[ " ${SCREENS:-} " == *" video "* ]]; then
   adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null; adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null
-  fix(){ adb emu geo fix $(python3 -c "import math;i=$1;print(round(170.10+i*0.00055+0.0006*math.sin(i/2.5),6), round(-43.72-i*0.00035+0.0004*math.cos(i/3),6), 900+i*9)") >/dev/null 2>&1; }
-  # The emulator's GPS takes about a minute to start delivering fixes: warm it up before filming.
-  for _ in $(seq 1 35); do fix 0; sleep 2; done
-  adb shell input tap $(at 8 12); sleep 4
+  # A slow walk (about 3 m a second), fed once a second from the start in the background so
+  # the emulator's GPS is warm and the map has loaded at full detail before filming.
+  fix(){ adb emu geo fix $(python3 -c "import math;i=$1;print(round(170.10+i*0.00003+0.00004*math.sin(i/9),6), round(-43.72-i*0.00002,6), 900+i)") >/dev/null 2>&1; }
+  ( i=0; while [ ! -f "$OUT/.walk-stop" ]; do fix $i; i=$((i+1)); sleep 1; done ) & WALK=$!
+  sleep 30; adb shell input tap $(at 8 12); sleep 75        # follow the walker; let the tiles finish
   adb shell rm -f /sdcard/fgs.mp4
-  adb shell screenrecord --size 736x1600 --bit-rate 8000000 --time-limit 175 /sdcard/fgs.mp4 &
-  REC=$!; sleep 3
-  tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
-  if tapon eq "Record a GPS track"; then sleep 3
-    tapon eq "Not now"; sleep 2; tapon eq "Close"; sleep 2; tapon starts "Recording"; sleep 2
-    for i in $(seq 1 9); do fix $i; sleep 2; [ "$i" = 1 ] && adb shell input tap $(at 8 12); done
-    echo "video: walked in the app at $SECONDS s"
+  adb shell screenrecord --size 1080x2348 --bit-rate 16000000 --time-limit 90 /sdcard/fgs.mp4 & REC=$!
+  sleep 2; adb shell pidof screenrecord >/dev/null || { adb shell screenrecord --size 736x1600 --bit-rate 8000000 --time-limit 90 /sdcard/fgs.mp4 & REC=$!; }
+  sleep 2
+  tapon ends "open planner" && { sleep 1; tapon eq "Routes"; tapon contains "Create new"; sleep 1; }
+  if tapon eq "Record a GPS track"; then sleep 2
+    tapon eq "Not now"; sleep 1; tapon eq "Close"; sleep 1; tapon starts "Recording"; sleep 5
     adb shell cmd statusbar expand-notifications; sleep 4; adb shell cmd statusbar collapse; sleep 1
-    adb shell input keyevent 3; sleep 2                     # home: the walk keeps recording
-    for i in $(seq 10 17); do fix $i; sleep 2; done
+    adb shell input keyevent 3; sleep 3                      # home: the walk keeps recording
     adb shell cmd statusbar expand-notifications; sleep 4; adb shell cmd statusbar collapse; sleep 1
-    adb shell am start -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 3
-    for i in $(seq 18 23); do fix $i; sleep 2; done
-    adb shell input tap $(at 8 12); sleep 3
-    adb shell input tap $(at 86 96); sleep 3; tapon eq "Save" && sleep 4
+    adb shell am start -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 5
+    adb shell input tap $(at 86 96); sleep 2; adb shell input keyevent 111; sleep 1
+    tapon eq "Save" && sleep 4
     echo "video: stopped at $SECONDS s"
-    adb shell cmd statusbar expand-notifications; sleep 3; adb shell cmd statusbar collapse; sleep 2
   else echo "::error::no Record a GPS track button"; fi
-  adb shell pkill -INT screenrecord; wait $REC 2>/dev/null; sleep 3
+  adb shell pkill -INT screenrecord; wait $REC 2>/dev/null; touch "$OUT/.walk-stop"; wait $WALK 2>/dev/null; sleep 3
   adb pull /sdcard/fgs.mp4 "$OUT/foreground-service-location.mp4" && echo "video saved"
 fi
 if want first; then
