@@ -95,7 +95,8 @@ internal class PaywallUi(private val activity:Activity,private val root:FrameLay
         render()
     }
 
-    fun show(){if(!showing){root.addView(view,FrameLayout.LayoutParams(-1,-1));view.alpha=1f}}
+    // In front of every bar and panel (they are raised up to 30 dp).
+    fun show(){if(!showing){view.elevation=dpf(60f);root.addView(view,FrameLayout.LayoutParams(-1,-1));view.alpha=1f}}
     fun hide(){if(showing)view.animate().alpha(0f).setDuration(200).withEndAction{(view.parent as? FrameLayout)?.removeView(view);view.alpha=1f}.start()}
 
     /** Google Play's plans (null: they couldn't be loaded). */

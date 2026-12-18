@@ -204,6 +204,42 @@ final class MapViewController: UIViewController {
         }
         terrain.onCamera = { [weak self] in self?.updateChrome(); self?.planner?.cameraChanged() }
         updateChrome()
+        setupPaywall(root)
+        layersUi.subscriptionPlan = { [weak self] in self?.subscription?.plan() }
+    }
+
+    private var paywall: PaywallUi?
+    private var subscription: Subscription?
+    /// The whole app is a subscription when the build turns the paywall on (Info.plist's
+    /// RazorbackPaywall, from the RAZORBACK_PAYWALL build setting): the paywall over the map
+    /// until the App Store confirms one, or one confirmed in the last 30 days (out of signal).
+    /// Other builds show it, with sample prices, only for screenshots ("-paywall preview").
+    private func setupPaywall(_ root: UIView) {
+        let on = (Bundle.main.object(forInfoDictionaryKey: "RazorbackPaywall") as? String).map { ["YES", "1", "true"].contains($0) } ?? false
+        if !on {
+            if UserDefaults.standard.string(forKey: "paywall") == "preview" {
+                let p = PaywallUi(); paywall = p; p.setPlans(SubscriptionPlans.sample()); p.show(in: root)
+            }
+            return
+        }
+        let s = Subscription(); subscription = s
+        func showPaywall() {
+            let p = paywall ?? {
+                let p = PaywallUi(); paywall = p
+                p.onBuy = { [weak s] plan in Task { await s?.buy(plan) } }
+                p.onRestore = { [weak s] in Task { await s?.refresh(restore: true) } }
+                p.onRetry = { [weak s] in Task { await s?.loadPlans() } }
+                return p
+            }()
+            if !p.showing { p.setPlans(nil); p.show(in: root); Task { await s.loadPlans() } }
+        }
+        s.onAccess = { [weak self] open in if open { self?.paywall?.hide() } else { showPaywall() } }
+        s.onPlans = { [weak self] in self?.paywall?.setPlans($0) }
+        s.onNote = { [weak self] in self?.paywall?.setNote($0) }
+        if !s.trusted() { showPaywall() }
+        // Asked now and on each return to the app (a subscription that ended, or started on another device).
+        Task { await s.refresh() }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak s] _ in Task { await s?.refresh() } }
     }
     private func wirePlanner(_ planner: PlannerUi, status: UIView) {
         let terrain = self.terrain, sheet = trackSheet!

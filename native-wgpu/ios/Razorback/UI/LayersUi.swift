@@ -246,6 +246,8 @@ final class LayersUi {
                                      key.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.bottomAnchor, constant: -40)])
         coverageKeyView = key
     }
+    /// The subscription's plan for Advanced (nil: no subscription, the section is left out).
+    var subscriptionPlan: () -> String? = { nil }
     private func advancedTab(_ parent: UIStackView) {
         let state = settings.state
         let loader = terrain.loader
@@ -273,6 +275,16 @@ final class LayersUi {
         check(parent, "Downloaded maps only", loader.offlineOnly) { loader.offlineOnly($0) }
         check(parent, "Power saving", terrain.powerSaving) { [weak self] in self?.terrain.powerSaving = $0 }
         slider(parent, "Automatic disk cache", 1000, loader.automaticCacheMiB, release: true, { "\($0) MiB" }) { loader.automaticCacheMiB($0) }
+        if let plan = subscriptionPlan() {
+            legend(parent, "Subscription")
+            let row = NativeUi.row(); row.alignment = .center
+            row.addArrangedSubview(NativeUi.text("Plan", 14))
+            let value = NativeUi.text(plan, 14, color: NativeUi.muted); value.setContentHuggingPriority(.required, for: .horizontal)
+            row.addArrangedSubview(value)
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 42).isActive = true
+            parent.addArrangedSubview(row)
+            parent.addArrangedSubview(NativeUi.button("Manage subscription") { [weak self] in Subscription.manage(from: self?.root) })
+        }
         parent.addArrangedSubview(NativeUi.divider())
         parent.addArrangedSubview(NativeUi.button("About & licences") { [weak self] in self?.about() })
         parent.addArrangedSubview(NativeUi.text("LINZ topographic data · CC BY 4.0. Mapped tracks and huts are not a condition or availability report.", 11))

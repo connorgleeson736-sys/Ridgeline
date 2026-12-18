@@ -39,6 +39,12 @@ internal object Recorder {
     var altitude:Double?=null;private set
     /** Ascent counts a climb only once it passes this (GPS heights wander by metres). */
     private const val CLIMB_STEP=4.0
+    /** Over a kilometre at more than 250 km/h: no one walked it. */
+    fun jump(a:Fix,b:Fix):Boolean{
+        val m=FieldGeo.meters(a.point,b.point);if(m<1000)return false
+        val s=(b.time-a.time)/1000.0
+        return s<=0||m/s>70
+    }
     private var climbBase:Double?=null
     private val listeners=ArrayList<()->Unit>()
     private val main=Handler(Looper.getMainLooper())
@@ -83,6 +89,8 @@ internal object Recorder {
         val alt=if(Build.VERSION.SDK_INT>=34&&l.hasMslAltitude())l.mslAltitudeMeters else if(l.hasAltitude())l.altitude else null
         altitude=alt
         if(l.hasAccuracy()&&l.accuracy>50){changed();return}
+        // A cached fix from before the recording (where the phone last was): not part of it.
+        if(l.time<started-60_000){changed();return}
         val fix=Fix(Coordinate(l.longitude,l.latitude),alt,l.time,if(l.hasAccuracy())l.accuracy else 0f)
         val last=fixes.lastOrNull()
         if(last!=null&&FieldGeo.meters(last.point,fix.point)<max(3f,fix.accuracy*.5f)){speed=if(l.hasSpeed())l.speed.toDouble() else 0.0;changed();return}
@@ -92,7 +100,13 @@ internal object Recorder {
         changed()
     }
     private fun add(fix:Fix,live:Boolean){
-        fixes.lastOrNull()?.let{distance+=FieldGeo.meters(it.point,fix.point)}
+        val last=fixes.lastOrNull()
+        if(last!=null&&jump(last,fix)){
+            // An impossible move (a bad first fix, or the GPS finding itself again): not walked.
+            // At the start, the fixes before it were the wrong place; later, a gap in the track.
+            if(fixes.size<=2){fixes.clear();distance=0.0;ascent=0.0;descent=0.0}
+            climbBase=null
+        }else if(last!=null)distance+=FieldGeo.meters(last.point,fix.point)
         fixes.add(fix)
         val h=fix.altitude
         if(h!=null){val base=climbBase

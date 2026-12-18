@@ -12,6 +12,7 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
+    RAZORBACK_PAYWALL: "NO"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
 targets:
   Razorback:
@@ -48,6 +49,9 @@ targets:
         LINZApiKey: $(LINZ_API_KEY)
         # Likewise the Esri (ArcGIS Location Platform) key for World Imagery.
         ESRIApiKey: $(ESRI_API_KEY)
+        # The paywall (the whole app is a subscription): on only when the build sets
+        # RAZORBACK_PAYWALL=YES, once the App Store Connect subscriptions exist.
+        RazorbackPaywall: $(RAZORBACK_PAYWALL)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: nz.razorbackmaps.app

@@ -114,6 +114,12 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) { for l in locations { location(l) } }
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
     /// A fix; poor ones (over 50 m) and jitter under the accuracy are left out.
+    /// Over a kilometre at more than 250 km/h: no one walked it.
+    static func jump(_ a: Fix, _ b: Fix) -> Bool {
+        let m = FieldGeo.meters(a.point, b.point); if m < 1000 { return false }
+        let s = Double(b.time - a.time) / 1000
+        return s <= 0 || m / s > 70
+    }
     private func location(_ l: CLLocation) {
         if state != .RECORDING { return }
         let acc = l.horizontalAccuracy >= 0 ? l.horizontalAccuracy : nil
@@ -121,6 +127,8 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
         let alt: Double? = l.verticalAccuracy >= 0 ? l.altitude : nil
         altitude = alt
         if let a = acc, a > 50 { changed(); return }
+        // A cached fix from before the recording (where the phone last was): not part of it.
+        if Int64(l.timestamp.timeIntervalSince1970 * 1000) < started - 60_000 { changed(); return }
         guard let p = Coordinate.valid(l.coordinate.longitude, l.coordinate.latitude) else { return }
         let fix = Fix(point: p, altitude: alt, time: Int64(l.timestamp.timeIntervalSince1970 * 1000), accuracy: acc ?? 0)
         let last = fixes.last
@@ -135,7 +143,12 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
         changed()
     }
     private func add(_ fix: Fix, live: Bool) {
-        if let last = fixes.last { distance += FieldGeo.meters(last.point, fix.point) }
+        if let last = fixes.last, Recorder.jump(last, fix) {
+            // An impossible move (a bad first fix, or the GPS finding itself again): not walked.
+            // At the start, the fixes before it were the wrong place; later, a gap in the track.
+            if fixes.count <= 2 { fixes = []; distance = 0; ascent = 0; descent = 0 }
+            climbBase = nil
+        } else if let last = fixes.last { distance += FieldGeo.meters(last.point, fix.point) }
         fixes.append(fix)
         if let h = fix.altitude {
             if let base = climbBase {

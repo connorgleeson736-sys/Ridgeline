@@ -18,6 +18,21 @@ final class ScreenshotTests: XCTestCase {
         sleep(20)
         keep("40-press-tip", app)
     }
+    /// The paywall with sample prices, shown by the launch argument "-paywall preview"; then
+    /// the monthly plan picked (the terms below change without moving the page).
+    func testPaywall() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-paywall", "preview"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Start 7-day free trial"].waitForExistence(timeout: 20))
+        sleep(2)
+        keep("50-paywall", app)
+        let restore = app.buttons["Restore purchase"].frame
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Monthly,'")).firstMatch.tap()
+        sleep(1)
+        keep("51-paywall-monthly", app)
+        XCTAssertEqual(app.buttons["Restore purchase"].frame, restore)
+    }
     func testMapStarts() {
         let app = XCUIApplication()
         app.launch()
