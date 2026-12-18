@@ -1,5 +1,5 @@
 # Reads the live Google Play store listing (read-only: opens an edit, reads, deletes it) and
-# keeps it as an artifact, so the App Store listing can use the same text.
+# keeps it as an artifact, so the App Store listing can use the same text. Read-only.
 name: Play listing read
 on:
   workflow_dispatch:
