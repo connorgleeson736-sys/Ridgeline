@@ -52,10 +52,10 @@ want first && { sleep 25; shot 02-map-45s; }
 # notification, leave the app while it keeps recording, come back, stop and save.
 if [[ " ${SCREENS:-} " == *" video "* ]]; then
   adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null; adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null
-  # A slow walk (about 3 m a second), fed once a second from the start in the background so
-  # the emulator's GPS is warm and the map has loaded at full detail before filming.
-  fix(){ adb emu geo fix $(python3 -c "import math;i=$1;print(round(170.10+i*0.00003+0.00004*math.sin(i/9),6), round(-43.72-i*0.00002,6), 900+i)") >/dev/null 2>&1; }
-  ( i=0; while [ ! -f "$OUT/.walk-stop" ]; do fix $i; i=$((i+1)); sleep 1; done ) & WALK=$!
+  # The walker waits at the start (warming the emulator's GPS while the map loads), then walks
+  # about 12 m a second once recording starts, so the recorded line shows at this zoom.
+  fix(){ adb emu geo fix $(python3 -c "import math;i=$1;print(round(170.10+i*0.00012+0.0002*math.sin(i/12),6), round(-43.72-i*0.00006+0.0001*math.cos(i/15),6), 900+i)") >/dev/null 2>&1; }
+  ( i=0; while [ ! -f "$OUT/.walk-stop" ]; do fix $i; [ -f "$OUT/.walk-go" ] && i=$((i+1)); sleep 1; done ) & WALK=$!
   sleep 30; adb shell input tap $(at 8 12); sleep 75        # follow the walker; let the tiles finish
   adb shell rm -f /sdcard/fgs.mp4
   adb shell screenrecord --size 1080x2348 --bit-rate 8000000 --time-limit 150 /sdcard/fgs.mp4 & REC=$!
@@ -63,16 +63,18 @@ if [[ " ${SCREENS:-} " == *" video "* ]]; then
   sleep 2
   tapon ends "open planner" && { sleep 1; tapon eq "Routes"; tapon contains "Create new"; sleep 1; }
   if tapon eq "Record a GPS track"; then sleep 2
-    tapon eq "Not now"; sleep 6
+    tapon eq "Not now"; touch "$OUT/.walk-go"; sleep 20; shot video-recording-line
     adb shell cmd statusbar expand-notifications; sleep 4; adb shell cmd statusbar collapse; sleep 1
     adb shell input keyevent 3; sleep 3                      # home: the walk keeps recording
     adb shell cmd statusbar expand-notifications; sleep 4; adb shell cmd statusbar collapse; sleep 1
-    adb shell am start -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 5
+    adb shell am start -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 15
     adb shell input tap $(at 86 96); sleep 3
     tapon eq "Save" && sleep 4
     echo "video: stopped at $SECONDS s"
   else echo "::error::no Record a GPS track button"; fi
   adb shell pkill -INT screenrecord; wait $REC 2>/dev/null; touch "$OUT/.walk-stop"; wait $WALK 2>/dev/null; sleep 3
+  shot video-saved-route
+  tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 2; shot video-routes-list; }
   adb pull /sdcard/fgs.mp4 "$OUT/foreground-service-location.mp4" && echo "video saved"
 fi
 if want first; then
