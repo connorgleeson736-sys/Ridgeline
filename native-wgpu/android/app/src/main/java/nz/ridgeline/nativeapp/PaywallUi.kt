@@ -42,7 +42,11 @@ internal class PaywallUi(private val activity:Activity,private val root:FrameLay
         textSize=17f;setTypeface(null,Typeface.BOLD);setTextColor(Color.WHITE);gravity=Gravity.CENTER
         background=NativeUi.pressable(activity,GradientDrawable().apply{setColor(NativeUi.orange);cornerRadius=dpf(14f)})
         isClickable=true;isFocusable=true;setOnClickListener{press()}}
-    private val terms=TextView(activity).apply{textSize=12f;setTextColor(NativeUi.muted);gravity=Gravity.CENTER;setLineSpacing(0f,1.2f);setPadding(0,dp(10),0,0)}
+    // Every plan's terms are laid out on top of each other, only the selected one visible:
+    // the box is as tall as the longest, so picking another plan doesn't move the page.
+    private val terms=FrameLayout(activity).apply{setPadding(0,dp(10),0,0)}
+    private fun termsText(words:String,shown:Boolean)=TextView(activity).apply{text=words;textSize=12f;setTextColor(NativeUi.muted);gravity=Gravity.CENTER;setLineSpacing(0f,1.2f)
+        visibility=if(shown)View.VISIBLE else View.INVISIBLE;importantForAccessibility=if(shown)View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO}
     private val content=NativeUi.column(activity).apply{clipChildren=false;clipToPadding=false;setPadding(dp(24),0,dp(24),dp(22))}
     private val view:FrameLayout
 
@@ -108,7 +112,7 @@ internal class PaywallUi(private val activity:Activity,private val root:FrameLay
     }
 
     private fun render(){
-        planBox.removeAllViews()
+        planBox.removeAllViews();terms.removeAllViews()
         val list=plans
         when{
             list!=null->{
@@ -116,15 +120,16 @@ internal class PaywallUi(private val activity:Activity,private val root:FrameLay
                 list.forEachIndexed{i,p->planBox.addView(row(p,i==selected,if(p.basePlan==SubscriptionPlans.YEARLY&&save!=null)"SAVE $save%" else null){selected=i;render()},
                     LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})}
                 val plan=list.getOrNull(selected)
-                button.text=plan?.button?:"Subscribe";button.alpha=1f;terms.text=plan?.terms.orEmpty()
+                button.text=plan?.button?:"Subscribe";button.alpha=1f
+                list.forEachIndexed{i,p->terms.addView(termsText(p.terms,i==selected),FrameLayout.LayoutParams(-1,-2))}
             }
             failed->{
                 planBox.addView(TextView(activity).apply{text="Prices couldn't load. Check your connection and try again.";textSize=14f;setTextColor(NativeUi.muted);gravity=Gravity.CENTER;setPadding(0,dp(18),0,dp(18))})
-                button.text="Try again";button.alpha=1f;terms.text=""
+                button.text="Try again";button.alpha=1f
             }
             else->{
                 planBox.addView(ProgressBar(activity).apply{isIndeterminate=true},LinearLayout.LayoutParams(dp(28),dp(28)).apply{gravity=Gravity.CENTER_HORIZONTAL;topMargin=dp(24);bottomMargin=dp(24)})
-                button.text="Loading prices…";button.alpha=.6f;terms.text=""
+                button.text="Loading prices…";button.alpha=.6f
             }
         }
     }
