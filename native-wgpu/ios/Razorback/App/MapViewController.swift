@@ -236,6 +236,7 @@ final class MapViewController: UIViewController {
         s.onAccess = { [weak self] open in if open { self?.paywall?.hide() } else { showPaywall() } }
         s.onPlans = { [weak self] in self?.paywall?.setPlans($0) }
         s.onNote = { [weak self] in self?.paywall?.setNote($0) }
+        s.onBusy = { [weak self] in self?.paywall?.setBusy($0) }
         if !s.trusted() { showPaywall() }
         // Asked now and on each return to the app (a subscription that ended, or started on another device).
         Task { await s.refresh() }

@@ -17,6 +17,9 @@ final class PaywallUi: UIView {
     private var plans: [SubscriptionPlans.Plan]?
     private var selected = 0
     private var failed = false
+    /// A purchase or restore is with the App Store: the buttons wait, and say so.
+    private var busy = false
+    private var restoreButton: UIButton?
 
     private let scroll = UIScrollView()
     private let hero = UIImageView(image: UIImage(named: "paywall_hero"))
@@ -73,6 +76,7 @@ final class PaywallUi: UIView {
             let b = ActionButton(type: .custom); b.setTitle(words, for: .normal); b.setTitleColor(NativeUi.ink, for: .normal)
             b.titleLabel?.font = NativeUi.buttonFont(13); b.contentEdgeInsets = UIEdgeInsets(top: 10, left: 9, bottom: 10, right: 9); b.action = action
             links.addArrangedSubview(b)
+            if words == "Restore purchase" { restoreButton = b }
         }
         let linksWrap = UIView(); linksWrap.addSubview(links); links.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([links.topAnchor.constraint(equalTo: linksWrap.topAnchor, constant: 2), links.bottomAnchor.constraint(equalTo: linksWrap.bottomAnchor),
@@ -134,8 +138,14 @@ final class PaywallUi: UIView {
         render()
     }
     func setNote(_ text: String?) { note.text = text; note.isHidden = text?.isEmpty ?? true }
+    func setBusy(_ on: Bool) {
+        if busy == on { return }
+        busy = on; restoreButton?.isEnabled = !on; restoreButton?.alpha = on ? 0.5 : 1
+        render()
+    }
 
     private func press() {
+        if busy { return }
         if let l = plans, selected < l.count { onBuy(l[selected]) }
         else if failed { failed = false; setNote(nil); render(); onRetry() }
     }
@@ -148,9 +158,9 @@ final class PaywallUi: UIView {
         if let list = plans {
             let save = SubscriptionPlans.saving(list)
             for (i, p) in list.enumerated() {
-                planBox.addArrangedSubview(row(p, i == selected, p.id == SubscriptionPlans.yearly ? save.map { "SAVE \($0)%" } : nil) { [weak self] in self?.selected = i; self?.render() })
+                planBox.addArrangedSubview(row(p, i == selected, p.id == SubscriptionPlans.yearly ? save.map { "SAVE \($0)%" } : nil) { [weak self] in if self?.busy == false { self?.selected = i; self?.render() } })
             }
-            button.setTitle(selected < list.count ? list[selected].button : "Subscribe", for: .normal); button.alpha = 1
+            button.setTitle(busy ? "Opening the App Store…" : selected < list.count ? list[selected].button : "Subscribe", for: .normal); button.alpha = busy ? 0.6 : 1
             for (i, p) in list.enumerated() {
                 let t = NativeUi.text(p.terms, 12, color: NativeUi.muted); t.textAlignment = .center
                 t.alpha = i == selected ? 1 : 0; t.isAccessibilityElement = i == selected

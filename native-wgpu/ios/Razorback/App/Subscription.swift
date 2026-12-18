@@ -14,6 +14,8 @@ final class Subscription {
     var onPlans: ([SubscriptionPlans.Plan]?) -> Void = { _ in }
     /// A line for the paywall (nil clears it).
     var onNote: (String?) -> Void = { _ in }
+    /// true while a purchase or restore is with the App Store (the paywall's buttons wait).
+    var onBusy: (Bool) -> Void = { _ in }
 
     static let offline = "Can't reach the App Store. Check your connection and try again."
     static let pending = "Your purchase is pending. The app opens once the App Store confirms it."
@@ -21,13 +23,23 @@ final class Subscription {
     private nonisolated var defaults: UserDefaults { .standard }
     private var products: [String: Product] = [:]
     private var updates: Task<Void, Never>?
+    /// A purchase or restore under way: further taps are ignored, not queued (queued
+    /// purchases each showed Apple's "You're currently subscribed" once the first went through).
+    private var busy = false { didSet { onBusy(busy) } }
+    /// When this iPhone last saw a purchase go through: for a few minutes a check that finds
+    /// nothing (StoreKit's record still catching up) doesn't bring the paywall back.
+    private var purchasedAt: Date?
 
     init() {
         // Renewals, refunds, Ask to Buy approvals and purchases made on another device.
         updates = Task { [weak self] in
             for await result in Transaction.updates {
-                if case .verified(let t) = result { await t.finish() }
-                await self?.refresh()
+                guard case .verified(let t) = result else { continue }
+                await t.finish()
+                // A subscription that is live now opens the app from the transaction itself.
+                if SubscriptionPlans.ids.contains(t.productID), t.revocationDate == nil, (t.expirationDate ?? .distantFuture) > Date() {
+                    await self?.granted(t.productID)
+                } else { await self?.refresh() }
             }
         }
     }
@@ -69,15 +81,23 @@ final class Subscription {
     /// (it syncs with the App Store first, and says what it found).
     func refresh(restore: Bool = false) async {
         if restore {
+            if busy { return }
+            busy = true; defer { busy = false }
             do { try await AppStore.sync() } catch {
                 if trusted() { onAccess(true) } else { onNote(Subscription.offline) }
                 return
             }
         }
         let answer = await current()
+        if answer == nil, let at = purchasedAt, Date().timeIntervalSince(at) < 600 { onAccess(true); return }
         remember(answer)
         if restore && answer == nil { onNote("No subscription found for the Apple ID on this iPhone.") }
         onAccess(answer != nil)
+    }
+
+    /// A subscription confirmed by the App Store: remembered, and the app opens.
+    private func granted(_ product: String) {
+        purchasedAt = Date(); remember(product); onNote(nil); onAccess(true)
     }
 
     /// The plans and prices from the App Store (in the buyer's currency, the offers they can take).
@@ -111,14 +131,18 @@ final class Subscription {
 
     /// The App Store's purchase sheet for [plan].
     func buy(_ plan: SubscriptionPlans.Plan) async {
+        if busy { return }
         guard let product = products[plan.id] else { await loadPlans(); return }
+        busy = true; defer { busy = false }
         onNote(nil)
+        // Already subscribed (on this Apple ID): open the app rather than buy again.
+        if let have = await current() { granted(have); return }
         do {
             switch try await product.purchase() {
             case .success(let result):
                 guard case .verified(let t) = result else { onNote("The purchase couldn't be verified. Please try again."); return }
                 await t.finish()
-                remember(t.productID); onAccess(true)
+                granted(t.productID)
             case .pending: onNote(Subscription.pending)
             case .userCancelled: break
             @unknown default: break
