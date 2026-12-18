@@ -27,7 +27,9 @@ internal class PaywallUi(private val activity:Activity,private val root:FrameLay
     var onBuy:(SubscriptionPlans.Plan)->Unit={}
     var onRestore:()->Unit={}
     var onRetry:()->Unit={}
-    val showing get()=view.parent!=null
+    /** On screen and not fading out. */
+    val showing get()=view.parent!=null&&!hiding
+    private var hiding=false
 
     private fun dp(v:Int)=NativeUi.dp(activity,v)
     private fun dpf(v:Float)=v*activity.resources.displayMetrics.density
@@ -96,8 +98,9 @@ internal class PaywallUi(private val activity:Activity,private val root:FrameLay
     }
 
     // In front of every bar and panel (they are raised up to 30 dp).
-    fun show(){if(!showing){view.elevation=dpf(60f);root.addView(view,FrameLayout.LayoutParams(-1,-1));view.alpha=1f}}
-    fun hide(){if(showing)view.animate().alpha(0f).setDuration(200).withEndAction{(view.parent as? FrameLayout)?.removeView(view);view.alpha=1f}.start()}
+    // A show during the hide's fade cancels it (its end action, which removes the view, then never runs).
+    fun show(){view.animate().cancel();hiding=false;if(view.parent==null){view.elevation=dpf(60f);root.addView(view,FrameLayout.LayoutParams(-1,-1))};view.alpha=1f}
+    fun hide(){if(showing){hiding=true;view.animate().alpha(0f).setDuration(200).withEndAction{hiding=false;(view.parent as? FrameLayout)?.removeView(view);view.alpha=1f}.start()}}
 
     /** Google Play's plans (null: they couldn't be loaded). */
     fun plans(list:List<SubscriptionPlans.Plan>?){

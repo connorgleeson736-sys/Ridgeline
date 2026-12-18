@@ -38,8 +38,12 @@ final class Subscription {
                 await t.finish()
                 // A subscription that is live now opens the app from the transaction itself.
                 if SubscriptionPlans.ids.contains(t.productID), t.revocationDate == nil, (t.expirationDate ?? .distantFuture) > Date() {
-                    await self?.granted(t.productID)
-                } else { await self?.refresh() }
+                    await self?.granted(t.productID, until: t.expirationDate)
+                } else {
+                    // A refund ends it now, not at the paid-up date.
+                    if t.revocationDate != nil { UserDefaults.standard.removeObject(forKey: "subscriptionPaidUntil") }
+                    await self?.refresh()
+                }
             }
         }
     }
@@ -67,8 +71,15 @@ final class Subscription {
             guard case .verified(let t) = result, SubscriptionPlans.ids.contains(t.productID), t.revocationDate == nil else { continue }
             if let end = t.expirationDate, end < Date() { continue }
             found = t.productID
+            if let end = t.expirationDate { defaults.set(end.timeIntervalSince1970, forKey: "subscriptionPaidUntil") }
         }
         return found
+    }
+
+    /// The last confirmed subscription is paid for until a date still to come: a check that
+    /// finds nothing then (no signal, StoreKit's record not on this iPhone yet) keeps the app open.
+    private func paidUp() -> Bool {
+        defaults.bool(forKey: "subscriptionActive") && defaults.double(forKey: "subscriptionPaidUntil") > Date().timeIntervalSince1970
     }
 
     private func remember(_ product: String?) {
@@ -90,13 +101,15 @@ final class Subscription {
         }
         let answer = await current()
         if answer == nil, let at = purchasedAt, Date().timeIntervalSince(at) < 600 { onAccess(true); return }
+        if answer == nil && !restore && paidUp() { onAccess(true); return }
         remember(answer)
         if restore && answer == nil { onNote("No subscription found for the Apple ID on this iPhone.") }
         onAccess(answer != nil)
     }
 
     /// A subscription confirmed by the App Store: remembered, and the app opens.
-    private func granted(_ product: String) {
+    private func granted(_ product: String, until end: Date? = nil) {
+        if let end = end { defaults.set(end.timeIntervalSince1970, forKey: "subscriptionPaidUntil") }
         purchasedAt = Date(); remember(product); onNote(nil); onAccess(true)
     }
 
@@ -142,7 +155,7 @@ final class Subscription {
             case .success(let result):
                 guard case .verified(let t) = result else { onNote("The purchase couldn't be verified. Please try again."); return }
                 await t.finish()
-                granted(t.productID)
+                granted(t.productID, until: t.expirationDate)
             case .pending: onNote(Subscription.pending)
             case .userCancelled: break
             @unknown default: break

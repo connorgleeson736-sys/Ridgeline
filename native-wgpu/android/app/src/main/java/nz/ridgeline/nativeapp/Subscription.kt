@@ -49,6 +49,13 @@ internal class Subscription(
     }
     /** The plan the purchase sheet was opened for, kept once Google Play confirms it. */
     private var buying:String?=null
+    /** The purchase sheet is opening or open: further taps are ignored (a second launch failed
+     * with an error note while the first sheet was still coming up). */
+    private var launching=false
+    /** When this phone last saw a purchase go through: for a few minutes a check that finds
+     * nothing (Google Play's record catching up as the sheet closes) doesn't bring the paywall back. */
+    private var purchasedAt=0L
+    private fun justBought()=System.currentTimeMillis()-purchasedAt<600_000L
 
     private fun ui(action:()->Unit)=activity.runOnUiThread{if(!closed&&!activity.isFinishing)action()}
 
@@ -62,7 +69,8 @@ internal class Subscription(
             override fun onBillingSetupFinished(result:BillingResult){ui{
                 connecting=false;val ok=result.responseCode==BillingResponseCode.OK
                 val all=ArrayList(waiting);waiting.clear();all.forEach{(go,fail)->if(ok)go()else fail()}}}
-            override fun onBillingServiceDisconnected(){ui{connecting=false}}
+            // Callers still waiting are answered (offline), not left waiting for a reconnection.
+            override fun onBillingServiceDisconnected(){ui{connecting=false;val all=ArrayList(waiting);waiting.clear();all.forEach{it.second()}}}
         })}.onFailure{connecting=false;val all=ArrayList(waiting);waiting.clear();all.forEach{it.second()}}
     }
 
@@ -73,6 +81,7 @@ internal class Subscription(
                 if(result.responseCode==BillingResponseCode.OK){
                     handle(purchases)
                     val active=Entitlement.active(purchases.map{it.products to it.purchaseState})
+                    if(!active&&justBought()){onAccess(true);return@ui}
                     remember(active)
                     if(restore&&!active)onNote(if(purchases.any{it.purchaseState==Purchase.PurchaseState.PENDING})PENDING else "No subscription found for the Google account on this phone.")
                     onAccess(active)
@@ -83,7 +92,7 @@ internal class Subscription(
 
     /** Google Play could not be asked: the last confirmed subscription decides (7 days). */
     private fun unanswered(restore:Boolean){
-        val open=trusted()
+        val open=trusted()||justBought()
         if(!open&&restore)onNote(OFFLINE)
         onAccess(open)
     }
@@ -112,19 +121,22 @@ internal class Subscription(
 
     /** Google Play's purchase sheet for [plan]. */
     fun buy(plan:SubscriptionPlans.Plan){
+        if(launching)return
         val d=details?:run{loadPlans();return}
-        onNote(null);buying=plan.basePlan
+        onNote(null);buying=plan.basePlan;launching=true
         val params=BillingFlowParams.newBuilder().setProductDetailsParamsList(listOf(
             BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(d).setOfferToken(plan.token).build())).build()
         connected({val r=client.launchBillingFlow(activity,params)
-            if(r.responseCode!=BillingResponseCode.OK&&r.responseCode!=BillingResponseCode.USER_CANCELED)onNote(failure(r.responseCode))},{onNote(OFFLINE)})
+            if(r.responseCode!=BillingResponseCode.OK){launching=false;if(r.responseCode==BillingResponseCode.ITEM_ALREADY_OWNED)refresh(true)else if(r.responseCode!=BillingResponseCode.USER_CANCELED)onNote(failure(r.responseCode))}},
+            {launching=false;onNote(OFFLINE)})
     }
 
     override fun onPurchasesUpdated(result:BillingResult,purchases:MutableList<Purchase>?){ui{
+        launching=false
         when(result.responseCode){
             BillingResponseCode.OK->{
                 val list=purchases.orEmpty();handle(list)
-                if(Entitlement.active(list.map{it.products to it.purchaseState})){remember(true);buying?.let{prefs.edit().putString("basePlan",it).apply()};onNote(null);onAccess(true)}
+                if(Entitlement.active(list.map{it.products to it.purchaseState})){purchasedAt=System.currentTimeMillis();remember(true);buying?.let{prefs.edit().putString("basePlan",it).apply()};onNote(null);onAccess(true)}
                 else if(list.any{it.purchaseState==Purchase.PurchaseState.PENDING})onNote(PENDING)
             }
             BillingResponseCode.USER_CANCELED->{}

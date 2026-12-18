@@ -7,7 +7,9 @@ final class PaywallUi: UIView {
     var onBuy: (SubscriptionPlans.Plan) -> Void = { _ in }
     var onRestore: () -> Void = {}
     var onRetry: () -> Void = {}
-    var showing: Bool { superview != nil }
+    /// On screen and not fading out.
+    var showing: Bool { superview != nil && !hiding }
+    private var hiding = false
 
     static let overlap: CGFloat = 96
     static let privacy = "https://razorbackmaps.co.nz/about/#privacy"
@@ -122,13 +124,20 @@ final class PaywallUi: UIView {
 
     func show(in root: UIView) {
         if showing { return }
-        alpha = 1; root.pin(self, top: 0, leading: 0, bottom: 0, trailing: 0)
+        // Shown again during the hide's fade: the fade stops, and its completion leaves the view.
+        hiding = false; layer.removeAllAnimations(); alpha = 1
+        if superview != nil { root.bringSubviewToFront(self); return }
+        root.pin(self, top: 0, leading: 0, bottom: 0, trailing: 0)
         // In front of every bar and panel.
         layer.zPosition = 1000; root.bringSubviewToFront(self)
     }
     func hide() {
         guard showing else { return }
-        UIView.animate(withDuration: 0.2, animations: { self.alpha = 0 }) { _ in self.removeFromSuperview(); self.alpha = 1 }
+        hiding = true
+        UIView.animate(withDuration: 0.2, animations: { self.alpha = 0 }) { _ in
+            guard self.hiding else { return }
+            self.hiding = false; self.removeFromSuperview(); self.alpha = 1
+        }
     }
 
     /// The App Store's plans (nil: they couldn't be loaded).
