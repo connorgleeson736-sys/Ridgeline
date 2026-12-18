@@ -131,10 +131,10 @@ internal object SubscriptionPlans {
 }
 
 /** Whether the app opens without asking Google Play: a subscription Google confirmed in the
- * last 30 days. Out of signal on a long trip the app keeps working; a lapsed subscription is
+ * last 7 days. Out of signal on a trip the app keeps working; a lapsed subscription is
  * only found (and the paywall shown) once Google Play can be asked. */
 internal object Entitlement {
-    const val OFFLINE_MILLIS=30L*86_400_000L
+    const val OFFLINE_MILLIS=7L*86_400_000L
     data class Stored(val active:Boolean,val confirmedAt:Long)
     fun trusted(s:Stored,now:Long)=s.active&&now>=s.confirmedAt-86_400_000L&&now-s.confirmedAt<=OFFLINE_MILLIS
     /** Google Play's purchases (products, state 1 = purchased): one of ours, paid for. */

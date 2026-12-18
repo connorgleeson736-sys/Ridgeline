@@ -41,8 +41,8 @@ final class SubscriptionPlansTests: XCTestCase {
     }
     func testEntitlement() {
         let day: TimeInterval = 86_400, now: TimeInterval = 1_000 * day
-        XCTAssertTrue(Entitlement.trusted(active: true, confirmedAt: now - 29 * day, now: now))
-        XCTAssertFalse(Entitlement.trusted(active: true, confirmedAt: now - 31 * day, now: now))
+        XCTAssertTrue(Entitlement.trusted(active: true, confirmedAt: now - 6 * day, now: now))
+        XCTAssertFalse(Entitlement.trusted(active: true, confirmedAt: now - 8 * day, now: now))
         XCTAssertFalse(Entitlement.trusted(active: false, confirmedAt: now, now: now))
         // The clock set back past the confirmation: not trusted.
         XCTAssertFalse(Entitlement.trusted(active: true, confirmedAt: now + 2 * day, now: now))

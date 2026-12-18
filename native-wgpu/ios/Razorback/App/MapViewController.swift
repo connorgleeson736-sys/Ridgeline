@@ -212,7 +212,7 @@ final class MapViewController: UIViewController {
     private var subscription: Subscription?
     /// The whole app is a subscription when the build turns the paywall on (Info.plist's
     /// RazorbackPaywall, from the RAZORBACK_PAYWALL build setting): the paywall over the map
-    /// until the App Store confirms one, or one confirmed in the last 30 days (out of signal).
+    /// until the App Store confirms one, or one confirmed in the last 7 days (out of signal).
     /// Other builds show it, with sample prices, only for screenshots ("-paywall preview").
     private func setupPaywall(_ root: UIView) {
         let on = (Bundle.main.object(forInfoDictionaryKey: "RazorbackPaywall") as? String).map { ["YES", "1", "true"].contains($0) } ?? false

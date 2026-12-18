@@ -4,7 +4,7 @@ import UIKit
 /// The app's subscription through the App Store (StoreKit 2; Subscription.kt on Android):
 /// whether this Apple ID has one (asked at launch and on each return to the app), the plans
 /// and prices to sell, buying and restoring. No accounts of our own: the App Store is the
-/// record. The last confirmed subscription is kept for 30 days (Entitlement), so the app
+/// record. The last confirmed subscription is kept for 7 days (Entitlement), so the app
 /// opens out of signal; StoreKit's own cache usually answers offline too.
 @MainActor
 final class Subscription {
@@ -32,7 +32,7 @@ final class Subscription {
         }
     }
 
-    /// Opens without asking the App Store (a subscription confirmed in the last 30 days).
+    /// Opens without asking the App Store (a subscription confirmed in the last 7 days).
     nonisolated func trusted() -> Bool {
         Entitlement.trusted(active: defaults.bool(forKey: "subscriptionActive"), confirmedAt: defaults.double(forKey: "subscriptionConfirmedAt"), now: Date().timeIntervalSince1970)
     }

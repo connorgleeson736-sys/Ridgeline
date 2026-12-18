@@ -54,8 +54,8 @@ class SubscriptionPlansTest {
     }
     @Test fun entitlementOfflineAllowance() {
         val now=1_800_000_000_000L
-        assertTrue(Entitlement.trusted(Entitlement.Stored(true,now-29L*86_400_000L),now))
-        assertFalse(Entitlement.trusted(Entitlement.Stored(true,now-31L*86_400_000L),now))
+        assertTrue(Entitlement.trusted(Entitlement.Stored(true,now-6L*86_400_000L),now))
+        assertFalse(Entitlement.trusted(Entitlement.Stored(true,now-8L*86_400_000L),now))
         assertFalse(Entitlement.trusted(Entitlement.Stored(false,now),now))
         // A clock set far back is not trusted.
         assertFalse(Entitlement.trusted(Entitlement.Stored(true,now+5L*86_400_000L),now))

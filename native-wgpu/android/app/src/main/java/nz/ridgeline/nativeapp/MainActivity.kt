@@ -356,7 +356,7 @@ class MainActivity:Activity(){
     private var subscription:Subscription?=null
     private fun mapActive(on:Boolean){if(::terrain.isInitialized)terrain.setActive(on);if(::loader.isInitialized)loader.setActive(on)}
     /** The whole app is a subscription (release builds): the paywall over the map until Google
-     * Play confirms one, or one confirmed in the last 30 days (out of signal). While it shows,
+     * Play confirms one, or one confirmed in the last 7 days (out of signal). While it shows,
      * the map stops drawing and loading. Test builds show it, with sample prices, only for
      * screenshots ("-e paywall preview"). */
     private fun setupPaywall(root:FrameLayout){

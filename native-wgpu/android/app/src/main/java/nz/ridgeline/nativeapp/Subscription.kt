@@ -17,7 +17,7 @@ import com.android.billingclient.api.QueryPurchasesParams
 /** The app's subscription through Google Play Billing: whether this Google account has one
  * (Google Play asked at launch and on each return to the app), the plans and prices to sell,
  * buying, acknowledging and restoring. No accounts of our own: Google Play is the record.
- * The last confirmed subscription is kept for 30 days (Entitlement), so the app opens out of
+ * The last confirmed subscription is kept for 7 days (Entitlement), so the app opens out of
  * signal; Play's own cache usually answers offline too. */
 internal class Subscription(
     private val activity:Activity,
@@ -38,7 +38,7 @@ internal class Subscription(
     private var closed=false
 
     private val stored get()=Entitlement.Stored(prefs.getBoolean("active",false),prefs.getLong("confirmedAt",0))
-    /** Opens without asking Google Play (a subscription confirmed in the last 30 days). */
+    /** Opens without asking Google Play (a subscription confirmed in the last 7 days). */
     fun trusted()=Entitlement.trusted(stored,System.currentTimeMillis())
 
     /** For Settings: the plan's name (Yearly, Monthly), "Active" when it isn't known
@@ -81,7 +81,7 @@ internal class Subscription(
         },{unanswered(restore)})
     }
 
-    /** Google Play could not be asked: the last confirmed subscription decides (30 days). */
+    /** Google Play could not be asked: the last confirmed subscription decides (7 days). */
     private fun unanswered(restore:Boolean){
         val open=trusted()
         if(!open&&restore)onNote(OFFLINE)
