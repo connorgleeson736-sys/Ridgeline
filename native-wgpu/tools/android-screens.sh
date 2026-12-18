@@ -77,6 +77,26 @@ if [[ " ${SCREENS:-} " == *" video "* ]]; then
   tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 2; shot video-routes-list; }
   adb pull /sdcard/fgs.mp4 "$OUT/foreground-service-location.mp4" && echo "video saved"
 fi
+# "[screens: lines]" only: are lines drawn on the map (ruler, recording), in 2D and 3D?
+if [[ " ${SCREENS:-} " == *" lines "* ]]; then
+  adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null; adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null
+  tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
+  if tapon eq "Measure distance and bearing"; then sleep 1
+    adb shell input tap $(at 40 45); sleep 2; adb shell input tap $(at 60 50); sleep 2; adb shell input tap $(at 50 65); sleep 8
+    shot lines-ruler-3d
+    adb shell input tap $(at 71 6); sleep 10; shot lines-ruler-2d
+    adb shell input tap $(at 81 6); sleep 10; shot lines-ruler-3d-again
+    tapon eq "×"; sleep 2
+  fi
+  for i in $(seq 1 30); do adb emu geo fix 170.10 -43.72 900 >/dev/null 2>&1; sleep 2; done
+  adb shell input tap $(at 8 12); sleep 15
+  tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
+  if tapon eq "Record a GPS track"; then sleep 2; tapon eq "Not now"; sleep 2
+    for i in $(seq 1 40); do adb emu geo fix $(python3 -c "i=$i;print(round(170.10+i*0.0003,6), round(-43.72-i*0.0002,6), 900+i)") >/dev/null 2>&1; sleep 1; done
+    sleep 3; shot lines-recording-3d
+    adb shell input tap $(at 71 6); sleep 10; shot lines-recording-2d
+  fi
+fi
 if want first; then
 # The layers panel; Advanced; a tap outside closes it.
 tapon eq "Map layers" && { sleep 2; shot 05-layers; tapon eq "Advanced" && { sleep 1; shot 06-layers-advanced; }; adb shell input tap $(at 20 50); sleep 2; shot 07-layers-closed; }
