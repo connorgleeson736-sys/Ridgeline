@@ -14,6 +14,9 @@ on:
       - 'native-wgpu/android/app/src/main/assets/**'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
+    inputs:
+      model: {description: 'Simulator model, e.g. iPhone 17 Pro Max (store screenshots)', default: 'iPhone 17 Pro'}
+      ui_tests: {description: 'UI tests to run, e.g. RazorbackUITests/ScreenshotTests/testPaywall', default: 'RazorbackUITests'}
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
@@ -21,6 +24,9 @@ jobs:
   app:
     runs-on: macos-15
     timeout-minutes: 75
+    env:
+      MODEL: ${{ inputs.model }}
+      UI_TESTS: ${{ inputs.ui_tests }}
     steps:
       - uses: actions/checkout@v4
       - name: Xcode
@@ -77,7 +83,7 @@ jobs:
           ESRI_API_KEY: ${{ secrets.ESRI_API_KEY }}
         run: |
           set -o pipefail
-          DEVICE=$(xcrun simctl list devices available | grep -E "iPhone 17 Pro \(" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          DEVICE=$(xcrun simctl list devices available | grep -E "${MODEL:-iPhone 17 Pro} \(" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
           echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
           echo "Simulator: $DEVICE"
           xcrun simctl boot "$DEVICE" || true
@@ -194,7 +200,7 @@ jobs:
             limit 240 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
             rm -rf "$RUNNER_TEMP/UI.xcresult"
             xcodebuild test-without-building -project Razorback.xcodeproj -scheme Razorback \
-              -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:RazorbackUITests \
+              -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:"${UI_TESTS:-RazorbackUITests}" \
               -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
               -resultBundlePath "$RUNNER_TEMP/UI.xcresult" > "$RUNNER_TEMP/ui.log" 2>&1 &
             local pid=$!
