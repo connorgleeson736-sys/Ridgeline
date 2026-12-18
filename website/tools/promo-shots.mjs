@@ -26,6 +26,10 @@ export const SCENES = {
   'rb-feature2': { size: [1024, 500], view: '12/-44.77/168.17/56/64', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.5, -44.770, 168.172, 56, 64], hideSheet: true },
   // The website's hero (about page): the same, without the map's labels (the words go over it).
   'rb-hero': { size: [1024, 500], view: '12/-44.77/168.17/56/64', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.5, -44.770, 168.172, 56, 64], hideSheet: true, settings: { names: false, peaks: false, huts: false, roads: false } },
+  // App Store (iOS 27): the product page header (21:9, 3840 × 1646 at 3×) and the search
+  // results asset (3:2, 3840 × 2560 at 3×): the Routeburn view without labels.
+  'as-header': { size: [1280, 549], view: '12/-44.77/168.17/56/64', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.5, -44.770, 168.172, 56, 64], hideSheet: true, settings: { names: false, peaks: false, huts: false, roads: false, tracks: false } },
+  'as-search': { size: [1280, 853], view: '12/-44.77/168.17/56/64', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.5, -44.770, 168.172, 56, 64], hideSheet: true, settings: { names: false, peaks: false, huts: false, roads: false, tracks: false } },
   // Wider (the hero is fitted by its height on most screens): the same view and camera, cropped on the left.
   'rb-hero-wide': { size: [1776, 500], view: '12/-44.77/168.17/56/64', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.5, -44.770, 168.172, 56, 64], hideSheet: true, settings: { names: false, peaks: false, huts: false, roads: false } },
   'rb-feature': { size: [1024, 500], view: '12/-44.77/168.17/48/68', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.45, -44.772, 168.175, 48, 70], hideSheet: true },
