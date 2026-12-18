@@ -17,7 +17,7 @@ on:
         description: "debug, or performance (the downloadable APK's build: R8-shrunk, not debuggable)"
         default: debug
       screens:
-        description: "Only these groups of screens, e.g. 'drafts route' (first, route, offline, drafts, hut, field, dark); empty for all"
+        description: "Only these groups of screens, e.g. 'drafts route' (first, route, offline, drafts, hut, field, dark; video only when named); empty for all"
         default: ''
 concurrency:
   group: android-screens-${{ github.ref }}

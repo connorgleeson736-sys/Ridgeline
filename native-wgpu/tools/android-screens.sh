@@ -47,6 +47,33 @@ adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity"
 for t in 2 5 10 20; do sleep 2; adb shell pidof "$PKG" >/dev/null && echo "running after ~${t}s" || { echo "::error::the app is not running"; break; }; done
 sleep 20; shot 01-map-20s
 want first && { sleep 25; shot 02-map-45s; }
+# "[screens: video]" only (never by default): a screen recording for Google Play's
+# FOREGROUND_SERVICE_LOCATION declaration. Start a recording, walk (emulator GPS), see the
+# notification, leave the app while it keeps recording, come back, stop and save.
+if [[ " ${SCREENS:-} " == *" video "* ]]; then
+  adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null; adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null
+  fix(){ adb emu geo fix $(python3 -c "import math;i=$1;print(round(170.10+i*0.00055+0.0006*math.sin(i/2.5),6), round(-43.72-i*0.00035+0.0004*math.cos(i/3),6), 900+i*9)") >/dev/null 2>&1; }
+  fix 0; sleep 2; adb shell input tap $(at 8 12); sleep 6
+  adb shell rm -f /sdcard/fgs.mp4
+  adb shell screenrecord --size 736x1600 --bit-rate 8000000 --time-limit 180 /sdcard/fgs.mp4 &
+  REC=$!; sleep 3
+  tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
+  if tapon eq "Record a GPS track"; then sleep 3
+    tapon eq "Not now"; sleep 2; tapon eq "Close"; sleep 2; tapon starts "Recording"; sleep 2
+    for i in $(seq 1 9); do fix $i; sleep 2; [ "$i" = 1 ] && adb shell input tap $(at 8 12); done
+    adb shell cmd statusbar expand-notifications; sleep 4; adb shell cmd statusbar collapse; sleep 1
+    adb shell input keyevent 3; sleep 2                     # home: the walk keeps recording
+    for i in $(seq 10 17); do fix $i; sleep 2; done
+    adb shell cmd statusbar expand-notifications; sleep 4; adb shell cmd statusbar collapse; sleep 1
+    adb shell am start -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 3
+    for i in $(seq 18 23); do fix $i; sleep 2; done
+    adb shell input tap $(at 8 12); sleep 3
+    { tapon eq "Stop & save" || adb shell input tap $(at 81 96); } && { sleep 3; tapon eq "Save" && sleep 4; }
+    adb shell cmd statusbar expand-notifications; sleep 3; adb shell cmd statusbar collapse; sleep 2
+  else echo "::error::no Record a GPS track button"; fi
+  adb shell pkill -INT screenrecord; wait $REC 2>/dev/null; sleep 3
+  adb pull /sdcard/fgs.mp4 "$OUT/foreground-service-location.mp4" && echo "video saved"
+fi
 if want first; then
 # The layers panel; Advanced; a tap outside closes it.
 tapon eq "Map layers" && { sleep 2; shot 05-layers; tapon eq "Advanced" && { sleep 1; shot 06-layers-advanced; }; adb shell input tap $(at 20 50); sleep 2; shot 07-layers-closed; }
