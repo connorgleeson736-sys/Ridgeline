@@ -1,0 +1,35 @@
+# Reads the live Google Play store listing (read-only: opens an edit, reads, deletes it) and
+# keeps it as an artifact, so the App Store listing can use the same text.
+name: Play listing read
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths: [.github/workflows/play-listing.yml]
+permissions: {contents: read}
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    env:
+      PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      PKG: nz.co.razorbackmaps
+    steps:
+      - run: pip install -q google-auth requests
+      - shell: python
+        run: |
+          import json, os, sys, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+          creds = service_account.Credentials.from_service_account_info(json.loads(os.environ["PLAY_JSON"]), scopes=["https://www.googleapis.com/auth/androidpublisher"])
+          creds.refresh(Request()); H = {"Authorization": f"Bearer {creds.token}"}
+          base = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{os.environ['PKG']}"
+          eid = requests.post(f"{base}/edits", headers=H).json()["id"]
+          r = requests.get(f"{base}/edits/{eid}/listings", headers=H)
+          d = requests.get(f"{base}/edits/{eid}/details", headers=H)
+          requests.delete(f"{base}/edits/{eid}", headers=H)
+          print("listings:", r.status_code, "details:", d.status_code)
+          os.makedirs("out", exist_ok=True)
+          json.dump({"listings": r.json().get("listings", []), "details": d.json()}, open("out/play-listing.json", "w"), indent=2, ensure_ascii=False)
+          for l in r.json().get("listings", []): print(l.get("language"), "|", l.get("title"), "|", len(l.get("fullDescription", "")), "chars")
+      - uses: actions/upload-artifact@v4
+        with: {name: play-listing, path: out/play-listing.json}
