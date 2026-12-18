@@ -239,6 +239,7 @@ class MainActivity:Activity(){
         }
         planner.onProfilePoint={terrain.inspect(it)}
         layersUi=LayersUi(this,root,terrain,loader,offlineUi){planner.newRoute()}
+        layersUi.subscriptionPlan={subscription?.plan()}
         layersUi.coverageKey(loader.cacheCoverage)
         location=LocationUi(this,mapHost,terrain,false)
         // Press and hold for grid references, waypoints, the ruler and track recording (one bar).

@@ -11,6 +11,8 @@ import android.widget.*
 /** Capacitor Layers/Advanced structure, backed by native settings and services. */
 internal class LayersUi(private val activity:Activity,private val root:FrameLayout,private val terrain:TerrainView,private val loader:TileLoader,private val offline:OfflineUi,private val newRoute:()->Unit){
     private val settings get()=loader.mapSettings
+    /** The subscription's plan for Advanced (null: no subscription, the section is left out). */
+    var subscriptionPlan:()->String?={null}
     private var overlay:View?=null;private var advanced=false
     private fun dp(v:Int)=NativeUi.dp(activity,v)
     private var dismissedAt=0L
@@ -215,6 +217,13 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         check(parent,"Downloaded maps only",loader.offlineOnly){loader.offlineOnly(it)}
         check(parent,"Power saving",terrain.powerSaving){terrain.powerSaving=it;loader.powerSaving=it}
         slider(parent,"Automatic disk cache",1000,loader.automaticCacheMiB,{"$it MiB"}){loader.automaticCacheMiB(it)}
+        subscriptionPlan()?.let{plan->
+            legend(parent,"Subscription")
+            parent.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(42)
+                addView(NativeUi.text(activity,"Plan",14f),LinearLayout.LayoutParams(0,-2,1f))
+                addView(NativeUi.text(activity,plan,14f).apply{setTextColor(NativeUi.muted)})})
+            parent.addView(NativeUi.button(activity,"Manage subscription"){Subscription.manage(activity)})
+        }
         NativeUi.divider(parent)
         parent.addView(NativeUi.button(activity,"About & licences"){
             val text=NativeUi.text(activity,"Razorback Maps\n3D topo maps and route planner for New Zealand · razorbackmaps.co.nz\n\nLINZ imagery, elevation and topographic data · CC BY 4.0. Esri World Imagery and contributors. Hunting permit areas, track summaries and huts: Department of Conservation · CC BY 4.0, shown live from DOC; a guide only.\n\nMapLibre adaptation notice:\n"+activity.assets.open("licenses/maplibre-gl-js.txt").bufferedReader().use{it.readText()},12f).apply{setPadding(dp(16),dp(12),dp(16),dp(12));setTextIsSelectable(true)}

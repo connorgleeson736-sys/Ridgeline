@@ -41,6 +41,15 @@ internal class Subscription(
     /** Opens without asking Google Play (a subscription confirmed in the last 30 days). */
     fun trusted()=Entitlement.trusted(stored,System.currentTimeMillis())
 
+    /** For Settings: the plan's name (Yearly, Monthly), "Active" when it isn't known
+     * (restored, or bought on another phone), or null without a subscription. */
+    fun plan():String?{
+        if(!prefs.getBoolean("active",false))return null
+        return when(prefs.getString("basePlan",null)){SubscriptionPlans.YEARLY->"Yearly";SubscriptionPlans.MONTHLY->"Monthly";else->"Active"}
+    }
+    /** The plan the purchase sheet was opened for, kept once Google Play confirms it. */
+    private var buying:String?=null
+
     private fun ui(action:()->Unit)=activity.runOnUiThread{if(!closed&&!activity.isFinishing)action()}
 
     /** Runs [action] once Google Play is connected, or [failed] if it cannot be. */
@@ -81,7 +90,7 @@ internal class Subscription(
 
     private fun remember(active:Boolean){
         val edit=prefs.edit().putBoolean("active",active)
-        if(active)edit.putLong("confirmedAt",System.currentTimeMillis())
+        if(active)edit.putLong("confirmedAt",System.currentTimeMillis())else edit.remove("basePlan")
         edit.apply()
     }
 
@@ -104,7 +113,7 @@ internal class Subscription(
     /** Google Play's purchase sheet for [plan]. */
     fun buy(plan:SubscriptionPlans.Plan){
         val d=details?:run{loadPlans();return}
-        onNote(null)
+        onNote(null);buying=plan.basePlan
         val params=BillingFlowParams.newBuilder().setProductDetailsParamsList(listOf(
             BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(d).setOfferToken(plan.token).build())).build()
         connected({val r=client.launchBillingFlow(activity,params)
@@ -115,7 +124,7 @@ internal class Subscription(
         when(result.responseCode){
             BillingResponseCode.OK->{
                 val list=purchases.orEmpty();handle(list)
-                if(Entitlement.active(list.map{it.products to it.purchaseState})){remember(true);onNote(null);onAccess(true)}
+                if(Entitlement.active(list.map{it.products to it.purchaseState})){remember(true);buying?.let{prefs.edit().putString("basePlan",it).apply()};onNote(null);onAccess(true)}
                 else if(list.any{it.purchaseState==Purchase.PurchaseState.PENDING})onNote(PENDING)
             }
             BillingResponseCode.USER_CANCELED->{}
@@ -139,6 +148,11 @@ internal class Subscription(
     fun close(){closed=true;runCatching{client.endConnection()}}
 
     companion object{
+        /** Google Play's page for this app's subscription (change plan, cancel). */
+        fun manage(activity:Activity){
+            val url="https://play.google.com/store/account/subscriptions?sku=${SubscriptionPlans.PRODUCT}&package=${activity.packageName}"
+            runCatching{activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(url)))}
+        }
         const val OFFLINE="Can't reach Google Play. Check your connection and try again."
         const val PENDING="Your purchase is pending. The app opens once Google Play confirms the payment."
     }
