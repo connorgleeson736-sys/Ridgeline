@@ -49,6 +49,11 @@ internal class CaptureMode(private val activity:Activity,private val root:ViewGr
         when(path){
             "stop"->{stop();return}
             "pose"->{Log.i(TAG,"Keyframe: ${CaptureFlight.describe(terrain.cameraPose)}");return}
+            // Ad capture (offline painting): put the camera on a pose at once, and find where
+            // ground points are on screen, so a scripted finger can paint along a route.
+            "place"->{terrain.place(CaptureFlight.parse(intent.getStringExtra("keys")?:error("Give keys")).first());Log.i(TAG,"placed ${CaptureFlight.describe(terrain.cameraPose)}");return}
+            "ready"->{Log.i(TAG,"ready ${terrain.frameReady()} ${CaptureFlight.describe(terrain.cameraPose)} ${terrain.width}x${terrain.height}");return}
+            "project"->{project(intent.getStringExtra("points")?:error("Give points"));return}
         }
         val preset=path?.let{CaptureFlight.PRESETS[it]?:error("No preset \"$it\"; presets: ${CaptureFlight.PRESETS.keys}")}
         val keys=intent.getStringExtra("keys")?.let(CaptureFlight::parse)?:preset?.let{CaptureFlight.parse(it.first)}?:error("Give a path or keys")
@@ -64,6 +69,41 @@ internal class CaptureMode(private val activity:Activity,private val root:ViewGr
         if(terrain.motionResolution)Log.w(TAG,"\"Lower resolution while moving\" is on: turn it off for the sharpest footage.")
         Log.i(TAG,"Flight ${path?:"(keys)"}: ${keys.size} keyframes, ${seconds}s, ${phase.name.lowercase()} first")
         Choreographer.getInstance().postFrameCallback(this)
+    }
+    /** "lon,lat,elevation;…" to screen pixels: CameraMath's perspective inverted (Newton), then
+     * corrected with the renderer's own ground pick until the pick lands on the point. One log
+     * line a point: "project i x y err_m" (err_m: the pick's distance from the point, metres). */
+    private fun project(text:String){
+        val pts=text.split(';').map{it.trim()}.filter{it.isNotEmpty()}.map{p->p.split(',').map{it.trim().toDouble()}}
+        val pose=terrain.cameraPose;val w=terrain.width;val h=terrain.height
+        fun jac(x:Double,y:Double,e:Double):DoubleArray?{
+            val a=CameraMath.anchor(pose,w,h,1.0,x,y,e)?:return null
+            val ax=CameraMath.anchor(pose,w,h,1.0,x+1,y,e)?:return null
+            val ay=CameraMath.anchor(pose,w,h,1.0,x,y+1,e)?:return null
+            return doubleArrayOf(a.mx,a.my,ax.mx-a.mx,ax.my-a.my,ay.mx-a.mx,ay.my-a.my)
+        }
+        fun step(x:Double,y:Double,e:Double,mx:Double,my:Double,fromX:Double,fromY:Double):DoubleArray?{
+            val j=jac(x,y,e)?:return null;val det=j[2]*j[5]-j[4]*j[3];if(kotlin.math.abs(det)<1e-30)return null
+            val ex=mx-fromX;val ey=my-fromY
+            return doubleArrayOf(x+(j[5]*ex-j[4]*ey)/det,y+(-j[3]*ex+j[2]*ey)/det)
+        }
+        val metres=40030228.88407185*kotlin.math.cos(Math.toRadians(pose.latitude))
+        pts.forEachIndexed{i,p->
+            val mx=(p[0]+180)/360;val my=CameraMath.mercatorY(p[1]);val e=p.getOrElse(2){0.0}
+            var x=w*.5;var y=h*.5
+            repeat(10){val a=CameraMath.anchor(pose,w,h,1.0,x,y,e);if(a!=null){step(x,y,e,mx,my,a.mx,a.my)?.let{x=it[0];y=it[1]}}}
+            fun refine(n:Int,x:Double,y:Double){
+                terrain.pick(x,y){hit->
+                    if(hit==null){Log.i(TAG,"project $i ${"%.1f".format(java.util.Locale.ROOT,x)} ${"%.1f".format(java.util.Locale.ROOT,y)} nohit");return@pick}
+                    val hx=(hit[0]+180)/360;val hy=CameraMath.mercatorY(hit[1])
+                    val err=kotlin.math.hypot(hx-mx,hy-my)*metres
+                    if(n==0||err<2.0){Log.i(TAG,"project $i ${"%.1f".format(java.util.Locale.ROOT,x)} ${"%.1f".format(java.util.Locale.ROOT,y)} ${"%.1f".format(java.util.Locale.ROOT,err)}");return@pick}
+                    val next=step(x,y,e,mx,my,hx,hy)?:run{Log.i(TAG,"project $i ${"%.1f".format(java.util.Locale.ROOT,x)} ${"%.1f".format(java.util.Locale.ROOT,y)} ${"%.1f".format(java.util.Locale.ROOT,err)}");return@pick}
+                    refine(n-1,next[0],next[1])
+                }
+            }
+            refine(6,x,y)
+        }
     }
     // adb's --ef sends a float, --ei an int and --es a string: take any of them.
     @Suppress("DEPRECATION") private fun number(intent:Intent,key:String):Double=when(val v=intent.extras?.get(key)){is Number->v.toDouble();is String->v.toDouble();else->error("$key is not a number")}
