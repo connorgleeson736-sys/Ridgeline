@@ -285,7 +285,8 @@ tapon starts "Yearly,"; sleep 1; check "Start 7-day free trial" "yearly picked"
 tapon eq "Start 7-day free trial"; sleep 1; check "Preview: Yearly purchase" "yearly button"
 tapon eq "Restore purchase"; sleep 1; check "Preview: restore" "restore"
 tapon eq "Privacy"; sleep 6
-adb shell dumpsys activity activities | grep -m1 -E "mResumedActivity|topResumedActivity" | grep -q "$PKG/" && echo "paywall FAIL: privacy link" || echo "paywall ok: privacy link"
+top=$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 -E "mResumedActivity|topResumedActivity")
+[ -n "$top" ] && [[ "$top" != *"$PKG/"* ]] && echo "paywall ok: privacy link" || echo "paywall FAIL: privacy link ($top)"
 adb shell am force-stop "$PKG"; sleep 1
 adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 15
 fi
