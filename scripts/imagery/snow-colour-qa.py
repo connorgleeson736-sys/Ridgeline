@@ -39,4 +39,4 @@ report=dict(region='1.7 km Cook summit sample',sourceTiles=rows,linzPaint=paint[
 qa=repo/'qa/snow-colour-2026-10-18';qa.mkdir(parents=True,exist_ok=True)
 out=Image.new('RGB',(1080,410),(26,29,32));d=ImageDraw.Draw(out)
 for i,(title,a) in enumerate([('Previous LINZ',before),('Adjusted LINZ',after),('Esri reference',reference)]):out.paste(Image.fromarray(np.round(a*255).astype('uint8')).resize((360,360)),(i*360,40));d.text((i*360+12,13),title,fill='white')
-out.save(qa/'comparison.png');(repo/'SNOW_COLOUR_VALIDATION.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({k:v for k,v in report.items() if k not in ['sourceTiles','linzPaint','esriPaint']}))
+out.save(qa/'comparison.png');(repo/'docs/history/SNOW_COLOUR_VALIDATION.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({k:v for k,v in report.items() if k not in ['sourceTiles','linzPaint','esriPaint']}))

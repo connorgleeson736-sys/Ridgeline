@@ -1,0 +1,82 @@
+# Builds razorbackmaps.co.nz and deploys it as Workers static assets
+# (website/tools/deploy-prod.mjs): a preview Worker first, checked, then the live
+# site, checked again and rolled back to the previous version if it fails.
+# Runs on a push to the development branch whose commit message contains
+# [deploy-site], or by hand. Needs the CLOUDFLARE_API_TOKEN secret (a Cloudflare API
+# token with Workers Scripts edit, Workers R2 Storage edit, Workers Routes edit,
+# Zone read and Zone single redirect edit on razorbackmaps.co.nz) and LINZ_API_KEY.
+name: Website
+on:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths: [website/**, .github/workflows/website.yml]
+  workflow_dispatch:
+concurrency:
+  group: website
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deploy-site]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLOUDFLARE_ACCOUNT_ID: fc4d9966e2cca2f1c2616231cbb7a165
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Cloudflare token present
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Add a Cloudflare API token as the repository secret CLOUDFLARE_API_TOKEN (see this workflow's header)."
+            exit 1
+          fi
+      - name: Build
+        env:
+          LINZ_API_KEY: ${{ secrets.LINZ_API_KEY }}
+          NODE_ENV: production
+          SITE_URL: https://razorbackmaps.co.nz
+          OVERVIEW_URL: https://tiles.razorbackmaps.co.nz
+          # Store links (repository variables), set at launch: badges on the About page and the iPhone app banner.
+          APP_STORE_URL: ${{ vars.APP_STORE_URL }}
+          APP_STORE_ID: ${{ vars.APP_STORE_ID }}
+          PLAY_URL: ${{ vars.PLAY_URL }}
+        run: node build.mjs
+      - name: Tests
+        run: npm test
+      - name: Deploy a preview
+        id: preview
+        env:
+          SITE_WORKER: razorback-preview
+          SKIP_DOMAINS: '1'
+        run: |
+          set -o pipefail
+          out=$(node tools/deploy-prod.mjs | tail -1)
+          echo "$out"
+          url=$(node -e "console.log(JSON.parse(process.argv[1]).preview)" "$out")
+          case "$url" in https://razorback-preview.*.workers.dev/) ;; *) echo "::error::no preview address ($url)"; exit 1;; esac
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Check the preview
+        run: |
+          sleep 15
+          node tools/verify-site.mjs "${{ steps.preview.outputs.url }}" || { sleep 30; node tools/verify-site.mjs "${{ steps.preview.outputs.url }}"; }
+      - name: Live version before the deploy
+        id: before
+        run: echo "version=$(node tools/worker-version.mjs current)" >> "$GITHUB_OUTPUT"
+      - name: Deploy the live site
+        run: node tools/deploy-prod.mjs
+      - name: Check the live site
+        id: live
+        run: |
+          sleep 15
+          node tools/verify-site.mjs https://razorbackmaps.co.nz/ --www || { sleep 30; node tools/verify-site.mjs https://razorbackmaps.co.nz/ --www; }
+      - name: Roll back
+        if: failure() && steps.before.outputs.version != '' && steps.live.conclusion == 'failure'
+        run: node tools/worker-version.mjs restore "${{ steps.before.outputs.version }}"

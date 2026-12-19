@@ -1,0 +1,131 @@
+# App Store Connect: checks the ASC_* API key, then sets up the iOS subscription to match
+# Google Play's: one group, Yearly (NZ$39.99) and Monthly (NZ$6.99), Apple's equivalent
+# prices everywhere, available in every territory, and a 7-day free trial on both for new
+# subscribers (Apple allows one per person in the group). Only creates what is missing (safe to run again). Prints statuses and Apple's
+# error messages, never the key.
+name: App Store subscription
+on:
+  workflow_dispatch:
+    inputs:
+      check_only: {description: "Only check the key (read-only)", default: "false"}
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths: [.github/workflows/asc-subscription.yml]
+permissions: {contents: read}
+jobs:
+  subscription:
+    runs-on: ubuntu-latest
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      CHECK_ONLY: ${{ inputs.check_only || 'false' }}
+      BUNDLE: nz.razorbackmaps.app
+    steps:
+      - run: pip install -q "pyjwt[crypto]" requests
+      - shell: python
+        run: |
+          import os, sys, time, json, jwt, requests
+          kid = os.environ.get("ASC_KEY_ID", "").strip(); iss = os.environ.get("ASC_ISSUER_ID", "").strip(); pem = os.environ.get("ASC_PRIVATE_KEY", "")
+          if not (kid and iss and "BEGIN PRIVATE KEY" in pem): sys.exit("ASC_KEY_ID, ASC_ISSUER_ID or ASC_PRIVATE_KEY is missing")
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": iss, "iat": now, "exp": now + 1100, "aud": "appstoreconnect-v1"}, pem, algorithm="ES256", headers={"kid": kid, "typ": "JWT"})
+          API = "https://api.appstoreconnect.apple.com"
+          def call(method, path, body=None, label=None, ok_conflict=False):
+              r = requests.request(method, API + path, headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"}, data=json.dumps(body) if body else None)
+              if r.status_code >= 400:
+                  try: errs = "; ".join(f"{e.get('title','')}: {e.get('detail','')}" for e in r.json().get("errors", []))
+                  except Exception: errs = r.text[:300]
+                  print(f"{label or method + ' ' + path.split('?')[0]}: HTTP {r.status_code} {errs}")
+                  return None
+              if label: print(f"{label}: HTTP {r.status_code}")
+              return r.json() if r.content else {}
+          def all_pages(path):
+              out = []; url = path
+              while url:
+                  j = call("GET", url)
+                  if j is None: return out
+                  out += j.get("data", []); nxt = j.get("links", {}).get("next"); url = nxt.replace(API, "") if nxt else None
+              return out
+
+          # 1. The key: read the app (any role), then the subscription groups.
+          apps = call("GET", f"/v1/apps?filter[bundleId]={os.environ['BUNDLE']}", label="key works, read apps")
+          if not apps: sys.exit("The API key could not read apps")
+          if not apps["data"]: sys.exit(f"No app with bundle id {os.environ['BUNDLE']} in App Store Connect")
+          app = apps["data"][0]; app_id = app["id"]; locale = app["attributes"].get("primaryLocale") or "en-AU"
+          print("app:", app["attributes"].get("name"), "| primary language:", locale)
+          groups = call("GET", f"/v1/apps/{app_id}/subscriptionGroups?include=subscriptions&limit=50", label="read subscription groups")
+          if groups is None: sys.exit("This key can't read subscriptions: it needs the App Manager (or Admin) role")
+          print("existing groups:", [g["attributes"]["referenceName"] for g in groups["data"]])
+          if os.environ["CHECK_ONLY"] == "true": sys.exit(0)
+
+          # 2. The group (and its name on the App Store).
+          group = next((g for g in groups["data"] if g["attributes"]["referenceName"] == "Razorback Maps"), None)
+          if not group:
+              j = call("POST", "/v1/subscriptionGroups", {"data": {"type": "subscriptionGroups", "attributes": {"referenceName": "Razorback Maps"},
+                       "relationships": {"app": {"data": {"type": "apps", "id": app_id}}}}}, label="create group")
+              if not j: sys.exit("Could not create the subscription group (the key needs the App Manager or Admin role)")
+              group = j["data"]
+          gid = group["id"]
+          if not all_pages(f"/v1/subscriptionGroups/{gid}/subscriptionGroupLocalizations"):
+              call("POST", "/v1/subscriptionGroupLocalizations", {"data": {"type": "subscriptionGroupLocalizations", "attributes": {"locale": locale, "name": "Razorback Maps"},
+                   "relationships": {"subscriptionGroup": {"data": {"type": "subscriptionGroups", "id": gid}}}}}, label="group name")
+
+          territories = [t["id"] for t in all_pages("/v1/territories?limit=200")]
+          print("territories:", len(territories))
+          existing = {s["attributes"]["productId"]: s for s in all_pages(f"/v1/subscriptionGroups/{gid}/subscriptions?limit=50")}
+          plans = [("razorback_maps_yearly", "Yearly", "ONE_YEAR", "39.99", "Razorback Maps Yearly", "All maps and features, billed yearly"),
+                   ("razorback_maps_monthly", "Monthly", "ONE_MONTH", "6.99", "Razorback Maps Monthly", "All maps and features, billed monthly")]
+          for pid, name, period, nzd, display, desc in plans:
+              print(f"== {pid}")
+              sub = existing.get(pid)
+              if not sub:
+                  j = call("POST", "/v1/subscriptions", {"data": {"type": "subscriptions", "attributes": {"name": name, "productId": pid, "subscriptionPeriod": period,
+                           "familySharable": False, "groupLevel": 1, "reviewNote": "Unlocks the whole app. The paywall shows at launch; Restore purchase is below the button."},
+                           "relationships": {"group": {"data": {"type": "subscriptionGroups", "id": gid}}}}}, label="create subscription")
+                  if not j: continue
+                  sub = j["data"]
+              sid = sub["id"]
+              if not all_pages(f"/v1/subscriptions/{sid}/subscriptionLocalizations"):
+                  call("POST", "/v1/subscriptionLocalizations", {"data": {"type": "subscriptionLocalizations", "attributes": {"locale": locale, "name": display, "description": desc},
+                       "relationships": {"subscription": {"data": {"type": "subscriptions", "id": sid}}}}}, label="name and description")
+              # Available in every territory, and new ones as Apple adds them.
+              av = requests.get(API + f"/v1/subscriptions/{sid}/subscriptionAvailability", headers={"Authorization": f"Bearer {token()}"})
+              if av.status_code == 404 or (av.ok and not (av.json().get("data") or {}).get("id")):
+                  call("POST", "/v1/subscriptionAvailabilities", {"data": {"type": "subscriptionAvailabilities", "attributes": {"availableInNewTerritories": True},
+                       "relationships": {"subscription": {"data": {"type": "subscriptions", "id": sid}},
+                                         "availableTerritories": {"data": [{"type": "territories", "id": t} for t in territories]}}}}, label="availability")
+              # Prices: NZ$ at New Zealand's price point, and Apple's equivalents elsewhere.
+              priced = {p["relationships"]["territory"]["data"]["id"] for p in all_pages(f"/v1/subscriptions/{sid}/prices?include=territory&limit=200") if p.get("relationships", {}).get("territory", {}).get("data")}
+              if len(priced) < len(territories):
+                  points = all_pages(f"/v1/subscriptions/{sid}/pricePoints?filter[territory]=NZL&limit=200")
+                  nz = next((p for p in points if p["attributes"]["customerPrice"] == nzd), None)
+                  if not nz: print(f"no NZ price point at {nzd}"); continue
+                  eq = all_pages(f"/v1/subscriptionPricePoints/{nz['id']}/equalizations?include=territory&limit=200")
+                  todo = [(nz["id"], "NZL")] + [(p["id"], p["relationships"]["territory"]["data"]["id"]) for p in eq]
+                  made = failed = 0
+                  for point, terr in todo:
+                      if terr in priced: continue
+                      r = call("POST", "/v1/subscriptionPrices", {"data": {"type": "subscriptionPrices", "attributes": {"preserveCurrentPrice": False},
+                               "relationships": {"subscription": {"data": {"type": "subscriptions", "id": sid}}, "subscriptionPricePoint": {"data": {"type": "subscriptionPricePoints", "id": point}},
+                                                 "territory": {"data": {"type": "territories", "id": terr}}}}}, label=None)
+                      if r is None: failed += 1
+                      else: made += 1
+                  print(f"prices: {made} set, {failed} failed, {len(priced)} already set")
+              else: print(f"prices: all {len(priced)} set")
+              # The free trial: 7 days, new subscribers, every territory (both plans).
+              if True:
+                  offers = all_pages(f"/v1/subscriptions/{sid}/introductoryOffers?include=territory&limit=200")
+                  have = {o["relationships"]["territory"]["data"]["id"] for o in offers if o.get("relationships", {}).get("territory", {}).get("data")}
+                  made = failed = 0
+                  for terr in territories:
+                      if terr in have: continue
+                      r = call("POST", "/v1/subscriptionIntroductoryOffers", {"data": {"type": "subscriptionIntroductoryOffers",
+                               "attributes": {"duration": "ONE_WEEK", "offerMode": "FREE_TRIAL", "numberOfPeriods": 1},
+                               "relationships": {"subscription": {"data": {"type": "subscriptions", "id": sid}}, "territory": {"data": {"type": "territories", "id": terr}}}}})
+                      if r is None: failed += 1
+                      else: made += 1
+                  print(f"free trial: {made} territories added, {failed} failed, {len(have)} already")
+              s = call("GET", f"/v1/subscriptions/{sid}")
+              if s: print("state:", s["data"]["attributes"].get("state"))

@@ -1,0 +1,94 @@
+# Creates the app's subscription in Google Play through the Play Developer API (once: what
+# exists is left as it is), using PLAY_SERVICE_ACCOUNT_JSON. The product and plan ids are the
+# ones the app asks for (SubscriptionPlans.kt):
+#   razorback_maps: base plans yearly (NZ$39.99) and monthly (NZ$6.99), auto-renewing, with a
+#   grace period and account hold; a 7-day free trial on each, for new subscribers only (one trial per
+#   person: the offers are for people who have never had this subscription).
+# Prices in other countries: Google's conversion of the NZ price. Prints Google's answers only.
+name: Play subscription
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/play-subscription.yml]
+permissions: {contents: read}
+concurrency: {group: play-subscription, cancel-in-progress: false}
+jobs:
+  subscription:
+    runs-on: ubuntu-latest
+    env:
+      PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      PKG: nz.co.razorbackmaps
+    steps:
+      - run: pip install -q google-auth requests
+      - shell: python
+        run: |
+          import json, os, sys, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+          creds = service_account.Credentials.from_service_account_info(json.loads(os.environ["PLAY_JSON"]), scopes=["https://www.googleapis.com/auth/androidpublisher"])
+          creds.refresh(Request()); H = {"Authorization": f"Bearer {creds.token}"}
+          pkg = os.environ["PKG"]; PRODUCT = "razorback_maps"; RV = "2025/03"
+          api = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{pkg}"
+          def call(method, url, what, ok404=False, **kw):
+              r = requests.request(method, url, headers=H, timeout=60, **kw)
+              if r.status_code == 404 and ok404: print(f"{what}: not there yet"); return None
+              if not r.ok:
+                  # Plain text: the secret's own lines ("{", "}") are masked in logs, so raw JSON would be blanked.
+                  try: e = r.json().get("error", {}); msg = e.get("message", "") + " | " + " | ".join(str(d.get("fieldViolations", d.get("reason", ""))) for d in e.get("details", []))
+                  except Exception: msg = r.text[:800]
+                  sys.exit(f"{what}: HTTP {r.status_code} " + msg.replace("{", "(").replace("}", ")"))
+              print(f"{what}: HTTP {r.status_code}"); return r.json() if r.content else {}
+          def money(units, nanos, cur): return {"currencyCode": cur, "units": str(units), "nanos": nanos}
+          def regions(units, nanos):
+              global RV
+              conv = call("POST", f"{api}/pricing:convertRegionPrices", f"convert NZ${units}.{nanos//10_000_000:02d}", json={"price": money(units, nanos, "NZD")})
+              # The regions (and their currencies) the conversion used.
+              RV = conv.get("regionVersion", {}).get("version", RV); print("  regions version", RV)
+              out = []
+              for code, p in sorted(conv.get("convertedRegionPrices", {}).items()):
+                  price = money(units, nanos, "NZD") if code == "NZ" else p["price"]
+                  out.append({"regionCode": code, "newSubscriberAvailability": True, "price": price})
+              other = conv.get("convertedOtherRegionsPrice")
+              return out, other
+          sub = call("GET", f"{api}/subscriptions/{PRODUCT}", "read subscription", ok404=True)
+          if sub is None:
+              def plan(pid, period, units, nanos):
+                  regs, other = regions(units, nanos)
+                  p = {"basePlanId": pid, "regionalConfigs": regs,
+                       "autoRenewingBasePlanType": {"billingPeriodDuration": period, "gracePeriodDuration": "P7D", "accountHoldDuration": "P30D",
+                                                    "resubscribeState": "RESUBSCRIBE_STATE_ACTIVE", "prorationMode": "SUBSCRIPTION_PRORATION_MODE_CHARGE_ON_NEXT_BILLING_DATE", "legacyCompatible": pid == "yearly"}}
+                  if other: p["otherRegionsConfig"] = {"usdPrice": other["usdPrice"], "eurPrice": other["eurPrice"], "newSubscriberAvailability": True}
+                  return p
+              body = {"packageName": pkg, "productId": PRODUCT,
+                      "listings": [{"languageCode": "en-AU", "title": "Razorback Maps",
+                                    "description": "3D topo maps of NZ, offline maps, DOC tracks, huts and routes",
+                                    "benefits": ["3D topo maps of all of NZ", "Offline maps for no signal", "Every DOC track, hut and route", "Mountain weather and Te Araroa"]}],
+                      "basePlans": [plan("yearly", "P1Y", 39, 990_000_000), plan("monthly", "P1M", 6, 990_000_000)]}
+              sub = call("POST", f"{api}/subscriptions", "create subscription", params={"productId": PRODUCT, "regionsVersion.version": RV}, json=body)
+          for bp in sub.get("basePlans", []):
+              print(f"  base plan {bp['basePlanId']}: {bp.get('state')}, {len(bp.get('regionalConfigs', []))} countries")
+              if bp.get("state") != "ACTIVE":
+                  call("POST", f"{api}/subscriptions/{PRODUCT}/basePlans/{bp['basePlanId']}:activate", f"activate {bp['basePlanId']}", json={"packageName": pkg, "productId": PRODUCT, "basePlanId": bp["basePlanId"]})
+          # A 7-day free trial on each base plan (offer ids: trial on yearly, as first made; monthly-trial).
+          regions(6, 990_000_000)  # the current regions version (the base plans may use a newer one than RV)
+          for plan, oid in (("yearly", "trial"), ("monthly", "monthly-trial")):
+              base = f"{api}/subscriptions/{PRODUCT}/basePlans/{plan}/offers"
+              offer = call("GET", f"{base}/{oid}", f"read {oid} offer", ok404=True)
+              if offer is None:
+                  this = next(bp for bp in sub["basePlans"] if bp["basePlanId"] == plan)
+                  codes = [r["regionCode"] for r in this.get("regionalConfigs", [])]
+                  body = {"packageName": pkg, "productId": PRODUCT, "basePlanId": plan, "offerId": oid,
+                              "phases": [{"recurrenceCount": 1, "duration": "P7D", "regionalConfigs": [{"regionCode": c, "free": {}} for c in codes],
+                                              "otherRegionsConfig": {"free": {}}}],
+                              "targeting": {"acquisitionRule": {"scope": {"thisSubscription": {}}}},
+                              "regionalConfigs": [{"regionCode": c, "newSubscriberAvailability": True} for c in codes],
+                              "otherRegionsConfig": {"otherRegionsNewSubscriberAvailability": True},
+                              "offerTags": [{"tag": "trial"}]}
+                  offer = call("POST", base, f"create {oid} offer", params={"offerId": oid, "regionsVersion.version": RV}, json=body)
+              print(f"  {plan} {oid} offer: {offer.get('state')}")
+              if offer.get("state") != "ACTIVE":
+                  call("POST", f"{base}/{oid}:activate", f"activate {oid}", json={"packageName": pkg, "productId": PRODUCT, "basePlanId": plan, "offerId": oid})
+          final = call("GET", f"{api}/subscriptions/{PRODUCT}", "read back")
+          for bp in final.get("basePlans", []):
+              nz = next((r["price"] for r in bp.get("regionalConfigs", []) if r["regionCode"] == "NZ"), None)
+              print(f"  {bp['basePlanId']}: {bp.get('state')}, NZ {nz}, {len(bp.get('regionalConfigs', []))} countries")

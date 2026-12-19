@@ -11,10 +11,8 @@ import java.io.File
 class AppStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "planner.json"))
     private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    // Public client key reused from the website with the owner's explicit approval.
-    val defaultLinzKey = context.assets.open("map-defaults.json").use {
-        JSONObject(it.readBytes().toString(Charsets.UTF_8)).getString("linzApiKey")
-    }
+    // The LINZ Basemaps key compiled in from the build's LINZ_API_KEY (users can override it).
+    val defaultLinzKey: String = nz.ridgeline.app.BuildConfig.LINZ_API_KEY
     var linzKey: String
         get() = preferences.getString("linzKey", defaultLinzKey) ?: defaultLinzKey
         set(value) { check(preferences.edit().putString("linzKey", value.trim()).commit()) { "Couldn't save settings" } }

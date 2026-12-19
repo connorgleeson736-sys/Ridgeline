@@ -23,7 +23,7 @@ def log(**v):print(json.dumps(v,separators=(',',':')),flush=True)
 def deps():return {p.name:digest(p.read_bytes())for p in [HERE/'config.json',HERE/'footprint.geojson',HERE/'blend-mask.png',ROOT/'public/assets/west-coast-mask.png',ROOT/'public/imagery.js']}
 RUN=digest(encoded({'schema':1,'version':CONFIG['version'],'dependencies':deps()}))
 MASK=Image.open(HERE/'blend-mask.png');X0,Y0,X1,Y1=CONFIG['maskBounds'];M=CONFIG['maskPixelsPerSourceTile']
-FOOT=json.loads((ROOT/'WEST_COAST_SURVEY_FOOTPRINTS.json').read_text());GAP=Image.open(ROOT/'public/assets/west-coast-mask.png').getchannel('A')
+FOOT=json.loads((ROOT/'docs/history/WEST_COAST_SURVEY_FOOTPRINTS.json').read_text());GAP=Image.open(ROOT/'public/assets/west-coast-mask.png').getchannel('A')
 SOURCE_KEYS=set(map(tuple,CONFIG['sourceTiles']));PARENTS={};current=SOURCE_KEYS
 for z in range(12,-1,-1):current={(x//2,y//2)for x,y in current};PARENTS[z]=sorted(current)
 def source_alpha(x,y):return MASK.transform((256,256),Image.Transform.EXTENT,((x-X0)*M,(y-Y0)*M,(x-X0+1)*M,(y-Y0+1)*M),resample=Image.Resampling.BILINEAR)
@@ -240,9 +240,9 @@ def finish(remote):
  assert len(tiles)==sum(map(len,PARENTS.values()))and all(set(v)=={'raw','natural'}for v in tiles.values())
  public={'version':CONFIG['version'],'run':RUN,'sourceZoom':13,'maximumZoom':12,'grade':'snow-v3','tiles':tiles}
  b=encoded(public);atomic(WORK/'tile-index.json',b);ref=remote.file(b,'application/json');remote.record('configs','final-index',{'index':ref,'run':RUN,'config':CONFIG,'dependencies':deps()})
- script='/* Verified persistent South Island overview ranges; see SOUTH_ISLAND_IMAGERY_STATUS.md. */\n(function(r){const data='+json.dumps(public,separators=(',',':'))+';if(typeof module!=="undefined")module.exports=data;else r.RidgeSouthOverviews=data;})(globalThis);\n';atomic(ROOT/'public/south-overviews.js',script.encode())
+ script='/* Verified persistent South Island overview ranges; see docs/history/SOUTH_ISLAND_IMAGERY_STATUS.md. */\n(function(r){const data='+json.dumps(public,separators=(',',':'))+';if(typeof module!=="undefined")module.exports=data;else r.RidgeSouthOverviews=data;})(globalThis);\n';atomic(ROOT/'public/south-overviews.js',script.encode())
  STATE['stage']='complete';STATE['index']=ref;checkpoint();remote.record('status','complete',{'run':RUN,'sources':len(STATE['sources']),'coordinates':len(tiles),'index':ref,'stage':'complete'})
- unique={r['sha256']:r for r in STATE['outputs'].values()};report={'run':RUN,'sourceTiles':len(STATE['sources']),'overviewCoordinates':len(tiles),'uniqueTileFiles':len(unique),'tileBytes':sum(v['bytes']for v in unique.values()),'persistentIndex':ref,'sourceZoom':13,'levels':list(PARENTS),'dependencies':deps(),'losslessRoundTripsVerified':True,'externalCheckpointBatches':len(STATE['batches']),'allOutputsPersistent':True,'scope':CONFIG['scope']};atomic(ROOT/'SOUTH_ISLAND_IMAGERY_VALIDATION.json',encoded(report));log(stage='complete',**report)
+ unique={r['sha256']:r for r in STATE['outputs'].values()};report={'run':RUN,'sourceTiles':len(STATE['sources']),'overviewCoordinates':len(tiles),'uniqueTileFiles':len(unique),'tileBytes':sum(v['bytes']for v in unique.values()),'persistentIndex':ref,'sourceZoom':13,'levels':list(PARENTS),'dependencies':deps(),'losslessRoundTripsVerified':True,'externalCheckpointBatches':len(STATE['batches']),'allOutputsPersistent':True,'scope':CONFIG['scope']};atomic(ROOT/'docs/history/SOUTH_ISLAND_IMAGERY_VALIDATION.json',encoded(report));log(stage='complete',**report)
 if __name__=='__main__':
  parser=argparse.ArgumentParser();parser.add_argument('--stage',choices=['all','fetch','build','restore'],default='all');parser.add_argument('--workers',type=int,default=96);args=parser.parse_args()
  attrs=termios.tcgetattr(0)if sys.stdin.isatty()else None
@@ -258,7 +258,7 @@ if __name__=='__main__':
  with tarfile.open(fileobj=archive,mode='w:gz')as t:
   for p in sorted(HERE.glob('*')):
    if p.is_file():t.add(p,arcname='scripts/imagery/south-island/'+p.name)
-  for p in [ROOT/'public/imagery.js',ROOT/'public/assets/west-coast-mask.png',ROOT/'WEST_COAST_SURVEY_FOOTPRINTS.json']:t.add(p,arcname=str(p.relative_to(ROOT)))
+  for p in [ROOT/'public/imagery.js',ROOT/'public/assets/west-coast-mask.png',ROOT/'docs/history/WEST_COAST_SURVEY_FOOTPRINTS.json']:t.add(p,arcname=str(p.relative_to(ROOT)))
  code=remote.file(archive.getvalue(),'application/x-tar');remote.record('configs','runnable-code',{'run':RUN,'archive':code})
  checkpoint();log(stage='persistent_start',run=RUN,code=code)
  try:

@@ -8,7 +8,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 ROOT=Path(__file__).resolve().parents[2]
 p=argparse.ArgumentParser();p.add_argument('--work',type=Path,required=True);w=p.parse_args().work
-r=json.loads((ROOT/'IMAGERY_REFRESH_VALIDATION.json').read_text());atlas=json.loads(re.search(r'const data=(.*);if\(typeof module',(ROOT/'public/gap-imagery-atlas.js').read_text())[1]);sizes={}
+r=json.loads((ROOT/'docs/history/IMAGERY_REFRESH_VALIDATION.json').read_text());atlas=json.loads(re.search(r'const data=(.*);if\(typeof module',(ROOT/'public/gap-imagery-atlas.js').read_text())[1]);sizes={}
 for q in r['verifiedNewPatches']:sizes[(q['x'],q['y'])]=sizes.get((q['x'],q['y']),0)+q['pixels']
 chosen=[]
 for k in sorted(sizes,key=sizes.get,reverse=True):

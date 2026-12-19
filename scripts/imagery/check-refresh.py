@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parents[2]
 p=argparse.ArgumentParser();p.add_argument('--work',type=Path,required=True);w=p.parse_args().work
 read=lambda s:json.loads(re.search(r'const data=(.*);if\(typeof module',s)[1])
 atlas=read((ROOT/'public/gap-imagery-atlas.js').read_text());old=read(subprocess.check_output(['git','show','c59d919d1577de82f0b8a03e5723e1fb5931c2ad:public/gap-imagery-atlas.js'],cwd=ROOT,text=True))
-report=json.loads((ROOT/'IMAGERY_REFRESH_VALIDATION.json').read_text());assert report['sourceIDsUnchanged'];checked=0;added=0;fine_checked=0;emitted={}
+report=json.loads((ROOT/'docs/history/IMAGERY_REFRESH_VALIDATION.json').read_text());assert report['sourceIDsUnchanged'];checked=0;added=0;fine_checked=0;emitted={}
 for name,digest in report['sources'].items():assert hashlib.sha256((w/'source'/name).read_bytes()).hexdigest()==digest,name
 for key,e in atlas['entries'].items():
  x,y=key.split('/');a=np.array(Image.open(ROOT/'public'/e['maskURL'].lstrip('/')));mask=a[:,:,3]>0;emitted[(int(x),int(y))]=mask;assert set(np.unique(a[:,:,3]))<={0,255}

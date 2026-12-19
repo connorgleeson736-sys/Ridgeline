@@ -40,4 +40,4 @@ for row in atlas['coarse'].values():
 for p in (ROOT/'public/assets/gap-imagery-v1').glob('*.png'):
  if '/assets/gap-imagery-v1/'+p.name not in allpaths:p.unlink()
 report={'hardBinaryMaskTiles':len(entries),'maskedPixelsAtZ13':maskPixels,'sampleAlpha':samples,'fineAndWaterControlsUnchanged':True,'measuredFinePixelsChanged':fineOverlap,'oldFeatherPixelsLeftUncovered':missing,'coarseOverlayTiles':len(atlas['coarse']),'sourceAssets':len(allpaths),'sourceAssetBytes':sum((ROOT/'public'/u.lstrip('/')).stat().st_size for u in allpaths),'noFeatheringOrColourOffsets':True,'protectedCookRadiusMetres':1100,'caveat':'Footprints and native z13 mask grid are approximate, not subpixel survey cutlines. Coarse imagery uses standard area downsampling, not a geographic feather band.'}
-(ROOT/'GAP_MASK_VALIDATION.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report))
+(ROOT/'docs/history/GAP_MASK_VALIDATION.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report))

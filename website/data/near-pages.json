@@ -1,0 +1,212 @@
+{
+ "//": "Walks-near pages (lib/seo-pages.mjs): each town’s walks picked by hand (Search Console interest, a spread of lengths), in the order listed. Groups: short, half, full, overnight. image: the walk whose 3D picture is the page’s preview.",
+ "pages": [
+  {
+   "slug": "wellington",
+   "place": "Wellington",
+   "region": "Wellington/Kapiti",
+   "sub": "13 walks within 90 minutes",
+   "groups": {
+    "short": [
+     "bc42b0c1-471b-4a4e-844e-316e44652491",
+     "7ea0377b-9fd5-4279-91ac-f5e59b3718cc",
+     "bfe1b5d8-f688-48cc-bc91-7d22ce44a304",
+     "c22cdf35-6700-46d3-b503-45f1c435751b"
+    ],
+    "half": [
+     "ca2de93a-f24b-4c2b-bc77-3f4cbcf0af34",
+     "2fc3cc38-4d01-4eb0-8a2f-57968bfecc58",
+     "1b51bb2e-8aa0-4564-9207-12a4ef15b8d9",
+     "093f6192-5ebc-4511-bfe6-8b9f87c1eca6"
+    ],
+    "full": [
+     "885769f9-ea1d-44c5-9dc1-bffa4c931df4",
+     "62799309-49bd-44ed-b1c0-645d3bd19f86",
+     "b39258e6-86bf-4cef-a35d-9f6e18bcfe3f"
+    ],
+    "overnight": [
+     "01f85cb8-133e-413d-939b-0d9ba340d1e9",
+     "8b0a3c6c-2f21-497b-8ad3-6715b5d206d0"
+    ]
+   },
+   "image": "ca2de93a-f24b-4c2b-bc77-3f4cbcf0af34"
+  },
+  {
+   "slug": "queenstown",
+   "place": "Queenstown",
+   "region": "Otago",
+   "sub": "13 walks within 90 minutes",
+   "groups": {
+    "short": [
+     "0e9c86e5-dd6e-4ed1-b5f6-76a0f1ac6779",
+     "4b62425b-2330-4f29-951a-1adc3da73f1c",
+     "963e139d-dd6c-41d7-baf5-06628da1cd9b",
+     "b3e33c02-1732-4820-8715-4c7b9e337bd4"
+    ],
+    "half": [
+     "2a54f005-645d-40f7-9076-1bf63cf13892",
+     "118c89c2-59ca-4c21-86fd-43fd230e41b1",
+     "1852728e-873e-40cb-b6c9-6946e33d6d6a",
+     "8a19e795-f5a6-4dbd-9546-9b6da6e795b4"
+    ],
+    "full": [
+     "7a9c364e-36aa-4b4b-af32-dcdfeda9ebd1",
+     "5313e49c-acb3-40a3-926a-974a940b7880"
+    ],
+    "overnight": [
+     "69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25",
+     "cb036644-8249-42e1-9485-4614f7cdcc1d",
+     "e57f2343-e606-41ff-9ccc-9c8cc0df1824"
+    ]
+   },
+   "image": "7a9c364e-36aa-4b4b-af32-dcdfeda9ebd1"
+  },
+  {
+   "slug": "wanaka",
+   "place": "Wānaka",
+   "region": "Otago",
+   "sub": "13 walks within an hour",
+   "groups": {
+    "short": [
+     "e6051275-3131-427e-bb45-fc69297b7470",
+     "6bb98792-c8ac-4645-a1de-8a890cdfb92a",
+     "e39fa97d-0a2e-4f3b-bdd5-f49d51a4193d",
+     "3943c733-04f5-45e7-9c57-8060d080fa96"
+    ],
+    "half": [
+     "5d3d49c6-4eb8-4051-b44b-7ad1c15f1030",
+     "93ed7d16-981f-4cf4-b015-2c3532b2a42e",
+     "c30efd97-d798-400a-bc21-7bf68d270291"
+    ],
+    "full": [
+     "c073dc44-e9aa-4c36-9b8a-75cb8365f047",
+     "dddfd1ed-2f58-4cda-b946-3b334c2d0bc6",
+     "6246cb9a-5521-4d6c-8100-106c410b2674"
+    ],
+    "overnight": [
+     "89236607-19b6-4563-8a2a-8f4db9968baa",
+     "515e0210-ba1a-4750-8297-a892aba9a23e",
+     "ed5c6c86-6448-4030-8f39-04c3e0bbc7c4"
+    ]
+   },
+   "image": "c073dc44-e9aa-4c36-9b8a-75cb8365f047"
+  },
+  {
+   "slug": "hamilton",
+   "place": "Hamilton",
+   "region": "Waikato",
+   "sub": "13 walks within 90 minutes",
+   "groups": {
+    "short": [
+     "c786d238-7d0d-45a0-b3a2-ef97c94509aa",
+     "1864ccfc-c370-4b8b-93de-2f2d5e512ee0",
+     "b5fdb7c4-d784-4553-ae6c-cc2828026433",
+     "d1eed0ac-a9da-42b6-8a71-4effaffa31b7"
+    ],
+    "half": [
+     "85e134d9-25da-44be-b993-4294a59863cc",
+     "0788613a-2634-4de6-91fd-323094a956a0",
+     "0c42aa02-3b23-4767-94ac-ff7a47a51c10",
+     "bc814e56-314b-4164-bfc0-c1f2dc7c223e"
+    ],
+    "full": [
+     "13ba6a5c-a416-431f-98be-a431b0b99372",
+     "07218a83-74f1-4336-b40c-6a0ac51dfe58",
+     "3006ccc5-049f-48d2-85e8-aec75722beac",
+     "dfc73972-82e8-4055-83dc-7f99892521c3"
+    ],
+    "overnight": [
+     "badb6dfb-3663-4adb-87dc-81278c0b9a8f"
+    ]
+   },
+   "image": "85e134d9-25da-44be-b993-4294a59863cc"
+  },
+  {
+   "slug": "tauranga",
+   "place": "Tauranga",
+   "region": "Bay of Plenty",
+   "sub": "13 walks within an hour",
+   "groups": {
+    "short": [
+     "9aaba76c-9a42-4d68-9aec-13a8db147b42",
+     "bd34fd2a-c194-4cc3-be8b-dd68fc874706",
+     "1babf184-dd6c-412d-a914-39b5ef2d53ea",
+     "f7126dca-75cc-431d-bbe6-6d16c37b2f63"
+    ],
+    "half": [
+     "bc814e56-314b-4164-bfc0-c1f2dc7c223e",
+     "cd01c668-b886-40cb-b48e-c43e87366a44",
+     "ba96302c-7834-4dcc-ade6-22ee61e7c78b",
+     "0c42aa02-3b23-4767-94ac-ff7a47a51c10",
+     "6404b2da-6883-4b0c-920c-0b1296855bc2"
+    ],
+    "full": [
+     "2344c060-a583-4026-87a3-ef908099bb4e",
+     "f6152588-7714-4d41-b973-6a5e53fec510",
+     "dfc73972-82e8-4055-83dc-7f99892521c3"
+    ],
+    "overnight": [
+     "b0e4ebc2-40cc-4155-afcc-459ba51aacc0"
+    ]
+   },
+   "image": "bc814e56-314b-4164-bfc0-c1f2dc7c223e"
+  },
+  {
+   "slug": "arthurs-pass",
+   "place": "Arthur’s Pass",
+   "region": "Canterbury",
+   "sub": "13 walks within 45 minutes",
+   "groups": {
+    "short": [
+     "2452d706-2295-47a9-ad10-b87260381c79",
+     "6e24bb5d-2559-4a3c-a130-e7bb5de6135b",
+     "2c7841ec-7f2c-45ff-91a5-54936d435e7f",
+     "8eb7182a-4b27-4132-a286-f644c12b36f7"
+    ],
+    "half": [
+     "ab482f5e-3b21-4410-8f98-2ed9d10f61e5",
+     "eac55eb7-66da-43c7-98ad-97f594522d7e",
+     "41c0f59d-e996-4112-8f8c-5702a070dd03",
+     "64f78627-0a36-4c39-811d-448eaa089340"
+    ],
+    "full": [
+     "1b0f6eca-11f7-4167-b338-b2690262727e",
+     "29dad154-03ec-44f4-95b0-47fd69275177"
+    ],
+    "overnight": [
+     "d6315ace-97a1-4dd4-9a60-318add7a7b2d",
+     "84cebc4f-5598-4e44-ac48-c1f5eeafce26",
+     "8982ee4a-d20a-417e-9384-76c31d8cbfe8"
+    ]
+   },
+   "image": "1b0f6eca-11f7-4167-b338-b2690262727e"
+  },
+  {
+   "slug": "aoraki-mt-cook",
+   "place": "Aoraki/Mt Cook",
+   "region": "Canterbury",
+   "sub": "10 walks from the village",
+   "groups": {
+    "short": [
+     "208ac3b1-5ddb-4a20-bc1c-4eabcb983899",
+     "f107483d-c2b2-46bb-8355-ec7726357798",
+     "b015efb4-41d5-4e57-a498-fd937797d2b3",
+     "2a80f0c6-f250-404c-8578-7040fd02111b"
+    ],
+    "half": [
+     "45055658-49a3-4560-80a5-86c2e67a7d41",
+     "b9a9ecad-6526-4716-aad8-88b3a934a67f",
+     "09a56a56-c605-445d-855f-7d9259ca7884",
+     "d152632c-13e3-47ea-94cf-ef0a575c3bac"
+    ],
+    "full": [
+     "3a99949b-3fd9-492e-9970-90b59b345ba6"
+    ],
+    "overnight": [
+     "7d8f8b98-f8a9-468e-bf9b-871859ce8828"
+    ]
+   },
+   "image": "45055658-49a3-4560-80a5-86c2e67a7d41"
+  }
+ ]
+}

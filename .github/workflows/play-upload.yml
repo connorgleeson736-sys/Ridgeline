@@ -1,0 +1,51 @@
+# Uploads a signed Play bundle (the play-bundle artifact of an Android run) to a Play track
+# through the Google Play Developer API, using PLAY_SERVICE_ACCOUNT_JSON. The bundle carries
+# its R8 mapping and native debug symbols, so Play gets both with it.
+name: Play upload
+on:
+  workflow_dispatch:
+    inputs:
+      run_id: {description: 'Android run whose play-bundle artifact to upload', required: true}
+      track: {description: 'internal, alpha (closed), beta (open) or production', default: internal}
+      status: {description: 'completed (roll out) or draft', default: completed}
+  # First use, before this file is on the default branch: runs the defaults below.
+  push:
+    paths: [.github/workflows/play-upload.yml]
+permissions: {contents: read, actions: read}
+concurrency: {group: play-upload, cancel-in-progress: false}
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    env:
+      RUN_ID: ${{ inputs.run_id || '50180266637' }}
+      TRACK: ${{ inputs.track || 'internal' }}
+      STATUS: ${{ inputs.status || 'completed' }}
+      PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      PKG: nz.co.razorbackmaps
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: play-bundle, path: bundle, run-id: '${{ env.RUN_ID }}', github-token: '${{ github.token }}'}
+      - run: pip install -q google-auth requests && ls -la bundle
+      - shell: python
+        run: |
+          import glob, json, os, sys, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+          aab = glob.glob("bundle/*.aab")
+          if len(aab) != 1: sys.exit(f"expected one .aab, found {aab}")
+          creds = service_account.Credentials.from_service_account_info(json.loads(os.environ["PLAY_JSON"]), scopes=["https://www.googleapis.com/auth/androidpublisher"])
+          creds.refresh(Request()); H = {"Authorization": f"Bearer {creds.token}"}
+          pkg, track, status = os.environ["PKG"], os.environ["TRACK"], os.environ["STATUS"]
+          api = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{pkg}"
+          def ok(r, what):
+              if not r.ok: sys.exit(f"{what}: HTTP {r.status_code} {r.text[:500]}")
+              print(f"{what}: HTTP {r.status_code}"); return r.json() if r.content else {}
+          edit = ok(requests.post(f"{api}/edits", headers=H), "open edit")["id"]
+          with open(aab[0], "rb") as f:
+              b = ok(requests.post(f"https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/{pkg}/edits/{edit}/bundles?uploadType=media",
+                     headers={**H, "Content-Type": "application/octet-stream"}, data=f, timeout=900), "upload bundle")
+          code = b["versionCode"]; print("version code:", code)
+          rel = {"versionCodes": [str(code)], "status": status, "name": f"1.0.0 ({code})"}
+          ok(requests.put(f"{api}/edits/{edit}/tracks/{track}", headers=H, json={"track": track, "releases": [rel]}), f"set {track} track")
+          ok(requests.post(f"{api}/edits/{edit}:commit", headers=H), "commit")
+          print(f"Uploaded {code} to {track} ({status}).")

@@ -1,0 +1,39 @@
+# Google Play: replaces one line (here: puts the original website line back) of the en-AU full description (the website line), leaving
+# the rest of the listing as it is. Opens an edit, patches the listing, commits.
+name: Play description line
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths: [.github/workflows/play-description.yml]
+permissions: {contents: read}
+jobs:
+  edit:
+    runs-on: ubuntu-latest
+    env:
+      PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      PKG: nz.co.razorbackmaps
+      OLD: "Plan on the big screen at razorbackmaps.co.nz, then take it into the hills with the app."
+      NEW: "Explore the map free in your browser at razorbackmaps.co.nz."
+    steps:
+      - run: pip install -q google-auth requests
+      - shell: python
+        run: |
+          import json, os, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+          creds = service_account.Credentials.from_service_account_info(json.loads(os.environ["PLAY_JSON"]), scopes=["https://www.googleapis.com/auth/androidpublisher"])
+          creds.refresh(Request()); H = {"Authorization": f"Bearer {creds.token}"}
+          base = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{os.environ['PKG']}"
+          eid = requests.post(f"{base}/edits", headers=H).json()["id"]
+          done = False
+          for l in requests.get(f"{base}/edits/{eid}/listings", headers=H).json().get("listings", []):
+              d = l.get("fullDescription", "")
+              if os.environ["OLD"] in d:
+                  r = requests.patch(f"{base}/edits/{eid}/listings/{l['language']}", headers=H, json={"fullDescription": d.replace(os.environ["OLD"], os.environ["NEW"])})
+                  print(l["language"], "description:", r.status_code, r.text[:300] if r.status_code >= 300 else ""); done = done or r.status_code < 300
+              else: print(l["language"], "website line not found; left as it is")
+          if done:
+              r = requests.post(f"{base}/edits/{eid}:commit", headers=H); print("commit:", r.status_code, r.text[:400] if r.status_code >= 300 else "")
+              if r.status_code >= 300: raise SystemExit(1)
+          else: requests.delete(f"{base}/edits/{eid}", headers=H); print("nothing changed")
