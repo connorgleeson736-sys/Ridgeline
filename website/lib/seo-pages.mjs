@@ -71,7 +71,7 @@ const crumbsNav = (items) => `<nav class="crumbs" aria-label="Breadcrumb"><ol>${
  * Until the map has loaded and opened the place, the text is shown on its own, as the
  * panel (heading, breadcrumbs and summary first), so it is read without the 3D map. */
 let mapTemplate = '';
-function mapPage({ path, title, description, h1, shareTitle = h1, jsonld, open, view, panel, panelTitle = '', article, crumbs, sub = '', summary = '', image = '', fetches = [] }) {
+function mapPage({ path, title, description, h1, shareTitle = h1, jsonld, open, view, panel, panelTitle = '', article, crumbs, sub = '', summary = '', image = '', fetches = [], noindex = false }) {
   let html = mapTemplate;
   const swap = (from, to) => { if (!html.includes(from)) throw new Error(`map page template: ${from}`); html = html.replace(from, to); };
   swap(/<title>[^<]*<\/title>/.exec(html)?.[0] || '<title>', `<title>${esc(title)}</title>`);
@@ -85,6 +85,8 @@ function mapPage({ path, title, description, h1, shareTitle = h1, jsonld, open, 
   if (/^https:\/\//.test(image)) swap('<meta property="og:image" content="{{site.domain}}/img/promo/og.jpg">', `<meta property="og:image" content="${esc(image)}">\n<meta name="twitter:image" content="${esc(image)}">`);
   // What opening the place needs, asked for with the page (not once the map's scripts have
   // run): the map's own requests for the same URLs take these.
+  // Kept out of search (still linked and open to visitors): the build leaves it out of the sitemap.
+  if (noindex) swap('</head>', '<meta name="robots" content="noindex, follow">\n</head>');
   if (fetches.length) swap('</head>', `${fetches.map((u) => `<link rel="preload" href="${esc(u)}" as="fetch" crossorigin>`).join('\n')}\n</head>`);
   swap('</head>', `<script type="application/ld+json">${JSON.stringify(jsonld).replace(/</g, '\\u003c').replace(/\{\{/g, '{\\u007b')}</script>\n</head>`);
   swap('<body class="map-page">', `<body class="map-page" data-open="${esc(open)}" data-view="${esc(view)}" data-panel="${esc(panel)}"${panelTitle ? ` data-panel-title="${esc(panelTitle)}"` : ''}>`);
@@ -116,6 +118,9 @@ export function buildSeoPages({ here, appAssets, domain, mapHtml, tilesUrl = '' 
   const facts0 = existsSync(join(here, 'data/walk-facts.json')) ? JSON.parse(readFileSync(join(here, 'data/walk-facts.json'), 'utf8')) : {};
   const compiled = JSON.parse(readFileSync(join(appAssets, 'walks/walks.json'), 'utf8')).walks;
   const ta = existsSync(join(here, 'data/te-araroa.json')) ? JSON.parse(readFileSync(join(here, 'data/te-araroa.json'), 'utf8')) : null;
+  // Huts Google has shown in search (Search Console, December 2026): kept in search
+  // whatever their page holds.
+  const hutSeen = new Set(existsSync(join(here, 'data/hut-seen.json')) ? JSON.parse(readFileSync(join(here, 'data/hut-seen.json'), 'utf8')) : []);
   const hutPages = existsSync(join(here, 'data/hut-pages.json')) ? JSON.parse(readFileSync(join(here, 'data/hut-pages.json'), 'utf8')) : {};
   // The walks drawn in 3D (tools/walk-shots.mjs, uploaded to the tiles bucket under walk-shots/).
   const shotsFile = join(here, 'data/walk-shots.json');
@@ -274,6 +279,9 @@ ${hutsNear.length ? `<h3>Huts nearby</h3>${linkList(hutsNear.map(([h, d]) => `<l
     if (h.ta) about += ` Te Araroa passes it at km ${Math.round(h.ta.km)}, in <a href="${taUrl(h.ta.section)}">${esc(h.ta.section.name)}</a>.`;
     const desc = `${h.name}${where ? `, ${where}` : ''}: ${h.bookable ? 'bookable DOC hut' : 'DOC hut'}${h.walks.length ? ` on ${the(h.walks[0].name)}` : ''}. Location, facilities, walks to it and huts nearby, in 3D.`;
     const hutIntro = hutPages[/\/link\/([0-9a-fA-F]{32})\./.exec(h.link || '')?.[1]?.toLowerCase()] || '';
+    // The thinnest huts (no walk, no Te Araroa, a line or less from DOC) are kept out of
+    // search: hundreds of near-identical pages weigh on how search engines judge the site.
+    const thin = !h.walks.length && !h.ta && hutIntro.split(/\s+/).filter(Boolean).length < 15 && !hutSeen.has(h.slug);
     const article = `${hutIntro ? `<p class="intro">${esc(hutIntro)}</p>` : ''}<h3>About ${esc(h.name)}</h3><p>${about}</p>
 ${facts([['Booking', h.bookable ? 'Bookable – book with DOC' : 'Not bookable (first come, first served)'], ['Facilities', esc(h.facilities)], ['Location', `${h.point[1].toFixed(5)}, ${h.point[0].toFixed(5)}`]])}
 ${h.walks.length ? `<h3>Walks to the hut</h3>${linkList(h.walks.map((w) => `<li><a href="${walkUrl(w)}">${esc(w.name)}</a>${w.time ? ` <span class="muted">${esc(w.time)}</span>` : ''}</li>`))}` : ''}
@@ -282,7 +290,7 @@ ${walksNear.length ? `<h3>Walks nearby</h3>${linkList(walksNear.map(([w, d]) => 
 <p class="fine">Hut details from DOC (CC BY 4.0).${h.link ? ` <a href="${esc(h.link)}" rel="noopener">DOC's page for this hut, with bookings and alerts ↗</a> ·` : ''}</p>`;
     out.push({ rel: `huts/${h.slug}/index.html`, html: mapPage({
       path: hutUrl(h), title: `${h.name}${h.region ? `, ${h.region}` : ''} – hut, map and walks | Razorback Maps`, description: desc, h1: h.name, image: (h.thumb || '').replace('/thumbs/large/', '/thumbs/hero/'), // 1066×600, not 220×140
-      open: `h=${h.point[1]},${h.point[0]},${encodeURIComponent(h.name)}`, view: viewOf(null, h.point, 13.5), panel: 'hut', article,
+      open: `h=${h.point[1]},${h.point[0]},${encodeURIComponent(h.name)}`, view: viewOf(null, h.point, 13.5), panel: 'hut', article, noindex: thin,
       crumbs: [['Razorback Maps', '/'], ...regionCrumb(h.region), [h.name, hutUrl(h)]],
       sub: [h.bookable ? 'Bookable DOC hut' : 'DOC hut', where].filter(Boolean).join(' · '),
       jsonld: { '@context': 'https://schema.org', '@graph': [

@@ -102,7 +102,9 @@ function pixelRatio(zoom) {
   if (lowPower) return 1;
   if (settings.base === 'topo') return Math.max(1, Math.min(dpr, 3, Math.sqrt(8_000_000 / (w * h))));
   if (phone) return Math.max(1, Math.min(dpr, 2.5, Math.sqrt(6_000_000 / (w * h))));
-  return Math.max(1, Math.min(dpr, 2, sharp ? 2 : 1.5, Math.sqrt((sharp ? 6_000_000 : 2_800_000) / (w * h))));
+  // A computer: the screen's density up to 2×, within a budget of drawn pixels (a
+  // 1440×900 screen gets 2× at every zoom; a 2560×1440 one 1.5× zoomed out, 1.9× close in).
+  return Math.max(1, Math.min(dpr, 2, Math.sqrt((sharp ? 14_000_000 : 8_000_000) / (w * h))));
 }
 
 // ---- Where to start: a link, else where you were, else Aoraki ----
@@ -129,7 +131,10 @@ async function main() {
   // default for "Topo50 from zoom" (a raster source asks for round(zoom + log2(512 / size))).
   autoTopoSwitch = Math.round((12.5 - Math.log2(512 / topoSize)) * 10) / 10;
   const promoSize = promo ? Math.max(64, Math.round(256 / Math.min(dpr, 4))) : undefined;
-  const style = build({ topography, settings, dark: dark.matches, fine: phone, topoSize: promoSize || topoSize, topoSwitch: topoSwitch(), imageSize: promoSize });
+  // Aerial imagery to match the screen too: a 2× computer screen asks for tiles a zoom
+  // finer than a 1× one (as NZ Topo does); phones half a zoom finer (style.js).
+  const imageSize = promoSize || (phone ? undefined : topoSize < 256 ? topoSize : undefined);
+  const style = build({ topography, settings, dark: dark.matches, fine: phone, topoSize: promoSize || topoSize, topoSwitch: topoSwitch(), imageSize });
   const map = new MapLibre({
     container: 'map',
     style,
@@ -141,7 +146,7 @@ async function main() {
     pixelRatio: pixelRatio(view.zoom),
     // Tiles kept after they leave the view, per source, by the device's memory
     // (the app's RAM budget): panning back shows them at once.
-    maxTileCacheSize: promo ? 4000 : saveData ? 120 : memory <= 2 ? 160 : memory <= 4 ? 360 : 640,
+    maxTileCacheSize: promo ? 4000 : saveData ? 120 : memory <= 2 ? 160 : memory <= 4 ? 360 : imageSize ? 1600 : 640,
     maxTileCacheZoomLevels: 8,
     cancelPendingTileRequestsWhileZooming: false,
     centerClampedToGround: true,

@@ -378,6 +378,7 @@ const nextDates = {}, today = new Date().toISOString().slice(0, 10);
 const xml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const entries = pages.filter((p) => !p.startsWith('404')).map((p) => {
   const html = readFileSync(join(out, p), 'utf8');
+  if (html.includes('<meta name="robots" content="noindex')) return null;
   // Its own content only (title, description, picture, text): not the site's scripts and styles.
   const own = [/<title>[\s\S]*?<\/title>/, /<meta name="description"[^>]*>/, /<meta property="og:image"[^>]*>/, /<script type="application\/ld\+json">[\s\S]*?<\/script>/, /<article id="place-text"[\s\S]*<\/article>/]
     .map((re) => re.exec(html)?.[0] || '').join('\n').replace(/\/(js|css|data)\/[0-9a-f]{10}\//g, '/$1/');
@@ -393,7 +394,7 @@ const entries = pages.filter((p) => !p.startsWith('404')).map((p) => {
   return `  <url><loc>${xml(SITE.domain + '/' + p.replace(/index\.html$/, ''))}</loc>${keepDates && date ? `<lastmod>${date}</lastmod>` : ''}${ownImage ? `<image:image><image:loc>${xml(ownImage)}</image:loc></image:image>` : ''}</url>`;
 });
 if (keepDates) writeFileSync(datesFile, JSON.stringify(nextDates, null, 0).replace(/\],"/g, '],\n"') + '\n');
-writeFileSync(join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${entries.join('\n')}\n</urlset>\n`);
+writeFileSync(join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${entries.filter(Boolean).join('\n')}\n</urlset>\n`);
 // NOINDEX=1: a test copy (pages.dev) that search engines leave alone.
 writeFileSync(join(out, 'robots.txt'), process.env.NOINDEX ? 'User-agent: *\nDisallow: /\n' : `User-agent: *\nAllow: /\nSitemap: ${SITE.domain}/sitemap.xml\n`);
 console.log(JSON.stringify({ pages: pages.length, js: jsVersion, css: cssVersion, walks: Object.keys(meta).length, overviewTiles: Object.keys(overview.tiles).length, coarse: Object.keys(overview.coarse).length, esri, overviewCorrected, esriKeyed: esri && !!esriKey, tilesPath: overviewTiles }));

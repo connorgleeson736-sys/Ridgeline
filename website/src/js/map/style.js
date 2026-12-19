@@ -138,7 +138,7 @@ function buildStyle({ topography, settings, dark, fine = false, topoSize = 256, 
     sky: sky(dark),
     sources: {
       // Overview imagery for zooms 5–12 (the app's, averaged from LINZ's zoom-13 photography), LINZ beyond.
-      aerial: { type: 'raster', tiles: [aerialTiles(settings.natural)], tileSize: imageSize, maxzoom: 19, bounds: [160, -53, 185, -28], attribution: config.esri ? `${LINZ_ATTRIBUTION} · gaps: ${ESRI_ATTRIBUTION}` : LINZ_ATTRIBUTION },
+      aerial: { type: 'raster', tiles: [aerialTiles(settings.natural)], tileSize: imageSize, maxzoom: 20, bounds: [160, -53, 185, -28], attribution: config.esri ? `${LINZ_ATTRIBUTION} · gaps: ${ESRI_ATTRIBUTION}` : LINZ_ATTRIBUTION },
       // Coarse covers, always resident under each base (the app's and the old website's
       // coarse cover): where finer tiles have not arrived, slightly blurred imagery shows
       // instead of a gap. A few tiles per view, from the same cached URLs.
