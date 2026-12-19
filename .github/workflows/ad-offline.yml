@@ -51,6 +51,7 @@ jobs:
         env:
           GPX: native-wgpu/tools/ad-offline-route.gpx
           DEMO: "1"
+          NAME: Mt Aspiring
         with:
           api-level: 34
           arch: x86_64
@@ -71,7 +72,7 @@ jobs:
           import glob,os
           from PIL import Image
           for f in sorted(glob.glob('footage/frames/*.png')):
-              Image.open(f).convert('RGB').save(f[:-4]+'.jpg',quality=95); os.remove(f)
+              Image.open(f).convert('RGB').save(f[:-4]+'.jpg',quality=92); os.remove(f)
           "
           du -sh footage
       - uses: actions/upload-artifact@v4

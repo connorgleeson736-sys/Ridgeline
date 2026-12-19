@@ -79,6 +79,13 @@ for i in $(seq 1 40); do cap --es path ready; sleep 1; caplog "ready true" >/dev
 sleep 25; caplog "placed|ready" | tail -3
 diag 08-placed; keepui 08-placed
 tapon eq "Detailed detail" && sleep 2
+# The download's name (off camera, before the footage): the route's mountain, the keyboard then away.
+if [ -n "${NAME:-}" ]; then
+  tapon eq "Name (optional)" && sleep 1.5
+  adb shell input text "$(printf %s "$NAME" | sed 's/ /%s/g')"; sleep 1
+  adb shell dumpsys input_method | grep -q "mInputShown=true" && adb shell input keyevent 4; sleep 1.5
+  diag 09a-named
+fi
 diag 09-detail; keepui 09-detail
 
 # Where the route is on screen (the app's own perspective and ground pick); the camera then
@@ -159,8 +166,8 @@ adb shell input motionevent UP $x $y
 for i in $(seq 1 14); do frame - - painted; sleep 0.15; done
 keepui 10-painted
 # The estimate, then Download once the app allows it.
-for i in $(seq 1 60); do grep -aq 'text="Download"[^>]*enabled="true"' "$OUT/.ui.xml" && break; frame - - painted; sleep 0.4; dump; done
-grep -aq 'text="Download"[^>]*enabled="true"' "$OUT/.ui.xml" && echo "download enabled" || echo "download still disabled"
+for i in $(seq 1 60); do grep -aq 'text="About ' "$OUT/.ui.xml" && break; frame - - painted; sleep 0.4; dump; done
+for i in 1 2 3 4; do frame - - painted; sleep 0.3; done
 keepui 10b-ready
 # Download, and its progress (and whatever it asks first, tapped through).
 p=$(find eq "Download")
