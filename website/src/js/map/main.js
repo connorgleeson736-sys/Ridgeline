@@ -22,6 +22,7 @@ import { attach as attachPlanner } from './planner.js';
 import { attach as attachSearch } from './search.js';
 import { attach as attachTrackpad } from './trackpad.js';
 import { Sheet } from './sheet.js';
+import { showNear } from './near.js';
 import { SidePanel } from './side.js';
 import { openWalk, openTrack, openHut, openHunting, openTeAraroa, openTeAraroaPlace, openTeAraroaStop, openTeAraroaShop, pickOnTeAraroa } from './details.js';
 import * as teAraroa from './te-araroa.js';
@@ -32,10 +33,10 @@ import { el, icon, store, toast } from './ui.js';
 import { dataUrl } from './data-url.js';
 
 // A walk, hut or Te Araroa page's text: folded in one small closed row at its panel's foot
-// (a region's text is its whole panel). css/map.css keeps it off the map while the map loads.
+// (a region's or walks-near page's text is its whole panel). css/map.css keeps it off the map while the map loads.
 {
   const b = document.body.dataset, text = document.getElementById('place-text');
-  if (text && b.panel && b.panel !== 'region') {
+  if (text && b.panel && b.panel !== 'region' && b.panel !== 'near') {
     const fold = document.createElement('details'), more = document.createElement('summary');
     fold.className = 'place-more';
     more.textContent = `More about this ${b.panel === 'te-araroa' ? 'section' : b.panel}`;
@@ -71,8 +72,10 @@ const dark = matchMedia('(prefers-color-scheme: dark)');
 /** A finger (touch) or a mouse: tap targets are sized for it. */
 const coarse = matchMedia('(pointer: coarse)').matches;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULTS = { base: 'aerial', natural: true, threeD: true, relief: 1, names: true, peaks: true, roads: true, tracks: true, huts: true, contours: false, hunting: false, teAraroa: true };
+const DEFAULTS = { base: 'aerial', natural: true, threeD: true, relief: 1, names: true, peaks: true, roads: true, tracks: true, huts: true, contours: false, hunting: false, teAraroa: false };
 const settings = { ...DEFAULTS, ...store.get('settings', {}) };
+// Te Araroa was on by default (saved with the rest of the settings): off, once, for everyone.
+if (!store.get('taDefaultOff')) { settings.teAraroa = false; store.set('taDefaultOff', 1); if (store.get('settings')) store.set('settings', settings); }
 // The Satellite map (Esri's World Imagery as the whole map) is no longer offered: a saved
 // choice of it opens as LINZ aerial, whose gaps Esri still fills (build ESRI_IMAGERY=1).
 if (settings.base === 'satellite') settings.base = 'aerial';
@@ -282,6 +285,18 @@ async function main() {
       sheet.open({ kind: 'region', title: document.body.dataset.panelTitle || 'Region', subtitle: 'DOC region', render: () => {} });
       // Its walks and huts framed beside the panel, as a walk's line is.
       if (m[2]) requestAnimationFrame(() => fitBox([+m[2], +m[3], +m[4], +m[5]]));
+    }
+    // A walks-near page: its walks numbered on the map beside its list (js/map/near.js).
+    else if ((m = /[#&]nr=([a-z0-9-]+)(?:\/(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+))?/.exec(hash)) && document.body.dataset.panel === 'near') {
+      const box = m[2] ? [+m[2], +m[3], +m[4], +m[5]] : null;
+      const subtitle = document.querySelector('#place-text .place-sub')?.textContent || '';
+      sheet.open({ kind: 'near', title: document.body.dataset.panelTitle || 'Walks', subtitle, render: (body, alive, { restored } = {}) => {
+        // Framed again once the panel has slid up (on phones it covers the lower half).
+        let again = 0;
+        if (box && !restored) { requestAnimationFrame(() => fitBox(box)); again = setTimeout(() => { if (alive() && !map.isMoving()) fitBox(box); }, 700); }
+        const done = showNear(ctx);
+        return () => { clearTimeout(again); done(); };
+      } });
     }
     else if ((m = /[#&]h=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),([^&]*)/.exec(hash))) {
       const p = [+m[2], +m[1]];

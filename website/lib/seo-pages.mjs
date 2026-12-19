@@ -348,12 +348,16 @@ ${alternatives.length ? `<h3>Alternatives</h3>${linkList(alternatives.map(sectio
   }
 
   // ---- Regions ----
+  // A region's walks-near pages, linked first on its page.
+  const nearFile = join(here, 'data/near-pages.json');
+  const nearPages = existsSync(nearFile) ? JSON.parse(readFileSync(nearFile, 'utf8')).pages : [];
+  for (const pg of nearPages) { const r = regions.get(pg.region); if (r) r.near = [...(r.near || []), [`Walks near ${pg.place}`, `/walks-near/${pg.slug}/`]]; }
   for (const r of [...regions.values()].sort((a, b) => a.name.localeCompare(b.name))) {
     const rw = [...r.walks].sort((a, b) => a.name.localeCompare(b.name)), rh = [...r.huts].sort((a, b) => a.name.localeCompare(b.name));
     const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const about = `${r.name} on the 3D topo map: ${[rw.length ? counted(rw.length, 'DOC walk', 'DOC walks') : '', rh.length ? counted(rh.length, 'DOC hut', 'DOC huts') : ''].filter(Boolean).join(' and ')}. Each opens on the map with its distance, climb, elevation profile and the huts along the way.`;
     const pts = [...rh.map((h) => h.point), ...rw.map((w) => w.point).filter(Boolean)];
-    const article = `<h3>About ${esc(r.name)}</h3><p>${esc(about)}</p>
+    const article = `${(r.near || []).map(([t, u]) => `<p><a href="${u}">${esc(t)}</a></p>`).join('')}<h3>About ${esc(r.name)}</h3><p>${esc(about)}</p>
 ${rw.length ? `<h3>Walks in ${esc(r.name)}</h3>${linkList(rw.map((w) => `<li><a href="${walkUrl(w)}">${esc(w.name)}</a>${[w.distance, w.time].filter(Boolean).length ? ` <span class="muted">${esc([w.distance, w.time].filter(Boolean).join(' · '))}</span>` : ''}</li>`))}` : ''}
 ${rh.length ? `<h3>Huts in ${esc(r.name)}</h3>${linkList(rh.map((h) => `<li><a href="${hutUrl(h)}">${esc(h.name)}</a>${h.bookable ? ' <span class="muted">bookable</span>' : ''}</li>`))}` : ''}
 <p class="fine">Walk and hut details from DOC (CC BY 4.0).</p>`;
@@ -368,6 +372,62 @@ ${rh.length ? `<h3>Huts in ${esc(r.name)}</h3>${linkList(rh.map((h) => `<li><a h
       jsonld: { '@context': 'https://schema.org', '@graph': [
         { '@type': 'Place', name: r.name, url: `${D}${regionUrl(r)}`, description: about, containedInPlace: { '@type': 'Country', name: 'New Zealand' } },
         crumbList([['Razorback Maps', `${D}/`], [r.name, `${D}${regionUrl(r)}`]])] } }) });
+  }
+
+  // ---- Walks near a town (data/near-pages.json: picked by hand) ----
+  // The walks numbered on the map (js/map/near.js draws them from the page's own data)
+  // and listed in its panel, by length.
+  const walkByGuid = new Map(walks.map((w) => [w.guid, w]));
+  const NEAR_GROUPS = { short: 'Short', half: 'Half day', full: 'Full day', overnight: 'Overnight' };
+  // A line with fewer points (about 15 m off at most), for drawing at town scale.
+  const thin = (line, tol = 0.00015) => {
+    if (line.length < 3) return line;
+    const keep = new Uint8Array(line.length); keep[0] = keep[line.length - 1] = 1;
+    const stack = [[0, line.length - 1]];
+    while (stack.length) {
+      const [a, b] = stack.pop(); let best = 0, at = -1;
+      const [ax, ay] = line[a], [bx, by] = line[b], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+      for (let i = a + 1; i < b; i++) {
+        const [px, py] = line[i], t = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+        const d = Math.hypot(px - ax - t * dx, py - ay - t * dy);
+        if (d > best) { best = d; at = i; }
+      }
+      if (best > tol) { keep[at] = 1; stack.push([a, at], [at, b]); }
+    }
+    return line.filter((_, i) => keep[i]).map(([x, y]) => [+x.toFixed(5), +y.toFixed(5)]);
+  };
+  const shortTime = (t) => (String(t || '').replace(/\s+/g, ' ').replace(/\bhrs?\b/g, 'h').replace(/\s*[-–]\s*/g, '–').match(/^[\d.–]+ (?:h(?: \d+ min)?|min|days?)/) || [''])[0];
+  const shortDistance = (w) => (/\btracks\b/i.test(w.name) ? 'Several tracks' : String(w.distance || (w.length ? `${(w.length / 1000).toFixed(1)} km` : '')).replace(/\s*\(.*?\)/g, '').replace(/ (return|via|from|to)\b.*$/, '').trim());
+  // "Easy to intermediate walking track" → "Easy–intermediate"; "Easiest, Easy, Advanced" → "Easiest–advanced".
+  const shortLevel = (l) => {
+    const a = String(l || '').replace(/^(Easiest|Easy|Intermediate|Advanced|Expert):.*$/i, '$1').replace(/\s*\b(walking|tramping|short)?\s*(tracks?|routes?|walks?)\b/gi, '').split(/,\s*|\s+to\s+|\s*[-–]\s*/).map((x) => x.trim()).filter(Boolean);
+    const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase();
+    return a.length > 1 ? `${cap(a[0])}–${a[a.length - 1].toLowerCase()}` : a[0] ? cap(a[0]) : '';
+  };
+  for (const pg of nearPages) {
+    const list = [];
+    for (const [group, ids] of Object.entries(pg.groups)) for (const id of ids) { const w = walkByGuid.get(id); if (w) list.push({ w, group }); else console.warn(`near ${pg.slug}: no walk ${id}`); }
+    list.forEach((x, i) => { x.n = i + 1; });
+    const path = `/walks-near/${pg.slug}/`;
+    const row = ({ w, n }) => `<li><a href="${walkUrl(w)}" class="near-row" data-n="${n}"><span class="near-n">${n}</span><span class="near-t"><b>${esc(w.name)}</b><span>${[shortDistance(w), shortTime(w.time), shortLevel(w.level)].filter(Boolean).map((x) => `<em>${esc(x)}</em>`).join('<i> · </i>')}</span></span>${shotUrl(w.guid) ? `<img src="${esc(shotUrl(w.guid))}" alt="" width="76" height="56" loading="lazy">` : ''}</a></li>`;
+    const groups = Object.keys(NEAR_GROUPS).filter((g) => list.some((x) => x.group === g));
+    const article = `<div class="near-seg" role="group" aria-label="Show">${['all', ...groups].map((g, i) => `<button type="button" data-g="${g}"${i ? '' : ' class="on"'}>${g === 'all' ? 'All' : NEAR_GROUPS[g]}</button>`).join('')}</div>
+${groups.map((g) => `<section class="near-group" data-g="${g}"><h2>${NEAR_GROUPS[g]}</h2><ol>${list.filter((x) => x.group === g).map(row).join('')}</ol></section>`).join('\n')}
+<script type="application/json" id="near-data">${JSON.stringify(list.map(({ w, n, group }) => ({ n, g: group, guid: w.guid, point: w.point, lines: w.lines.map((l) => thin(l)) }))).replace(/</g, '\\u003c')}</script>
+<p class="fine">Walk details from DOC (CC BY 4.0).</p>`;
+    const pts = list.flatMap(({ w }) => (w.lines.length ? w.lines.flat() : [w.point]).filter(Boolean));
+    const box = bbox([pts]);
+    const names = list.slice(0, 3).map(({ w }) => w.name).join(', ');
+    out.push({ rel: `walks-near/${pg.slug}/index.html`, html: mapPage({
+      path, title: `Walks near ${pg.place} – ${list.length} DOC walks on a 3D map | Razorback Maps`,
+      description: `${list.length} DOC walks near ${pg.place}, from short walks to overnight tramps: ${names} and more, on a 3D topo map with distances, times and elevation profiles.`,
+      h1: `Walks near ${pg.place}`, open: `nr=${pg.slug}/${box.map((v) => v.toFixed(3)).join(',')}`, view: viewOf([pts], pts[0], 9), panel: 'near', panelTitle: `Walks near ${pg.place}`, article,
+      crumbs: [['Razorback Maps', '/'], ...regionCrumb(pg.region), [`Walks near ${pg.place}`, path]],
+      sub: pg.sub,
+      image: shotUrl(list[0]?.w.guid),
+      jsonld: { '@context': 'https://schema.org', '@graph': [
+        { '@type': 'ItemList', name: `Walks near ${pg.place}`, url: `${D}${path}`, numberOfItems: list.length, itemListElement: list.map(({ w, n }) => ({ '@type': 'ListItem', position: n, name: w.name, url: `${D}${walkUrl(w)}` })) },
+        crumbList([['Razorback Maps', `${D}/`], ...regionCrumb(pg.region).map(([nm, u]) => [nm, `${D}${u}`]), [`Walks near ${pg.place}`, `${D}${path}`]])] } }) });
   }
 
   // Links to other places in a place's text open them in the map already running

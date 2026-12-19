@@ -1,0 +1,34 @@
+{
+ "//": "Walks-near pages (lib/seo-pages.mjs): each town’s walks picked by hand (Search Console interest, a spread of lengths), in the order listed. Groups: short, half, full, overnight.",
+ "pages": [
+  {
+   "slug": "wellington",
+   "place": "Wellington",
+   "region": "Wellington/Kapiti",
+   "sub": "13 walks within 90 minutes",
+   "groups": {
+    "short": [
+     "bc42b0c1-471b-4a4e-844e-316e44652491",
+     "7ea0377b-9fd5-4279-91ac-f5e59b3718cc",
+     "bfe1b5d8-f688-48cc-bc91-7d22ce44a304",
+     "c22cdf35-6700-46d3-b503-45f1c435751b"
+    ],
+    "half": [
+     "ca2de93a-f24b-4c2b-bc77-3f4cbcf0af34",
+     "2fc3cc38-4d01-4eb0-8a2f-57968bfecc58",
+     "1b51bb2e-8aa0-4564-9207-12a4ef15b8d9",
+     "093f6192-5ebc-4511-bfe6-8b9f87c1eca6"
+    ],
+    "full": [
+     "885769f9-ea1d-44c5-9dc1-bffa4c931df4",
+     "62799309-49bd-44ed-b1c0-645d3bd19f86",
+     "b39258e6-86bf-4cef-a35d-9f6e18bcfe3f"
+    ],
+    "overnight": [
+     "01f85cb8-133e-413d-939b-0d9ba340d1e9",
+     "8b0a3c6c-2f21-497b-8ad3-6715b5d206d0"
+    ]
+   }
+  }
+ ]
+}

@@ -610,3 +610,26 @@ body.promo .app-cta { display: none !important; }
 .wx-icon { width: 30px; height: 30px; flex: none; stroke: none; }
 .wx-days .loading, .wx-days .notice { padding: 8px 2px; }
 .wx-src { color: var(--detail); font-size: 11.5px; margin: 8px 0 4px; }
+
+/* ---- A walks-near page (js/map/near.js): numbered walks, a list beside them ---- */
+.near-seg { display: flex; background: var(--chip); border-radius: 9px; padding: 3px; margin: 6px 0 2px; }
+.near-seg button { flex: 1; font: inherit; font-size: 13px; font-weight: 500; border: 0; background: none; color: var(--ink); padding: 6px 0; border-radius: 7px; cursor: pointer; }
+.near-seg button.on { background: var(--ink); color: var(--on-ink); }
+.near-group h2 { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 16px 0 2px; }
+.near-group ol { list-style: none; margin: 0; padding: 0; }
+.place-text a.near-row { display: flex; align-items: center; gap: 12px; padding: 9px 6px; margin: 0 -6px; border-bottom: 1px solid var(--line); border-radius: 6px; text-decoration: none; color: var(--ink); }
+.near-group li:last-child .near-row { border-bottom-color: transparent; }
+.near-row.hot, .near-row:focus-visible { background: var(--chip); }
+.near-t { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.near-t b { font-weight: 600; font-size: 15px; }
+.near-t span { font-size: 13px; color: var(--muted); }
+.near-t i, .near-t em { font-style: normal; }
+.near-t em { white-space: nowrap; }
+.near-row img { flex: none; width: 76px; height: 56px; object-fit: cover; border-radius: 6px; background: var(--chip); }
+.near-n { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; background: var(--ink); color: var(--surface); }
+.near-marks { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
+.near-mark { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; min-width: 24px; height: 24px; padding: 0; border-radius: 12px; border: 2px solid #fff; background: #22252a; color: #fff; font: 600 12px/20px var(--font, system-ui, sans-serif); box-shadow: 0 1px 4px rgb(0 0 0 / .5); }
+.near-mark.group { padding: 0 8px; font-size: 11.5px; }
+.near-mark.hot { min-width: 30px; height: 30px; border-radius: 15px; font-size: 14px; line-height: 26px; background: var(--orange, #e03e2d); z-index: 1; }
+.near-mark[hidden] { display: none; }
+body.promo .near-marks { display: none; }
