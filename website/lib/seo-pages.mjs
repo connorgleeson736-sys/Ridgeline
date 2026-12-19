@@ -396,8 +396,11 @@ ${rh.length ? `<h3>Huts in ${esc(r.name)}</h3>${linkList(rh.map((h) => `<li><a h
     }
     return line.filter((_, i) => keep[i]).map(([x, y]) => [+x.toFixed(5), +y.toFixed(5)]);
   };
-  const shortTime = (t) => (String(t || '').replace(/\s+/g, ' ').replace(/\bhrs?\b/g, 'h').replace(/\s*[-–]\s*/g, '–').match(/^[\d.–]+ (?:h(?: \d+ min)?|min|days?)/) || [''])[0];
-  const shortDistance = (w) => (/\btracks\b/i.test(w.name) ? 'Several tracks' : String(w.distance || (w.length ? `${(w.length / 1000).toFixed(1)} km` : '')).replace(/\s*\(.*?\)/g, '').replace(/ (return|via|from|to)\b.*$/, '').trim());
+  // A choice of times ("45 min or 4 hr return"): the longest.
+  const oneTime = (t) => (String(t || '').replace(/\s+/g, ' ').replace(/\bhrs?\b/g, 'h').replace(/\s*[-–]\s*/g, '–').match(/^[\d.–]+ (?:h(?: \d+ min)?|min|days?)/) || [''])[0];
+  const hoursOf = (t) => { const n = parseFloat(t) || 0; return /day/.test(t) ? n * 24 : /^[\d.–]+ min/.test(t) ? n / 60 : n; };
+  const shortTime = (t) => String(t || '').split(/\s+or\s+/).map((x) => oneTime(x.trim())).filter(Boolean).sort((a, b) => hoursOf(b) - hoursOf(a))[0] || '';
+  const shortDistance = (w) => (/\btracks\b/i.test(w.name) ? 'Several tracks' : String(w.distance || (w.length ? `${(w.length / 1000).toFixed(1)} km` : '')).replace(/\s*\(.*?\)/g, '').replace(/,.*$/, '').replace(/ (return|via|from|to)\b.*$/, '').trim());
   // "Easy to intermediate walking track" → "Easy–intermediate"; "Easiest, Easy, Advanced" → "Easiest–advanced".
   const shortLevel = (l) => {
     const a = String(l || '').replace(/^(Easiest|Easy|Intermediate|Advanced|Expert):.*$/i, '$1').replace(/\s*\b(walking|tramping|short)?\s*(tracks?|routes?|walks?)\b/gi, '').split(/,\s*|\s+to\s+|\s*[-–]\s*/).map((x) => x.trim()).filter(Boolean);
@@ -424,7 +427,7 @@ ${groups.map((g) => `<section class="near-group" data-g="${g}"><h2>${NEAR_GROUPS
       h1: `Walks near ${pg.place}`, open: `nr=${pg.slug}/${box.map((v) => v.toFixed(3)).join(',')}`, view: viewOf([pts], pts[0], 9), panel: 'near', panelTitle: `Walks near ${pg.place}`, article,
       crumbs: [['Razorback Maps', '/'], ...regionCrumb(pg.region), [`Walks near ${pg.place}`, path]],
       sub: pg.sub,
-      image: shotUrl(list[0]?.w.guid),
+      image: shotUrl(pg.image && walkByGuid.has(pg.image) ? pg.image : list[0]?.w.guid),
       jsonld: { '@context': 'https://schema.org', '@graph': [
         { '@type': 'ItemList', name: `Walks near ${pg.place}`, url: `${D}${path}`, numberOfItems: list.length, itemListElement: list.map(({ w, n }) => ({ '@type': 'ListItem', position: n, name: w.name, url: `${D}${walkUrl(w)}` })) },
         crumbList([['Razorback Maps', `${D}/`], ...regionCrumb(pg.region).map(([nm, u]) => [nm, `${D}${u}`]), [`Walks near ${pg.place}`, `${D}${path}`]])] } }) });
