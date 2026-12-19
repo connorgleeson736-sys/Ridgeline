@@ -34,7 +34,7 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "platforms;android-36" "build-tools;36.0.0" > /dev/null
           rustup target add x86_64-linux-android
-      - name: Emulator APK (x86_64, debuggable: capture mode)
+      - name: Emulator APK (x86_64, debuggable, with capture mode)
         env:
           RIDGELINE_ABIS: x86_64
           RIDGELINE_BUILD_TYPE: debug
