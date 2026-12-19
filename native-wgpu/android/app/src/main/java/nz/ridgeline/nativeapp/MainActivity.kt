@@ -361,7 +361,9 @@ class MainActivity:Activity(){
      * screenshots ("-e paywall preview"). */
     private fun setupPaywall(root:FrameLayout){
         if(!BuildConfig.PAYWALL){
-            if(intent?.getStringExtra("paywall")=="preview")paywall=PaywallUi(this,root).also{it.plans(SubscriptionPlans.sample());it.show()}
+            // The buttons say what they would do (the screenshot run taps each one).
+            if(intent?.getStringExtra("paywall")=="preview")paywall=PaywallUi(this,root).also{p->p.plans(SubscriptionPlans.sample())
+                p.onBuy={p.note("Preview: ${it.name} purchase")};p.onRestore={p.note("Preview: restore")};p.show()}
             return
         }
         if(capture!=null)return

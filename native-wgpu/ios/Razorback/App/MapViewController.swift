@@ -218,7 +218,11 @@ final class MapViewController: UIViewController {
         let on = (Bundle.main.object(forInfoDictionaryKey: "RazorbackPaywall") as? String).map { ["YES", "1", "true"].contains($0) } ?? false
         if !on {
             if UserDefaults.standard.string(forKey: "paywall") == "preview" {
-                let p = PaywallUi(); paywall = p; p.setPlans(SubscriptionPlans.sample()); p.show(in: root)
+                let p = PaywallUi(); paywall = p; p.setPlans(SubscriptionPlans.sample())
+                // The buttons say what they would do (the UI test taps each one).
+                p.onBuy = { [weak p] plan in p?.setNote("Preview: \(plan.name) purchase") }
+                p.onRestore = { [weak p] in p?.setNote("Preview: restore") }
+                p.show(in: root)
             }
             return
         }

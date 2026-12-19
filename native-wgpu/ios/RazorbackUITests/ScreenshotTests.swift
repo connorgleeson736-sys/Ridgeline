@@ -32,6 +32,21 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
         keep("51-paywall-monthly", app)
         XCTAssertEqual(app.buttons["Restore purchase"].frame, restore)
+        // Every button: the plan's button, the other plan, Restore, then the two links (Safari).
+        app.buttons["Subscribe"].tap()
+        XCTAssertTrue(app.staticTexts["Preview: Monthly purchase"].waitForExistence(timeout: 5))
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Yearly,'")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["Start 7-day free trial"].waitForExistence(timeout: 5))
+        app.buttons["Start 7-day free trial"].tap()
+        XCTAssertTrue(app.staticTexts["Preview: Yearly purchase"].waitForExistence(timeout: 5))
+        app.buttons["Restore purchase"].tap()
+        XCTAssertTrue(app.staticTexts["Preview: restore"].waitForExistence(timeout: 5))
+        for link in ["Terms of Use", "Privacy"] {
+            app.buttons[link].tap()
+            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15), "\(link) didn't open Safari")
+            app.activate()
+            XCTAssertTrue(app.buttons["Restore purchase"].waitForExistence(timeout: 10))
+        }
     }
     func testMapStarts() {
         let app = XCUIApplication()

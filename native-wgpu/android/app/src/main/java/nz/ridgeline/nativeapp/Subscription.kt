@@ -76,6 +76,9 @@ internal class Subscription(
 
     /** Asks Google Play whether this account subscribes; [restore]: the paywall's button (it says what it found). */
     fun refresh(restore:Boolean=false){
+        // Back in the app (or Restore): any purchase sheet has closed, so taps work again
+        // even if Google Play never answered the last one.
+        launching=false
         connected({
             client.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.SUBS).build()){result,purchases->ui{
                 if(result.responseCode==BillingResponseCode.OK){

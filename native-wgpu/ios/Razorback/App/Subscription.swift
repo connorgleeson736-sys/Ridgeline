@@ -95,6 +95,8 @@ final class Subscription {
             if busy { return }
             busy = true; defer { busy = false }
             do { try await AppStore.sync() } catch {
+                // Apple ID sign-in closed: nothing to say (it isn't a connection problem).
+                if let e = error as? StoreKitError, case .userCancelled = e { return }
                 if trusted() { onAccess(true) } else { onNote(Subscription.offline) }
                 return
             }

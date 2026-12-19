@@ -277,6 +277,15 @@ if want paywall; then
 # The paywall (test builds show it with sample prices only when asked).
 adb shell am force-stop "$PKG"; sleep 1
 adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" -e paywall preview >/dev/null; sleep 12; shot 50-paywall
+# Every button: each plan, the button for it, Restore, and Privacy (opens the browser).
+check(){ [ -n "$(find contains "$1")" ] && echo "paywall ok: $2" || echo "paywall FAIL: $2"; }
+tapon starts "Monthly,"; sleep 1; check "Billed monthly, selected" "monthly picked"
+tapon eq "Subscribe"; sleep 1; check "Preview: Monthly purchase" "monthly button"; shot 51-paywall-monthly
+tapon starts "Yearly,"; sleep 1; check "Start 7-day free trial" "yearly picked"
+tapon eq "Start 7-day free trial"; sleep 1; check "Preview: Yearly purchase" "yearly button"
+tapon eq "Restore purchase"; sleep 1; check "Preview: restore" "restore"
+tapon eq "Privacy"; sleep 6
+adb shell dumpsys activity activities | grep -m1 -E "mResumedActivity|topResumedActivity" | grep -q "$PKG/" && echo "paywall FAIL: privacy link" || echo "paywall ok: privacy link"
 adb shell am force-stop "$PKG"; sleep 1
 adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 15
 fi
