@@ -79,7 +79,7 @@ jobs:
             adb shell pm grant nz.co.razorbackmaps android.permission.ACCESS_FINE_LOCATION || true
             bash native-wgpu/tools/android-screens.sh shots/UI
             timeout 30 adb logcat -d -b crash > shots/crash.txt || true
-            adb logcat -d > shots/logcat.txt || true
+            timeout 30 adb logcat -d > shots/logcat.txt || true
             grep -E "AndroidRuntime|DEBUG|ridgeline|wgpu|RustPanic|libc" shots/logcat.txt | head -150 || true
       - uses: actions/upload-artifact@v4
         if: always()
