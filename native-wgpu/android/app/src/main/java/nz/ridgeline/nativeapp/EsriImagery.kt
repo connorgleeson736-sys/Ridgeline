@@ -26,6 +26,10 @@ internal object EsriImagery {
     /** The address to request for [url]: keyed when it is a World Imagery tile and a key is set. */
     fun network(url:String,key:String=active):String=
         if(!keyed(url,key))url else KEYED+url.substring(PUBLIC.length)+"?token="+key
+    /** Capture mode (debuggable builds, CaptureMode's noesri): World Imagery is not fetched, so
+     * filmed footage shows LINZ imagery only. */
+    @Volatile var blocked=false
     /** [url]'s request: its network address, with [REFERER] when keyed. */
-    fun request(url:String):okhttp3.Request.Builder=okhttp3.Request.Builder().url(network(url)).apply{if(keyed(url))header("Referer",REFERER)}
+    fun request(url:String):okhttp3.Request.Builder=if(blocked&&url.startsWith(PUBLIC))okhttp3.Request.Builder().url("http://127.0.0.1:9/esri-blocked")
+        else okhttp3.Request.Builder().url(network(url)).apply{if(keyed(url))header("Referer",REFERER)}
 }

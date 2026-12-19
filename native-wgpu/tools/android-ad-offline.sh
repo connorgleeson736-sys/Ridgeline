@@ -47,7 +47,10 @@ frame(){ adb exec-out screencap -p > "$OUT/frames/$(printf %05d $N).png"; echo "
 
 adb logcat -c
 adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity"
-sleep 30; diag 01-start; keepui 01-start
+# LINZ imagery only (the ad credits LINZ; no Esri World Imagery in its footage).
+sleep 4; cap --es path noesri
+sleep 26; diag 01-start; keepui 01-start
+caplog "esri blocked" | tail -1
 # First-run notes and tips, whatever is showing.
 for label in "Got it" "OK" "Not now" "Close" "Skip" "Dismiss"; do try eq "$label"; done
 sleep 2; diag 02-clear

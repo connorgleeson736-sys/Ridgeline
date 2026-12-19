@@ -52,6 +52,8 @@ class MainActivity:Activity(){
      * them, where the map was. A fresh start, not recreate(): tearing the map's renderer
      * and loader threads down and up again in one process crashed. */
     /** Capture mode (ad footage): a GPX opened in the planner, as Import GPX does. */
+    /** The route open when the offline pages opened: drawn while they are. */
+    private var offlineRoute:List<Coordinate>?=null
     internal fun captureImport(route:GpxCodec.Imported){planner.controller.import(route)}
     internal fun restartForTheme(){
         if(::terrain.isInitialized)terrain.savePose(true)
@@ -139,7 +141,14 @@ class MainActivity:Activity(){
             offlineUi.openTeAraroa(slug,name){if(slug!=null)trackSheet.showTaSection(slug)else trackSheet.showTeAraroa()}}
         trackSheet.onOpenTrackOffline={line,title->trackSheet.hide();layersUi.dismiss();offlineUi.paintTrack(line,title)}
         // One bottom bar at a time: a track, a route or an offline page opening closes the others.
-        offlineUi.onOpened={trackSheet.hide();planner.closeRoute();if(::field.isInitialized)field.hide()}
+        // Opened over a route: its sheet closes, its line stays on the map (paint around it)
+        // until the offline pages close.
+        offlineUi.onOpened={trackSheet.hide()
+            planner.controller.state.points.takeIf{it.size>=2}?.let{offlineRoute=it.toList()}
+            planner.closeRoute()
+            offlineRoute?.let{planner.overlayPaths(listOf(Triple(it,android.graphics.Color.rgb(232,121,68),-1)))}
+            if(::field.isInitialized)field.hide()}
+        offlineUi.onClosed={if(offlineRoute!=null){offlineRoute=null;planner.overlayPaths(emptyList())}}
         // A track or hut tapped over an open route: the route stays open and drawn; the
         // track's × (or Back, top left) returns to it.
         // One opened over an offline page (a track, waypoint or route tapped by mistake): Back

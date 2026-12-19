@@ -200,6 +200,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** An offline bar opening (other bottom bars close). */
     var onOpened:()->Unit={}
+    /** The offline bars closed (none opened in the closed one's place). */
+    var onClosed:()->Unit={}
     /** Height of the map the offline bar covers (px): the map and its controls keep above it. */
     var onCover:(Int)->Unit={}
     var onInset:(Int)->Unit={}
@@ -219,6 +221,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(bar!=null){onCover(0);onInset(0)}
         // Closed, the bar slides down off the screen (a page opening in its place removes it at once).
         bar?.let{v->leaving=v;v.isEnabled=false;SheetMotion.slide(v,v.height.toFloat()+dp(12),SheetMotion.CLOSE_MS,{}){if(leaving===v)leaving=null;root.removeView(v)}};bar=null;footers.clear()
+        root.post{if(bar==null)onClosed()}
         tick?.let{root.removeCallbacks(it)};tick=null
         restoreStyle();loader.coverageOverride=false
         if(taBarOpen){taBarOpen=false;onHighlight(null);terrain.coverage(null,null)}

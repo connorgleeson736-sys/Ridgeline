@@ -54,6 +54,8 @@ internal class CaptureMode(private val activity:Activity,private val root:ViewGr
             "place"->{terrain.place(CaptureFlight.parse(intent.getStringExtra("keys")?:error("Give keys")).first());Log.i(TAG,"placed ${CaptureFlight.describe(terrain.cameraPose)}");return}
             "ready"->{Log.i(TAG,"ready ${terrain.frameReady()} ${CaptureFlight.describe(terrain.cameraPose)} ${terrain.width}x${terrain.height}");return}
             "project"->{project(intent.getStringExtra("points")?:error("Give points"));return}
+            // Filmed footage credits LINZ only: World Imagery is not fetched for the rest of the run.
+            "noesri"->{EsriImagery.blocked=true;Log.i(TAG,"esri blocked");return}
             // A GPX from the app's own files folder (adb push to Android/data/<id>/files), opened
             // as the planner's Import GPX opens a picked file.
             "route"->{val f=java.io.File(activity.getExternalFilesDir(null),intent.getStringExtra("file")?:"ad-route.gpx")
