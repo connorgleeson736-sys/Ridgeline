@@ -242,7 +242,8 @@ internal class NativeImagery(
             // A correction only for photos that need one (not the corrected overview).
             if(corrected==null)shadeUrl(z,x,y)?.let{urls+=it}
         }
-        if(p.mode!="linz"&&p.coarse==null){val ez=minOf(z,18);val f=1 shl(z-ez)
+        // Capture mode can block Esri (no Esri tile in ad footage): a download then leaves it out.
+        if(p.mode!="linz"&&p.coarse==null&&!EsriImagery.blocked){val ez=minOf(z,18);val f=1 shl(z-ez)
             urls+="https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$ez/${y/f}/${x/f}"
             val entry=p.entry
             if(p.mode=="boundary"&&entry!=null){val m=entry.data;val size=256/p.factor;val px=x*size-m.getInt("x")*256;val py=y*size-m.getInt("y")*256

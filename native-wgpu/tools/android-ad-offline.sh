@@ -147,13 +147,42 @@ done
 tail -n +2 "$OUT/project-2.txt" | awk '{print $1-1, $2, $3, $4}' > "$OUT/project.txt"
 echo "route on screen: $(head -1 "$OUT/project.txt") ... $(tail -1 "$OUT/project.txt")"
 
-# The finger's path: the projected points, every 7 px along, on the open map.
-"$PY" -I - "$OUT/project.txt" "$OUT/path.txt" <<'EOF'
+# The finger's path: the projected points, moved onto the route as the app draws it (the orange
+# line on screen: a projection can stray from it on the high ground), every 7 px along.
+diag 09d-route
+"$PY" -c "import PIL" 2>/dev/null || "$PY" -m pip install --quiet pillow
+"$PY" - "$OUT/project.txt" "$OUT/path.txt" "$OUT/diag/09d-route.png" <<'EOF'
 import sys,math
+from PIL import Image
 pts=[]
 for line in open(sys.argv[1]):
     v=line.split()
     if len(v)>=4 and v[3]!='nohit': pts.append((float(v[1]),float(v[2])))
+im=Image.open(sys.argv[3]).convert('RGB'); W,H=im.size; px=im.load()
+def orange(c): r,g,b=c; return abs(r-232)<34 and abs(g-121)<38 and abs(b-68)<44 and r>g+60 and g>b+20
+R=56
+off=[]
+for x,y in pts:
+    best=None
+    for dy in range(-R,R+1,2):
+        yy=int(round(y+dy))
+        if not 0<=yy<H: continue
+        for dx in range(-R,R+1,2):
+            xx=int(round(x+dx))
+            if 0<=xx<W and dx*dx+dy*dy<=R*R and orange(px[xx,yy]):
+                d=dx*dx+dy*dy
+                if best is None or d<best[0]: best=(d,dx,dy)
+    off.append(None if best is None else (best[1],best[2]))
+found=sum(o is not None for o in off)
+# Smoothed: the median of each point's neighbours (the stray grows with height, so slowly).
+def med(v): v=sorted(v); return v[len(v)//2]
+sm=[]
+for i in range(len(pts)):
+    near=[off[j] for j in range(max(0,i-3),min(len(pts),i+4)) if off[j] is not None]
+    sm.append((med([o[0] for o in near]),med([o[1] for o in near])) if near else (0,0))
+sm=[(sum(o[0] for o in sm[max(0,i-2):i+3])/len(sm[max(0,i-2):i+3]),sum(o[1] for o in sm[max(0,i-2):i+3])/len(sm[max(0,i-2):i+3])) for i in range(len(sm))]
+pts=[(x+o[0],y+o[1]) for (x,y),o in zip(pts,sm)]
+print(f'route line found for {found} of {len(off)} points; largest move {max(math.hypot(*o) for o in sm):.0f} px')
 out=[pts[0]]
 for a,b in zip(pts,pts[1:]):
     d=math.hypot(b[0]-a[0],b[1]-a[1]); n=max(1,int(d/7))
