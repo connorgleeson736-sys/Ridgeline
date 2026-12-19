@@ -158,18 +158,21 @@ while read x y; do adb shell input motionevent MOVE $x $y; sleep 0.08; frame $x 
 adb shell input motionevent UP $x $y
 for i in $(seq 1 14); do frame - - painted; sleep 0.15; done
 keepui 10-painted
-# Download, and its progress.
+# The estimate, then Download once the app allows it.
+for i in $(seq 1 60); do grep -aq 'text="Download"[^>]*enabled="true"' "$OUT/.ui.xml" && break; frame - - painted; sleep 0.4; dump; done
+grep -aq 'text="Download"[^>]*enabled="true"' "$OUT/.ui.xml" && echo "download enabled" || echo "download still disabled"
+keepui 10b-ready
+# Download, and its progress (and whatever it asks first, tapped through).
 p=$(find eq "Download")
 if [ -n "$p" ]; then read dx dy <<<"$p"; frame $dx $dy tap
-  # Real time from here (a phone keeps up; the emulator's software GPU may not): the
-  # device's own recorder, and frames as well.
-  adb shell rm -f /sdcard/ad-download.mp4
-  adb shell screenrecord --bit-rate 24000000 --time-limit 45 /sdcard/ad-download.mp4 & REC=$!
-  sleep 1.5; echo "$N $(date +%s.%N) $dx $dy tap-record" >> "$OUT/frames.txt"
   adb shell input tap $dx $dy
-  for i in $(seq 1 60); do frame - - download; sleep 0.2; done
-  keepui 11-downloading
-  wait $REC; adb pull /sdcard/ad-download.mp4 "$OUT/download.mp4" >/dev/null 2>&1 && echo "recorded download.mp4"
+  for i in 1 2 3 4 5; do frame - - download; sleep 0.2; done
+  keepui 11-tapped; diag 11-tapped
+  for label in "Download" "Continue" "OK" "Start"; do try eq "$label" && { frame - - download; break; }; done
+  for i in $(seq 1 90); do frame - - download; sleep 0.3; done
+  keepui 11-downloading; diag 11-downloading
+  for i in $(seq 1 40); do frame - - download; sleep 1; done
+  keepui 11-later
 fi
 diag 12-end
 adb logcat -d > "$OUT/logcat.txt"
