@@ -236,7 +236,7 @@ internal class NativeImagery(
     fun inputs(z:Int,x:Int,y:Int):List<String>{
         alternate(z,x,y)?.let{return listOf(it)}
         val p=plan(z,x,y);val urls=ArrayList<String>()
-        if(p.mode=="linz"||p.mode=="boundary"){
+        if(p.mode=="linz"||p.mode=="boundary"||EsriImagery.blocked){
             val corrected=if(hasSaved(z,x,y))null else correctedStream(z,x,y)
             if(!hasSaved(z,x,y))urls+=corrected?:streamed(z,x,y)?.first?:linz(z,x,y)
             // A correction only for photos that need one (not the corrected overview).
@@ -269,7 +269,8 @@ internal class NativeImagery(
                 coarse?.let{runCatching{fetch(it)}.getOrNull()}?:run{val combined=combinedTopo(coarse?:url)?:throw e;try{fetch(combined)}catch(_:Exception){throw e}}}
             return bitmap(bytes).using{source->if(z<=ez)fromBitmap(source)else crop(source,x,y,1 shl(z-ez)).using(fromBitmap)}}
         val selected=plan(z,x,y);val factor=selected.factor;val coarse=selected.coarse;val entry=selected.entry;val mode=selected.mode
-        if(mode=="linz") return base(z,x,y).using(fromBitmap)
+        // Esri blocked (capture mode): LINZ alone, gaps and all.
+        if(mode=="linz"||EsriImagery.blocked) return base(z,x,y).using(fromBitmap)
         val ez=minOf(z,18); val f=1 shl(z-ez)
         val source=if(coarse!=null) asset(coarse.getString("url")) else fetch("https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$ez/${y/f}/${x/f}")
         return bitmap(source).using esriScope@{ esri ->

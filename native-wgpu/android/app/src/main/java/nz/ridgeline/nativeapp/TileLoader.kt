@@ -1189,6 +1189,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 if(replaces!=null&&replaces!=region){val older=offline.metadataOf(replaces)?.replaces;offline.replace(replaces,region);if(older!=null&&older!=region)offline.replace(older,region);runCatching{offline.rename(region,name.removeSuffix(UNSAVED));offline.updateMetadata(region){it.copy(replaces=null)}}}
                 lastDownloadOutcome="Ready"
             }catch(e:Exception){runCatching{flushBatch(region)};val stopped=downloadCancel.get()||dead;lastDownloadOutcome=if(stopped)"cancelled" else "failed"
+                android.util.Log.w("Razorback","download stopped: $e")
                 val at=if(savedPercent>=0)" · $savedPercent%" else ""
                 offline.status(region,(if(stopped)"Partial · cancelled" else "Partial · source unavailable")+at)
                 // An edit that did not finish: the region it was to replace stays as it was; this
