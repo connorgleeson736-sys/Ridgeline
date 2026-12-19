@@ -6,8 +6,13 @@
 # frames.txt (frame, time, finger x y, what), diag/*.png, ui/*.xml, logcat.txt.
 #   POSE="lon,lat,zoom,bearing,pitch,elevation"  ROUTE=file of "lon,lat,elev;…"
 set -uo pipefail
+# From Git Bash on Windows: device paths (/sdcard/...) stay as they are.
+export MSYS_NO_PATHCONV=1
+PY=python3; python3 -c 1 2>/dev/null || PY=python
 OUT="${1:-footage}"; mkdir -p "$OUT/frames" "$OUT/diag" "$OUT/ui"
-PKG="${RIDGELINE_PACKAGE:-nz.ridgeline.nativeapp}"
+# The installed build (its id depends on how it was built): asked for, or the one installed.
+PKG="${RIDGELINE_PACKAGE:-$(adb shell pm list packages | tr -d '\r' | sed 's/^package://' | grep -E '^(nz\.co\.razorbackmaps|nz\.ridgeline\.nativeapp)' | head -1)}"
+echo "package $PKG"
 ACTION=nz.ridgeline.nativeapp.CAPTURE
 POSE="${POSE:-168.6930,-44.4460,11.75,0,0,900}"
 ROUTE="${ROUTE:-$(dirname "$0")/ad-offline-route.txt}"
@@ -16,7 +21,7 @@ echo "screen ${W}x${H}"
 diag(){ adb exec-out screencap -p > "$OUT/diag/$1.png"; echo "diag $1"; }
 dump(){ adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/.ui.xml" >/dev/null 2>&1; }
 keepui(){ dump; cp "$OUT/.ui.xml" "$OUT/ui/$1.xml" 2>/dev/null; }
-find(){ dump; python3 -I - "$OUT/.ui.xml" "$1" "$2" "${3:-}" <<'EOF'
+find(){ dump; "$PY" -I - "$OUT/.ui.xml" "$1" "$2" "${3:-}" <<'EOF'
 import sys,re,xml.etree.ElementTree as T
 path,mode,want,box=sys.argv[1:5]
 try: root=T.parse(path).getroot()
@@ -77,12 +82,13 @@ diag 09-detail; keepui 09-detail
 PTS=$(tr -d '\n' < "$ROUTE")
 NP=$(printf %s "$PTS" | tr ';' '\n' | grep -c .)
 cap --es path project --es points "'$PTS'"
-for i in $(seq 1 60); do [ "$(caplog '^.*project ' | wc -l)" -ge "$NP" ] && break; sleep 1; done
+for i in $(seq 1 60); do [ "$(caplog ' project ' | wc -l)" -ge "$NP" ] && break; sleep 1; done
 caplog ' project ' | sed 's/.*project //' | sort -n > "$OUT/project.txt"
 echo "projected $(wc -l < "$OUT/project.txt") of $NP"; head -3 "$OUT/project.txt"; tail -3 "$OUT/project.txt"
 
+[ -s "$OUT/project.txt" ] || { echo "no projection: capture mode not answering"; diag 99-noproject; adb logcat -d > "$OUT/logcat.txt"; exit 1; }
 # The finger's path: the projected points, every 7 px along, on the open map.
-python3 -I - "$OUT/project.txt" "$OUT/path.txt" <<'EOF'
+"$PY" -I - "$OUT/project.txt" "$OUT/path.txt" <<'EOF'
 import sys,math
 pts=[]
 for line in open(sys.argv[1]):
@@ -107,9 +113,16 @@ for i in $(seq 1 14); do frame - - painted; sleep 0.15; done
 keepui 10-painted
 # Download, and its progress.
 p=$(find eq "Download")
-if [ -n "$p" ]; then read dx dy <<<"$p"; frame $dx $dy tap; adb shell input tap $dx $dy
-  for i in $(seq 1 90); do frame - - download; sleep 0.3; done
+if [ -n "$p" ]; then read dx dy <<<"$p"; frame $dx $dy tap
+  # Real time from here (a phone keeps up; the emulator's software GPU may not): the
+  # device's own recorder, and frames as well.
+  adb shell rm -f /sdcard/ad-download.mp4
+  adb shell screenrecord --bit-rate 24000000 --time-limit 45 /sdcard/ad-download.mp4 & REC=$!
+  sleep 1.5; echo "$N $(date +%s.%N) $dx $dy tap-record" >> "$OUT/frames.txt"
+  adb shell input tap $dx $dy
+  for i in $(seq 1 60); do frame - - download; sleep 0.2; done
   keepui 11-downloading
+  wait $REC; adb pull /sdcard/ad-download.mp4 "$OUT/download.mp4" >/dev/null 2>&1 && echo "recorded download.mp4"
 fi
 diag 12-end
 adb logcat -d > "$OUT/logcat.txt"
