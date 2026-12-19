@@ -70,6 +70,7 @@ jobs:
               if bp.get("state") != "ACTIVE":
                   call("POST", f"{api}/subscriptions/{PRODUCT}/basePlans/{bp['basePlanId']}:activate", f"activate {bp['basePlanId']}", json={"packageName": pkg, "productId": PRODUCT, "basePlanId": bp["basePlanId"]})
           # A 7-day free trial on each base plan (offer ids: trial on yearly, as first made; monthly-trial).
+          regions(6, 990_000_000)  # the current regions version (the base plans may use a newer one than RV)
           for plan, oid in (("yearly", "trial"), ("monthly", "monthly-trial")):
               base = f"{api}/subscriptions/{PRODUCT}/basePlans/{plan}/offers"
               offer = call("GET", f"{base}/{oid}", f"read {oid} offer", ok404=True)
