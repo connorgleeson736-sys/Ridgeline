@@ -2,7 +2,8 @@
 # exists is left as it is), using PLAY_SERVICE_ACCOUNT_JSON. The product and plan ids are the
 # ones the app asks for (SubscriptionPlans.kt):
 #   razorback_maps: base plans yearly (NZ$39.99) and monthly (NZ$6.99), auto-renewing, with a
-#   grace period and account hold; a 7-day free trial on yearly, for new subscribers only.
+#   grace period and account hold; a 7-day free trial on each, for new subscribers only (one trial per
+#   person: the offers are for people who have never had this subscription).
 # Prices in other countries: Google's conversion of the NZ price. Prints Google's answers only.
 name: Play subscription
 on:
@@ -68,22 +69,24 @@ jobs:
               print(f"  base plan {bp['basePlanId']}: {bp.get('state')}, {len(bp.get('regionalConfigs', []))} countries")
               if bp.get("state") != "ACTIVE":
                   call("POST", f"{api}/subscriptions/{PRODUCT}/basePlans/{bp['basePlanId']}:activate", f"activate {bp['basePlanId']}", json={"packageName": pkg, "productId": PRODUCT, "basePlanId": bp["basePlanId"]})
-          base = f"{api}/subscriptions/{PRODUCT}/basePlans/yearly/offers"
-          offer = call("GET", f"{base}/trial", "read trial offer", ok404=True)
-          if offer is None:
-              yearly = next(bp for bp in sub["basePlans"] if bp["basePlanId"] == "yearly")
-              codes = [r["regionCode"] for r in yearly.get("regionalConfigs", [])]
-              body = {"packageName": pkg, "productId": PRODUCT, "basePlanId": "yearly", "offerId": "trial",
-                      "phases": [{"recurrenceCount": 1, "duration": "P7D", "regionalConfigs": [{"regionCode": c, "free": {}} for c in codes],
-                                  "otherRegionsConfig": {"free": {}}}],
-                      "targeting": {"acquisitionRule": {"scope": {"thisSubscription": {}}}},
-                      "regionalConfigs": [{"regionCode": c, "newSubscriberAvailability": True} for c in codes],
-                      "otherRegionsConfig": {"otherRegionsNewSubscriberAvailability": True},
-                      "offerTags": [{"tag": "trial"}]}
-              offer = call("POST", base, "create trial offer", params={"offerId": "trial", "regionsVersion.version": RV}, json=body)
-          print(f"  trial offer: {offer.get('state')}")
-          if offer.get("state") != "ACTIVE":
-              call("POST", f"{base}/trial:activate", "activate trial", json={"packageName": pkg, "productId": PRODUCT, "basePlanId": "yearly", "offerId": "trial"})
+          # A 7-day free trial on each base plan (offer ids: trial on yearly, as first made; monthly-trial).
+          for plan, oid in (("yearly", "trial"), ("monthly", "monthly-trial")):
+              base = f"{api}/subscriptions/{PRODUCT}/basePlans/{plan}/offers"
+              offer = call("GET", f"{base}/{oid}", f"read {oid} offer", ok404=True)
+              if offer is None:
+                  this = next(bp for bp in sub["basePlans"] if bp["basePlanId"] == plan)
+                  codes = [r["regionCode"] for r in this.get("regionalConfigs", [])]
+                  body = {"packageName": pkg, "productId": PRODUCT, "basePlanId": plan, "offerId": oid,
+                              "phases": [{"recurrenceCount": 1, "duration": "P7D", "regionalConfigs": [{"regionCode": c, "free": {}} for c in codes],
+                                              "otherRegionsConfig": {"free": {}}}],
+                              "targeting": {"acquisitionRule": {"scope": {"thisSubscription": {}}}},
+                              "regionalConfigs": [{"regionCode": c, "newSubscriberAvailability": True} for c in codes],
+                              "otherRegionsConfig": {"otherRegionsNewSubscriberAvailability": True},
+                              "offerTags": [{"tag": "trial"}]}
+                  offer = call("POST", base, f"create {oid} offer", params={"offerId": oid, "regionsVersion.version": RV}, json=body)
+              print(f"  {plan} {oid} offer: {offer.get('state')}")
+              if offer.get("state") != "ACTIVE":
+                  call("POST", f"{base}/{oid}:activate", f"activate {oid}", json={"packageName": pkg, "productId": PRODUCT, "basePlanId": plan, "offerId": oid})
           final = call("GET", f"{api}/subscriptions/{PRODUCT}", "read back")
           for bp in final.get("basePlans", []):
               nz = next((r["price"] for r in bp.get("regionalConfigs", []) if r["regionCode"] == "NZ"), None)

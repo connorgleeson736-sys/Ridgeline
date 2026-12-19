@@ -1,7 +1,7 @@
 # App Store Connect: checks the ASC_* API key, then sets up the iOS subscription to match
 # Google Play's: one group, Yearly (NZ$39.99) and Monthly (NZ$6.99), Apple's equivalent
-# prices everywhere, available in every territory, and a 7-day free trial on Yearly for new
-# subscribers. Only creates what is missing (safe to run again). Prints statuses and Apple's
+# prices everywhere, available in every territory, and a 7-day free trial on both for new
+# subscribers (Apple allows one per person in the group). Only creates what is missing (safe to run again). Prints statuses and Apple's
 # error messages, never the key.
 name: App Store subscription
 on:
@@ -114,8 +114,8 @@ jobs:
                       else: made += 1
                   print(f"prices: {made} set, {failed} failed, {len(priced)} already set")
               else: print(f"prices: all {len(priced)} set")
-              # The free trial: 7 days, new subscribers, every territory (Yearly only).
-              if pid == "razorback_maps_yearly":
+              # The free trial: 7 days, new subscribers, every territory (both plans).
+              if True:
                   offers = all_pages(f"/v1/subscriptions/{sid}/introductoryOffers?include=territory&limit=200")
                   have = {o["relationships"]["territory"]["data"]["id"] for o in offers if o.get("relationships", {}).get("territory", {}).get("data")}
                   made = failed = 0
