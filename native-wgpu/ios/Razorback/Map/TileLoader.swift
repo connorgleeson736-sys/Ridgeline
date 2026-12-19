@@ -281,7 +281,8 @@ final class TileLoader {
         if !savedDetail.isEmpty {
             let photo: SavedDetail.Kind? = state.base == .LINZ ? .aerial : state.base == .TOPO ? .topo : nil
             for (s, rank) in out {
-                guard let kind = s.geometry ? (state.needsElevation() ? .elevation : nil) : photo,
+                let wantedKind: SavedDetail.Kind? = s.geometry ? (state.needsElevation() ? .elevation : nil) : photo
+                guard let kind = wantedKind,
                       let id = savedDetail.standIn(s.id.z, s.id.x, s.id.y, kind), !covered(s, true) else { continue }
                 let stand = Source(id: id, geometry: s.geometry)
                 standIns[stand] = min(standIns[stand] ?? rank, rank)
