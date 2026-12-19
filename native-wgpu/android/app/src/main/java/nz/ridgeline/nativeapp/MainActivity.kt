@@ -51,6 +51,8 @@ class MainActivity:Activity(){
     /** A new theme: every view takes its colours when built, so the app starts again on
      * them, where the map was. A fresh start, not recreate(): tearing the map's renderer
      * and loader threads down and up again in one process crashed. */
+    /** Capture mode (ad footage): a GPX opened in the planner, as Import GPX does. */
+    internal fun captureImport(route:GpxCodec.Imported){planner.controller.import(route)}
     internal fun restartForTheme(){
         if(::terrain.isInitialized)terrain.savePose(true)
         startActivity(android.content.Intent.makeRestartActivityTask(android.content.ComponentName(this,MainActivity::class.java)))

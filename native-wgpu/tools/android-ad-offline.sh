@@ -6,6 +6,8 @@
 # frames.txt (frame, time, finger x y, what), diag/*.png, ui/*.xml, logcat.txt.
 #   POSE="lon,lat,zoom,bearing,pitch,elevation"  ROUTE=file of "lon,lat,elev;…"
 set -uo pipefail
+# Every adb call reads no stdin (inside a while-read loop it would eat the loop's input).
+adb(){ command adb "$@" </dev/null; }
 # From Git Bash on Windows: device paths (/sdcard/...) stay as they are.
 export MSYS_NO_PATHCONV=1
 PY=python3; python3 -c 1 2>/dev/null || PY=python
@@ -14,7 +16,7 @@ OUT="${1:-footage}"; mkdir -p "$OUT/frames" "$OUT/diag" "$OUT/ui"
 PKG="${RIDGELINE_PACKAGE:-$(adb shell pm list packages | tr -d '\r' | sed 's/^package://' | grep -E '^(nz\.co\.razorbackmaps|nz\.ridgeline\.nativeapp)' | head -1)}"
 echo "package $PKG"
 ACTION=nz.ridgeline.nativeapp.CAPTURE
-POSE="${POSE:-168.6930,-44.4460,11.75,0,0,900}"
+POSE="${POSE:-168.6930,-44.4300,11.1,0,0,900}"
 ROUTE="${ROUTE:-$(dirname "$0")/ad-offline-route.txt}"
 W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1); H=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f2)
 echo "screen ${W}x${H}"
@@ -50,19 +52,20 @@ sleep 30; diag 01-start; keepui 01-start
 for label in "Got it" "OK" "Not now" "Close" "Skip" "Dismiss"; do try eq "$label"; done
 sleep 2; diag 02-clear
 
-# The route, as a GPX (the Mt Aspiring route of the web footage), through the system picker.
+# A clean status bar (the emulator's): demo mode, a set time, full signal, no notifications.
+if [ "${DEMO:-0}" = 1 ]; then
+  adb shell settings put global sysui_demo_allowed 1
+  d(){ adb shell am broadcast -a com.android.systemui.demo -e command "$@" >/dev/null; }
+  d enter; d clock -e hhmm 0930; d battery -e level 100 -e plugged false; d network -e wifi show -e level 4 -e mobile hide; d notifications -e visible false
+fi
+# The route (the web footage's Mt Aspiring route), opened in the planner as Import GPX would.
 if [ -n "${GPX:-}" ] && [ -f "$GPX" ]; then
-  adb push "$GPX" /sdcard/Download/aspiring-route.gpx >/dev/null
-  adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/aspiring-route.gpx >/dev/null 2>&1
-  if tapon ends "open planner"; then sleep 2; diag 03-menu; keepui 03-menu
-    if tapon contains "Import GPX" || { tapon eq "Routes"; sleep 1; tapon contains "Import GPX"; }; then
-      sleep 4; diag 04-picker; keepui 04-picker
-      try contains "aspiring-route" || { try eq "Show roots"; sleep 1; try eq "Downloads"; sleep 2; diag 04b-downloads; try contains "aspiring-route"; }
-      sleep 8; diag 05-imported; keepui 05-imported
-      try eq "Close route"; try eq "Close saved routes"; sleep 2
-    fi
-  fi
-  diag 06-after-import
+  adb shell mkdir -p "/sdcard/Android/data/$PKG/files"
+  adb push "$GPX" "/sdcard/Android/data/$PKG/files/ad-route.gpx" >/dev/null
+  cap --es path route; sleep 6
+  caplog " route " | tail -1
+  diag 05-route; keepui 05-route
+  for label in "Got it" "OK" "Not now"; do try eq "$label"; done
 fi
 
 # The offline download: Paint.
@@ -78,15 +81,59 @@ diag 08-placed; keepui 08-placed
 tapon eq "Detailed detail" && sleep 2
 diag 09-detail; keepui 09-detail
 
-# Where the route is on screen (the app's own perspective and ground pick).
+# Where the route is on screen (the app's own perspective and ground pick); the camera then
+# fitted to the route (all of it above the panel), and the route projected again.
 PTS=$(tr -d '\n' < "$ROUTE")
 NP=$(printf %s "$PTS" | tr ';' '\n' | grep -c .)
-cap --es path project --es points "'$PTS'"
-for i in $(seq 1 60); do [ "$(caplog ' project ' | wc -l)" -ge "$NP" ] && break; sleep 1; done
-caplog ' project ' | sed 's/.*project //' | sort -n > "$OUT/project.txt"
-echo "projected $(wc -l < "$OUT/project.txt") of $NP"; head -3 "$OUT/project.txt"; tail -3 "$OUT/project.txt"
+project(){
+  adb logcat -c
+  cap --es path project --es points "'$1'"
+  for i in $(seq 1 90); do [ "$(caplog ' project ' | wc -l)" -ge "$2" ] && break; sleep 1; done
+  caplog ' project ' | sed 's/.*project //' | sort -n > "$3"
+}
+for pass in 1 2; do
+  C=$(printf %s "$POSE" | cut -d, -f1,2,6)
+  project "$C;$PTS" $((NP + 1)) "$OUT/project-$pass.txt"
+  echo "pass $pass: projected $(wc -l < "$OUT/project-$pass.txt") of $((NP + 1))"
+  [ -s "$OUT/project-$pass.txt" ] || { echo "no projection: capture mode not answering"; diag 99-noproject; adb logcat -d > "$OUT/logcat.txt"; exit 1; }
+  [ "$pass" = 2 ] && break
+  keepui 09b-fit
+  NEW=$("$PY" -I - "$OUT/project-1.txt" "$ROUTE" "$POSE" "$OUT/.ui.xml" "$W" <<'EOF'
+import sys,math,re
+proj,route,pose,ui,W=sys.argv[1:6]; W=int(W)
+v=[l.split() for l in open(proj)]
+xy={int(a[0]):(float(a[1]),float(a[2])) for a in v if len(a)>=4 and a[3]!='nohit'}
+pts=[tuple(map(float,p.split(',')[:2])) for p in open(route).read().strip().split(';') if p]
+lon,lat,z,b,pi,el=map(float,pose.split(','))
+c=xy[0]
+# The panel's top: the Paint tab's row, less its handle.
+top=1920
+for m in re.finditer(r'text="Paint"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',open(ui,encoding='utf-8',errors='ignore').read()): top=min(top,int(m.group(2))-90)
+R=[xy[i+1] for i in range(len(pts)) if i+1 in xy]
+xs=[p[0] for p in R]; ys=[p[1] for p in R]
+w,h=max(xs)-min(xs),max(ys)-min(ys)
+x0,x1,y0,y1=110,W-110,230,top-80
+s=min((x1-x0)/w,(y1-y0)/h)
+k=math.cos(math.radians(lat))
+i1=len(pts)-1
+dm=math.hypot((pts[i1][0]-pts[0][0])*111320*k,(pts[i1][1]-pts[0][1])*110540)
+dp=math.hypot(xy[i1+1][0]-xy[1][0],xy[i1+1][1]-xy[1][1])
+mpp=dm/dp/s
+B=((max(xs)+min(xs))/2,(max(ys)+min(ys))/2); O=((x0+x1)/2,(y0+y1)/2)
+Bn=(c[0]+s*(B[0]-c[0]),c[1]+s*(B[1]-c[1]))
+dx,dy=O[0]-Bn[0],O[1]-Bn[1]
+print(f'{lon-dx*mpp/(111320*k):.5f},{lat+dy*mpp/110540:.5f},{z+math.log2(s):.3f},{b:g},{pi:g},{el:g}')
+print(f'fit: panel top {top}, route {w:.0f}x{h:.0f} px, scale {s:.3f}, {mpp:.1f} m/px',file=sys.stderr)
+EOF
+)
+  echo "pose $POSE -> $NEW"; POSE="$NEW"
+  cap --es path place --es keys "'$POSE'"; sleep 3
+  for i in $(seq 1 40); do cap --es path ready; sleep 1; caplog "ready true" >/dev/null && break; done
+  sleep 20; diag 09c-fitted
+done
+tail -n +2 "$OUT/project-2.txt" | awk '{print $1-1, $2, $3, $4}' > "$OUT/project.txt"
+echo "route on screen: $(head -1 "$OUT/project.txt") ... $(tail -1 "$OUT/project.txt")"
 
-[ -s "$OUT/project.txt" ] || { echo "no projection: capture mode not answering"; diag 99-noproject; adb logcat -d > "$OUT/logcat.txt"; exit 1; }
 # The finger's path: the projected points, every 7 px along, on the open map.
 "$PY" -I - "$OUT/project.txt" "$OUT/path.txt" <<'EOF'
 import sys,math

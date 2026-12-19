@@ -50,6 +50,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           GPX: native-wgpu/tools/ad-offline-route.gpx
+          DEMO: "1"
         with:
           api-level: 34
           arch: x86_64

@@ -54,6 +54,10 @@ internal class CaptureMode(private val activity:Activity,private val root:ViewGr
             "place"->{terrain.place(CaptureFlight.parse(intent.getStringExtra("keys")?:error("Give keys")).first());Log.i(TAG,"placed ${CaptureFlight.describe(terrain.cameraPose)}");return}
             "ready"->{Log.i(TAG,"ready ${terrain.frameReady()} ${CaptureFlight.describe(terrain.cameraPose)} ${terrain.width}x${terrain.height}");return}
             "project"->{project(intent.getStringExtra("points")?:error("Give points"));return}
+            // A GPX from the app's own files folder (adb push to Android/data/<id>/files), opened
+            // as the planner's Import GPX opens a picked file.
+            "route"->{val f=java.io.File(activity.getExternalFilesDir(null),intent.getStringExtra("file")?:"ad-route.gpx")
+                val route=f.inputStream().use{GpxCodec.decode(it,f.name)};(activity as MainActivity).captureImport(route);Log.i(TAG,"route ${route.name} ${route.points.size} points");return}
         }
         val preset=path?.let{CaptureFlight.PRESETS[it]?:error("No preset \"$it\"; presets: ${CaptureFlight.PRESETS.keys}")}
         val keys=intent.getStringExtra("keys")?.let(CaptureFlight::parse)?:preset?.let{CaptureFlight.parse(it.first)}?:error("Give a path or keys")
