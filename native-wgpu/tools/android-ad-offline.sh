@@ -81,7 +81,10 @@ diag 08-placed; keepui 08-placed
 tapon eq "Detailed detail" && sleep 2
 # The download's name (off camera, before the footage): the route's mountain, the keyboard then away.
 if [ -n "${NAME:-}" ]; then
-  tapon eq "Name (optional)" && sleep 1.5
+  # The Name field (find skips text fields: it matches labels, not what is typed).
+  dump; nb=$(grep -ao '<node[^>]*class="android.widget.EditText"[^>]*>' "$OUT/.ui.xml" | grep -v 'bounds="\[0,0\]\[0,0\]"' | tail -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9][0-9]*' | tr '\n' ' ')
+  read n1 n2 n3 n4 <<<"$nb"; echo "name field at $nb"
+  adb shell input tap $(( (n1 + n3) / 2 )) $(( (n2 + n4) / 2 )); sleep 1.5
   adb shell input text "$(printf %s "$NAME" | sed 's/ /%s/g')"; sleep 1
   adb shell dumpsys input_method | grep -q "mInputShown=true" && adb shell input keyevent 4; sleep 1.5
   diag 09a-named
