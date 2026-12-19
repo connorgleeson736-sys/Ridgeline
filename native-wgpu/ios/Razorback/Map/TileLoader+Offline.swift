@@ -157,7 +157,7 @@ extension TileLoader {
         offlineQueries.async { self.offline.rename(id, name); DispatchQueue.main.async { callback() } }
     }
     func removeRegion(_ id: String, _ callback: @escaping () -> Void) {
-        downloadQueue.async { self.offline.delete(id); DispatchQueue.main.async { callback() } }
+        downloadQueue.async { self.offline.delete(id); self.refreshSavedDetail(); DispatchQueue.main.async { callback() } }
     }
     func cancelDownload() { downloadState.cancel() }
 
@@ -206,6 +206,7 @@ extension TileLoader {
                                                                                                                                    also: alsoBases.map { $0.rawValue }, topo: labels != nil ? topoRaster : nil, saved: TileLoader.millis(),
                                                                                                                                    line: line.flatMap { l in l.isEmpty ? nil : PaintedArea.encode(Dictionary(uniqueKeysWithValues: l.map { ($0, 0) })) }, replaces: replaces))
             DispatchQueue.main.async { self.downloadRegionId = region }
+            self.refreshSavedDetail()
             let batch = RegionBatch(region, self.offline)
             Thread.current.threadDictionary[TileLoader.REGION] = batch
             var demDone = Set<TileId>()
@@ -375,6 +376,7 @@ extension TileLoader {
             Thread.current.threadDictionary[TileLoader.REGION] = nil
             let outcome = status == "Ready" ? "Ready" : state.cancelled ? "cancelled" : "failed"
             state.finish()
+            self.refreshSavedDetail()
             DispatchQueue.main.async { self.lastDownloadOutcome = outcome; done() }
         }
     }

@@ -32,6 +32,18 @@ final class TileLoader {
     /// fell back to the coarse backdrop (zoom 10 at most): a region saved at Maximum showed
     /// zoom 10 imagery and terrain once the view wanted zoom 18 or 19.
     private var standIns: [Source: Int] = [:]
+    /// How deep the saved regions go where (SavedDetail): read from their metadata off the
+    /// planning thread, again whenever regions change (under the lock).
+    private var savedDetail = SavedDetail.none
+    func refreshSavedDetail() {
+        offlineReads.async { [weak self] in
+            guard let self = self else { return }
+            let next = SavedDetail(areas: self.offline.metadata().compactMap {
+                SavedDetail.area(bounds: $0.bounds, zoom: $0.zoom, bases: [$0.basemap] + $0.also, overlays: $0.overlays, topo: $0.topo, cells: $0.cells) })
+            self.lock.lock(); self.savedDetail = next; self.lock.unlock()
+            DispatchQueue.main.async { [weak self] in self?.onReady() }
+        }
+    }
     /// Whether the phone holds [id]'s files (a saved region): its photo, or its elevation.
     private func savedLocally(_ id: TileId, _ geometry: Bool) -> Bool {
         let urls: [String]
@@ -209,6 +221,7 @@ final class TileLoader {
         limits = DownloadLimits.DEFAULT
         work.maxConcurrentOperationCount = limits.stationary + limits.background
         _ = imagery // Created here, once: planning (main thread) and workers both read it.
+        refreshSavedDetail()
     }
     func linz(_ kind: String, _ id: TileId, _ ext: String) -> URL {
         URL(string: "https://basemaps.linz.govt.nz/v1/tiles/\(kind)/WebMercatorQuad/\(id.z)/\(id.x)/\(id.y).\(ext)?" + (kind == "elevation" ? "pipeline=terrain-rgb&" : "") + "api=\(key)")!
@@ -261,6 +274,19 @@ final class TileLoader {
         }
         // Stand-ins for tiles that could not load, while a wanted tile lies under them.
         lock.lock()
+        // And for wanted tiles finer than the saved regions hold: their saved ancestor is drawn
+        // at once (it reads from the phone), not the coarse backdrop while each fine request
+        // waits on the network (with no service, until its 20 s timeout; only then did the
+        // failure stand-in appear). Online, the fine tile still loads and is drawn over it.
+        if !savedDetail.isEmpty {
+            let photo: SavedDetail.Kind? = state.base == .LINZ ? .aerial : state.base == .TOPO ? .topo : nil
+            for (s, rank) in out {
+                guard let kind = s.geometry ? (state.needsElevation() ? .elevation : nil) : photo,
+                      let id = savedDetail.standIn(s.id.z, s.id.x, s.id.y, kind), !covered(s, true) else { continue }
+                let stand = Source(id: id, geometry: s.geometry)
+                standIns[stand] = min(standIns[stand] ?? rank, rank)
+            }
+        }
         for (s, rank) in standIns {
             let needed = out.contains { w in w.0.geometry == s.geometry && w.0.id.z > s.id.z && s.id.contains(w.0.id) }
             if !needed { standIns[s] = nil } else if seen.insert(s).inserted { out.append((s, rank)) }

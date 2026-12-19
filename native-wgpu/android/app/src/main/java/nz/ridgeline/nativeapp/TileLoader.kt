@@ -38,6 +38,28 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
             else imagery.inputs(id.z,id.x,id.y).take(1)
         val keys=offline.keysOf(urls).distinct();keys.isNotEmpty()&&offline.existing(keys).size==keys.size
     }.getOrDefault(false)
+    /** How deep the saved regions go where (SavedDetail): read from their metadata off the
+     * planning thread, again whenever regions change. */
+    @Volatile private var savedDetail=SavedDetail.NONE
+    private fun refreshSavedDetail(){runCatching{offlineQueries.execute{
+        val next=runCatching{SavedDetail.of(offline.metadata())}.getOrNull()?:return@execute
+        savedDetail=next;view.post{if(!dead)cameraChanged()}}}}
+    /** Wanted tiles finer than the saved regions hold there: their saved ancestor is drawn
+     * at once (it reads from the phone), not the coarse backdrop while each fine request
+     * waits on the network. With no service a request may take until its timeout (12 s to
+     * connect, 15 s to read) to fail; only then did the failure stand-in appear. Online,
+     * the fine tile still loads and is drawn over it. */
+    private fun addSavedStandIns(ranked:Map<Source,Int>){
+        val detail=savedDetail;if(detail.isEmpty())return
+        val state=mapSettings.state
+        val photo=when(state.base){MapSettings.Base.LINZ->SavedDetail.Kind.AERIAL;MapSettings.Base.TOPO->SavedDetail.Kind.TOPO;else->null}
+        for((source,rank)in ranked){
+            val kind=if(source.geometry){if(!state.needsElevation())continue;SavedDetail.Kind.ELEVATION}else photo?:continue
+            val (z,x,y)=detail.standIn(source.id.z,source.id.x,source.id.y,kind)?:continue
+            if(resident(source))continue
+            standIns.merge(Source(Id(z,x,y),source.geometry),rank){a,b->minOf(a,b)}
+        }
+    }
     private fun addStandIn(source:Source,rank:Int){
         // Each failing tile looks up its own nearest saved ancestor: one coarse stand-in must
         // not stand for tiles under it whose finer parents are saved.
@@ -529,7 +551,9 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         }
         // A terrain-only plan is not cached: once imagery is ready the same camera plans both.
         val plan=if(imageryOk)plans.get(key){build(true)}else build(false)
-        // Stand-ins for tiles that could not load, while those are still wanted.
+        // Stand-ins for tiles that could not load, or that are finer than the saved regions
+        // hold, while those are still wanted.
+        addSavedStandIns(plan.ranked)
         val needed=if(standIns.isEmpty())emptyMap() else CachedFallback.neededStandIns(standIns,plan.ranked.keys,{it.id.gpu()},{a,b->a.geometry==b.geometry})
         standIns.keys.retainAll(needed.keys)
         val ranked=if(needed.isEmpty())plan.ranked else LinkedHashMap(plan.ranked).also{m->for((s,r)in needed)m.merge(s,r){a,b->minOf(a,b)}}
@@ -998,9 +1022,9 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         }
         if(estimated>=5)sizeFactor=(actual/estimated).coerceIn(.5,8.0)
     }
-    fun regions(callback:(List<OfflineStore.Region>)->Unit){offlineQueries.execute{val rows=offline.regions();runCatching{calibrate(rows)};view.post{if(!dead)callback(rows)}}}
+    fun regions(callback:(List<OfflineStore.Region>)->Unit){offlineQueries.execute{val rows=offline.regions();runCatching{calibrate(rows)};runCatching{savedDetail=SavedDetail.of(rows.mapNotNull{it.metadata})};view.post{if(!dead)callback(rows)}}}
     fun renameRegion(id:String,name:String,callback:()->Unit){offlineQueries.execute{offline.rename(id,name);view.post{if(!dead)callback()}}}
-    fun removeRegion(id:String,callback:()->Unit){downloadJobs.execute{offline.delete(id);view.post{if(!dead)callback()}}}
+    fun removeRegion(id:String,callback:()->Unit){downloadJobs.execute{offline.delete(id);refreshSavedDetail();view.post{if(!dead)callback()}}}
     fun cancelDownload(){downloadCancel.set(true);regionPrefetch?.close();downloadLease?.release(true)}
     /** How the last region download ended: "Ready", "cancelled" (Stop) or "failed". Read in
      * its done callback (a download in parts goes on only after "Ready"). */
@@ -1039,7 +1063,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         fun topoUrl(id:Id)=linz(TopoLayers.layer(id.z,display.topoSwitch,context.resources.displayMetrics.density.toDouble()),id,"webp")
         val downloadImagery=NativeImagery(context,::fetch,{z,x,y->linz("aerial",Id(z,x,y),"webp")},overviews,::checkPreparation,::localImage,{display},{file,offset->OverviewStream.tileUrl(overviewBase,file,offset)},::hostedFile,{file,offset->OverviewStream.correctedUrl(overviewBase,file,offset)})
         downloadJobs.execute{
-            val region=resume?.let{offline.reopen(it)}?:offline.begin(name,OfflineStore.Metadata(bounds,detail,display.base.name,if(labels!=null)overlays else includeTopo,encoded,also.filter{it!=display.base&&it!=MapSettings.Base.TOPO}.map{it.name},if(labels!=null)topoRaster else null,System.currentTimeMillis(),line?.takeIf{it.isNotEmpty()}?.let{l->PaintedArea.encode(l.associateWith{0})},replaces));downloadRegionId=region;regionContext.set(region);regionBatch.set(ArrayList());regionJoin.set(ArrayList());val demDone=HashSet<Id>()
+            val region=resume?.let{offline.reopen(it)}?:offline.begin(name,OfflineStore.Metadata(bounds,detail,display.base.name,if(labels!=null)overlays else includeTopo,encoded,also.filter{it!=display.base&&it!=MapSettings.Base.TOPO}.map{it.name},if(labels!=null)topoRaster else null,System.currentTimeMillis(),line?.takeIf{it.isNotEmpty()}?.let{l->PaintedArea.encode(l.associateWith{0})},replaces));downloadRegionId=region;refreshSavedDetail();regionContext.set(region);regionBatch.set(ArrayList());regionJoin.set(ArrayList());val demDone=HashSet<Id>()
             // Pacing: network starts in the last minute (all of the app's requests).
             val starts=java.util.ArrayDeque<Pair<Long,Long>>()
             fun pace(){
@@ -1170,7 +1194,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 // An edit that did not finish: the region it was to replace stays as it was; this
                 // copy says what it is (Resume finishes it).
                 if(replaces!=null&&replaces!=region)runCatching{offline.rename(region,name.removeSuffix(UNSAVED)+UNSAVED)}}
-            finally{regionBatch.remove();regionJoin.remove();regionSources.remove();prefetch.close();if(regionPrefetch===prefetch)regionPrefetch=null;regionContext.remove();view.post{if(!dead)done()}}
+            finally{regionBatch.remove();regionJoin.remove();regionSources.remove();prefetch.close();if(regionPrefetch===prefetch)regionPrefetch=null;regionContext.remove();refreshSavedDetail();view.post{if(!dead)done()}}
         }
     }
     private val profileJobs=Executors.newSingleThreadScheduledExecutor()
@@ -1273,6 +1297,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     }
     init{
         runCatching{connectivity?.registerDefaultNetworkCallback(networkCallback)}
+        refreshSavedDetail()
         // DNS, TCP and TLS for both providers overlap start-up instead of
         // delaying the first visible tiles.
         if(!offlineOnly)runCatching{scheduler.execute{if(!dead&&!offlineOnly)backend.warm(WARM_ORIGINS)}}
