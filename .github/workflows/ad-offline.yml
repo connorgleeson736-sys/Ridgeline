@@ -62,6 +62,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -skin 1080x1920
           script: |
             adb shell wm density 320
+            for p in $(adb shell pm list packages | grep -oE "nz\.(co\.razorbackmaps|ridgeline)[a-z.]*"); do adb uninstall "$p" || true; done
             adb install -r -g native-wgpu/android/app/build/outputs/apk/debug/*.apk
             bash native-wgpu/tools/android-ad-offline.sh footage
       - name: Frames to JPEG
