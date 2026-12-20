@@ -681,7 +681,7 @@ body.fly-open { overflow: hidden; }
 body.fly-live-open { overflow: hidden; }
 .fly-live { position: fixed; inset: 0; z-index: 999; background: #1d2024; color: #fff; }
 .fly-live[hidden] { display: none; }
-.fly-live-bar { position: absolute; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(880px, calc(100% - 20px)); display: grid; gap: 8px; padding: 10px 12px; border-radius: 16px; background: rgb(14 16 19 / 74%); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 6px 24px rgb(0 0 0 / 30%); }
+.fly-live-bar { position: absolute; left: 50%; bottom: max(6px, calc(env(safe-area-inset-bottom) - 8px)); transform: translateX(-50%); width: min(880px, calc(100% - 20px)); display: grid; gap: 8px; padding: 10px 12px; border-radius: 16px; background: rgb(14 16 19 / 74%); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 6px 24px rgb(0 0 0 / 30%); }
 .fly-live-bar .fly-close { flex: none; }
 .fly-live-bar .fly-export { margin-left: auto; }
 .fly-live-bar .fly-play { width: 40px; height: 40px; }
