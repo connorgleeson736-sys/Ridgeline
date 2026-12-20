@@ -45,7 +45,15 @@ export function compareButton(ctx, name, line, { chart = null, kind = 'Track' } 
     const r = picked(c);
     add(ctx, { name, kind, line: typeof line === 'function' ? line() : line, a: r?.[0], b: r?.[1] });
   } }, 'Compare');
-  const update = () => { button.textContent = picked(chart?.()) ? 'Compare section' : 'Compare'; };
+  // Its label, and how many are being compared already.
+  const update = () => {
+    const n = items().length;
+    button.replaceChildren(picked(chart?.()) ? 'Compare section' : 'Compare', ...(n ? [el('span', { class: 'compare-count', 'aria-label': `, ${n} in compare` }, String(n))] : []));
+  };
+  update();
+  let seen = false;
+  const follow = () => { if (button.isConnected) seen = true; else if (seen) { listeners.delete(follow); return; } update(); };
+  listeners.add(follow);
   // Follows the profile: its section chosen or cleared, a leg picked or put back.
   const c = chart?.();
   if (c && !c.compareHooked) {
@@ -404,4 +412,24 @@ function pointAt(samples, d) {
 
 /** How many are being compared (for a badge). */
 export const count = () => items().length;
+
+const ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19 9 9l4 5 3-4 5 9"/><path d="m3 14 5-6 5 3 8-7" opacity=".45"/></svg>';
+/** The map's Compare button, under Layers: shown while anything is being compared, with how many. */
+export function mapButton(ctx) {
+  const badge = el('b', { class: 'compare-badge' });
+  const button = el('button', { id: 'compare-button', class: 'tile compare-tile', type: 'button', title: 'Compare elevation', onclick: () => { ctx.closeDrawer?.(); openCompare(ctx); } });
+  button.innerHTML = ICON;
+  button.append(badge);
+  const update = () => {
+    const n = items().length;
+    button.hidden = !n;
+    badge.textContent = String(n);
+    button.setAttribute('aria-label', `Compare elevation: ${n} ${n === 1 ? 'track' : 'tracks'}`);
+  };
+  update();
+  listeners.add(update);
+  addEventListener('storage', (e) => { if (e.key?.endsWith(KEY)) update(); });
+  document.body.append(button);
+  return button;
+}
 export const onChange = (f) => { listeners.add(f); return () => listeners.delete(f); };

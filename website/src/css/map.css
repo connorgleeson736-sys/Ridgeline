@@ -57,6 +57,9 @@ body.loading .progress { opacity: 1; }
 .compass .s { fill: #9aa49f; stroke: none; }
 .layers { right: 10px; top: calc(var(--top) + 42px); width: 34px; height: 34px; }
 .layers svg { stroke-width: 1.8; }
+.compare-tile { right: 10px; top: calc(var(--top) + 84px); width: 34px; height: 34px; }
+.compare-tile[hidden] { display: none; }
+.compare-badge { position: absolute; top: -6px; right: -6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: rgb(192 97 47); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 17px; text-align: center; box-shadow: 0 0 0 1.5px var(--surface); }
 
 /* Notes over the map (status, drawing hints). */
 .notes { position: fixed; top: calc(var(--top) + 52px); left: 50%; transform: translateX(-50%); z-index: 20; display: grid; gap: 4px; justify-items: center; pointer-events: none; width: max-content; max-width: calc(100vw - 140px); }
@@ -448,7 +451,7 @@ body.sheet-open .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left.scal
 .topo-switch .note { margin-top: 2px; }
 .topo-switch .link { border: 0; background: none; padding: 0; font: inherit; color: var(--link); cursor: pointer; text-decoration: underline; }
 /* ?promo (tools/promo-shots.mjs): the map alone, for the website's pictures. */
-body.promo #launcher, body.promo #locate, body.promo #perspective, body.promo #compass, body.promo #layers-button,
+body.promo #launcher, body.promo #locate, body.promo #perspective, body.promo #compass, body.promo #layers-button, body.promo #compare-button,
 body.promo .maplibregl-ctrl-bottom-left, body.promo .maplibregl-ctrl-bottom-right, body.promo #map-status, body.promo .progress, body.promo #notes { display: none !important; }
 
 /* A walk, hut, region or Te Araroa page's own text (lib/seo-pages.mjs). Until the map
@@ -748,3 +751,4 @@ body.fly-live-open .popup-cover, body.fly-open .popup-cover { z-index: 1100; }
 .compare-range label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .compare-range input { width: 70px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; font-size: 14px; }
 .compare-edit-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+.compare-count { display: inline-block; min-width: 19px; height: 19px; padding: 0 5px; margin-left: 6px; border-radius: 10px; background: var(--ink); color: var(--paper); font-size: 11px; font-weight: 700; line-height: 19px; text-align: center; vertical-align: 1px; }
