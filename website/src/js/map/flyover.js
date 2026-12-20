@@ -35,7 +35,7 @@ const unY = (y) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) / rad);
 const shortest = (a, b) => a + ((((b - a) % 360) + 540) % 360) - 180;
 
 /** The route as samples (distance, height, point) with what the flight needs of it. */
-function makePath(samples, line = samples.map((s) => s.p)) {
+function makePath(samples) {
   const d = samples.map((s) => s.d), p = samples.map((s) => s.p);
   let last = samples.find((s) => s.h != null)?.h ?? 0;
   const h = samples.map((s) => (last = s.h ?? last));
@@ -94,25 +94,12 @@ function makePath(samples, line = samples.map((s) => s.p)) {
     return Math.min(L, (lo + f) * step);
   };
   const mean = h.reduce((a, b) => a + b, 0) / h.length;
-  // The line as drawn: every point of the route itself (the samples are evenly spaced
-  // and cut the corners of switchbacks), each at its distance along and its height.
-  const kx0 = Math.cos(lat0 * rad), run = [0];
-  for (let i = 1; i < line.length; i++) run.push(run[i - 1] + Math.hypot((line[i][0] - line[i - 1][0]) * kx0, line[i][1] - line[i - 1][1]));
-  const scale = L / (run[run.length - 1] || 1);
-  // Close enough together that where a hill starts to hide the line reads as smooth.
-  const gap = Math.max(12, L / 2500), drawn = [];
-  for (let i = 0; i < line.length; i++) {
-    const x = run[i] * scale;
-    if (i) {
-      const x0 = run[i - 1] * scale, n = Math.floor((x - x0) / gap);
-      for (let k = 1; k < n; k++) { const f = k / n; drawn.push({ p: [lerp(line[i - 1][0], line[i][0], f), lerp(line[i - 1][1], line[i][1], f)], x: lerp(x0, x, f), h: at(lerp(x0, x, f)).h }); }
-    }
-    drawn.push({ p: line[i], x, h: at(x).h });
-  }
+  /** The line walked so far, ending at the dot. */
+  const done = (x) => { const a = at(x); return [...p.slice(0, a.i + 1), a.p]; };
   const lons = p.map((q) => q[0]), lats = p.map((q) => q[1]);
   const box = [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
   const high = Math.max(...h), low = Math.min(...h);
-  return { L, d, h, p, up, at, centreAt, bearing, lift, E, xAt, mean, drawn, box, high, low, lat0 };
+  return { L, d, h, p, up, at, centreAt, bearing, lift, E, xAt, mean, done, box, high, low, lat0 };
 }
 
 /** The flight's timeline: seconds → camera, distance along. */
@@ -169,9 +156,8 @@ const logoReady = new Promise((resolve) => { logo = new Image(); logo.onload = r
 function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 function fit(g, text, max) { if (g.measureText(text).width <= max) return text; let t = text; while (t.length > 1 && g.measureText(`${t}…`).width > max) t = t.slice(0, -1); return `${t.trimEnd()}…`; }
 
-function drawOverlay(g, W, H, { name, path, x, showStats, showName, format, scale, margins, mark = true, route }) {
+function drawOverlay(g, W, H, { name, path, x, showStats, showName, format, scale, margins, mark = true }) {
   g.clearRect(0, 0, W, H);
-  route?.(g);
   let titleBox = null;
   const u = scale || Math.min(W, H) / 1080;
   // Clear of a story's own bars (Instagram's: about 250 px above, 340 below).
@@ -265,106 +251,43 @@ function flyoverStyle(main) {
   return style;
 }
 
-/** The route, drawn over the map rather than on it: projected from the camera each
- * frame the map draws, at the screen's own pixels, so it is always sharp, always its
- * own colours, and never waits on the map's tiles (a line draped on the terrain blinked
- * and dimmed as the terrain's tiles changed under it). Returns a painter for a canvas
- * whose pixels are `px` times the map's. */
-function routePainter(map, path) {
-  const ex = map.getTerrain?.()?.exaggeration ?? 1;
-  const C = 40_075_016.686, mz = 1 / (C * Math.cos(path.lat0 * rad));
-  // The points in the map's world (x east, y south, z up, in its units), once.
-  const line = path.drawn;
-  const world = line.map((q) => [mercX(q.p[0]), mercY(q.p[1]), q.h * ex * mz]);
-  const fixed = { getElevationForLngLat: () => fixed.h };
-  // The hills about the route (heights on a fixed grid, the same every frame): a point
-  // is hidden when the ground rises above the sight line from the camera to it.
-  const G = path.grid;
-  let ground = null, top = Infinity;
-  if (G?.h?.length) {
-    const [X0, Y0, X1, Y1] = G.box, sx = (G.cols - 1) / (X1 - X0), sy = (G.rows - 1) / (Y1 - Y0);
-    let max = -Infinity; for (const v of G.h) if (v > max) max = v;
-    top = max * ex * mz;
-    ground = (x, y) => {
-      const gx = (x - X0) * sx, gy = (y - Y0) * sy;
-      if (!(gx >= 0 && gy >= 0 && gx < G.cols - 1 && gy < G.rows - 1)) return null;
-      const i = Math.floor(gx), j = Math.floor(gy), tx = gx - i, ty = gy - j, h = G.h, c = G.cols, o = j * c + i;
-      return ((h[o] * (1 - tx) + h[o + 1] * tx) * (1 - ty) + (h[o + c] * (1 - tx) + h[o + c + 1] * tx) * ty) * ex * mz;
-    };
-  }
-  const lift = 6 * mz, skip = 30 * mz, STEPS = 40;
-  const hidden = (w, cam) => {
-    if (!ground) return false;
-    const ax = w[0], ay = w[1], az = w[2] + lift, dx = cam.x - ax, dy = cam.y - ay, dz = cam.z - az;
-    const len = Math.hypot(dx, dy, dz);
-    if (!(len > skip)) return false;
-    const t0 = skip / len;
-    for (let k = 1; k <= STEPS; k++) {
-      // Closer together near the point, where the ground under the sight line is nearest it.
-      const u = k / STEPS, t = t0 + (1 - t0) * u * u;
-      const z = az + dz * t;
-      if (z > top) return false;
-      const g = ground(ax + dx * t, ay + dy * t);
-      if (g == null) return false;
-      if (g > z) return true;
-    }
-    return false;
+function addRouteLayers(map, path) {
+  const line = (coordinates) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates }, properties: {} });
+  map.addSource('fly-route', { type: 'geojson', data: line(path.p) });
+  map.addSource('fly-done', { type: 'geojson', data: line([path.p[0], path.p[0]]) });
+  map.addSource('fly-dot', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'Point', coordinates: path.p[0] }, properties: {} } });
+  const round = { 'line-join': 'round', 'line-cap': 'round' };
+  map.addLayer({ id: 'fly-halo', type: 'line', source: 'fly-route', layout: round, paint: { 'line-color': 'rgba(10,14,16,0.55)', 'line-width': 7 } });
+  map.addLayer({ id: 'fly-rest', type: 'line', source: 'fly-route', layout: round, paint: { 'line-color': 'rgba(255,255,255,0.8)', 'line-width': 3 } });
+  map.addLayer({ id: 'fly-done-halo', type: 'line', source: 'fly-done', layout: round, paint: { 'line-color': 'rgba(10,14,16,0.6)', 'line-width': 9 } });
+  map.addLayer({ id: 'fly-done', type: 'line', source: 'fly-done', layout: round, paint: { 'line-color': LINE, 'line-width': 5 } });
+  map.addLayer({ id: 'fly-glow', type: 'circle', source: 'fly-dot', paint: { 'circle-radius': 17, 'circle-color': LINE, 'circle-opacity': 0.3, 'circle-blur': 0.4, 'circle-pitch-alignment': 'viewport' } });
+  map.addLayer({ id: 'fly-dot', type: 'circle', source: 'fly-dot', paint: { 'circle-radius': 7.5, 'circle-color': LINE, 'circle-stroke-color': '#fff', 'circle-stroke-width': 3, 'circle-pitch-alignment': 'viewport' } });
+  let shown = -1;
+  return (x) => {
+    if (x === shown) return;
+    shown = x;
+    const a = path.at(x);
+    map.getSource('fly-done').setData(line(x > 0 ? path.done(x) : [path.p[0], path.p[0]]));
+    map.getSource('fly-dot').setData({ type: 'Feature', geometry: { type: 'Point', coordinates: a.p }, properties: {} });
   };
-  return (g, x, px) => {
-    // The camera as last drawn (the vendored engine keeps it on its camera; map.project would
-    // take the terrain's own heights, which change as its tiles load).
-    const W = g.canvas.width / px, H = g.canvas.height / px;
-    const tr = map._camera?.transform ?? map.transform, cl = tr?.getCameraLngLat?.(), alt = tr?.getCameraAltitude?.();
-    if (!cl || !Number.isFinite(alt)) return;
-    const cam = { x: mercX(cl.lng), y: mercY(cl.lat), z: alt * mz };
-    const b = map.getBearing() * rad, pi = map.getPitch() * rad;
-    const fw = [Math.sin(b) * Math.sin(pi), -Math.cos(b) * Math.sin(pi), -Math.cos(pi)];
-    const c0 = map.getCenter(), near = Math.hypot(cam.x - mercX(c0.lng), cam.y - mercY(c0.lat), cam.z - map.getCenterElevation() * mz) * 0.03;
-    const screen = (w, lon, lat, h) => {
-      // Behind (or right at) the camera: not drawn.
-      if ((w[0] - cam.x) * fw[0] + (w[1] - cam.y) * fw[1] + (w[2] - cam.z) * fw[2] < near) return null;
-      fixed.h = h * ex;
-      const q = tr.locationToScreenPoint({ lng: lon, lat }, fixed);
-      // Off screen, nothing to hide (it only joins the line to the edge).
-      const on = q.x > -50 && q.y > -50 && q.x < W + 50 && q.y < H + 50;
-      if (on && hidden(w, cam)) return null;
-      return [q.x * px, q.y * px];
-    };
-    const pts = line.map((q, i) => screen(world[i], q.p[0], q.p[1], q.h));
-    // The dot, on the line as drawn.
-    let lo = 0, hi = line.length - 1;
-    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (line[m].x <= x) lo = m; else hi = m; }
-    const A = line[lo], B = line[hi], f = B.x > A.x ? clamp((x - A.x) / (B.x - A.x), 0, 1) : 0;
-    const lon = lerp(A.p[0], B.p[0], f), lat = lerp(A.p[1], B.p[1], f), dh = lerp(A.h, B.h, f);
-    const dot = screen([mercX(lon), mercY(lat), dh * ex * mz], lon, lat, dh);
-    const walked = x > 0 ? lo : -1;
-    // A run of points as one path (one stroke: no doubled colour where it crosses itself).
-    const trace = (from, to, end) => {
-      g.beginPath();
-      let pen = false;
-      for (let i = from; i <= to; i++) {
-        const q = pts[i];
-        if (!q) { pen = false; continue; }
-        if (pen) g.lineTo(q[0], q[1]); else { g.moveTo(q[0], q[1]); pen = true; }
-      }
-      if (end && pen) g.lineTo(end[0], end[1]);
-    };
-    const stroke = (colour, w) => { g.strokeStyle = colour; g.lineWidth = w * px; g.stroke(); };
-    g.save();
-    g.lineJoin = 'round'; g.lineCap = 'round';
-    const last = pts.length - 1;
-    trace(0, last); stroke('rgba(10,14,16,0.55)', 7); stroke('rgba(255,255,255,0.66)', 3);
-    if (walked >= 0) { trace(0, walked, dot); stroke('rgba(10,14,16,0.6)', 9); stroke(LINE, 5); }
-    if (dot) {
-      const [dx, dy] = dot;
-      const glow = g.createRadialGradient(dx, dy, 0, dx, dy, 17 * px);
-      glow.addColorStop(0, 'rgba(255,201,74,0.3)'); glow.addColorStop(0.6, 'rgba(255,201,74,0.3)'); glow.addColorStop(1, 'rgba(255,201,74,0)');
-      g.fillStyle = glow; g.beginPath(); g.arc(dx, dy, 17 * px, 0, Math.PI * 2); g.fill();
-      g.beginPath(); g.arc(dx, dy, 9 * px, 0, Math.PI * 2); g.fillStyle = LINE; g.fill();
-      g.lineWidth = 3 * px; g.strokeStyle = '#fff'; g.stroke();
-    }
-    g.restore();
+}
+
+/** The terrain carries the imagery and the route as a picture per terrain tile, and to
+ * keep panning light the engine redraws those pictures lazily: none in a frame the zoom
+ * changed, and only one tile a frame after that. On a flight that moves every frame,
+ * tiles showed old pictures (the line at the wrong width, or the walked part behind) and
+ * caught up one by one: the blinking. This map redraws every changed tile in the frame. */
+function eagerTerrain(map) {
+  const patch = () => {
+    const rtt = map.painter?.renderToTexture;
+    if (!rtt || rtt.eager || typeof rtt._textureDifference !== 'function') return;
+    const difference = rtt._textureDifference;
+    rtt._textureDifference = function (tile) { const d = difference.call(this, tile); return d === 'none' ? d : 'revision'; };
+    rtt.eager = true;
   };
+  map.on('render', patch);
+  map.on('terrain', patch);
 }
 
 /** Each frame waits for its tiles: drawn only once the map has everything in view. */
@@ -414,6 +337,7 @@ function createMap(container, main, { pixelRatio, video = false }) {
     const img = main.style?.getImage?.(e.id);
     if (img?.data && !map.hasImage(e.id)) map.addImage(e.id, img.data, { pixelRatio: img.pixelRatio, sdf: img.sdf });
   });
+  eagerTerrain(map);
   map.once('style.load', () => { for (const [id, levels, ratio] of [['terrain', 8, 3.5], ['aerial', 6, 3.5]]) { try { map.setSourceTileLodParams(levels, ratio, id); } catch { /* older engines */ } } });
   return map;
 }
@@ -423,7 +347,7 @@ function createMap(container, main, { pixelRatio, video = false }) {
 function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClose }) {
   const main = ctx.map;
   let format = 'story';
-  let map = null, flight = null, paint = null, shownX = 0, t = 0, playing = false, raf = 0, exporting = null, closed = false;
+  let map = null, flight = null, update = null, t = 0, playing = false, raf = 0, exporting = null, closed = false;
 
   // ---- The panel ----
   const stage = el('div', { class: 'fly-stage' });
@@ -483,17 +407,15 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
   }
   function draw() {
     if (!path || !flight) return;
-    const px = hud.width / (mapBox.clientWidth || hud.width);
-    drawOverlay(hud.getContext('2d'), hud.width, hud.height, { name, path, x: shownX, showStats, showName, format, route: paint && ((g) => paint(g, shownX, px)) });
+    drawOverlay(hud.getContext('2d'), hud.width, hud.height, { name, path, x: flight.frame(t).x, showStats, showName, format });
   }
   function seek(time) {
     if (!flight) return;
     t = clamp(time, 0, flight.T);
     const fr = flight.frame(t);
-    shownX = fr.x;
     map.jumpTo(fr.camera);
-    // The overlay is drawn when the map draws this camera (its render event), so the two always match.
-    map.triggerRepaint();
+    update(fr.x);
+    draw();
     if (!exporting) { scrub.value = String(Math.round((t / flight.T) * 1000)); clock.textContent = `${mmss(t)} / ${mmss(flight.T)}`; }
   }
   function play() {
@@ -587,8 +509,7 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
   hud.width = f.w; hud.height = f.h;
   const ready = async () => {
     if (closed) return;
-    paint = routePainter(map, path);
-    map.on('render', draw);
+    update = addRouteLayers(map, path);
     flight = makeFlight(path, map, PACES[pace][1], format === 'story' ? 0.05 : -0.08);
     await logoReady;
     seek(at * flight.T);
@@ -600,15 +521,6 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
   if (map.isStyleLoaded()) ready(); else map.once('style.load', ready);
 }
 
-/** The route's box, with room about it for the hills that can hide it. */
-function paddedBox(line) {
-  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
-  for (const [x, y] of line) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
-  const k = Math.cos(((s + n) / 2) * rad), span = Math.max((e - w) * k, n - s) * 111_320;
-  const m = Math.max(3000, span * 0.3) / 111_320;
-  return [w - m / k, s - m, e + m / k, n + m];
-}
-
 /** Opens the flyover for a line ([lon, lat] points) and its name: played full screen
  * on the website's own map, with its controls in a bar; Export / share opens the
  * export screen (the video's shape, name and file). */
@@ -617,7 +529,7 @@ export async function openFlyover(ctx, { name, line }) {
   const main = ctx.map;
   name = name || 'Route';
   let pace = 'normal', showStats = true, showName = true;
-  let map = null, path = null, flight = null, paint = null, shownX = 0, t = 0, playing = false, raf = 0, closed = false, ready = false;
+  let map = null, path = null, flight = null, update = null, t = 0, playing = false, raf = 0, closed = false, ready = false;
 
   const mapBox = el('div', { class: 'fly-map' });
   const hud = el('canvas', { class: 'fly-hud' });
@@ -668,8 +580,7 @@ export async function openFlyover(ctx, { name, line }) {
     const k = dpr(), cw = innerWidth, ch = innerHeight;
     const barTop = bar.getBoundingClientRect().top || ch - 120;
     const box = drawOverlay(hud.getContext('2d'), hud.width, hud.height, {
-      name, path, x: shownX, showStats, showName, mark: false,
-      route: paint && ((g) => paint(g, shownX, hud.width / (mapBox.clientWidth || cw))),
+      name, path, x: flight.frame(t).x, showStats, showName, mark: false,
       scale: k * clamp(Math.min(cw, ch) / 1100, 0.5, 0.62),
       margins: { top: 22 * k, side: 22 * k, bottom: (ch - barTop + 14) * k },
     });
@@ -680,10 +591,9 @@ export async function openFlyover(ctx, { name, line }) {
     if (!flight) return;
     t = clamp(time, 0, flight.T);
     const fr = flight.frame(t);
-    shownX = fr.x;
     map.jumpTo(fr.camera);
-    // The overlay is drawn when the map draws this camera (its render event), so the two always match.
-    map.triggerRepaint();
+    update(fr.x);
+    draw();
     scrub.value = String(Math.round((t / flight.T) * 1000)); clock.textContent = `${mmss(t)} / ${mmss(flight.T)}`;
   }
   function play() {
@@ -719,8 +629,7 @@ export async function openFlyover(ctx, { name, line }) {
     map = createMap(mapBox, main, { pixelRatio: main.getPixelRatio() });
     const go = async () => {
       if (closed) return;
-      paint = routePainter(map, path);
-      map.on('render', draw);
+      update = addRouteLayers(map, path);
       flight = makeFlight(path, map, PACES[pace][1], leadFactor());
       ready = true;
       seek(at * flight.T);
@@ -751,14 +660,9 @@ export async function openFlyover(ctx, { name, line }) {
   }
 
   sizeHud();
-  const box = paddedBox(line);
-  const [samples, grid] = await Promise.all([
-    worker.call({ type: 'profile', points: line, max: Math.min(900, Math.max(200, Math.round(length(line) / 15))) }).catch(() => null),
-    worker.call({ type: 'grid', box }).catch(() => null),
-  ]);
+  const samples = await worker.call({ type: 'profile', points: line, max: Math.min(900, Math.max(200, Math.round(length(line) / 15))) }).catch(() => null);
   if (closed) return;
   if (!samples?.length || samples.length < 2) { status.textContent = 'Couldn’t load this route’s heights. Try again in a moment.'; return; }
-  path = makePath(samples, line);
-  path.grid = grid;
+  path = makePath(samples);
   startMap(0, !reducedMotion);
 }
