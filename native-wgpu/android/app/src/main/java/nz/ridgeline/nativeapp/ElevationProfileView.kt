@@ -64,6 +64,8 @@ class ElevationProfileView(context:Context):View(context){
     private var start:Double?=null;private var range:Pair<Double,Double>?=null;private var downX=0f;private var moved=false
     /** A chosen section's A (0) or B (1) end, picked up to move it; the other end stays. */
     private var grabEnd=-1;private var grabOther=0.0
+    /** The end being dragged (0 A, 1 B): the tooltip keeps clear of its bar. */
+    private var moving=1
     private var section:NativeGeo.Section?=null
     private var base:Bitmap?=null;private var highlight:Bitmap?=null;private var dirty=true
     private val density=resources.displayMetrics.density
@@ -233,8 +235,12 @@ class ElevationProfileView(context:Context):View(context){
                 (if(grade==null)"Grade unavailable" else "Grade "+(if(grade>0)"+" else "")+String.format(java.util.Locale.ROOT,"%.1f%%",grade)) to NativeUi.muted)}
         text.textSize=11*scaled;text.textAlign=Paint.Align.LEFT
         val w=lines.maxOf{text.measureText(it.first)}+16*density;val line=15*density;val h=lines.size*line+8*density
-        val anchor=if(selected!=null)x(selected.second)else x(p!!.distance)
-        val bx=(if(anchor+12*density+w<=right)anchor+12*density else anchor-12*density-w).coerceIn(left,max(left,right-w))
+        // Beside the bar being moved, never over it: outside the section if it fits, else inside, else the roomier side.
+        val anchor=if(selected!=null)x(if(moving==0)selected.first else selected.second)else x(p!!.distance)
+        val other=if(selected!=null)x(if(moving==0)selected.second else selected.first)else anchor-1
+        val rx=anchor+12*density;val lx=anchor-12*density-w;val fitsR=rx+w<=right;val fitsL=lx>=left
+        val bx=(if(anchor>=other){if(fitsR)rx else if(fitsL)lx else null}else{if(fitsL)lx else if(fitsR)rx else null})
+            ?:(if(right-anchor>anchor-left)min(rx,right-w)else max(lx,left))
         val by=top+12*density
         box.set(bx,by,bx+w,by+h);paint.style=Paint.Style.FILL;paint.color=if(selected!=null)NativeUi.chip else NativeUi.surface;canvas.drawRoundRect(box,6*density,6*density,paint)
         paint.style=Paint.Style.STROKE;paint.strokeWidth=density;paint.color=if(selected!=null)Color.rgb(128,161,138)else NativeUi.line;canvas.drawRoundRect(box,6*density,6*density,paint)
@@ -252,8 +258,8 @@ class ElevationProfileView(context:Context):View(context){
             MotionEvent.ACTION_DOWN->{parent.requestDisallowInterceptTouchEvent(true);pinching=false;grabEnd=-1
                 // Near A or B of the chosen section: that end moves with the finger.
                 range?.let{r->val da=abs(x(r.first)-e.x);val db=abs(x(r.second)-e.x);val tol=22*density
-                    if(min(da,db)<=tol){grabEnd=if(da<=db)0 else 1;grabOther=if(grabEnd==0)r.second else r.first;start=null;return true}}
-                val d=distanceAt(e.x);start=d;downX=e.x;moved=false;range=null;section=null;onRange(null);inspect(d);return true}
+                    if(min(da,db)<=tol){grabEnd=if(da<=db)0 else 1;moving=grabEnd;grabOther=if(grabEnd==0)r.second else r.first;start=null;return true}}
+                val d=distanceAt(e.x);start=d;downX=e.x;moved=false;moving=1;range=null;section=null;onRange(null);inspect(d);return true}
             // Two fingers zoom and pan the distance axis: the distances under
             // both fingers stay under them.
             MotionEvent.ACTION_POINTER_DOWN->if(e.pointerCount==2){

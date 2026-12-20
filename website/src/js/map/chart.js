@@ -89,8 +89,8 @@ export class Chart {
         return;
       }
       const end = endAt(local(e), e.pointerType !== 'mouse');
-      if (end >= 0) { grab = { end, other: this.range[1 - end] }; return; }
-      start = this.dAt(local(e)); downX = local(e); moved = false; this.range = null; this.sec = null; this.onRange(null);
+      if (end >= 0) { grab = { end, other: this.range[1 - end] }; this.moving = end; return; }
+      start = this.dAt(local(e)); downX = local(e); moved = false; this.moving = 1; this.range = null; this.sec = null; this.onRange(null);
       this.inspect(start);
     });
     canvas.addEventListener('pointermove', (e) => {
@@ -181,6 +181,8 @@ export class Chart {
   inspect(d) { this.cursor = at(this.samples, d); this.onInspect(this.cursor); this.draw(); }
   select(from, to) {
     this.range = [from, to]; this.sec = section(this.samples, from, to); this.cursor = at(this.samples, to);
+    // A section shows its own A and B on the map: no cursor dot over them.
+    this.onInspect(null);
     this.onRange(this.sec, at(this.samples, from), at(this.samples, to), [from, to]);
     this.draw();
   }
@@ -291,8 +293,15 @@ export class Chart {
     if (lines) {
       g.font = font(11); g.textAlign = 'left';
       const w = Math.max(...lines.map((l) => g.measureText(l[0]).width)) + 16, lh = 15, h = lines.length * lh + 8;
-      const anchor = this.range ? this.x(this.range[1]) : this.x(p.d);
-      const bx = Math.min(Math.max(b.left, b.right - w), Math.max(b.left, anchor + 12 + w <= b.right ? anchor + 12 : anchor - 12 - w)), by = b.top + 12;
+      // Beside the bar being moved, never over it: outside the section if it fits, else inside, else the roomier side.
+      const end = this.range ? (this.moving ?? 1) : 0;
+      const anchor = this.range ? this.x(this.range[end]) : this.x(p.d);
+      const other = this.range ? this.x(this.range[1 - end]) : anchor - 1;
+      const right = anchor + 12, left = anchor - 12 - w, fitsR = right + w <= b.right, fitsL = left >= b.left;
+      const outR = anchor >= other;
+      let bx = outR ? (fitsR ? right : fitsL ? left : null) : (fitsL ? left : fitsR ? right : null);
+      if (bx == null) bx = b.right - anchor > anchor - b.left ? Math.min(right, b.right - w) : Math.max(left, b.left);
+      const by = b.top + 12;
       g.fillStyle = this.range ? chip : surface; roundRect(g, bx, by, w, h, 6); g.fill();
       g.strokeStyle = this.range ? 'rgb(128,161,138)' : line; g.lineWidth = 1; g.stroke();
       lines.forEach(([text, color], i) => { g.fillStyle = color; g.fillText(text, bx + 8, by + lh * (i + 1)); });

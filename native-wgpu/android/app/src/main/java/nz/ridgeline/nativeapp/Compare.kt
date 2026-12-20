@@ -209,7 +209,7 @@ internal class CompareIcon(private val context:Context):Drawable(){
 }
 
 /** The compare bar: a bottom bar as the route's (NativeSheet: it slides between its stops,
- * a fling carries it on, the map stays live above it). Its compact stop shows the legend and
+ * a fling carries it on, the map stays live above it). Its compact stop shows the
  * chart, raised it shows each line's figures too. Back (top left) returns to the page Compare
  * was opened from; × closes it. */
 internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:FrameLayout,private val loader:TileLoader,private val terrain:TerrainView){
@@ -230,11 +230,8 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
     private val profiles=HashMap<String,List<NativeGeo.ProfilePoint>>()
     private val pending=HashSet<String>()
     private val refresh:()->Unit={if(showing)render()}
-    private val legend=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
-    private val legendScroll=HorizontalScrollView(activity).apply{isHorizontalScrollBarEnabled=false;addView(legend)}
     private val alignSwitch=Switch(activity).apply{text="Line up starts";textSize=13f;setTextColor(NativeUi.ink);isChecked=align;switchPadding=dp(8)
         setOnCheckedChangeListener{_,on->align=on;activity.getSharedPreferences("compare",0).edit().putBoolean("align",on).apply();chart.align=on}}
-    private val top=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
     private val chart=CompareChartView(activity).apply{this.align=this@ComparePanel.align;onInspect={d->terrain.inspect(d?.let{pointAt(it)})};onReadout={at,rows->showReadout(at,rows)}}
     /** Under the graph: the distance, then each line's height and grade there (the graph stays clear). */
     private val strip=TextView(activity).apply{textSize=12.5f;setTextColor(NativeUi.muted);maxLines=2;setPadding(0,dp(6),0,dp(2));text="Touch the graph to read each height"}
@@ -314,10 +311,10 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         }
     }
     /** The box above the cards; while in use (typing, or its results up) at the top of the bar,
-     * the legend and graph moved under it (the box itself never leaves: it keeps the keyboard). */
+     * the graph moved under it (the box itself never leaves: it keeps the keyboard). */
     private fun placeField(){
         val up=field.hasFocus()||results.visibility==View.VISIBLE
-        val above=listOf(top,chart,strip,empty)
+        val above=listOf(chart,strip,empty)
         if(up==(body.indexOfChild(field)==0))return
         for(v in above)body.removeView(v)
         val at=if(up)1 else 0
@@ -343,8 +340,8 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         sheet.tallStop=true
         sheet.onClose={hide(true)}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
-        // The compact stop: the legend and the chart (or the hint, with nothing compared).
-        sheet.compactContent={if(chart.visibility==View.VISIBLE)top.height+chart.height+max(strip.height,dp(28))+dp(16) else empty.height+dp(48)+actions.height+dp(16)}
+        // The compact stop: the chart (or the hint, with nothing compared).
+        sheet.compactContent={if(chart.visibility==View.VISIBLE)dp(CHART_DP)+dp(8)+max(strip.height,dp(28))+dp(16) else empty.height+dp(48)+actions.height+dp(16)}
         // Search at the top of the bar: walks, Te Araroa sections and saved routes to add.
         val layer=object:FrameLayout(activity){
             override fun onInterceptTouchEvent(e:MotionEvent):Boolean{
@@ -368,10 +365,11 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
                     v.post{showHits()}}
             }
             insets}
-        top.addView(legendScroll,LinearLayout.LayoutParams(0,-2,1f))
-        top.addView(alignSwitch,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
-        body.addView(top,LinearLayout.LayoutParams(-1,dp(36)).apply{topMargin=dp(4)})
-        body.addView(chart,LinearLayout.LayoutParams(-1,dp(220)).apply{topMargin=dp(4)})
+        // "Line up starts" in the name row, the × above it by the handle (as on the track bar).
+        sheet.aside(alignSwitch)
+        body.addView(chart,LinearLayout.LayoutParams(-1,dp(CHART_DP)).apply{topMargin=dp(8)})
+        // A little more graph at the top stop.
+        sheet.onLevel={l->val h=dp(if(l>=3)CHART_TALL_DP else CHART_DP);val lp=chart.layoutParams;if(lp.height!=h){lp.height=h;chart.layoutParams=lp}}
         body.addView(strip,LinearLayout.LayoutParams(-1,-2))
         body.addView(empty,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
         // Search above the cards; while in use it moves to the top (placeField).
@@ -418,15 +416,10 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         val any=list.isNotEmpty()
         onLines(list.map{it.points})
         empty.visibility=if(any)View.GONE else View.VISIBLE
-        for(v in listOf(chart,top,strip,clearButton))v.visibility=if(any)View.VISIBLE else View.GONE
+        for(v in listOf(chart,alignSwitch,strip,clearButton))v.visibility=if(any)View.VISIBLE else View.GONE
         if(editing!=null&&list.none{it.id==editing}){editing=null;commit=null}
         series=ArrayList(list.mapIndexed{i,it->CompareChartView.Series(it.name,CompareStore.COLOURS[i%CompareStore.COLOURS.size],profiles[it.id]?.let{p->CompareStore.part(p,it.section)}?:emptyList())})
         chart.set(series)
-        legend.removeAllViews()
-        for((i,it) in list.withIndex()){
-            legend.addView(View(activity).apply{background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(CompareStore.COLOURS[i%CompareStore.COLOURS.size])}},LinearLayout.LayoutParams(dp(10),dp(10)).apply{if(i>0)marginStart=dp(12);marginEnd=dp(5)})
-            legend.addView(NativeUi.text(activity,if(it.name.length>24)it.name.removePrefix("Te Araroa: ").take(23).trimEnd()+"…" else it.name,12.5f).apply{maxLines=1})
-        }
         rows.removeAllViews()
         for((i,it) in list.withIndex()){rows.addView(row(it,i),LinearLayout.LayoutParams(-1,-2).apply{if(i>0)topMargin=dp(6)});if(profiles[it.id]==null)profile(it)}
         showHits()
@@ -488,7 +481,8 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
             val ends=profile.rangeEnds();terrain.rangeMarkers(if(ends!=null)listOf(ends.first,ends.second)else emptyList())
         }
         profile.onInspect={p,_->if(profile.rangeEnds()==null)terrain.inspect(p.point)}
-        profile.onRange={s->if(s==null){a=null;b=null}else{a=s.start;b=s.end};preview()}
+        // A section shows A and B on the map: drop the cursor dot that sat on A.
+        profile.onRange={s->if(s==null){a=null;b=null}else{a=s.start;b=s.end;terrain.inspect(null)};preview()}
         profile.onLeave={terrain.inspect(null)}
         profiles[it.id]?.let{p->profile.data(p);val x=a;val y=b;if(x!=null&&y!=null)profile.choose(x,y)}
         box.addView(profile,LinearLayout.LayoutParams(-1,dp(180)))
@@ -509,7 +503,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         Popups.menu(anchor,items,alignStart=true)
     }
     fun added(result:CompareStore.Added){if(result==CompareStore.Added.FULL)Popups.toast(activity,"Compare holds ${CompareStore.MAX} at a time. Remove one to add another.")}
-    companion object{private val LABELS=listOf("Distance","Ascent","Descent","Highest")}
+    companion object{private val LABELS=listOf("Distance","Ascent","Descent","Highest");const val CHART_DP=220;const val CHART_TALL_DP=280}
 }
 
 /** The map's Compare button, under Layers: shown while anything is compared, with how many.

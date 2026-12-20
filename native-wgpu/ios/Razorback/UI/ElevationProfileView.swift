@@ -15,6 +15,8 @@ final class ElevationProfileView: UIView {
     private var cursor: NativeGeo.ProfilePoint?
     private var start: Double?, range: (Double, Double)?, downX: CGFloat = 0, moved = false
     private var grabEnd = -1, grabOther = 0.0
+    /// The end being dragged (0 A, 1 B): the tooltip keeps clear of its bar.
+    private var moving = 1
     private var section: NativeGeo.Section?
     private var base: UIImage?, highlight: UIImage?, dirty = true
     private var fillPath = UIBezierPath(), linePath = UIBezierPath()
@@ -221,8 +223,12 @@ final class ElevationProfileView: UIView {
         }
         let texts = lines.map { label($0.0, 11, $0.1) }
         let w = (texts.map { $0.size().width }.max() ?? 0) + 16, line: CGFloat = 15, h = CGFloat(lines.count) * line + 8
-        let anchor = selected != nil ? x(selected!.1) : x(p!.distance)
-        let bx = (anchor + 12 + w <= right ? anchor + 12 : anchor - 12 - w).coerceIn(left, max(left, right - w)), by = top + 12
+        // Beside the bar being moved, never over it: outside the section if it fits, else inside, else the roomier side.
+        let anchor = selected.map { x(moving == 0 ? $0.0 : $0.1) } ?? x(p!.distance)
+        let other = selected.map { x(moving == 0 ? $0.1 : $0.0) } ?? anchor - 1
+        let rx = anchor + 12, lx = anchor - 12 - w, fitsR = rx + w <= right, fitsL = lx >= left
+        let side: CGFloat? = anchor >= other ? (fitsR ? rx : fitsL ? lx : nil) : (fitsL ? lx : fitsR ? rx : nil)
+        let bx = side ?? (right - anchor > anchor - left ? min(rx, right - w) : max(lx, left)), by = top + 12
         let box = UIBezierPath(roundedRect: CGRect(x: bx, y: by, width: w, height: h), cornerRadius: 6)
         (selected != nil ? NativeUi.chip : NativeUi.surface).setFill(); box.fill()
         (selected != nil ? NativeUi.rgb(128, 161, 138) : NativeUi.line).setStroke(); box.lineWidth = 1; box.stroke()
@@ -264,9 +270,9 @@ final class ElevationProfileView: UIView {
             pinching = false; grabEnd = -1
             if let r = range {
                 let da = abs(x(r.0) - e.x), db = abs(x(r.1) - e.x)
-                if min(da, db) <= 22 { grabEnd = da <= db ? 0 : 1; grabOther = grabEnd == 0 ? r.1 : r.0; start = nil; return }
+                if min(da, db) <= 22 { grabEnd = da <= db ? 0 : 1; moving = grabEnd; grabOther = grabEnd == 0 ? r.1 : r.0; start = nil; return }
             }
-            let d = distanceAt(e.x); start = d; downX = e.x; moved = false; range = nil; section = nil; onRange(nil); inspect(d)
+            let d = distanceAt(e.x); start = d; downX = e.x; moved = false; moving = 1; range = nil; section = nil; onRange(nil); inspect(d)
         } else if touches.count == 2 {
             pinching = true; grabEnd = -1; start = nil; range = nil; section = nil; cursor = nil; picked = -1; onRange(nil); onLeave()
             if !zoomed { v0 = 0; v1 = total }

@@ -39,6 +39,17 @@ final class NativeSheet: NSObject {
     /// The route's name at the start of the grip row, at both stops. A tap on it renames.
     private let title = NativeUi.text("", 16)
     private var titled = false
+    private var closeLow: NSLayoutConstraint?, closeHigh: NSLayoutConstraint?
+    private var asideView: UIView?
+    /// A control at the end of the name row (Compare's "Line up starts"). With one, the × moves
+    /// up beside the handle, as on the track bar, and the control takes its place.
+    func aside(_ v: UIView?) {
+        asideView?.removeFromSuperview(); asideView = v
+        closeLow?.isActive = v == nil; closeHigh?.isActive = v != nil
+        guard let v = v else { return }
+        v.removeFromSuperview(); grip.pin(v, bottom: 0, trailing: 12, height: NativeSheet.ROW_DP)
+        title.trailingAnchor.constraint(lessThanOrEqualTo: v.leadingAnchor, constant: -8).isActive = true
+    }
     private var lowConstraints: [NSLayoutConstraint] = []
     private let skirt = UIView()
     private weak var scroll: UIScrollView?
@@ -54,6 +65,8 @@ final class NativeSheet: NSObject {
     private let follower = SlideFollower()
     var onSnap: (Bool) -> Void = { _ in }
     var onClose: () -> Void = {}
+    /// Each settle: the stop it goes to (0 peek … 3 full height).
+    var onLevel: (Int) -> Void = { _ in }
     /// Height of the map the sheet covers now, following it while it moves (0 when hidden).
     var onCover: (CGFloat) -> Void = { _ in }
     /// Height of the map the sheet covers at its stop (0 when hidden), for framing.
@@ -81,7 +94,9 @@ final class NativeSheet: NSObject {
         grip.pin(bar, top: NativeSheet.HANDLE_TOP, width: 32, height: 4, centerX: true)
         close.setTitle("×", for: .normal); close.titleLabel?.font = NativeUi.buttonFont(19); close.setTitleColor(NativeUi.ink, for: .normal)
         close.accessibilityLabel = "Close \(what)"; close.action = { [weak self] in self?.onClose() }
-        grip.pin(close, bottom: 0, trailing: 0, width: 46, height: NativeSheet.ROW_DP)
+        grip.pin(close, trailing: 0, width: 46, height: NativeSheet.ROW_DP)
+        closeLow = close.bottomAnchor.constraint(equalTo: grip.bottomAnchor); closeLow?.isActive = true
+        closeHigh = close.topAnchor.constraint(equalTo: grip.topAnchor)
         grip.isAccessibilityElement = true; grip.accessibilityTraits = .button
         panel.pin(grip, top: 0, leading: 0, trailing: 0, height: NativeSheet.GRIP_DP)
         status.numberOfLines = 1; status.isHidden = true; status.isUserInteractionEnabled = false
@@ -94,7 +109,7 @@ final class NativeSheet: NSObject {
         NativeUi.back(backArrow, "", to: "offline maps"); backArrow.isHidden = true
         backArrow.action = { [weak self] in guard let self = self else { return }; let back = self.onBack; self.onBack = nil; self.placeBack(); back?() }
         grip.pin(backArrow, leading: 0, bottom: 0, height: NativeSheet.ROW_DP)
-        title.centerYAnchor.constraint(equalTo: close.centerYAnchor).isActive = true
+        title.centerYAnchor.constraint(equalTo: grip.bottomAnchor, constant: -NativeSheet.ROW_DP / 2).isActive = true
         title.trailingAnchor.constraint(lessThanOrEqualTo: close.leadingAnchor).isActive = true
         let scroll = UIScrollView(); scroll.showsVerticalScrollIndicator = false
         scroll.pin(content, top: 0, leading: 16, bottom: 8, trailing: 16)
@@ -160,6 +175,7 @@ final class NativeSheet: NSObject {
     func settle(_ next: Int, animate: Bool = true) {
         level = next.coerceIn(0, topLevel)
         guard visible else { return }
+        onLevel(level)
         let st = stops(), target = st[level], from = shown()
         onInset(target)
         placeHeader()
@@ -191,7 +207,7 @@ final class NativeSheet: NSObject {
     /// raised to just under the handle. (Below the stop the sheet runs on under the home bar,
     /// where the name and stats would otherwise show.)
     private func lowStop(_ low: Bool) {
-        SheetMotion.stripHeader([close, title, status, backArrow], hidden: low)
+        SheetMotion.stripHeader([close, title, status, backArrow] + (asideView.map { [$0] } ?? []), hidden: low)
         let keep = peekContent() != nil ? peekView() : nil
         if let k = keep { SheetMotion.stripHeader(content.arrangedSubviews.filter { $0 !== k }, hidden: low); if let s = scroll { SheetMotion.stripHeader([s], hidden: false) } }
         else { if let s = scroll { SheetMotion.stripHeader([s], hidden: low) }; SheetMotion.stripHeader(content.arrangedSubviews, hidden: false) }

@@ -60,6 +60,16 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         titled=true;placeHeader()
     }
     private var titled=false
+    private val close=NativeUi.button(context,"×"){onClose()}.apply{contentDescription="Close $what";background=null;textSize=19f;setPadding(0,0,0,0)}
+    private var asideView:View?=null
+    /** A control at the end of the name row (Compare's "Line up starts"). With one, the × moves
+     * up beside the handle, as on the track bar, and the control takes its place. */
+    fun aside(v:View?){
+        asideView?.let{grip.removeView(it)};asideView=v
+        (close.layoutParams as FrameLayout.LayoutParams).let{it.gravity=Gravity.END or(if(v!=null)Gravity.TOP else Gravity.BOTTOM);close.layoutParams=it}
+        if(v!=null){(v.parent as? ViewGroup)?.removeView(v);grip.addView(v,FrameLayout.LayoutParams(-2,dp(ROW_DP),Gravity.END or Gravity.BOTTOM).apply{marginEnd=dp(12)})}
+        placeHeader()
+    }
     /** Back (top left of the grip row) to the offline page this route was opened over. */
     private val backArrow=NativeUi.backLabel(context,""){val back=onBack;onBack=null;placeBack();back?.invoke()}.apply{visibility=View.GONE;contentDescription="Back to offline maps"}
     private var onBack:(()->Unit)?=null
@@ -79,6 +89,8 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     private var visible=false
     var onSnap:(Boolean)->Unit={}
     var onClose:()->Unit={}
+    /** Each settle: the stop it goes to (0 peek … 3 full height). */
+    var onLevel:(Int)->Unit={}
     /** Height of the map the sheet covers now, following it while it moves (0 when hidden). */
     var onCover:(Int)->Unit={}
     /** Height of the map the sheet covers at its stop (0 when hidden), for framing. */
@@ -87,7 +99,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     init{
         // The handle sits at the top; the name, status and × share the row below it.
         grip.addView(View(context).apply{background=NativeUi.background(context,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply{topMargin=dp(HANDLE_TOP_DP)})
-        grip.addView(NativeUi.button(context,"×"){onClose()}.apply{contentDescription="Close $what";background=null;textSize=19f;setPadding(0,0,0,0)},FrameLayout.LayoutParams(dp(46),dp(ROW_DP),Gravity.END or Gravity.BOTTOM))
+        grip.addView(close,FrameLayout.LayoutParams(dp(46),dp(ROW_DP),Gravity.END or Gravity.BOTTOM))
         panel.addView(grip,LinearLayout.LayoutParams(-1,dp(GRIP_DP)))
         grip.addView(title,FrameLayout.LayoutParams(-1,dp(ROW_DP),Gravity.START or Gravity.BOTTOM).apply{marginStart=dp(16)})
         grip.addView(backArrow,FrameLayout.LayoutParams(-2,dp(ROW_DP),Gravity.START or Gravity.BOTTOM))
@@ -206,6 +218,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     fun settle(next:Int,animate:Boolean=true){
         level=next.coerceIn(0,topLevel())
         if(!visible)return
+        onLevel(level)
         val st=stops();val target=st[level].toFloat();val from=shown()
         if(map.layoutParams.height!=-1)map.layoutParams=map.layoutParams.apply{height=-1}
         onInset(target.toInt())
@@ -241,7 +254,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         val tp=title.layoutParams as FrameLayout.LayoutParams
         val start=if(backArrow.visibility==View.VISIBLE)dp(44) else dp(16)
         if(tp.marginStart!=start){tp.marginStart=start;title.layoutParams=tp}
-        val room=dp(46)+(if(status.parent===grip&&status.visibility==View.VISIBLE)status.width+dp(8) else 0)
+        val room=(asideView?.let{it.measuredWidth.coerceAtLeast(dp(120))+dp(20)}?:dp(46))+(if(status.parent===grip&&status.visibility==View.VISIBLE)status.width+dp(8) else 0)
         if(tp.marginEnd!=room){tp.marginEnd=room;title.layoutParams=tp}
         title.contentDescription="$titleName. Rename route"
     }

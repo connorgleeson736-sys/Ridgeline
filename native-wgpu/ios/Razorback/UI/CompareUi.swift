@@ -268,10 +268,12 @@ private final class TapArea: UIView {
 }
 
 /// The compare bar: a bottom bar as the route's (NativeSheet: it slides between its stops, a
-/// fling carries it on, the map stays live above it). Its compact stop shows the legend and
+/// fling carries it on, the map stays live above it). Its compact stop shows the
 /// chart; raised it shows each line's figures too. Back (top left) returns to the page Compare
 /// was opened from; × closes it.
 final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDelegate {
+    /// The graph's height, a little more at the full-height stop.
+    static let CHART: CGFloat = 220, CHART_TALL: CGFloat = 280
     /// Saved routes for "+ Add" (name, then its points, loaded on demand).
     var savedRoutes: () -> [RouteSummary] = { [] }
     var loadRoute: (String, @escaping (SavedRoute?) -> Void) -> Void = { _, cb in cb(nil) }
@@ -293,7 +295,6 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
     private var token: Int?
     private let chart = CompareChartView()
     private let top = NativeUi.row(spacing: 8)
-    private let legend = NativeUi.row(spacing: 0)
     private let rows = NativeUi.column(spacing: 6)
     private let empty = NativeUi.text("Open a walk, track, Te Araroa section or route and tap Compare to add it here. To compare part of one, drag across its elevation graph first: the button becomes Compare section.", 12.5, color: NativeUi.muted)
     private let actions = NativeUi.row(spacing: 8)
@@ -321,11 +322,11 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         sheet.onClose = { [weak self] in self?.hide(byUser: true) }
         sheet.onCover = { [weak self] in self?.onMapCover($0) }
         sheet.onInset = { [weak self] in self?.onMapInset($0) }
-        // The compact stop: the legend and the chart (or the hint, with nothing compared).
+        // The compact stop: the chart (or the hint, with nothing compared).
         sheet.compactContent = { [weak self] in
             guard let self = self else { return 0 }
-            // Legend, graph and readout strip; with nothing compared, the hint, search and buttons.
-            return self.chart.isHidden ? self.empty.bounds.height + 48 + self.actions.bounds.height + 16 : 36 + 4 + 220 + 4 + max(self.strip.bounds.height, 30) + 12
+            // Graph and readout strip; with nothing compared, the hint, search and buttons.
+            return self.chart.isHidden ? self.empty.bounds.height + 48 + self.actions.bounds.height + 16 : 8 + ComparePanel.CHART + 4 + max(self.strip.bounds.height, 30) + 12
         }
         let content = sheet.content
         // Search at the top of the bar: walks, Te Araroa sections and saved routes to add.
@@ -348,22 +349,19 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         results.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(results)
         NSLayoutConstraint.activate([results.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 6),
                                      results.leadingAnchor.constraint(equalTo: content.leadingAnchor), results.trailingAnchor.constraint(equalTo: content.trailingAnchor)])
-        // The legend (scrolls sideways when long) and "Line up starts".
-        let legendScroll = UIScrollView(); legendScroll.showsHorizontalScrollIndicator = false
-        legendScroll.pin(legend, top: 0, leading: 0, bottom: 0, trailing: 0)
-        legend.heightAnchor.constraint(equalTo: legendScroll.heightAnchor).isActive = true
-        legendScroll.setContentHuggingPriority(.defaultLow, for: .horizontal); legendScroll.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // "Line up starts" in the name row, the × above it by the handle (as on the track bar).
         let alignLabel = NativeUi.text("Line up starts", 13); alignLabel.numberOfLines = 1; alignLabel.setContentHuggingPriority(.required, for: .horizontal)
         alignLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         let toggle = UISwitch(); toggle.isOn = align; toggle.onTintColor = NativeUi.rgb(72, 115, 88); toggle.accessibilityLabel = "Line up starts"
         toggle.addTarget(self, action: #selector(alignChanged(_:)), for: .valueChanged); toggle.setContentHuggingPriority(.required, for: .horizontal)
         toggle.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
-        for v in [legendScroll, alignLabel, toggle] as [UIView] { top.addArrangedSubview(v) }
-        top.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        content.addArrangedSubview(top); content.setCustomSpacing(4, after: top)
+        for v in [alignLabel, toggle] as [UIView] { top.addArrangedSubview(v) }
+        sheet.aside(top)
         chart.align = align
         chart.onInspect = { [weak self] d in self?.terrain.inspect(d.flatMap { self?.pointAt($0) }) }
-        chart.heightAnchor.constraint(equalToConstant: 220).isActive = true
+        let chartHeight = chart.heightAnchor.constraint(equalToConstant: ComparePanel.CHART); chartHeight.isActive = true
+        // A little more graph at the top stop.
+        sheet.onLevel = { [weak self] l in let h = l >= 3 ? ComparePanel.CHART_TALL : ComparePanel.CHART; if chartHeight.constant != h { chartHeight.constant = h; self?.sheet.content.layoutIfNeeded() } }
         chart.onReadout = { [weak self] at, rows in self?.showReadout(at, rows) }
         content.addArrangedSubview(chart); content.setCustomSpacing(4, after: chart)
         // Under the graph: the distance, then each line's height and grade there.
@@ -425,7 +423,7 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         strip.accessibilityLabel = "\(at) from start. " + rows.map { "\($0.name): \($0.height)" + ($0.grade.isEmpty ? "" : ", \($0.grade)") }.joined(separator: ". ")
     }
     /// The box above the cards; while in use (typing, or its results up) at the top of the bar,
-    /// the legend and graph under it (moved within the stack: the box keeps the keyboard).
+    /// the graph under it (moved within the stack: the box keeps the keyboard).
     private func placeField() {
         let up = field.isFirstResponder || !results.isHidden
         guard let content = field.superview as? UIStackView else { return }
@@ -530,15 +528,6 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         if let e = editing, !list.contains(where: { $0.id == e }) { editing = nil; commit = nil }
         series = list.enumerated().map { i, it in CompareChartView.Series(name: it.name, colour: CompareStore.colour(i), samples: profiles[it.id].map { CompareStore.part($0, it.section) } ?? []) }
         chart.set(series)
-        legend.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for (i, it) in list.enumerated() {
-            let dot = UIView(); dot.backgroundColor = CompareStore.colour(i); dot.layer.cornerRadius = 5
-            dot.widthAnchor.constraint(equalToConstant: 10).isActive = true; dot.heightAnchor.constraint(equalToConstant: 10).isActive = true
-            var name = it.name; if name.count > 24 { name = String(name.replacingOccurrences(of: "Te Araroa: ", with: "").prefix(23)).trimmingCharacters(in: .whitespaces) + "…" }
-            let label = NativeUi.text(name, 12.5); label.numberOfLines = 1
-            legend.addArrangedSubview(dot); legend.setCustomSpacing(5, after: dot)
-            legend.addArrangedSubview(label); legend.setCustomSpacing(12, after: label)
-        }
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, it) in list.enumerated() { rows.addArrangedSubview(row(it, i)); if profiles[it.id] == nil { profile(it) } }
         showHits()
@@ -618,7 +607,8 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
             if let ends = profile?.rangeEnds() { self.terrain.rangeMarkers([ends.0, ends.1]) } else { self.terrain.rangeMarkers([]) }
         }
         profile.onInspect = { [weak self, weak profile] p, _ in if profile?.rangeEnds() == nil { self?.terrain.inspect(p.point) } }
-        profile.onRange = { s in if let s = s { a = s.start; b = s.end } else { a = nil; b = nil }; preview() }
+        // A section shows A and B on the map: drop the cursor dot that sat on A.
+        profile.onRange = { [weak self] s in if let s = s { a = s.start; b = s.end; self?.terrain.inspect(nil) } else { a = nil; b = nil }; preview() }
         profile.onLeave = { [weak self] in self?.terrain.inspect(nil) }
         if let p = profiles[it.id] { profile.data(p); if let x = a, let y = b { profile.choose(x, y) } }
         profile.heightAnchor.constraint(equalToConstant: 180).isActive = true
