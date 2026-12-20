@@ -210,7 +210,8 @@ function flyoverStyle(main) {
   const style = main.getStyle();
   const drop = new Set(Object.entries(style.sources).filter(([, s]) => s.type === 'geojson').map(([id]) => id));
   for (const id of drop) delete style.sources[id];
-  style.layers = style.layers.filter((l) => !drop.has(l.source)).map((l) => {
+  // No labels: their placement is worked out again as the camera moves, and they blink.
+  style.layers = style.layers.filter((l) => !drop.has(l.source) && l.type !== 'symbol').map((l) => {
     const src = l.source;
     if (['topo', 'topo50', 'topo-cover', 'satellite', 'satellite-cover'].includes(src)) return { ...l, layout: { ...(l.layout || {}), visibility: 'none' } };
     // The map's own track lines would double the route's.
@@ -499,7 +500,7 @@ export async function openFlyover(ctx, { name, line }) {
   const close = el('button', { class: 'fly-close', type: 'button', 'aria-label': 'Close flyover', onclick: () => shut() }, '✕');
   const bar = el('div', { class: 'fly-live-bar' },
     el('div', { class: 'fly-transport' }, close, playButton, scrub, clock),
-    el('div', { class: 'fly-options' }, speed, el('label', { class: 'fly-toggle' }, nameBox, 'Show name'), el('label', { class: 'fly-toggle' }, statsBox, 'Show stats'), exportButton));
+    el('div', { class: 'fly-options' }, speed, el('label', { class: 'fly-toggle' }, nameBox, el('span', { class: 'fly-long' }, 'Show '), 'name'), el('label', { class: 'fly-toggle' }, statsBox, el('span', { class: 'fly-long' }, 'Show '), 'stats'), exportButton));
   const viewer = el('div', { class: 'fly-live', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Flyover: ${name}` }, mapBox, hud, status, bar);
   document.body.append(viewer);
   document.body.classList.add('fly-live-open');

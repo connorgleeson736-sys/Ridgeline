@@ -688,3 +688,11 @@ body.fly-live-open { overflow: hidden; }
 .fly-live-bar .fly-play::before { left: 15px; top: 11px; }
 .fly-live-bar .fly-play.on::before { left: 13px; top: 12px; }
 @media (max-width: 560px) { .fly-live-bar .fly-time { min-width: 0; } .fly-live-bar .fly-export { margin-left: 0; width: 100%; } }
+@media (max-width: 560px) {
+  .fly-live-bar { gap: 6px; padding: 8px 10px; }
+  .fly-live-bar .fly-chips { gap: 4px; }
+  .fly-live-bar .fly-chips .chip { padding: 5px 9px; }
+  .fly-live-bar .fly-toggle { gap: 4px; font-size: 12.5px; white-space: nowrap; }
+  .fly-live-bar .fly-long { display: none; }
+  .fly-live-bar .fly-export { min-height: 34px; }
+}
