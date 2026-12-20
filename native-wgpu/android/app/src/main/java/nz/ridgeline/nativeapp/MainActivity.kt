@@ -21,6 +21,8 @@ class MainActivity:Activity(){
     private lateinit var offlineUi:OfflineUi
     private lateinit var layersUi:LayersUi
     private var comparePanel:ComparePanel?=null
+    /** A tap on the map while comparing: true when it was taken (Compare's add). */
+    private var compareTap:(Double,Double,()->Unit)->Boolean={_,_,_->false}
     /** Compare opening over a track: the track's closing leaves a route under it put away. */
     private var compareOpening=false
     private lateinit var mapLayers:MapLayers
@@ -201,7 +203,7 @@ class MainActivity:Activity(){
         trackSheet.saveRoute={name,line->trackSheet.hide();planner.controller.import(GpxCodec.Imported(name,line))}
         planner.hutAt={x,y->mapLayers.hutAt(x,y)}
         // Another open route (drawn blue) tapped: it becomes the route shown.
-        planner.onIdleTap={x,y->
+        planner.onIdleTap=onIdleTap@{x,y->
           fun idleTap(){
             val label=mapLayers.labelAt(x,y)
             val at=label?.let{Coordinate(it.point.x*360-180,CameraMath.latitude(it.point.y))}
@@ -237,6 +239,7 @@ class MainActivity:Activity(){
                     else tracks{mapLayers.teAraroaAt(hit[0],hit[1],zoom){slug->if(slug!=null)trackSheet.showTaSection(slug)else hunting()}}}
             }
           }
+            if(comparePanel?.showing==true&&compareTap(x,y){idleTap()})return@onIdleTap
             if(!planner.hasOtherRoutes)idleTap()
             else terrain.pick(x,y){hit->val key=hit?.let{planner.otherRouteAt(Coordinate(it[0],it[1]))}
                 if(key!=null){trackSheet.hide();planner.switchTo(key)}else idleTap()}
@@ -339,6 +342,37 @@ class MainActivity:Activity(){
             if(line.size<2)return
             val result=CompareStore.add(this,name,kind,line,range);compare.added(result);openCompare()}
         trackSheet.onCompare={name,kind,line,range->addCompare(name,kind,line,range)}
+        // On the compare page, a track, walk or Te Araroa section tapped on the map joins the
+        // comparison (its line looked up out of sight); anything else opens as usual.
+        compareTap=compareTap@{x,y,orElse->
+            val label=mapLayers.labelAt(x,y)
+            val at=label?.let{Coordinate(it.point.x*360-180,CameraMath.latitude(it.point.y))}
+            val ta=label?.key?.takeIf{it.startsWith("te-araroa")}
+            if(ta!=null||(label!=null&&label.key.startsWith(TopographyStyle.HUT_LABELS+":"))||(label==null&&mapLayers.hutAt(x,y)!=null))return@compareTap false
+            fun quietly(name:String,open:()->Unit){
+                val take:(String,String,List<Coordinate>)->Unit={n,kind,line->if(compare.showing)compare.added(CompareStore.add(this,n,kind,line,null))}
+                trackSheet.quiet=take
+                Popups.toast(this,"Adding ${name.removeSuffix(" (mapped closed)")} to Compare…")
+                open()
+                // No line found (still loading, or none): let it go.
+                root.postDelayed({if(trackSheet.quiet===take){trackSheet.quiet=null;Popups.toast(this,"Couldn't find that line. Open it and tap Compare.")}},10000)
+            }
+            fun section(slug:String){val t=trackSheet.teAraroa?:return;val sec=t.bySlug[slug]?:return
+                val line=t.line(sec).takeIf{it.size>=2}?:t.lines(sec).maxByOrNull{it.size}?:return
+                compare.added(CompareStore.add(this,"Te Araroa: ${sec.name}","Section",line,null))}
+            when{
+                label!=null&&at!=null&&label.ref.isNotEmpty()&&!label.section->quietly(label.text){trackSheet.showWalk(label.ref,label.text,at)}
+                label!=null&&at!=null->quietly(label.text){trackSheet.show(label.text.removeSuffix(" (mapped closed)"),at,label.ref.takeIf{label.section})}
+                else->terrain.pick(x,y){hit->if(hit==null)return@pick
+                    val tapped=Coordinate(hit[0],hit[1]);val zoom=terrain.cameraPose.zoom
+                    mapLayers.trackAt(hit[0],hit[1],zoom){track->when{
+                        track!=null&&track.walk->quietly(track.name){trackSheet.showWalk(track.ref,track.name,tapped)}
+                        track!=null->quietly(track.name){trackSheet.show(track.name.removeSuffix(" (mapped closed)"),tapped,track.ref.takeIf{track.section})}
+                        else->mapLayers.teAraroaAt(hit[0],hit[1],zoom){slug->if(slug!=null)section(slug)else orElse()}
+                    }}}
+            }
+            true
+        }
         planner.onCompare={name,line,range->addCompare(name,"Route",line,range)}
         mapHost.addView(CompareMapButton(this){openCompare()},FrameLayout.LayoutParams(dp(34+CompareMapButton.OVERHANG),dp(34+CompareMapButton.OVERHANG),Gravity.TOP or Gravity.END).apply{marginEnd=dp(10-CompareMapButton.OVERHANG);topMargin=dp(94-CompareMapButton.OVERHANG)})
         // Keep the scale bar, "i" and credits clear of the route sheet's top edge; the scale

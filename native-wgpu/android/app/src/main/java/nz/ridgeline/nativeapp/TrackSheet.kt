@@ -299,10 +299,13 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     /** Clears the sheet for a new track or hut and slides it up. */
     /** The next page keeps the sheet where it is (Te Araroa's previous and next). */
     private var keepStop=false
+    /** While set: the next track or walk asked for is looked up out of sight (the bar stays down)
+     * and its line handed here with its name and kind, once: Compare's add from a tap on the map. */
+    var quiet:((String,String,List<Coordinate>)->Unit)?=null
     private fun begin(title:String,hut:Boolean):Long{
         val id=++request;val wasVisible=visible
         if(!(keepStop&&visible))level=0;keepStop=false
-        visible=true;link="";sectionOf=false;parts.clear();partRow.removeAllViews();partScroll.visibility=View.GONE;choice=null;optionScroll.visibility=View.GONE;pageWords="";nearHuts=emptyList();recordHuts=null;pageLegs=emptyList();partText.removeAllViews();partText.visibility=View.GONE;walkRef=null
+        if(quiet==null)visible=true;link="";sectionOf=false;parts.clear();partRow.removeAllViews();partScroll.visibility=View.GONE;choice=null;optionScroll.visibility=View.GONE;pageWords="";nearHuts=emptyList();recordHuts=null;pageLegs=emptyList();partText.removeAllViews();partText.visibility=View.GONE;walkRef=null
         name.text=title;subtitle.text="";subtitle.visibility=View.GONE;wholeSubtitle="";closedBadge.visibility=View.GONE;subtitle.maxLines=2
         photo.setImageDrawable(null);photo.visibility=View.GONE
         val labels=if(hut)listOf("Bunks","Elevation","Bookings","From road")else listOf("Distance","Ascent","Descent","Highest")
@@ -313,6 +316,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         aside.removeAllViews();taTop.removeAllViews();taTop.visibility=View.GONE;taBelow.removeAllViews();taBelow.visibility=View.GONE;docAlerts.removeAllViews();docAlerts.visibility=View.GONE;lastAlerts=null;wxNow=emptyList();weatherBox.removeAllViews();weatherBox.visibility=View.GONE
         taLink.removeAllViews();taLink.visibility=View.GONE;saveButton.visibility=View.GONE;compareButton.visibility=View.GONE;compareLine=emptyList();offlineButton.visibility=View.GONE;offlineStatus.visibility=View.GONE;fine.visibility=View.GONE;statsRow.visibility=View.VISIBLE;chart.markers=emptyList()
         onLine(null,null);onPoint(null);onRange(emptyList());loader.cancelTrackProfile();chart.showAll();lineNow=emptyList();avalanche.update(emptyList(),null)
+        if(quiet!=null)return id
         if(panel.visibility!=View.VISIBLE){panel.visibility=View.VISIBLE;panel.translationY=full().toFloat()}
         if(!wasVisible)onShown()
         panel.post{if(id==request)place(true)}
@@ -422,6 +426,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     val inTeAraroa get()=visible&&currentTa
     /** [push]: Back returns to the page open now (always so from a Te Araroa page). */
     private fun remember(again:()->Unit,hut:Boolean,label:String="",ta:Boolean=false,push:Boolean=false){
+        if(quiet!=null)return
         if(restoring)restoring=false
         else if((push||currentTa)&&visible&&current!=null){stack.add((currentLabel.ifBlank{"Back"}) to current!!);returnTo=null}
         // Another track or walk from the one open: Back returns to it.
@@ -738,6 +743,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     /** [pieces]: all of DOC's line, side trips included, for the huts on them. */
     private fun lineFound(id:Long,line:List<Coordinate>,found:List<Part> = emptyList(),oriented:Boolean=false,pieces:List<List<Coordinate>> = emptyList()){
         if(line.size<2){chart.visibility=View.GONE;return}
+        // Looked up for Compare: handed over, nothing shown.
+        quiet?.let{q->quiet=null;request++;q(name.text.toString(),if(walkRef==null)"Track" else "Walk",line);return}
         if(!currentTa&&!currentIsHut)partOfTeAraroa(id,line)
         lineNow=line;onLine(line,null)
         // A track or walk: Download for offline opens the offline page painted along it.

@@ -319,13 +319,16 @@ final class TrackSheet: NSObject {
     var link = ""
     /// The next page keeps the sheet where it is (Te Araroa's previous and next).
     var keepStop = false
+    /// While set: the next track or walk asked for is looked up out of sight (the bar stays down)
+    /// and its line handed here with its name and kind, once: Compare's add from a tap on the map.
+    var quiet: ((String, String, [Coordinate]) -> Void)?
     /// Clears the sheet for a new track or hut and slides it up.
     @discardableResult func begin(_ title: String, _ hut: Bool) -> Int {
-        request += 1; let id = request; let wasVisible = visible
+        request += 1; let id = request; let wasVisible = visible, looking = quiet != nil
         if !(keepStop && visible) { level = 0 }
-        defer { if !wasVisible { onShown() } }
+        defer { if !wasVisible && !looking { onShown() } }
         keepStop = false
-        visible = true; link = ""; sectionOf = false; parts = []; partRow.arrangedSubviews.forEach { $0.removeFromSuperview() }; show(partScroll, false)
+        if !looking { visible = true }; link = ""; sectionOf = false; parts = []; partRow.arrangedSubviews.forEach { $0.removeFromSuperview() }; show(partScroll, false)
         choice = nil; show(optionScroll, false); pageWords = ""; nearHuts = []; pageLegs = []
         partText.arrangedSubviews.forEach { $0.removeFromSuperview() }; show(partText, false); walkRef = nil
         name.text = title; subtitle.text = ""; subtitle.isHidden = true; wholeSubtitle = ""; closedBadge.isHidden = true; subtitle.numberOfLines = 2
@@ -338,6 +341,7 @@ final class TrackSheet: NSObject {
         aside.subviews.forEach { $0.removeFromSuperview() }; clear(taTop); clear(taBelow); clear(docAlerts); lastAlerts = nil; wxNow = []; clear(weatherBox); clear(taLink)
         show(saveButton, false); show(compareButton, false); compareLine = []; show(offlineButton, false); show(offlineStatus, false); show(fine, false); show(statsRow, true)
         onLine(nil, nil); onPoint(nil); onRange([]); loader.cancelTrackProfile(); chart.showAll(); lineNow = []; avalanche.update([], nil)
+        if looking { return id }
         if panel.isHidden { panel.isHidden = false; root.layoutIfNeeded(); panel.transform = CGAffineTransform(translationX: 0, y: full()) }
         // In front of the map and its controls; behind the layers panel when it is open.
         root.bringSubviewToFront(panel)
@@ -444,6 +448,7 @@ final class TrackSheet: NSObject {
     var inTeAraroa: Bool { visible && currentTa }
     /// [push]: Back returns to the page open now (always so from a Te Araroa page).
     func remember(_ again: @escaping () -> Void, _ hut: Bool, label: String = "", ta: Bool = false, push: Bool = false) {
+        if quiet != nil { return }
         if restoring { restoring = false }
         else if (push || currentTa) && visible, let c = current { stack.append((currentLabel.isBlank ? "Back" : currentLabel, c)); returnTo = nil }
         // Another track or walk from the one open: Back returns to it.
@@ -660,6 +665,8 @@ final class TrackSheet: NSObject {
     /// all of DOC's line, side trips included, for the huts on them.
     func lineFound(_ id: Int, _ line: [Coordinate], _ found: [Part] = [], oriented: Bool = false, pieces: [[Coordinate]] = []) {
         if line.count < 2 { show(chart, false); return }
+        // Looked up for Compare: handed over, nothing shown.
+        if let q = quiet { quiet = nil; request += 1; q(name.text ?? "", walkRef == nil ? "Track" : "Walk", line); return }
         if !currentTa && !currentIsHut { partOfTeAraroa(id, line) }
         lineNow = line; onLine(line, nil)
         // A track or walk: Save as route, and Download for offline opens the offline page painted along it.

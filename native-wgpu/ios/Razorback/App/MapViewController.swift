@@ -331,6 +331,7 @@ final class MapViewController: UIViewController {
             guard let self = self else { return }
             if let planner = planner, planner.hasOtherRoutes, let hit = self.terrain.pick(x, y),
                let p = Coordinate.valid(hit.0, hit.1), let key = planner.otherRouteAt(p) { self.trackSheet.hide(); planner.switchTo(key); return }
+            if self.comparePanel?.showing == true && self.compareTap(x, y) { return }
             self.mapTap(x, y)
         }
         planner.onProfilePoint = { terrain.inspect($0) }
@@ -443,6 +444,52 @@ final class MapViewController: UIViewController {
         if let l = trackLine { paths.append((DocTracks.simplify(l), p != nil ? Int32(bitPattern: 0x96FFD678) : Int32(bitPattern: 0xFFFFC94A), -1)) }
         if let l = p { paths.append((DocTracks.simplify(l), Int32(bitPattern: 0xFFFFC94A), -1)) }
         terrain.routes(paths)
+    }
+    /// On the compare page, a track, walk or Te Araroa section tapped on the map joins the
+    /// comparison (its line looked up out of sight); anything else opens as usual (false).
+    private func compareTap(_ x: Double, _ y: Double) -> Bool {
+        guard let layers = terrain.layers, let compare = comparePanel, let sheet = trackSheet else { return false }
+        let label = layers.labelAt(x, y)
+        let at = label.map { MapLayerRules.lonLat($0.point) }
+        if let l = label, l.key.hasPrefix("te-araroa") || l.key.hasPrefix(TopographyStyle.HUT_LABELS + ":") { return false }
+        if label == nil && layers.hutAt(x, y) != nil { return false }
+        let plain = { (n: String) in n.hasSuffix(" (mapped closed)") ? String(n.dropLast(16)) : n }
+        func quietly(_ name: String, _ open: () -> Void) {
+            var token = 0
+            let take: (String, String, [Coordinate]) -> Void = { [weak compare] n, kind, line in
+                token = -1; if compare?.showing == true { compare?.added(CompareStore.add(n, kind, line, nil)) }
+            }
+            sheet.quiet = take
+            Popups.toast("Adding \(plain(name)) to Compare…")
+            open()
+            token = sheet.request
+            // No line found (still loading, or none): let it go.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak sheet] in
+                guard let sheet = sheet, token >= 0, sheet.quiet != nil, sheet.request == token else { return }
+                sheet.quiet = nil; Popups.toast("Couldn't find that line. Open it and tap Compare.")
+            }
+        }
+        if let l = label, let at = at {
+            if !l.ref.isEmpty && !l.section { quietly(l.text) { sheet.showWalk(l.ref, l.text, at) } }
+            else { quietly(l.text) { sheet.show(plain(l.text), at, l.section ? l.ref : nil) } }
+            return true
+        }
+        guard let hit = terrain.pick(x, y) else { return true }
+        let tapped = Coordinate(hit.0, hit.1), zoom = terrain.pose.zoom
+        layers.trackAt(hit.0, hit.1, zoom) { [weak self] track in
+            if let t = track {
+                if t.walk { quietly(t.name) { sheet.showWalk(t.ref, t.name, tapped) } }
+                else { quietly(t.name) { sheet.show(plain(t.name), tapped, t.section ? t.ref : nil) } }
+                return
+            }
+            layers.teAraroaAt(hit.0, hit.1, zoom) { slug in
+                guard let self = self else { return }
+                guard let slug = slug, let d = sheet.teAraroa, let sec = d.bySlug[slug] else { self.mapTap(x, y); return }
+                let l = d.line(sec), line = l.count >= 2 ? l : (d.lines(sec).max { $0.count < $1.count } ?? [])
+                if line.count >= 2 { compare.added(CompareStore.add("Te Araroa: \(sec.name)", "Section", line, nil)) }
+            }
+        }
+        return true
     }
     /// A tap on the map (MainActivity's onIdleTap): a track, hut or trail name or dot,
     /// else the track or walk line under it, else Te Araroa's line, else hunting areas.

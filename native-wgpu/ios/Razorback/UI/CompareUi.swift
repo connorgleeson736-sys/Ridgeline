@@ -274,7 +274,7 @@ private final class TapArea: UIView {
 /// fling carries it on, the map stays live above it). Its compact stop shows the legend and
 /// chart; raised it shows each line's figures too. Back (top left) returns to the page Compare
 /// was opened from; × closes it.
-final class ComparePanel: NSObject, UITextFieldDelegate {
+final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDelegate {
     /// Saved routes for "+ Add" (name, then its points, loaded on demand).
     var savedRoutes: () -> [RouteSummary] = { [] }
     var loadRoute: (String, @escaping (SavedRoute?) -> Void) -> Void = { _, cb in cb(nil) }
@@ -338,6 +338,8 @@ final class ComparePanel: NSObject, UITextFieldDelegate {
         field.clearButtonMode = .whileEditing; field.returnKeyType = .search; field.autocorrectionType = .no; field.delegate = self
         field.accessibilityLabel = "Search walks, tracks and routes to compare"
         field.addTarget(self, action: #selector(queryChanged), for: .editingChanged)
+        // Watches touches in the bar (never takes them): one outside the results puts them away.
+        let watch = UITapGestureRecognizer(target: nil, action: nil); watch.cancelsTouchesInView = false; watch.delegate = self; content.addGestureRecognizer(watch)
         field.heightAnchor.constraint(equalToConstant: 40).isActive = true
         content.addArrangedSubview(field); content.setCustomSpacing(8, after: field)
         // The results float over the bar's content (the graph stays put), under the box.
@@ -394,7 +396,7 @@ final class ComparePanel: NSObject, UITextFieldDelegate {
     }
     // ---- Search ----
     /// Typing: the bar rises to full height, the box at its top and the results above the keyboard.
-    func textFieldDidBeginEditing(_ textField: UITextField) { if !sheet.tall() { sheet.settle(3) } }
+    func textFieldDidBeginEditing(_ textField: UITextField) { away = false; showHits(); if !sheet.tall() { sheet.settle(3) } }
     /// The keyboard's top in the root (nil while it is down).
     private var keyboardTop: CGFloat?
     @objc private func keyboardChanged(_ note: Notification) {
@@ -411,9 +413,18 @@ final class ComparePanel: NSObject, UITextFieldDelegate {
         return Int(((foot - boxFoot - 12) / 54).rounded(.down)).coerceIn(2, 8)
     }
     func textFieldDidEndEditing(_ textField: UITextField) { showHits() }
+    /// Closing the keyboard keeps the text and the results (to scroll and pick from); a touch
+    /// elsewhere in the bar puts them away, the text kept (back on a tap in the box).
+    private var away = false
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if !results.isHidden, !results.bounds.contains(touch.location(in: results)), !field.bounds.contains(touch.location(in: field)) {
+            away = true; field.resignFirstResponder(); showHits()
+        }
+        return false
+    }
     func textFieldShouldReturn(_ textField: UITextField) -> Bool { textField.resignFirstResponder(); return true }
     @objc private func queryChanged() {
-        query = field.text ?? ""; searchWork?.cancel()
+        query = field.text ?? ""; away = false; searchWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.runSearch() }; searchWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
@@ -430,7 +441,7 @@ final class ComparePanel: NSObject, UITextFieldDelegate {
     private func showHits() {
         results.arrangedSubviews.forEach { $0.removeFromSuperview() }
         // Shown while the box is in use, or while one is being added.
-        if query.trimmingCharacters(in: .whitespaces).isEmpty || (!field.isFirstResponder && adding.isEmpty) { results.isHidden = true; return }
+        if query.trimmingCharacters(in: .whitespaces).isEmpty || (away && adding.isEmpty) { results.isHidden = true; return }
         results.isHidden = false; results.superview?.bringSubviewToFront(results)
         results.layer.borderColor = NativeUi.line.resolvedColor(with: root.traitCollection).cgColor
         if hits.isEmpty {

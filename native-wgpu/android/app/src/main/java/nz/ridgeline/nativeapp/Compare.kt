@@ -264,13 +264,16 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         setTextColor(NativeUi.ink);setHintTextColor(NativeUi.hint);setPadding(dp(12),0,dp(12),0)
         background=NativeUi.background(activity,NativeUi.chip,10,true);contentDescription="Search walks, tracks and routes to compare"
         setOnEditorActionListener{_,_,_->hideKeyboard();true}
-        setOnFocusChangeListener{_,_->showHits()}
+        setOnFocusChangeListener{_,on->if(on)away=false;showHits()}
         addTextChangedListener(object:android.text.TextWatcher{
             override fun beforeTextChanged(t:CharSequence?,a:Int,b:Int,c:Int){}
             override fun onTextChanged(t:CharSequence?,a:Int,b:Int,c:Int){}
-            override fun afterTextChanged(t:android.text.Editable?){query=t?.toString().orEmpty();main.removeCallbacks(searchRun);main.postDelayed(searchRun,150)}
+            override fun afterTextChanged(t:android.text.Editable?){query=t?.toString().orEmpty();away=false;main.removeCallbacks(searchRun);main.postDelayed(searchRun,150)}
         })
     }
+    /** Closing the keyboard keeps the text and the results (to scroll and pick from); a tap
+     * elsewhere in the bar puts them away, the text kept (back on a tap in the box). */
+    private var away=false
     /** The keyboard's height over the bar while typing (the bar is raised and its content kept above it). */
     private var typing=0
     private fun hideKeyboard(){(activity.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(field.windowToken,0);field.clearFocus()}
@@ -284,7 +287,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
     private fun showHits(){
         results.removeAllViews()
         // Shown while the box is in use, or while one is being added.
-        if(query.isBlank()||(!field.hasFocus()&&adding.isEmpty())){results.visibility=View.GONE;return}
+        if(query.isBlank()||(away&&adding.isEmpty())){results.visibility=View.GONE;return}
         results.visibility=View.VISIBLE
         if(hits.isEmpty()){results.addView(NativeUi.text(activity,"No walks, Te Araroa sections or saved routes match",12.5f).apply{setTextColor(NativeUi.muted);setPadding(dp(12),dp(10),dp(12),dp(10))});return}
         val list=CompareStore.items(activity)
@@ -324,7 +327,14 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         // The compact stop: the legend and the chart (or the hint, with nothing compared).
         sheet.compactContent={dp(48)+(if(chart.visibility==View.VISIBLE)top.height+chart.height+dp(14) else empty.height+actions.height+dp(16))}
         // Search at the top of the bar: walks, Te Araroa sections and saved routes to add.
-        val layer=FrameLayout(activity).apply{clipChildren=false;clipToPadding=false}
+        val layer=object:FrameLayout(activity){
+            override fun onInterceptTouchEvent(e:MotionEvent):Boolean{
+                // A touch outside the box and its results puts the results away (the text stays).
+                if(e.actionMasked==MotionEvent.ACTION_DOWN&&results.visibility==View.VISIBLE&&!inside(results,e)&&!inside(field,e)){away=true;hideKeyboard();showHits()}
+                return false}
+            private fun inside(v:View,e:MotionEvent):Boolean{val r=android.graphics.Rect();v.getHitRect(r);var p=v.parent as? View
+                while(p!=null&&p!==this){r.offset(p.left,p.top);p=p.parent as? View};return r.contains(e.x.toInt(),e.y.toInt())}
+        }.apply{clipChildren=false;clipToPadding=false}
         layer.addView(body,FrameLayout.LayoutParams(-1,-2))
         layer.addView(results,FrameLayout.LayoutParams(-1,-2).apply{topMargin=dp(48)})
         sheet.content.addView(layer,LinearLayout.LayoutParams(-1,-2))
