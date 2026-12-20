@@ -120,6 +120,50 @@ final class MapViewController: UIViewController {
         compare.savedRoutes = { [weak self] in self?.planner?.controller.state.records ?? [] }
         compare.loadRoute = { [weak self] id, done in if let c = self?.planner?.controller { c.loadOther(id, done) } else { done(nil) } }
         compare.onMapCover = { [weak self] in self?.mapCover($0, strip: true) }
+        // Its search: saved routes, DOC walks (their line read as their page reads it) and Te
+        // Araroa sections. A walk with no line of its own opens its page instead.
+        let assets = terrain.loader.assets
+        compare.search = { [weak self] query, near, routes in
+            let words = PlaceSearch.words(query)
+            func matches(_ name: String) -> Bool { let have = PlaceSearch.words(name); return !words.isEmpty && words.allSatisfy { w in have.contains { $0.hasPrefix(w) } } }
+            var out: [ComparePanel.Hit] = []
+            for r in routes.sorted(by: { $0.updatedMillis > $1.updatedMillis }) {
+                let name = r.name.trimmingCharacters(in: .whitespaces).isEmpty ? "Untitled route" : r.name
+                guard matches(name) else { continue }
+                let km = r.lengthMeters >= 1000 ? String(format: "%.1f km", r.lengthMeters / 1000) : "\(Int(r.lengthMeters)) m"
+                out.append(ComparePanel.Hit(name: name, detail: "Saved route · \(km)", kind: "Route",
+                                            line: { cb in DispatchQueue.main.async { if let c = self?.planner?.controller { c.loadOther(r.id) { cb($0?.points) } } else { cb(nil) } } },
+                                            open: { self?.planner?.switchTo(r.id) }))
+            }
+            for res in PlaceSearch.get(assets)?.search(query, near, 30) ?? [] {
+                let p = res.place
+                guard p.kind == "walk", let guid = DocTracks.guidOf(p.link) else { continue }
+                let at = Coordinate(p.longitude, p.latitude)
+                out.append(ComparePanel.Hit(name: p.name, detail: ["Walk", p.detail].filter { !$0.isEmpty }.joined(separator: " · "), kind: "Walk",
+                    line: { cb in
+                        guard let layers = self?.terrain.layers else { cb(nil); return }
+                        let page = layers.walkInfo(guid)?.page ?? "https://www.doc.govt.nz/link/\(guid.replacingOccurrences(of: "-", with: "")).aspx"
+                        layers.walkRoute(guid, page) { route, _, paths, overview in
+                            let distance = overview?.distance ?? ""
+                            let (lines, _) = WalkRoutes.extent(route, paths, distance)
+                            guard let first = lines.first, !first.isEmpty else { cb(nil); return }
+                            let line = WalkRoutes.walkLine(route, paths, distance)
+                            cb(line.count >= 2 ? line : nil)
+                        }
+                    },
+                    open: { self?.trackSheet.showWalk(guid, p.name, at, fit: true) }))
+            }
+            if let t = DispatchQueue.main.sync(execute: { self?.trackSheet.teAraroa }), query.trimmingCharacters(in: .whitespaces).count >= 3 {
+                var n = 0
+                for sec in t.sections where n < 5 && (matches(sec.name) || matches("Te Araroa \(sec.name)")) {
+                    n += 1
+                    out.append(ComparePanel.Hit(name: "Te Araroa: \(sec.name)", detail: "Te Araroa · \(sec.region)", kind: "Section",
+                                                line: { cb in let l = t.line(sec); cb(l.count >= 2 ? l : t.lines(sec).max { $0.count < $1.count }) },
+                                                open: { self?.trackSheet.showTaSection(sec.slug) }))
+                }
+            }
+            return out
+        }
         compare.onMapInset = { [weak self] inset in guard let self = self else { return }; self.terrain.bottomInset = Int(Double(self.belowSafeArea(inset)) * self.terrain.pixelScaleValue) }
         // Its × brings back a route it was opened over (as a track's × does).
         compare.onClosed = { [weak self] in self?.planner?.returnToRoute(); self?.planner?.relayout() }

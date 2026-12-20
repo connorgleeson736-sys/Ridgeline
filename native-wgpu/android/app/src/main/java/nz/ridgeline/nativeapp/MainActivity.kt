@@ -303,6 +303,27 @@ class MainActivity:Activity(){
         compare.savedRoutes={planner.controller.state.records}
         compare.loadRoute={id,done->planner.controller.loadOther(id,done)}
         compare.onMapCover={planner.onMapCover(it)};compare.onMapInset={terrain.bottomInset=it}
+        // Its search: saved routes, DOC walks (their line read as their page reads it) and Te
+        // Araroa sections. A walk with no line of its own opens its page instead.
+        compare.search={query,near,routes->
+            val words=PlaceSearch.words(query)
+            fun matches(name:String):Boolean{val have=PlaceSearch.words(name);return words.isNotEmpty()&&words.all{w->have.any{it.startsWith(w)}}}
+            val out=ArrayList<ComparePanel.Hit>()
+            for(r in routes.sortedByDescending{it.updatedMillis})if(matches(r.name.ifBlank{"Untitled route"})){
+                val km=if(r.lengthMeters>=1000)String.format(java.util.Locale.ROOT,"%.1f km",r.lengthMeters/1000)else"${r.lengthMeters.toInt()} m"
+                out.add(ComparePanel.Hit(r.name.ifBlank{"Untitled route"},"Saved route · $km","Route",{cb->planner.controller.loadOther(r.id){cb(it?.points)}},{planner.switchTo(r.id)}))}
+            PlaceSearch.get(assets)?.search(query,near,30)?.forEach{res->val p=res.place;val guid=DocTracks.guidOf(p.link)
+                if(p.kind=="walk"&&guid!=null){
+                    val at=Coordinate(p.longitude,p.latitude)
+                    out.add(ComparePanel.Hit(p.name,listOf("Walk",p.detail).filter{it.isNotBlank()}.joinToString(" · "),"Walk",{cb->
+                        val page=mapLayers.walkInfo(guid)?.page?:"https://www.doc.govt.nz/link/${guid.replace("-","")}.aspx"
+                        mapLayers.walkRoute(guid,page){route,_,docPaths,overview->cb(runCatching{WalkRoutes.walkLine(route,docPaths,overview?.distance.orEmpty())}.getOrNull()?.takeIf{it.size>=2})}
+                    },{trackSheet.showWalk(guid,p.name,at,true)}))}}
+            trackSheet.teAraroa?.let{t->if(query.trim().length>=3){var n=0
+                for(sec in t.sections){if(n>=5)break;if(!matches(sec.name)&&!matches("Te Araroa ${sec.name}"))continue;n++
+                    out.add(ComparePanel.Hit("Te Araroa: ${sec.name}","Te Araroa · ${sec.region}","Section",{cb->cb(t.line(sec).takeIf{it.size>=2}?:t.lines(sec).maxByOrNull{it.size})},{trackSheet.showTaSection(sec.slug)}))}}}
+            out
+        }
         // Its × brings back a route it was opened over (as a track's × does).
         compare.onClosed={planner.returnToRoute();planner.relayout()}
         // Compare takes the place of the page it was opened from; its Back returns there.

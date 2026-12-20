@@ -264,7 +264,7 @@ private final class TapArea: UIView {
 /// fling carries it on, the map stays live above it). Its compact stop shows the legend and
 /// chart; raised it shows each line's figures too. Back (top left) returns to the page Compare
 /// was opened from; × closes it.
-final class ComparePanel: NSObject {
+final class ComparePanel: NSObject, UITextFieldDelegate {
     /// Saved routes for "+ Add" (name, then its points, loaded on demand).
     var savedRoutes: () -> [RouteSummary] = { [] }
     var loadRoute: (String, @escaping (SavedRoute?) -> Void) -> Void = { _, cb in cb(nil) }
@@ -294,6 +294,14 @@ final class ComparePanel: NSObject {
     /// Saves the open row's section (set as it is chosen).
     private var commit: (() -> Void)?
     private static let LABELS = ["Distance", "Ascent", "Descent", "Highest"]
+    /// A search result: [line] reads its line (nil: its page opens instead, with [open]).
+    struct Hit { let name: String, detail: String, kind: String; let line: (@escaping ([Coordinate]?) -> Void) -> Void; let open: () -> Void }
+    /// Walks, Te Araroa sections and saved routes matching a query (run off the main thread).
+    var search: (String, Coordinate, [RouteSummary]) -> [Hit] = { _, _, _ in [] }
+    private let searchQueue = DispatchQueue(label: "RazorbackCompareSearch", qos: .userInitiated)
+    private let field = UITextField()
+    private let results = NativeUi.column()
+    private var query = "", hits: [Hit] = [], adding = Set<String>(), searchWork: DispatchWorkItem?
 
     init(_ root: UIView, _ loader: TileLoader, _ terrain: TerrainView) {
         self.root = root; self.loader = loader; self.terrain = terrain
@@ -306,9 +314,23 @@ final class ComparePanel: NSObject {
         // The compact stop: the legend and the chart (or the hint, with nothing compared).
         sheet.compactContent = { [weak self] in
             guard let self = self else { return 0 }
-            return self.chart.isHidden ? self.empty.bounds.height + self.actions.bounds.height + 16 : 36 + 4 + 220 + 10
+            let search = 46 + (self.results.isHidden ? 0 : self.results.bounds.height + 8)
+            return search + (self.chart.isHidden ? self.empty.bounds.height + self.actions.bounds.height + 16 : 36 + 4 + 220 + 10)
         }
         let content = sheet.content
+        // Search at the top of the bar: walks, Te Araroa sections and saved routes to add.
+        let prompt = "Search walks, tracks and routes"
+        field.font = NativeUi.font(14); field.textColor = NativeUi.ink
+        field.attributedPlaceholder = NSAttributedString(string: prompt, attributes: [.foregroundColor: NativeUi.hint])
+        field.backgroundColor = NativeUi.chip; field.layer.cornerRadius = 10; field.layer.borderWidth = 1; field.layer.borderColor = NativeUi.line.cgColor
+        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1)); field.leftViewMode = .always
+        field.clearButtonMode = .whileEditing; field.returnKeyType = .search; field.autocorrectionType = .no; field.delegate = self
+        field.accessibilityLabel = "Search walks, tracks and routes to compare"
+        field.addTarget(self, action: #selector(queryChanged), for: .editingChanged)
+        field.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        content.addArrangedSubview(field); content.setCustomSpacing(6, after: field)
+        results.isHidden = true
+        content.addArrangedSubview(results); content.setCustomSpacing(8, after: results)
         // The legend (scrolls sideways when long) and "Line up starts".
         let legendScroll = UIScrollView(); legendScroll.showsHorizontalScrollIndicator = false
         legendScroll.pin(legend, top: 0, leading: 0, bottom: 0, trailing: 0)
@@ -350,9 +372,66 @@ final class ComparePanel: NSObject {
     func hide(byUser: Bool) {
         guard showing else { return }
         showing = false; commit = nil; editing = nil; back = nil
+        field.resignFirstResponder(); field.text = ""; query = ""; hits = []; showHits()
         if let t = token { CompareStore.unlisten(t) }; token = nil
         sheet.show(false); terrain.inspect(nil); terrain.rangeMarkers([])
         if byUser { onClosed() }
+    }
+    // ---- Search ----
+    /// Typing: the bar rises to its tallest stop, the box at its top above the keyboard.
+    func textFieldDidBeginEditing(_ textField: UITextField) { if !sheet.expanded() { sheet.settle(2) } }
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool { textField.resignFirstResponder(); return true }
+    @objc private func queryChanged() {
+        query = field.text ?? ""; searchWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.runSearch() }; searchWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+    }
+    private func runSearch() {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if q.isEmpty { hits = []; showHits(); return }
+        let pose = terrain.pose, near = Coordinate(pose.longitude, pose.latitude), routes = savedRoutes(), search = self.search
+        searchQueue.async { [weak self] in
+            let found = search(q, near, routes)
+            DispatchQueue.main.async { guard let self = self, self.showing, self.query.trimmingCharacters(in: .whitespaces) == q else { return }; self.hits = found; self.showHits() }
+        }
+    }
+    /// The results under the box: each with + Add (Adding… while its line is read, ✓ Added once in).
+    private func showHits() {
+        results.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if query.trimmingCharacters(in: .whitespaces).isEmpty { results.isHidden = true; return }
+        results.isHidden = false
+        if hits.isEmpty { results.addArrangedSubview(NativeUi.text("No walks, Te Araroa sections or saved routes match", 12.5, color: NativeUi.muted)); return }
+        let list = CompareStore.items()
+        let card = UIView(); card.backgroundColor = NativeUi.paper; card.layer.cornerRadius = 12; card.layer.borderWidth = 1
+        card.layer.borderColor = NativeUi.line.resolvedColor(with: root.traitCollection).cgColor
+        let stack = NativeUi.column(); card.pin(stack, top: 0, leading: 0, bottom: 0, trailing: 0)
+        for (k, h) in hits.prefix(8).enumerated() {
+            if k > 0 { let l = UIView(); l.backgroundColor = NativeUi.line; l.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale).isActive = true; stack.addArrangedSubview(l) }
+            let text = NativeUi.column(spacing: 1)
+            let name = NativeUi.text(h.name, 14); name.numberOfLines = 1; name.lineBreakMode = .byTruncatingTail
+            text.addArrangedSubview(name)
+            if !h.detail.isEmpty { let d = NativeUi.text(h.detail, 11.5, color: NativeUi.detail); d.numberOfLines = 1; text.addArrangedSubview(d) }
+            text.setContentHuggingPriority(.defaultLow, for: .horizontal); text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let inList = list.contains { $0.name == h.name }, busy = adding.contains(h.name)
+            let b = NativeUi.button(inList ? "✓ Added" : busy ? "Adding…" : "+ Add", primary: inList) { [weak self] in self?.add(h) }
+            b.isEnabled = !inList && !busy; b.accessibilityLabel = inList ? "\(h.name) added" : "Add \(h.name)"
+            for c in b.constraints where c.firstAttribute == .height { c.isActive = false }
+            b.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            b.setContentHuggingPriority(.required, for: .horizontal); b.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let row = NativeUi.row(spacing: 8); row.addArrangedSubview(text); row.addArrangedSubview(b)
+            let wrap = UIView(); wrap.pin(row, top: 7, leading: 12, bottom: 7, trailing: 8)
+            stack.addArrangedSubview(wrap)
+        }
+        results.addArrangedSubview(card)
+    }
+    private func add(_ h: Hit) {
+        field.resignFirstResponder(); adding.insert(h.name); showHits()
+        h.line { [weak self] points in
+            guard let self = self else { return }
+            self.adding.remove(h.name)
+            guard let points = points, points.count >= 2 else { self.showHits(); Popups.toast("Opening \(h.name): tap Compare once its line shows."); h.open(); return }
+            self.added(CompareStore.add(h.name, h.kind, points, nil)); if self.showing { self.showHits() }
+        }
     }
     @objc private func alignChanged(_ s: UISwitch) { align = s.isOn; UserDefaults.standard.set(align, forKey: "compareAlign"); chart.align = align }
     private func pointAt(_ d: Double) -> Coordinate? {
@@ -385,6 +464,7 @@ final class ComparePanel: NSObject {
         }
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, it) in list.enumerated() { rows.addArrangedSubview(row(it, i)); if profiles[it.id] == nil { profile(it) } }
+        showHits()
         // The compact stop holds the chart, or the hint: placed again when that changes.
         if lastAny != any { lastAny = any; DispatchQueue.main.async { [weak self] in if self?.showing == true { self?.root.layoutIfNeeded(); self?.sheet.refresh() } } }
     }
