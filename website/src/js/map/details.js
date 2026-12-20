@@ -165,6 +165,13 @@ function fill(box, blocks) {
   }
 }
 let pages = new Map();
+/** A DOC walk's line, as its page draws it (Compare's search adds walks with it): [] without one. */
+export async function walkLineOf(guid) {
+  const [live, f, page] = await Promise.all([doc.walkLine(guid).catch(() => []), walkFacts(), walkPage(guid)]);
+  const paths = live.length ? live : (page?.l || []).filter((p) => Array.isArray(p) && p.length >= 2);
+  const o = page?.o || {}, fact = (f || {})[guid] || [];
+  return paths.length ? docRoute(paths, stated(o.distance || fact[0] || '')) : [];
+}
 const walkPage = (guid) => pages.get(guid) || pages.set(guid, fetch(dataUrl(`/data/walks/${guid}.json`)).then((r) => (r.ok ? r.json() : null)).catch(() => null)).get(guid);
 /** The part of `line` between distances a and b along it. */
 function slice(line, a, b) {

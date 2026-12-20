@@ -1,9 +1,13 @@
 // Compare: the elevation profiles of walks, tracks, Te Araroa sections and routes (or
 // sections of them) overlaid on one distance and height scale, with their
 // figures side by side. What is being compared is kept in this browser.
-import { el, icon, distance, height, store, toast, menu } from './ui.js';
+import { el, icon, distance, height, store, toast, menu, debounce } from './ui.js';
 import { Chart, stats } from './chart.js';
-import { data as worker } from './workers.js';
+import { data as worker, search as searchWorker } from './workers.js';
+import { dataUrl } from './data-url.js';
+import { guidOf } from '../core/walks.js';
+import * as teAraroa from './te-araroa.js';
+import { walkLineOf } from './details.js';
 import { length } from '../core/geo.js';
 
 const KEY = 'compare', MAX = 6, MIN_SECTION = 60;
@@ -298,7 +302,8 @@ export function openCompare(ctx) {
       const addButton = el('button', { class: 'btn', type: 'button', onclick: () => addMenu(ctx, addButton) }, '+ Add track or route');
       const clearButton = el('button', { class: 'btn', type: 'button', onclick: () => { keep([]); changed(); } }, 'Clear');
       const empty = el('p', { class: 'compare-empty' }, 'Open a walk, track, Te Araroa section or route and tap Compare to add it here. To compare part of one, drag across its elevation graph first: the button becomes Compare section.');
-      body.append(wrap, empty, rows, el('div', { class: 'sheet-actions' }, addButton, clearButton));
+      const finder = searchBox(ctx);
+      body.append(finder.node, wrap, empty, rows, el('div', { class: 'sheet-actions' }, addButton, clearButton));
       const showMap = () => {
         const lines = list.map((it) => it.points);
         if (lines.length) ctx.select(lines); else ctx.select(null);
@@ -346,8 +351,9 @@ export function openCompare(ctx) {
         chart.set(series, { align });
       };
       listeners.add(render);
+      listeners.add(finder.show);
       render();
-      return () => { listeners.delete(render); ctx.select(null); ctx.marker(null); ctx.range(null); };
+      return () => { listeners.delete(render); listeners.delete(finder.show); ctx.select(null); ctx.marker(null); ctx.range(null); };
     },
   }, { push: true });
 }
@@ -394,6 +400,74 @@ function row(ctx, it, i, { open, onToggle, onPreview, onSave, onClose }) {
   ctx.fit(it.points);
   sync();
   return node;
+}
+
+/** Search at the top of the compare bar: DOC walks, Te Araroa sections and saved routes,
+ * each with + Add (Adding… while its line is read, ✓ Added once in). */
+function searchBox(ctx) {
+  const url = dataUrl('/data/places.tsv');
+  const input = el('input', { type: 'search', placeholder: 'Search walks, tracks and routes', 'aria-label': 'Search walks, tracks and routes to compare', autocomplete: 'off', enterkeyhint: 'search' });
+  const results = el('div', { class: 'compare-results', hidden: true });
+  const node = el('form', { class: 'compare-search', role: 'search', onsubmit: (e) => { e.preventDefault(); input.blur(); } }, input, results);
+  let hits = [], token = 0;
+  const adding = new Set();
+  const plain = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const words = (t) => plain(t).split(/[^a-z0-9]+/).filter(Boolean);
+  const matches = (q, name) => { const have = words(name); return q.length > 0 && q.every((w) => have.some((h) => h.startsWith(w))); };
+  async function run() {
+    const q = input.value.trim(), t = ++token;
+    if (!q) { hits = []; show(); return; }
+    const w = words(q), out = [];
+    for (const r of store.get('routes', []).filter((r) => r.points?.length >= 2).sort((a, b) => (b.updated || 0) - (a.updated || 0))) {
+      const name = r.name || 'Untitled route';
+      if (matches(w, name)) out.push({ name, detail: `Saved route · ${distance(length(r.points))}`, kind: 'Route', line: async () => r.points });
+    }
+    try {
+      const c = ctx.map.getCenter();
+      const found = await searchWorker.call({ type: 'search', url, query: q, near: [c.lng, c.lat], limit: 30 });
+      if (t !== token) return;
+      for (const r of found || []) {
+        const guid = r.kind === 'walk' ? guidOf(r.link) : null;
+        if (guid) out.push({ name: r.name, detail: ['Walk', r.detail].filter(Boolean).join(' · '), kind: 'Walk', line: () => walkLineOf(guid), open: () => ctx.openWalk(guid) });
+      }
+    } catch { /* the names could not load: saved routes and Te Araroa only */ }
+    const d = teAraroa.loaded();
+    if (d && q.length >= 3) {
+      let n = 0;
+      for (const sec of d.sections) {
+        if (n >= 5) break;
+        if (!matches(w, sec.name) && !matches(w, `Te Araroa ${sec.name}`)) continue;
+        n++;
+        out.push({ name: `Te Araroa: ${sec.name}`, detail: `Te Araroa · ${sec.region || `Section ${sec.n}`}`, kind: 'Section', line: async () => teAraroa.sectionLine(d, sec), open: () => ctx.openTeAraroa(sec.slug) });
+      }
+    }
+    if (t !== token) return;
+    hits = out.slice(0, 8); show();
+  }
+  function show() {
+    const q = input.value.trim();
+    results.hidden = !q;
+    if (!q) { results.replaceChildren(); return; }
+    if (!hits.length) { results.replaceChildren(el('p', { class: 'compare-hint' }, 'No walks, Te Araroa sections or saved routes match')); return; }
+    const list = items();
+    results.replaceChildren(el('div', { class: 'compare-hits' }, ...hits.map((h) => {
+      const inList = list.some((x) => x.name === h.name), busy = adding.has(h.name);
+      return el('div', { class: 'compare-hit' },
+        el('div', { class: 'compare-hit-text' }, el('b', {}, h.name), h.detail ? el('small', {}, h.detail) : null),
+        el('button', { class: `btn${inList ? ' primary' : ''}`, type: 'button', disabled: inList || busy, 'aria-label': inList ? `${h.name} added` : `Add ${h.name}`, onclick: () => addHit(h) }, inList ? '✓ Added' : busy ? 'Adding…' : '+ Add'));
+    })));
+  }
+  async function addHit(h) {
+    input.blur(); adding.add(h.name); show();
+    let line = [];
+    try { line = (await h.line()) || []; } catch { line = []; }
+    adding.delete(h.name);
+    if (line.length < 2) { show(); if (h.open) { toast(`Opening ${h.name}: tap Compare once its line shows.`); h.open(); } return; }
+    add(ctx, { name: h.name, kind: h.kind, line });
+    show();
+  }
+  input.addEventListener('input', debounce(run, 150));
+  return { node, show };
 }
 
 /** Adding from here: the routes saved in this browser. */
