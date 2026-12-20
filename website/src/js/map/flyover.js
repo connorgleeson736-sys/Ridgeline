@@ -35,7 +35,7 @@ const unY = (y) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) / rad);
 const shortest = (a, b) => a + ((((b - a) % 360) + 540) % 360) - 180;
 
 /** The route as samples (distance, height, point) with what the flight needs of it. */
-function makePath(samples) {
+function makePath(samples, line = samples.map((s) => s.p)) {
   const d = samples.map((s) => s.d), p = samples.map((s) => s.p);
   let last = samples.find((s) => s.h != null)?.h ?? 0;
   const h = samples.map((s) => (last = s.h ?? last));
@@ -94,12 +94,31 @@ function makePath(samples) {
     return Math.min(L, (lo + f) * step);
   };
   const mean = h.reduce((a, b) => a + b, 0) / h.length;
-  /** The line walked so far, ending at the dot. */
-  const done = (x) => { const a = at(x); return [...p.slice(0, a.i + 1), a.p]; };
+  // The line as drawn: the route's own points (the samples are evenly spaced and cut the
+  // corners of switchbacks), filled in close enough that it follows the ground between
+  // them, each with its distance along and its height.
+  const kx0 = Math.cos(lat0 * rad), run = [0];
+  for (let i = 1; i < line.length; i++) run.push(run[i - 1] + Math.hypot((line[i][0] - line[i - 1][0]) * kx0, line[i][1] - line[i - 1][1]));
+  const scale = L / (run[run.length - 1] || 1), gap = Math.max(10, L / 3000), drawn = [];
+  for (let i = 0; i < line.length; i++) {
+    const x = run[i] * scale;
+    if (i) {
+      const x0 = run[i - 1] * scale, n = Math.floor((x - x0) / gap);
+      for (let k = 1; k < n; k++) { const f = k / n, xx = lerp(x0, x, f); drawn.push({ p: [lerp(line[i - 1][0], line[i][0], f), lerp(line[i - 1][1], line[i][1], f)], x: xx, h: at(xx).h }); }
+    }
+    drawn.push({ p: line[i], x, h: at(x).h });
+  }
+  /** Where the dot is: on the line as drawn. */
+  const dotAt = (x) => {
+    let lo = 0, hi = drawn.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (drawn[m].x <= x) lo = m; else hi = m; }
+    const A = drawn[lo], B = drawn[hi], f = B.x > A.x ? clamp((x - A.x) / (B.x - A.x), 0, 1) : 0;
+    return [lerp(A.p[0], B.p[0], f), lerp(A.p[1], B.p[1], f)];
+  };
   const lons = p.map((q) => q[0]), lats = p.map((q) => q[1]);
   const box = [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
   const high = Math.max(...h), low = Math.min(...h);
-  return { L, d, h, p, up, at, centreAt, bearing, lift, E, xAt, mean, done, box, high, low, lat0 };
+  return { L, d, h, p, up, at, centreAt, bearing, lift, E, xAt, mean, drawn, dotAt, box, high, low, lat0 };
 }
 
 /** The flight's timeline: seconds → camera, distance along. */
@@ -251,25 +270,120 @@ function flyoverStyle(main) {
   return style;
 }
 
+// ---- The route: drawn in 3D over the terrain, not painted onto it ----
+// A line on the map is painted into the terrain's pictures, one per terrain tile; on a
+// phone those pictures are magnified and blurred, and the line came out dull. This one
+// is drawn straight to the screen at its own pixels, after the terrain, and the
+// terrain's depth hides it behind hills. Built once: as the dot moves only the distance
+// walked changes, so nothing is re-made and nothing waits on tiles.
+const VERTEX = `
+attribute vec3 a_pos; attribute vec3 a_prev; attribute vec3 a_next; attribute float a_side; attribute float a_x;
+uniform mat4 u_matrix; uniform vec2 u_viewport; uniform float u_width; uniform float u_lift; uniform float u_bias;
+varying float v_x;
+vec4 at(vec3 p) { return u_matrix * vec4(p.xy, p.z + u_lift, 1.0); }
+vec2 screen(vec4 c) { return c.xy / c.w * u_viewport * 0.5; }
+void main() {
+  v_x = a_x;
+  vec4 c = at(a_pos), pr = at(a_prev), nx = at(a_next);
+  if (c.w <= 0.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+  vec2 sc = screen(c);
+  vec2 sp = pr.w > 0.0 ? screen(pr) : sc, sn = nx.w > 0.0 ? screen(nx) : sc;
+  vec2 a = sc - sp, b = sn - sc;
+  if (dot(a, a) < 1e-6) a = b;
+  if (dot(b, b) < 1e-6) b = a;
+  if (dot(a, a) < 1e-6) { a = vec2(1.0, 0.0); b = a; }
+  vec2 n1 = normalize(vec2(-a.y, a.x)), n2 = normalize(vec2(-b.y, b.x));
+  vec2 m = n1 + n2;
+  m = dot(m, m) < 1e-6 ? n1 : normalize(m);
+  float k = 1.0 / max(dot(m, n1), 0.5);
+  vec2 off = m * k * a_side * u_width * 0.5;
+  gl_Position = c;
+  gl_Position.xy += off / (u_viewport * 0.5) * c.w;
+  gl_Position.z -= u_bias * c.w;
+}`;
+const FRAGMENT = `
+precision highp float;
+uniform vec4 u_color; uniform float u_upto;
+varying float v_x;
+void main() { if (v_x > u_upto) discard; gl_FragColor = u_color; }`;
+const rgba = (r, g, b, a) => [(r / 255) * a, (g / 255) * a, (b / 255) * a, a]; // premultiplied
+
 function addRouteLayers(map, path) {
-  const line = (coordinates) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates }, properties: {} });
-  map.addSource('fly-route', { type: 'geojson', data: line(path.p) });
-  map.addSource('fly-done', { type: 'geojson', data: line([path.p[0], path.p[0]]) });
-  map.addSource('fly-dot', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'Point', coordinates: path.p[0] }, properties: {} } });
-  const round = { 'line-join': 'round', 'line-cap': 'round' };
-  map.addLayer({ id: 'fly-halo', type: 'line', source: 'fly-route', layout: round, paint: { 'line-color': 'rgba(10,14,16,0.55)', 'line-width': 7 } });
-  map.addLayer({ id: 'fly-rest', type: 'line', source: 'fly-route', layout: round, paint: { 'line-color': 'rgba(255,255,255,0.8)', 'line-width': 3 } });
-  map.addLayer({ id: 'fly-done-halo', type: 'line', source: 'fly-done', layout: round, paint: { 'line-color': 'rgba(10,14,16,0.6)', 'line-width': 9 } });
-  map.addLayer({ id: 'fly-done', type: 'line', source: 'fly-done', layout: round, paint: { 'line-color': LINE, 'line-width': 5 } });
+  const ex = map.getTerrain?.()?.exaggeration ?? 1;
+  const mz = 1 / (40_075_016.686 * Math.cos(path.lat0 * rad));
+  const pts = path.drawn, o = [mercX(pts[0].p[0]), mercY(pts[0].p[1])];
+  const world = pts.map((q) => [mercX(q.p[0]) - o[0], mercY(q.p[1]) - o[1], q.h * ex * mz]);
+  let walked = 0, program = null, buffers = null, count = 0, u = {};
+  const passes = [
+    { color: rgba(10, 14, 16, 0.55), width: 7, all: true },
+    { color: rgba(255, 255, 255, 0.8), width: 3, all: true },
+    { color: rgba(10, 14, 16, 0.6), width: 9 },
+    { color: rgba(255, 201, 74, 1), width: 5 },
+  ];
+  const layer = {
+    id: 'fly-route', type: 'custom', renderingMode: '3d',
+    onAdd(_, gl) {
+      const shader = (type, src) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) console.warn('Flyover line', gl.getShaderInfoLog(sh)); return sh; };
+      program = gl.createProgram();
+      gl.attachShader(program, shader(gl.VERTEX_SHADER, VERTEX)); gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FRAGMENT));
+      gl.linkProgram(program);
+      for (const name of ['u_matrix', 'u_viewport', 'u_width', 'u_lift', 'u_bias', 'u_color', 'u_upto']) u[name] = gl.getUniformLocation(program, name);
+      // Two vertices a point (either side of the line), joined as one strip.
+      const n = world.length, data = new Float32Array(n * 2 * 11);
+      for (let i = 0; i < n; i++) {
+        const c = world[i], pv = world[Math.max(0, i - 1)], nx = world[Math.min(n - 1, i + 1)];
+        for (const [j, side] of [[0, -1], [1, 1]]) data.set([...c, ...pv, ...nx, side, pts[i].x], (i * 2 + j) * 11);
+      }
+      count = n * 2;
+      buffers = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffers);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    },
+    render(gl, args) {
+      if (!program) return;
+      // The camera's matrix about the route's start (the numbers stay small and steady).
+      const M = args.defaultProjectionData.mainMatrix, T = new Float64Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) T[c * 4 + r] = M[c * 4 + r];
+      for (let r = 0; r < 4; r++) T[12 + r] = M[r] * o[0] + M[4 + r] * o[1] + M[12 + r];
+      const pr = map.getPixelRatio();
+      // A little over the ground, more as the view widens, so the terrain's own (coarser)
+      // surface doesn't swallow it.
+      const mpp = 40_075_016.686 * Math.cos(path.lat0 * rad) / (512 * 2 ** map.getZoom());
+      gl.useProgram(program);
+      gl.uniformMatrix4fv(u.u_matrix, false, new Float32Array(T));
+      gl.uniform2f(u.u_viewport, gl.drawingBufferWidth, gl.drawingBufferHeight);
+      gl.uniform1f(u.u_lift, Math.max(3, mpp * 1.5) * mz);
+      gl.uniform1f(u.u_bias, 0.00002);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffers);
+      const attr = (name, size, offset) => { const l = gl.getAttribLocation(program, name); if (l < 0) return; gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 44, offset * 4); };
+      attr('a_pos', 3, 0); attr('a_prev', 3, 3); attr('a_next', 3, 6); attr('a_side', 1, 9); attr('a_x', 1, 10);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
+      // Each pass covers a pixel once (no darker spots where the line meets or crosses itself).
+      gl.enable(gl.STENCIL_TEST); gl.stencilMask(0xff); gl.stencilFunc(gl.EQUAL, 0, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+      gl.disable(gl.CULL_FACE);
+      for (const pass of passes) {
+        if (!pass.all && walked <= 0) continue;
+        gl.clearStencil(0); gl.clear(gl.STENCIL_BUFFER_BIT);
+        gl.uniform4fv(u.u_color, pass.color);
+        gl.uniform1f(u.u_width, pass.width * pr);
+        gl.uniform1f(u.u_upto, pass.all ? 1e12 : walked);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, count);
+      }
+      gl.clear(gl.STENCIL_BUFFER_BIT);
+      map.painter?.invalidateTileClippingMasks?.();
+    },
+  };
+  map.addLayer(layer);
+  map.addSource('fly-dot', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'Point', coordinates: path.drawn[0].p }, properties: {} } });
   map.addLayer({ id: 'fly-glow', type: 'circle', source: 'fly-dot', paint: { 'circle-radius': 17, 'circle-color': LINE, 'circle-opacity': 0.3, 'circle-blur': 0.4, 'circle-pitch-alignment': 'viewport' } });
   map.addLayer({ id: 'fly-dot', type: 'circle', source: 'fly-dot', paint: { 'circle-radius': 7.5, 'circle-color': LINE, 'circle-stroke-color': '#fff', 'circle-stroke-width': 3, 'circle-pitch-alignment': 'viewport' } });
   let shown = -1;
   return (x) => {
     if (x === shown) return;
-    shown = x;
-    const a = path.at(x);
-    map.getSource('fly-done').setData(line(x > 0 ? path.done(x) : [path.p[0], path.p[0]]));
-    map.getSource('fly-dot').setData({ type: 'Feature', geometry: { type: 'Point', coordinates: a.p }, properties: {} });
+    shown = x; walked = x;
+    map.getSource('fly-dot').setData({ type: 'Feature', geometry: { type: 'Point', coordinates: path.dotAt(x) }, properties: {} });
+    map.triggerRepaint();
   };
 }
 
@@ -663,6 +777,6 @@ export async function openFlyover(ctx, { name, line }) {
   const samples = await worker.call({ type: 'profile', points: line, max: Math.min(900, Math.max(200, Math.round(length(line) / 15))) }).catch(() => null);
   if (closed) return;
   if (!samples?.length || samples.length < 2) { status.textContent = 'Couldn’t load this route’s heights. Try again in a moment.'; return; }
-  path = makePath(samples);
+  path = makePath(samples, line);
   startMap(0, !reducedMotion);
 }
