@@ -122,12 +122,12 @@ function gradeAt(s, d) {
 }
 
 class CompareChart {
-  constructor(canvas, onInspect) {
-    Object.assign(this, { canvas, onInspect, series: [], align: false, cursor: null, v0: 0, v1: 0 });
+  constructor(canvas, onInspect, onReadout) {
+    Object.assign(this, { canvas, onInspect, onReadout, series: [], align: false, cursor: null, v0: 0, v1: 0 });
     canvas.tabIndex = 0;
     canvas.setAttribute('aria-label', 'Elevation profiles on one scale. Touch or hover to read each height at the same distance; pinch or scroll to zoom, double-tap to show all.');
     const pointers = new Map();
-    let pinch = null, lastTap = 0, lastTapX = 0;
+    let pinch = null, lastTap = 0, lastTapX = 0, down = null;
     const local = (e) => e.clientX - canvas.getBoundingClientRect().left;
     const inspect = (d) => { this.cursor = d; this.draw(); this.onInspect?.(d); };
     const zoomTo = (span, d, f) => {
@@ -145,7 +145,9 @@ class CompareChart {
         inspect(null);
         return;
       }
-      inspect(this.dAt(local(e)));
+      // A finger reads once it moves sideways (up or down scrolls the page) or on a tap.
+      down = { x: e.clientX, y: e.clientY, held: e.pointerType === 'mouse' };
+      if (down.held) inspect(this.dAt(local(e)));
     });
     canvas.addEventListener('pointermove', (e) => {
       if (pointers.has(e.pointerId)) pointers.set(e.pointerId, local(e));
@@ -158,6 +160,10 @@ class CompareChart {
         return;
       }
       if (pinch) return;
+      if (pointers.has(e.pointerId) && down && !down.held) {
+        const dx = Math.abs(e.clientX - down.x), dy = Math.abs(e.clientY - down.y);
+        if (dx > 4 && dx > dy * 1.2) down.held = true; else return;
+      }
       if (e.pointerType === 'mouse' || pointers.has(e.pointerId)) inspect(this.dAt(local(e)));
     });
     const up = (e) => {
@@ -165,12 +171,14 @@ class CompareChart {
       pointers.delete(e.pointerId);
       if (pinch) { if (!pointers.size) pinch = null; return; }
       if (!was || e.pointerType === 'mouse') return;
+      if (down && !down.held) inspect(this.dAt(local(e)));
+      down = null;
       const now = performance.now();
       if (this.zoomed && now - lastTap < 300 && Math.abs(local(e) - lastTapX) < 30) { lastTap = 0; this.v0 = this.v1 = 0; inspect(null); return; }
       lastTap = now; lastTapX = local(e);
     };
     canvas.addEventListener('pointerup', up);
-    canvas.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); pinch = null; });
+    canvas.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); pinch = null; down = null; });
     canvas.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') inspect(null); });
     canvas.addEventListener('dblclick', () => { this.v0 = this.v1 = 0; this.draw(); });
     canvas.addEventListener('wheel', (e) => {
@@ -253,30 +261,21 @@ class CompareChart {
       g.strokeStyle = s.colour; g.lineWidth = 2; g.lineJoin = 'round'; g.stroke(path);
     }
     g.restore();
-    // The readout: each one's height (and grade) at the same distance.
-    if (this.cursor == null || this.cursor < lo || this.cursor > hi) return;
+    // The readout: the line and a dot on each; the figures go to the strip under the graph.
+    if (this.cursor == null || this.cursor < lo || this.cursor > hi) { this.onReadout?.(null); return; }
     const d = this.cursor, px = X(d);
     g.strokeStyle = ink; g.lineWidth = 1;
     g.beginPath(); g.moveTo(px, b.top); g.lineTo(px, b.bottom); g.stroke();
-    const lines = [[`${km ? `${(d / 1000).toFixed(2)} km` : `${Math.round(d)} m`} from start`, muted, null]];
+    const out = [];
     shown.forEach((s) => {
       const h = hAt(s.samples, d);
       if (h != null) { g.fillStyle = s.colour; g.beginPath(); g.arc(px, Y(h - base(s)), 4.5, 0, Math.PI * 2); g.fill(); g.strokeStyle = paper; g.lineWidth = 1.5; g.stroke(); }
       const gr = h == null ? null : gradeAt(s.samples, d);
-      lines.push([h == null ? `${s.short}: ended` : `${s.short}: ${this.align ? `${h - base(s) >= 0 ? '+' : ''}${comma(h - base(s))}` : comma(h)} m${gr == null ? '' : ` · ${gr > 0 ? '+' : ''}${Math.round(gr)}%`}`, ink, s.colour]);
+      out.push({ colour: s.colour, name: s.short, height: h == null ? 'ended' : `${this.align ? `${h - base(s) >= 0 ? '+' : ''}${comma(h - base(s))}` : comma(h)} m`, grade: gr == null ? '' : `${gr > 0 ? '+' : gr < 0 ? '−' : ''}${Math.abs(Math.round(gr))}%` });
     });
-    g.font = font(11); g.textAlign = 'left';
-    const w = Math.max(...lines.map((l) => g.measureText(l[0]).width)) + 28, lh = 15, h = lines.length * lh + 8;
-    const bx = Math.min(Math.max(b.left, b.right - w), Math.max(b.left, px + 12 + w <= b.right ? px + 12 : px - 12 - w)), by = b.top + 6;
-    g.fillStyle = surface; roundRect(g, bx, by, w, h, 6); g.fill(); g.strokeStyle = line; g.lineWidth = 1; g.stroke();
-    lines.forEach(([text, colour, dot], i) => {
-      const y = by + lh * (i + 1);
-      if (dot) { g.fillStyle = dot; g.beginPath(); g.arc(bx + 12, y - 4, 4, 0, Math.PI * 2); g.fill(); }
-      g.fillStyle = colour; g.fillText(text, bx + (dot ? 22 : 8), y);
-    });
+    this.onReadout?.({ at: km ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d)} m`, rows: out });
   }
 }
-function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 
 // ---- The panel ----
 /** The comparison, as a panel (Back returns to what was open). */
@@ -294,7 +293,15 @@ export function openCompare(ctx) {
         const s = series.find((x) => hAt(x.samples, d ?? -1) != null);
         if (d == null || !s) { ctx.marker(null); return; }
         ctx.marker(pointAt(s.samples, d));
-      });
+      }, (r) => readout(r));
+      // Under the graph: the distance, then each one's height and grade there.
+      const strip = el('div', { class: 'compare-readout', 'aria-live': 'polite' });
+      const readout = (r) => {
+        if (!r) { strip.replaceChildren(el('span', { class: 'compare-readout-hint' }, 'Touch the graph to read each height')); return; }
+        strip.replaceChildren(el('span', { class: 'compare-readout-at' }, r.at), ...r.rows.map((x) => el('span', { title: x.name, 'aria-label': `${x.name}: ${x.height}${x.grade ? `, ${x.grade}` : ''}` },
+          el('i', { class: 'compare-readout-dot', style: `background:${x.colour}` }), el('b', {}, x.height), x.grade ? ` ${x.grade}` : '')));
+      };
+      readout(null);
       const alignBox = el('input', { type: 'checkbox', role: 'switch', checked: align, onchange: () => { align = alignBox.checked; store.set('compareAlign', align); chart.set(series, { align }); } });
       const toggle = el('label', { class: 'switch' }, alignBox, el('i', { 'aria-hidden': 'true' }), 'Line up starts');
       ctx.sheet.setAside(toggle);
@@ -303,7 +310,13 @@ export function openCompare(ctx) {
       const clearButton = el('button', { class: 'btn', type: 'button', onclick: () => { keep([]); changed(); } }, 'Clear');
       const empty = el('p', { class: 'compare-empty' }, 'Open a walk, track, Te Araroa section or route and tap Compare to add it here. To compare part of one, drag across its elevation graph first: the button becomes Compare section.');
       const finder = searchBox(ctx);
-      body.append(finder.node, wrap, empty, rows, el('div', { class: 'sheet-actions' }, addButton, clearButton));
+      // Search above the cards; while typing it moves to the top, its results under it.
+      const layout = el('div', { class: 'compare-layout' }, wrap, strip, empty, finder.node, rows, el('div', { class: 'sheet-actions' }, addButton, clearButton));
+      finder.onTyping = (on) => {
+        layout.classList.toggle('typing', on);
+        if (on) { if (!matchMedia('(min-width: 800px)').matches) ctx.sheet.size('full'); body.scrollTop = 0; }
+      };
+      body.append(layout);
       const showMap = () => {
         const lines = list.map((it) => it.points);
         if (lines.length) ctx.select(lines); else ctx.select(null);
@@ -331,7 +344,7 @@ export function openCompare(ctx) {
       const render = async () => {
         list = items();
         empty.hidden = list.length > 0;
-        wrap.hidden = clearButton.hidden = toggle.hidden = !list.length;
+        wrap.hidden = strip.hidden = clearButton.hidden = toggle.hidden = !list.length;
         const lines = showMap();
         if (lines.length && !editing) ctx.fit(lines.flat());
         series = list.map((it, i) => ({ id: it.id, name: it.name, short: shortName(it.name), colour: COLOURS[i % COLOURS.length], samples: [] }));
@@ -402,14 +415,21 @@ function row(ctx, it, i, { open, onToggle, onPreview, onSave, onClose }) {
   return node;
 }
 
-/** Search at the top of the compare bar: DOC walks, Te Araroa sections and saved routes,
+/** Search in the compare bar (above the cards; at the top while typing): DOC walks, Te Araroa sections and saved routes,
  * each with + Add (Adding… while its line is read, ✓ Added once in). */
 function searchBox(ctx) {
   const url = dataUrl('/data/places.tsv');
   const input = el('input', { type: 'search', placeholder: 'Search walks, tracks and routes', 'aria-label': 'Search walks, tracks and routes to compare', autocomplete: 'off', enterkeyhint: 'search' });
   const results = el('div', { class: 'compare-results', hidden: true });
   const node = el('form', { class: 'compare-search', role: 'search', onsubmit: (e) => { e.preventDefault(); input.blur(); } }, input, results);
-  let hits = [], token = 0;
+  let hits = [], token = 0, wasTyping = false;
+  // The results keep to the room above the keyboard (the visual viewport's foot).
+  const fit = () => requestAnimationFrame(() => {
+    if (results.hidden) return;
+    const vv = window.visualViewport, foot = vv ? vv.offsetTop + vv.height : innerHeight;
+    results.style.maxHeight = `${Math.max(120, foot - results.getBoundingClientRect().top - 8)}px`;
+  });
+  window.visualViewport?.addEventListener('resize', fit);
   const adding = new Set();
   const plain = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const words = (t) => plain(t).split(/[^a-z0-9]+/).filter(Boolean);
@@ -447,7 +467,10 @@ function searchBox(ctx) {
   // The results float over the bar (the graph stays put), while the box is in use or one is being added.
   function show() {
     const q = input.value.trim();
-    results.hidden = !q || (document.activeElement !== input && !adding.size);
+    const typing = document.activeElement === input;
+    if (typing !== wasTyping) { wasTyping = typing; api.onTyping(typing); }
+    results.hidden = !q || (!typing && !adding.size);
+    fit();
     if (!q) { results.replaceChildren(); return; }
     if (!hits.length) { results.replaceChildren(el('p', { class: 'compare-hint' }, 'No walks, Te Araroa sections or saved routes match')); return; }
     const list = items();
@@ -473,7 +496,8 @@ function searchBox(ctx) {
   input.addEventListener('focus', show);
   input.addEventListener('blur', () => setTimeout(show, 0));
   input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { input.value = ''; hits = []; input.blur(); show(); } });
-  return { node, show };
+  const api = { node, show, onTyping: () => {} };
+  return api;
 }
 
 /** Adding from here: the routes saved in this browser. */

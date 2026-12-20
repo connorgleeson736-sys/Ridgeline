@@ -753,11 +753,19 @@ body.fly-live-open .popup-cover, body.fly-open .popup-cover { z-index: 1100; }
 .compare-edit-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
 .compare-count { display: inline-block; min-width: 19px; height: 19px; padding: 0 5px; margin-left: 6px; border-radius: 10px; background: var(--ink); color: var(--paper); font-size: 11px; font-weight: 700; line-height: 19px; text-align: center; vertical-align: 1px; }
 /* Compare's search, at the top of its bar. */
-.compare-search { margin: 2px 0 8px; position: relative; z-index: 5; }
+.compare-layout { display: flex; flex-direction: column; }
+.compare-layout > [hidden] { display: none; }
+.compare-layout.typing .compare-search { order: -1; }
+.compare-search { margin: 8px 0 2px; position: relative; z-index: 5; }
+.compare-readout { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-height: 26px; padding: 5px 2px 0; margin-top: 2px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.compare-readout > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.compare-readout b { color: var(--ink); font-weight: 600; }
+.compare-readout-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.compare-readout-at { color: var(--ink); }
 .compare-search input { width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--chip); color: var(--ink); font: inherit; font-size: 14px; outline: none; -webkit-appearance: none; appearance: none; }
 .compare-search input:focus { border-color: var(--muted); }
 .compare-search input::placeholder { color: var(--muted); }
-.compare-results { position: absolute; left: 0; right: 0; top: calc(100% + 6px); max-height: 60vh; overflow: auto; border-radius: 12px; background: var(--paper); box-shadow: var(--shadow-12); }
+.compare-results { position: absolute; left: 0; right: 0; top: calc(100% + 6px); max-height: 60vh; max-height: 60dvh; overflow: auto; border-radius: 12px; background: var(--paper); box-shadow: var(--shadow-12); }
 .compare-results > .compare-hint { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
 .compare-hits { border: 1px solid var(--line); border-radius: 12px; background: var(--paper); overflow: hidden; }
 .compare-hit { display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 12px; }
