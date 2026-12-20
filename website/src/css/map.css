@@ -696,3 +696,17 @@ body.fly-live-open { overflow: hidden; }
   .fly-live-bar .fly-long { display: none; }
   .fly-live-bar .fly-export { min-height: 34px; }
 }
+/* Rename: the name at the top of the viewer is a button over the drawn title. */
+.fly-rename { position: absolute; z-index: 2; background: transparent; border: 0; border-radius: 10px; cursor: pointer; padding: 0; display: flex; align-items: flex-start; justify-content: flex-end; }
+.fly-rename[hidden] { display: none; }
+.fly-rename:hover, .fly-rename:focus-visible { background: rgb(255 255 255 / 10%); outline: none; }
+.fly-pencil { color: #fff; font-size: 16px; line-height: 1; margin: 8px 6px 0 0; opacity: .85; text-shadow: 0 1px 4px rgb(0 0 0 / 60%); }
+body.fly-live-open .popup-cover, body.fly-open .popup-cover { z-index: 1100; }
+/* The export screen, compact: shape, speed and the two toggles; then the name with Export beside it. */
+.fly-controls { gap: 8px; }
+.fly-toggles { display: flex; gap: 14px; white-space: nowrap; }
+.fly-naming { align-items: center; gap: 10px; flex-wrap: wrap; }
+.fly-naming .fly-title { min-width: 160px; }
+.fly-naming .fly-actions { flex: none; }
+.fly-naming .fly-progress { min-width: 220px; }
+@media (max-width: 560px) { .fly-head { min-height: 32px; } .fly-view { margin: 4px 0; } .fly-naming .fly-title { min-height: 36px; } .fly-actions .btn { min-height: 36px; } }

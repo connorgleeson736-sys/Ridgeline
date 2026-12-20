@@ -6,7 +6,7 @@
 // video is never blurry), encoded to MP4 (WebCodecs, lib/mp4-muxer.mjs) for stories,
 // reels and posts, with a small Razorback Maps mark in its corner.
 import { Map as MapLibre } from '/vendor/maplibre-gl-6.16.0-p1/maplibre-gl.mjs';
-import { el, distance, height, toast } from './ui.js';
+import { el, distance, height, toast, ask } from './ui.js';
 import { data as worker } from './workers.js';
 import { length } from '../core/geo.js';
 
@@ -134,6 +134,7 @@ function fit(g, text, max) { if (g.measureText(text).width <= max) return text; 
 
 function drawOverlay(g, W, H, { name, path, x, showStats, showName, format, scale, margins, mark = true }) {
   g.clearRect(0, 0, W, H);
+  let titleBox = null;
   const u = scale || Math.min(W, H) / 1080;
   // Clear of a story's own bars (Instagram's: about 250 px above, 340 below).
   const story = format === 'story';
@@ -157,7 +158,9 @@ function drawOverlay(g, W, H, { name, path, x, showStats, showName, format, scal
   if (showName) {
     g.fillStyle = '#fff';
     g.font = `700 ${56 * u}px ${FONT}`;
-    g.fillText(fit(g, name || 'Route', W - 2 * side), side, top + 56 * u);
+    const shown = fit(g, name || 'Route', W - 2 * side);
+    g.fillText(shown, side, top + 56 * u);
+    titleBox = [side, top, g.measureText(shown).width, 70 * u];
     g.font = `500 ${30 * u}px ${FONT}`;
     g.fillStyle = 'rgba(255,255,255,0.86)';
     g.fillText(`${distance(path.L)} · ${height(path.up[path.up.length - 1])} climb · highest ${height(path.high)}`, side, top + 104 * u);
@@ -189,7 +192,7 @@ function drawOverlay(g, W, H, { name, path, x, showStats, showName, format, scal
     g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = 2.5 * u; g.stroke();
     g.beginPath(); g.arc(X(x), Y(a.h), 9 * u, 0, Math.PI * 2); g.fillStyle = LINE; g.fill(); g.lineWidth = 4 * u; g.strokeStyle = '#fff'; g.stroke();
   }
-  if (!mark) { g.shadowColor = 'transparent'; return; }
+  if (!mark) { g.shadowColor = 'transparent'; return titleBox; }
   // The mark: small, in the corner.
   g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 8 * u; g.shadowOffsetY = 1 * u;
   const m = 34 * u, s = 40 * u;
@@ -203,6 +206,7 @@ function drawOverlay(g, W, H, { name, path, x, showStats, showName, format, scal
   g.globalAlpha = 0.7; g.font = `400 ${17 * u}px ${FONT}`;
   g.fillText('Imagery and elevation: LINZ CC BY 4.0', m, H - m - 10 * u);
   g.globalAlpha = 1; g.shadowColor = 'transparent';
+  return titleBox;
 }
 
 // ---- The flyover's own map: the main map's imagery, names and terrain, no overlays ----
@@ -224,24 +228,37 @@ function flyoverStyle(main) {
 }
 
 function addRouteLayers(map, path) {
-  const line = (coordinates) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates }, properties: {} });
-  map.addSource('fly-route', { type: 'geojson', data: line(path.p) });
-  map.addSource('fly-done', { type: 'geojson', data: line([path.p[0], path.p[0]]) });
+  // One line, drawn once: the walked part is its colour up to the dot (line-progress),
+  // so nothing is re-made as the dot moves (re-making the line each frame made it blink).
+  const line = { type: 'Feature', geometry: { type: 'LineString', coordinates: path.p }, properties: {} };
+  map.addSource('fly-route', { type: 'geojson', data: line, lineMetrics: true });
   map.addSource('fly-dot', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'Point', coordinates: path.p[0] }, properties: {} } });
   const round = { 'line-join': 'round', 'line-cap': 'round' };
+  // Progress along the line as drawn (by its length on the map), for a distance along the route.
+  const k = Math.cos(path.lat0 * rad), cum = [0];
+  for (let i = 1; i < path.p.length; i++) cum.push(cum[i - 1] + Math.hypot((path.p[i][0] - path.p[i - 1][0]) * k, path.p[i][1] - path.p[i - 1][1]));
+  const total = cum[cum.length - 1] || 1;
+  const progress = (x) => { const a = path.at(x), j = Math.min(a.i + 1, cum.length - 1); return clamp(lerp(cum[a.i], cum[j], a.f) / total, 0, 1); };
+  const walked = (colour, rest, f) => (f <= 0 ? ['literal', rest] : f >= 1 ? ['literal', colour] : ['step', ['line-progress'], colour, f, rest]);
+  const gradient = (colour, rest, f) => { const w = walked(colour, rest, f); return w[0] === 'literal' ? ['interpolate', ['linear'], ['line-progress'], 0, w[1], 1, w[1]] : w; };
   map.addLayer({ id: 'fly-halo', type: 'line', source: 'fly-route', layout: round, paint: { 'line-color': 'rgba(10,14,16,0.55)', 'line-width': 7 } });
-  map.addLayer({ id: 'fly-rest', type: 'line', source: 'fly-route', layout: round, paint: { 'line-color': 'rgba(255,255,255,0.8)', 'line-width': 3 } });
-  map.addLayer({ id: 'fly-done-halo', type: 'line', source: 'fly-done', layout: round, paint: { 'line-color': 'rgba(10,14,16,0.6)', 'line-width': 9 } });
-  map.addLayer({ id: 'fly-done', type: 'line', source: 'fly-done', layout: round, paint: { 'line-color': LINE, 'line-width': 5 } });
+  map.addLayer({ id: 'fly-line', type: 'line', source: 'fly-route', layout: round, paint: { 'line-color': 'rgba(255,255,255,0.8)', 'line-width': 3 } });
+  map.addLayer({ id: 'fly-done-halo', type: 'line', source: 'fly-route', layout: round, paint: { 'line-gradient': gradient('rgba(10,14,16,0.6)', 'rgba(0,0,0,0)', 0), 'line-width': 9 } });
+  map.addLayer({ id: 'fly-done', type: 'line', source: 'fly-route', layout: round, paint: { 'line-gradient': gradient(LINE, 'rgba(0,0,0,0)', 0), 'line-width': 5 } });
   map.addLayer({ id: 'fly-glow', type: 'circle', source: 'fly-dot', paint: { 'circle-radius': 17, 'circle-color': LINE, 'circle-opacity': 0.3, 'circle-blur': 0.4, 'circle-pitch-alignment': 'viewport' } });
   map.addLayer({ id: 'fly-dot', type: 'circle', source: 'fly-dot', paint: { 'circle-radius': 7.5, 'circle-color': LINE, 'circle-stroke-color': '#fff', 'circle-stroke-width': 3, 'circle-pitch-alignment': 'viewport' } });
-  let shown = -1;
+  let shown = -1, shownF = -1;
   return (x) => {
     if (x === shown) return;
     shown = x;
-    const a = path.at(x);
-    map.getSource('fly-done').setData(line(x > 0 ? path.done(x) : [path.p[0], path.p[0]]));
-    map.getSource('fly-dot').setData({ type: 'Feature', geometry: { type: 'Point', coordinates: a.p }, properties: {} });
+    const f = x <= 0 ? 0 : x >= path.L ? 1 : progress(x);
+    // The walked part's colour moves on in small steps (each one redraws the line).
+    if (Math.abs(f - shownF) > 0.0015 || (f === 1 && shownF !== 1) || (f === 0 && shownF !== 0)) {
+      shownF = f;
+      map.setPaintProperty('fly-done', 'line-gradient', gradient(LINE, 'rgba(0,0,0,0)', f));
+      map.setPaintProperty('fly-done-halo', 'line-gradient', gradient('rgba(10,14,16,0.6)', 'rgba(0,0,0,0)', f));
+    }
+    map.getSource('fly-dot').setData({ type: 'Feature', geometry: { type: 'Point', coordinates: path.at(x).p }, properties: {} });
   };
 }
 
@@ -283,7 +300,7 @@ const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart
 function createMap(container, main, { pixelRatio, video = false }) {
   const map = new MapLibre({
     container, style: flyoverStyle(main), interactive: false, attributionControl: false,
-    pixelRatio, fadeDuration: video ? 0 : 150, maxTileCacheSize: 3000, maxPitch: 85,
+    pixelRatio, fadeDuration: 0, maxTileCacheSize: 3000, maxPitch: 85,
     center: main.getCenter(), zoom: Math.min(main.getZoom(), 12), pitch: 40,
     canvasContextAttributes: { antialias: true, preserveDrawingBuffer: video },
     cancelPendingTileRequestsWhileZooming: false, centerClampedToGround: true, refreshExpiredTiles: false, renderWorldCopies: false,
@@ -331,9 +348,8 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
       el('div', { class: 'fly-options' },
         chips(FORMATS, format, (k) => { format = k; layout(); }, 'Video shape', () => exporting),
         chips(PACES, pace, (k) => { pace = k; rebuild(); }, 'Speed', () => exporting),
-        nameToggle, statsToggle),
-      el('div', { class: 'fly-naming' }, title),
-      el('div', { class: 'fly-actions' }, exportButton, progress, result)));
+        el('div', { class: 'fly-toggles' }, nameToggle, statsToggle)),
+      el('div', { class: 'fly-naming' }, title, el('div', { class: 'fly-actions' }, exportButton, progress, result))));
   document.body.append(panel);
   document.body.classList.add('fly-open');
   const onKey = (e) => { if (e.key === 'Escape' && !exporting) shut(); else if (e.key === ' ' && e.target === document.body) { e.preventDefault(); playing ? pause() : play(); } };
@@ -501,7 +517,14 @@ export async function openFlyover(ctx, { name, line }) {
   const bar = el('div', { class: 'fly-live-bar' },
     el('div', { class: 'fly-transport' }, close, playButton, scrub, clock),
     el('div', { class: 'fly-options' }, speed, el('label', { class: 'fly-toggle' }, nameBox, el('span', { class: 'fly-long' }, 'Show '), 'name'), el('label', { class: 'fly-toggle' }, statsBox, el('span', { class: 'fly-long' }, 'Show '), 'stats'), exportButton));
-  const viewer = el('div', { class: 'fly-live', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Flyover: ${name}` }, mapBox, hud, status, bar);
+  // The name at the top: a tap renames it (for this flyover and its video).
+  const rename = el('button', { class: 'fly-rename', type: 'button', hidden: true, 'aria-label': 'Rename', title: 'Rename', onclick: async () => {
+    const was = playing; pause();
+    const next = await ask('Name on the flyover', name, { action: 'Rename' });
+    if (next) { name = next.slice(0, 80); draw(); }
+    if (was) play();
+  } }, el('span', { class: 'fly-pencil', 'aria-hidden': 'true' }, '✎'));
+  const viewer = el('div', { class: 'fly-live', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Flyover: ${name}` }, mapBox, hud, rename, status, bar);
   document.body.append(viewer);
   document.body.classList.add('fly-live-open');
   const onKey = (e) => {
@@ -528,11 +551,13 @@ export async function openFlyover(ctx, { name, line }) {
     if (!path || !flight) return;
     const k = dpr(), cw = innerWidth, ch = innerHeight;
     const barTop = bar.getBoundingClientRect().top || ch - 120;
-    drawOverlay(hud.getContext('2d'), hud.width, hud.height, {
+    const box = drawOverlay(hud.getContext('2d'), hud.width, hud.height, {
       name, path, x: flight.frame(t).x, showStats, showName, mark: false,
       scale: k * clamp(Math.min(cw, ch) / 1100, 0.5, 0.62),
       margins: { top: 22 * k, side: 22 * k, bottom: (ch - barTop + 14) * k },
     });
+    rename.hidden = !box;
+    if (box) Object.assign(rename.style, { left: `${box[0] / k - 6}px`, top: `${box[1] / k - 4}px`, width: `${box[2] / k + 40}px`, height: `${box[3] / k + 4}px` });
   }
   function seek(time) {
     if (!flight) return;
