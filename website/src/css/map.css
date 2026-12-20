@@ -670,9 +670,21 @@ body.fly-open { overflow: hidden; }
 .fly-result { display: flex; gap: 10px; }
 .flyover.exporting .fly-options, .flyover.exporting .fly-play, .flyover.exporting .fly-scrub { pointer-events: none; opacity: .45; }
 @media (max-width: 560px) { .fly-options { gap: 8px; } .fly-chips .chip { padding: 6px 10px; font-size: 12px; } }
-.flyover .btn.primary { background: rgb(255 201 74); border-color: rgb(255 201 74); color: rgb(22 24 28); font-weight: 600; }
+.flyover .btn.primary, .fly-live .btn.primary { background: rgb(255 201 74); border-color: rgb(255 201 74); color: rgb(22 24 28); font-weight: 600; }
 .fly-naming { display: flex; }
 .fly-title { flex: 1; max-width: 420px; min-height: 38px; padding: 0 12px; border-radius: 8px; border: 1px solid rgb(255 255 255 / 22%); background: rgb(255 255 255 / 8%); color: #fff; font: inherit; font-size: 14px; }
 .fly-title:focus { outline: 2px solid rgb(255 201 74); outline-offset: 1px; }
 .fly-title:disabled { opacity: .45; }
 .flyover.exporting .fly-naming { pointer-events: none; opacity: .45; }
+
+/* The flyover viewer: the flight full screen, its controls in a bar over it. */
+body.fly-live-open { overflow: hidden; }
+.fly-live { position: fixed; inset: 0; z-index: 999; background: #1d2024; color: #fff; }
+.fly-live[hidden] { display: none; }
+.fly-live-bar { position: absolute; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(880px, calc(100% - 20px)); display: grid; gap: 8px; padding: 10px 12px; border-radius: 16px; background: rgb(14 16 19 / 74%); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 6px 24px rgb(0 0 0 / 30%); }
+.fly-live-bar .fly-close { flex: none; }
+.fly-live-bar .fly-export { margin-left: auto; }
+.fly-live-bar .fly-play { width: 40px; height: 40px; }
+.fly-live-bar .fly-play::before { left: 15px; top: 11px; }
+.fly-live-bar .fly-play.on::before { left: 13px; top: 12px; }
+@media (max-width: 560px) { .fly-live-bar .fly-time { min-width: 0; } .fly-live-bar .fly-export { margin-left: 0; width: 100%; } }

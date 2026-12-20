@@ -15,7 +15,7 @@ const FORMATS = {
   square: { w: 1080, h: 1080, label: 'Square 1:1' },
   wide: { w: 1920, h: 1080, label: 'Wide 16:9' },
 };
-const PACES = { slow: ['Slow', 1.7], normal: ['Normal', 1], fast: ['Fast', 0.6] };
+const PACES = { slow: ['Slow', 1], normal: ['Normal', 0.6], fast: ['Fast', 0.35] };
 const FPS = 30;
 const LINE = 'rgb(255,201,74)'; // the map's selected line
 const FONT = getComputedStyle(document.documentElement).getPropertyValue('--font').trim() || 'system-ui, sans-serif';
@@ -50,10 +50,20 @@ function makePath(samples) {
   };
   const lat0 = p[Math.floor(p.length / 2)][1], kx = Math.cos(lat0 * rad);
   const bearingOf = (a, b) => (Math.atan2((b[0] - a[0]) * kx, b[1] - a[1]) / rad + 360) % 360;
-  // The heading, smoothed hard: the camera turns with the route's bends, not its zigzags.
-  const N = 480, w = clamp(L * 0.04, 120, 1500);
-  const raw = Array.from({ length: N + 1 }, (_, k) => { const x = (k / N) * L, b = bearingOf(at(x - w).p, at(x + w).p) * rad; return [Math.sin(b), Math.cos(b)]; });
-  const k = Math.max(2, Math.round(N * 0.035)), heading = [];
+  // The camera follows the route smoothed hard, not the line itself: it glides along
+  // switchbacks and zigzags while the dot works its way up them.
+  const N = 600, sigma = clamp(L * 0.03, 180, 2200), K = 16;
+  const grid = Array.from({ length: N + 1 }, (_, k) => {
+    const x = (k / N) * L;
+    let sx = 0, sy = 0, sw = 0;
+    for (let j = -K; j <= K; j++) { const o = (j / K) * 2.5 * sigma, q = at(x + o).p, g = Math.exp(-((o / sigma) ** 2) / 2); sx += q[0] * g; sy += q[1] * g; sw += g; }
+    return [sx / sw, sy / sw];
+  });
+  const centreAt = (x) => { const u = clamp(x / L, 0, 1) * N, i = Math.min(N - 1, Math.floor(u)), f = u - i; return [lerp(grid[i][0], grid[i + 1][0], f), lerp(grid[i][1], grid[i + 1][1], f)]; };
+  // Its heading: along the smoothed line, over a long reach, then smoothed again.
+  const reach = clamp(L * 0.05, 300, 3000);
+  const raw = Array.from({ length: N + 1 }, (_, k) => { const x = (k / N) * L, b = bearingOf(centreAt(x - reach), centreAt(x + reach)) * rad; return [Math.sin(b), Math.cos(b)]; });
+  const k = Math.max(3, Math.round(N * 0.045)), heading = [];
   for (let i = 0; i <= N; i++) {
     let sx = 0, sy = 0;
     for (let j = -2 * k; j <= 2 * k; j++) { const q = raw[clamp(i + j, 0, N)], g = Math.exp(-(j * j) / (2 * k * k)); sx += q[0] * g; sy += q[1] * g; }
@@ -66,11 +76,11 @@ function makePath(samples) {
   const lons = p.map((q) => q[0]), lats = p.map((q) => q[1]);
   const box = [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
   const high = Math.max(...h), low = Math.min(...h);
-  return { L, d, h, p, up, at, bearing, done, box, high, low, lat0 };
+  return { L, d, h, p, up, at, centreAt, bearing, done, box, high, low, lat0 };
 }
 
 /** The flight's timeline: seconds → camera, distance along. */
-function makeFlight(path, map, pace, format) {
+function makeFlight(path, map, pace, leadFactor) {
   const km = path.L / 1000;
   // Close in on short walks, further out on long tramps.
   const zoom = clamp(14.9 - 0.65 * Math.log2(Math.max(km, 0.3) / 5), 12.3, 15.5);
@@ -79,12 +89,12 @@ function makeFlight(path, map, pace, format) {
   const follow = clamp(8 + 6 * Math.sqrt(km), 12, 48) * pace;
   const T = intro + follow + outro + hold;
   const { clientWidth: cw, clientHeight: ch } = map.getContainer();
-  const lead = ((40_075_016.686 * Math.cos(path.lat0 * rad)) / (512 * 2 ** zoom)) * ch * (format === 'story' ? 0.05 : -0.08);
+  const lead = ((40_075_016.686 * Math.cos(path.lat0 * rad)) / (512 * 2 ** zoom)) * ch * leadFactor;
   const follower = (x) => {
-    const a = path.at(x), b = path.bearing(x) * rad;
-    // The camera's centre a little ahead of the dot, so the dot sits low with the way ahead in view.
-    const dy = (lead * Math.cos(b)) / R / rad, dx = (lead * Math.sin(b)) / (R * Math.cos(a.p[1] * rad)) / rad;
-    return { center: [a.p[0] + dx, a.p[1] + dy], zoom, pitch, bearing: path.bearing(x) };
+    const c = path.centreAt(x), b = path.bearing(x) * rad;
+    // The camera's centre on the smoothed line, shifted along the heading so the dot sits where the overlay leaves room.
+    const dy = (lead * Math.cos(b)) / R / rad, dx = (lead * Math.sin(b)) / (R * Math.cos(c[1] * rad)) / rad;
+    return { center: [c[0] + dx, c[1] + dy], zoom, pitch, bearing: path.bearing(x) };
   };
   const overview = (bearing) => {
     const pad = Math.round(Math.min(cw, ch) * 0.14);
@@ -122,12 +132,12 @@ const logoReady = new Promise((resolve) => { logo = new Image(); logo.onload = r
 function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 function fit(g, text, max) { if (g.measureText(text).width <= max) return text; let t = text; while (t.length > 1 && g.measureText(`${t}…`).width > max) t = t.slice(0, -1); return `${t.trimEnd()}…`; }
 
-function drawOverlay(g, W, H, { name, path, x, showStats, showName, format }) {
+function drawOverlay(g, W, H, { name, path, x, showStats, showName, format, scale, margins, mark = true }) {
   g.clearRect(0, 0, W, H);
-  const u = Math.min(W, H) / 1080;
+  const u = scale || Math.min(W, H) / 1080;
   // Clear of a story's own bars (Instagram's: about 250 px above, 340 below).
   const story = format === 'story';
-  const top = story ? 250 : 64 * u, bottom = story ? 220 : 84 * u, side = story ? 72 : 64 * u;
+  const { top, bottom, side } = margins || (story ? { top: 250, bottom: 220, side: 72 } : { top: 64 * u, bottom: 84 * u, side: 64 * u });
   g.textBaseline = 'alphabetic';
   // Shade top and bottom so white text reads over snow and sky.
   let grad;
@@ -179,6 +189,7 @@ function drawOverlay(g, W, H, { name, path, x, showStats, showName, format }) {
     g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = 2.5 * u; g.stroke();
     g.beginPath(); g.arc(X(x), Y(a.h), 9 * u, 0, Math.PI * 2); g.fillStyle = LINE; g.fill(); g.lineWidth = 4 * u; g.strokeStyle = '#fff'; g.stroke();
   }
+  if (!mark) { g.shadowColor = 'transparent'; return; }
   // The mark: small, in the corner.
   g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 8 * u; g.shadowOffsetY = 1 * u;
   const m = 34 * u, s = 40 * u;
@@ -256,48 +267,69 @@ async function encoderConfig(w, h) {
   return null;
 }
 
-/** Opens the flyover for a line ([lon, lat] points) and its name. */
-export async function openFlyover(ctx, { name, line }) {
-  if (!line || line.length < 2) return;
+/** A row of choices; the pressed one is the value. row.set(value) shows another. */
+function chips(options, current, onPick, label, busy = () => false) {
+  const row = el('div', { class: 'fly-chips', role: 'group', 'aria-label': label });
+  const render = (value) => row.replaceChildren(...Object.entries(options).map(([k, v]) => el('button', { type: 'button', class: 'chip', 'aria-pressed': String(k === value), onclick: () => { if (busy()) return; render(k); onPick(k); } }, Array.isArray(v) ? v[0] : v.label)));
+  render(current);
+  row.set = render;
+  return row;
+}
+const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+/** A map for the flight: the main map's look, its own camera. A video's map keeps each
+ * frame to be read (and shows tiles without fading in). */
+function createMap(container, main, { pixelRatio, video = false }) {
+  const map = new MapLibre({
+    container, style: flyoverStyle(main), interactive: false, attributionControl: false,
+    pixelRatio, fadeDuration: video ? 0 : 150, maxTileCacheSize: 3000, maxPitch: 85,
+    center: main.getCenter(), zoom: Math.min(main.getZoom(), 12), pitch: 40,
+    canvasContextAttributes: { antialias: true, preserveDrawingBuffer: video },
+    cancelPendingTileRequestsWhileZooming: false, centerClampedToGround: true, refreshExpiredTiles: false, renderWorldCopies: false,
+  });
+  map.on('styleimagemissing', (e) => {
+    const img = main.style?.getImage?.(e.id);
+    if (img?.data && !map.hasImage(e.id)) map.addImage(e.id, img.data, { pixelRatio: img.pixelRatio, sdf: img.sdf });
+  });
+  map.once('style.load', () => { for (const [id, levels, ratio] of [['terrain', 8, 3.5], ['aerial', 6, 3.5]]) { try { map.setSourceTileLodParams(levels, ratio, id); } catch { /* older engines */ } } });
+  return map;
+}
+
+/** The export screen: the flight at the video's own shape and size, its name and
+ * options, and the video made from it. Closing it returns to the viewer (onClose). */
+function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClose }) {
   const main = ctx.map;
-  name = name || 'Route';
-  let format = 'story', pace = 'normal', showStats = true, showName = true;
-  let map = null, path = null, flight = null, update = null, t = 0, playing = false, raf = 0, exporting = null, closed = false;
+  let format = 'story';
+  let map = null, flight = null, update = null, t = 0, playing = false, raf = 0, exporting = null, closed = false;
 
   // ---- The panel ----
   const stage = el('div', { class: 'fly-stage' });
   const mapBox = el('div', { class: 'fly-map' });
   const hud = el('canvas', { class: 'fly-hud' });
-  const status = el('p', { class: 'fly-status' }, 'Getting the route’s heights…');
+  const status = el('p', { class: 'fly-status' }, 'Loading the map…');
   stage.append(mapBox, hud, status);
   const playButton = el('button', { class: 'fly-play', type: 'button', 'aria-label': 'Play', disabled: true, onclick: () => (playing ? pause() : play()) });
   const scrub = el('input', { class: 'fly-scrub', type: 'range', min: 0, max: 1000, value: 0, step: 1, 'aria-label': 'Position in the flyover', disabled: true, oninput: () => { pause(); seek((scrub.value / 1000) * (flight?.T || 0)); } });
   const clock = el('span', { class: 'fly-time' }, '0:00');
-  const chips = (options, current, onPick, label) => {
-    const row = el('div', { class: 'fly-chips', role: 'group', 'aria-label': label });
-    const render = (value) => row.replaceChildren(...Object.entries(options).map(([k, v]) => el('button', { type: 'button', class: 'chip', 'aria-pressed': String(k === value), onclick: () => { if (exporting) return; render(k); onPick(k); } }, Array.isArray(v) ? v[0] : v.label)));
-    render(current);
-    return row;
-  };
-  const statsToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: true, onchange: (e) => { showStats = e.target.checked; draw(); } }), 'Show stats');
-  const nameToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: true, onchange: (e) => { showName = e.target.checked; title.disabled = !showName; draw(); } }), 'Show name');
+  const statsToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: showStats, onchange: (e) => { showStats = e.target.checked; draw(); } }), 'Show stats');
+  const nameToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: showName, onchange: (e) => { showName = e.target.checked; title.disabled = !showName; draw(); } }), 'Show name');
   // The name on the video: theirs to change (the route itself keeps its own).
-  const title = el('input', { class: 'fly-title', type: 'text', value: name, maxlength: 80, 'aria-label': 'Name on the video', placeholder: 'Name on the video', enterkeyhint: 'done',
+  const title = el('input', { class: 'fly-title', type: 'text', value: name, maxlength: 80, disabled: !showName, 'aria-label': 'Name on the video', placeholder: 'Name on the video', enterkeyhint: 'done',
     oninput: () => { name = title.value.trim(); nameLabel.textContent = name || 'Route'; draw(); },
     onkeydown: (e) => { if (e.key === 'Enter') title.blur(); e.stopPropagation(); } });
   const nameLabel = el('span', { class: 'fly-name' }, name);
   const exportButton = el('button', { class: 'btn primary fly-export', type: 'button', disabled: true, onclick: () => exportVideo() }, 'Export video');
   const progress = el('div', { class: 'fly-progress', hidden: true }, el('div', { class: 'fly-bar' }, el('i')), el('span', {}, ''), el('button', { class: 'btn', type: 'button', onclick: () => { if (exporting) exporting.cancelled = true; } }, 'Cancel'));
   const result = el('div', { class: 'fly-result', hidden: true });
-  const close = el('button', { class: 'close fly-close', type: 'button', 'aria-label': 'Close flyover', onclick: () => shut() }, '✕');
+  const close = el('button', { class: 'close fly-close', type: 'button', 'aria-label': 'Back to the flyover', onclick: () => shut() }, '✕');
   const panel = el('div', { class: 'flyover', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Flyover: ${name}` },
-    el('header', { class: 'fly-head' }, el('h2', {}, 'Flyover'), nameLabel, close),
+    el('header', { class: 'fly-head' }, el('h2', {}, 'Export flyover'), nameLabel, close),
     el('div', { class: 'fly-view' }, stage),
     el('div', { class: 'fly-controls' },
       el('div', { class: 'fly-transport' }, playButton, scrub, clock),
       el('div', { class: 'fly-options' },
-        chips(FORMATS, format, (k) => { format = k; layout(); }, 'Video shape'),
-        chips(PACES, pace, (k) => { pace = k; rebuild(); }, 'Speed'),
+        chips(FORMATS, format, (k) => { format = k; layout(); }, 'Video shape', () => exporting),
+        chips(PACES, pace, (k) => { pace = k; rebuild(); }, 'Speed', () => exporting),
         nameToggle, statsToggle),
       el('div', { class: 'fly-naming' }, title),
       el('div', { class: 'fly-actions' }, exportButton, progress, result)));
@@ -324,10 +356,9 @@ export async function openFlyover(ctx, { name, line }) {
   function rebuild() {
     if (!map || !path) return;
     const at = flight ? t / flight.T : 0;
-    flight = makeFlight(path, map, PACES[pace][1], format);
+    flight = makeFlight(path, map, PACES[pace][1], format === 'story' ? 0.05 : -0.08);
     seek(at * flight.T);
   }
-  const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   function draw() {
     if (!path || !flight) return;
     const fr = flight.frame(t);
@@ -366,6 +397,7 @@ export async function openFlyover(ctx, { name, line }) {
     map?.remove();
     panel.remove();
     document.body.classList.remove('fly-open');
+    onClose?.({ name, pace, showStats, showName, at: flight ? t / flight.T : at });
   }
 
   async function exportVideo() {
@@ -425,38 +457,158 @@ export async function openFlyover(ctx, { name, line }) {
     result.hidden = false;
   }
 
-  // ---- Start: the heights, then the map ----
+  // ---- Start: the map at the video's size ----
   layout();
-  const samples = await worker.call({ type: 'profile', points: line, max: Math.min(900, Math.max(200, Math.round(length(line) / 15))) }).catch(() => null);
-  if (closed) return;
-  if (!samples?.length || samples.length < 2) { status.textContent = 'Couldn’t load this route’s heights. Try again in a moment.'; return; }
-  path = makePath(samples);
-  status.textContent = 'Loading the map…';
   const f = FORMATS[format];
-  map = new MapLibre({
-    container: mapBox, style: flyoverStyle(main), interactive: false, attributionControl: false,
-    pixelRatio: 2, fadeDuration: 0, maxTileCacheSize: 3000, maxPitch: 85,
-    center: path.p[0], zoom: 12, pitch: 40,
-    canvasContextAttributes: { antialias: true, preserveDrawingBuffer: true },
-    cancelPendingTileRequestsWhileZooming: false, centerClampedToGround: true, refreshExpiredTiles: false, renderWorldCopies: false,
-  });
-  map.on('styleimagemissing', (e) => {
-    const img = main.style?.getImage?.(e.id);
-    if (img?.data && !map.hasImage(e.id)) map.addImage(e.id, img.data, { pixelRatio: img.pixelRatio, sdf: img.sdf });
-  });
+  map = createMap(mapBox, main, { pixelRatio: 2, video: true });
   hud.width = f.w; hud.height = f.h;
   const ready = async () => {
     if (closed) return;
-    for (const [id, levels, ratio] of [['terrain', 8, 3.5], ['aerial', 6, 3.5]]) { try { map.setSourceTileLodParams(levels, ratio, id); } catch { /* older engines */ } }
     update = addRouteLayers(map, path);
-    flight = makeFlight(path, map, PACES[pace][1], format);
+    flight = makeFlight(path, map, PACES[pace][1], format === 'story' ? 0.05 : -0.08);
     await logoReady;
-    seek(0);
+    seek(at * flight.T);
     await settled(map, 12000);
     if (closed) return;
     status.hidden = true;
     playButton.disabled = false; scrub.disabled = false; exportButton.disabled = false;
-    if (!reducedMotion) play();
   };
   if (map.isStyleLoaded()) ready(); else map.once('style.load', ready);
+}
+
+/** Opens the flyover for a line ([lon, lat] points) and its name: played full screen
+ * on the website's own map, with its controls in a bar; Export / share opens the
+ * export screen (the video's shape, name and file). */
+export async function openFlyover(ctx, { name, line }) {
+  if (!line || line.length < 2) return;
+  const main = ctx.map;
+  name = name || 'Route';
+  let pace = 'normal', showStats = true, showName = true;
+  let map = null, path = null, flight = null, update = null, t = 0, playing = false, raf = 0, closed = false, ready = false;
+
+  const mapBox = el('div', { class: 'fly-map' });
+  const hud = el('canvas', { class: 'fly-hud' });
+  const status = el('p', { class: 'fly-status' }, 'Getting the route’s heights…');
+  const playButton = el('button', { class: 'fly-play', type: 'button', 'aria-label': 'Play', disabled: true, onclick: () => (playing ? pause() : play()) });
+  const scrub = el('input', { class: 'fly-scrub', type: 'range', min: 0, max: 1000, value: 0, step: 1, 'aria-label': 'Position in the flyover', disabled: true, oninput: () => { pause(); seek((scrub.value / 1000) * (flight?.T || 0)); } });
+  const clock = el('span', { class: 'fly-time' }, '0:00');
+  const speed = chips(PACES, pace, (k) => { pace = k; rebuild(); }, 'Speed');
+  const nameBox = el('input', { type: 'checkbox', checked: true, onchange: (e) => { showName = e.target.checked; draw(); } });
+  const statsBox = el('input', { type: 'checkbox', checked: true, onchange: (e) => { showStats = e.target.checked; draw(); } });
+  const exportButton = el('button', { class: 'btn primary fly-export', type: 'button', disabled: true, onclick: () => toStudio() }, 'Export / share');
+  const close = el('button', { class: 'fly-close', type: 'button', 'aria-label': 'Close flyover', onclick: () => shut() }, '✕');
+  const bar = el('div', { class: 'fly-live-bar' },
+    el('div', { class: 'fly-transport' }, close, playButton, scrub, clock),
+    el('div', { class: 'fly-options' }, speed, el('label', { class: 'fly-toggle' }, nameBox, 'Show name'), el('label', { class: 'fly-toggle' }, statsBox, 'Show stats'), exportButton));
+  const viewer = el('div', { class: 'fly-live', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Flyover: ${name}` }, mapBox, hud, status, bar);
+  document.body.append(viewer);
+  document.body.classList.add('fly-live-open');
+  const onKey = (e) => {
+    if (viewer.hidden) return;
+    if (e.key === 'Escape') shut();
+    else if (e.key === ' ' && (e.target === document.body || e.target === viewer)) { e.preventDefault(); playing ? pause() : play(); }
+  };
+  addEventListener('keydown', onKey);
+  const onResize = () => { if (!map || viewer.hidden) return; map.resize(); sizeHud(); rebuild(); };
+  addEventListener('resize', onResize);
+  close.focus();
+
+  const dpr = () => Math.min(devicePixelRatio || 1, 2);
+  function sizeHud() { hud.width = Math.round(innerWidth * dpr()); hud.height = Math.round(innerHeight * dpr()); }
+  // The dot near the middle on a tall screen, a little above it on a wide one (the figures sit below).
+  const leadFactor = () => (innerHeight > innerWidth ? 0 : -0.06);
+  function rebuild() {
+    if (!map || !path || !ready) return;
+    const at = flight ? t / flight.T : 0;
+    flight = makeFlight(path, map, PACES[pace][1], leadFactor());
+    seek(at * flight.T);
+  }
+  function draw() {
+    if (!path || !flight) return;
+    const k = dpr(), cw = innerWidth, ch = innerHeight;
+    const barTop = bar.getBoundingClientRect().top || ch - 120;
+    drawOverlay(hud.getContext('2d'), hud.width, hud.height, {
+      name, path, x: flight.frame(t).x, showStats, showName, mark: false,
+      scale: k * clamp(Math.min(cw, ch) / 1100, 0.5, 0.62),
+      margins: { top: 22 * k, side: 22 * k, bottom: (ch - barTop + 14) * k },
+    });
+  }
+  function seek(time) {
+    if (!flight) return;
+    t = clamp(time, 0, flight.T);
+    const fr = flight.frame(t);
+    map.jumpTo(fr.camera);
+    update(fr.x);
+    draw();
+    scrub.value = String(Math.round((t / flight.T) * 1000)); clock.textContent = `${mmss(t)} / ${mmss(flight.T)}`;
+  }
+  function play() {
+    if (!flight) return;
+    if (t >= flight.T - 0.05) t = 0;
+    playing = true; playButton.classList.add('on'); playButton.setAttribute('aria-label', 'Pause');
+    let last = performance.now();
+    const tick = (now) => {
+      if (!playing) return;
+      const dt = Math.min(0.1, (now - last) / 1000); last = now;
+      seek(t + dt);
+      if (t >= flight.T) { pause(); return; }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  }
+  function pause() { playing = false; cancelAnimationFrame(raf); playButton.classList.remove('on'); playButton.setAttribute('aria-label', 'Play'); }
+  function enable(on) { playButton.disabled = scrub.disabled = exportButton.disabled = !on; }
+  function shut() {
+    if (closed) return;
+    closed = true;
+    pause();
+    removeEventListener('keydown', onKey); removeEventListener('resize', onResize);
+    map?.remove();
+    viewer.remove();
+    document.body.classList.remove('fly-live-open');
+  }
+  /** The viewer's map, at a point in the flight. */
+  function startMap(at, autoplay) {
+    ready = false; enable(false);
+    status.hidden = false; status.textContent = 'Loading the map…';
+    sizeHud();
+    map = createMap(mapBox, main, { pixelRatio: main.getPixelRatio() });
+    const go = async () => {
+      if (closed) return;
+      update = addRouteLayers(map, path);
+      flight = makeFlight(path, map, PACES[pace][1], leadFactor());
+      ready = true;
+      seek(at * flight.T);
+      // The first view sharp before it moves.
+      await settled(map, 6000);
+      if (closed || !map) return;
+      status.hidden = true;
+      enable(true);
+      if (autoplay) play();
+    };
+    if (map.isStyleLoaded()) go(); else map.once('style.load', go);
+  }
+  // Export / share: the viewer's map gives way to the export screen's (one map drawing
+  // at a time), and comes back where it was when that closes.
+  function toStudio() {
+    if (!flight) return;
+    pause();
+    const at = t / flight.T;
+    map.remove(); map = null; ready = false;
+    viewer.hidden = true;
+    openStudio(ctx, { name, path, pace, showStats, showName, at, onClose: (st) => {
+      if (closed) return;
+      ({ name, pace, showStats, showName } = st);
+      speed.set(pace); nameBox.checked = showName; statsBox.checked = showStats;
+      viewer.hidden = false;
+      startMap(st.at, false);
+    } });
+  }
+
+  sizeHud();
+  const samples = await worker.call({ type: 'profile', points: line, max: Math.min(900, Math.max(200, Math.round(length(line) / 15))) }).catch(() => null);
+  if (closed) return;
+  if (!samples?.length || samples.length < 2) { status.textContent = 'Couldn’t load this route’s heights. Try again in a moment.'; return; }
+  path = makePath(samples);
+  startMap(0, !reducedMotion);
 }
