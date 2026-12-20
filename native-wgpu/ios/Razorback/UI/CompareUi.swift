@@ -338,6 +338,8 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         // Watches touches in the bar (never takes them): one outside the results puts them away.
         let watch = UITapGestureRecognizer(target: nil, action: nil); watch.cancelsTouchesInView = false; watch.delegate = self; content.addGestureRecognizer(watch)
         field.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        // In the stack before the results are tied under it (placed above the cards below).
+        content.addArrangedSubview(field)
         // The results float over the bar's content (the graph stays put), under the box.
         results.isHidden = true; results.backgroundColor = NativeUi.paper; results.layer.cornerRadius = 12; results.layer.borderWidth = 1
         results.layer.shadowColor = UIColor.black.cgColor; results.layer.shadowOpacity = 0.2; results.layer.shadowRadius = 10; results.layer.shadowOffset = CGSize(width: 0, height: 4)
@@ -367,7 +369,7 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         content.addArrangedSubview(strip); content.setCustomSpacing(10, after: strip)
         content.addArrangedSubview(empty); content.setCustomSpacing(8, after: empty)
         // Search above the cards; while in use it moves to the top (placeField).
-        content.addArrangedSubview(field); content.setCustomSpacing(8, after: field)
+        content.insertArrangedSubview(field, at: content.arrangedSubviews.count); content.setCustomSpacing(8, after: field)
         content.addArrangedSubview(rows); content.setCustomSpacing(10, after: rows)
         let add = NativeUi.button("+ Add") {}
         (add as? ActionButton)?.action = { [weak self, weak add] in if let add = add { self?.addMenu(add) } }
