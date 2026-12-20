@@ -290,6 +290,13 @@ class ElevationProfileView(context:Context):View(context){
                 start=null;pinching=false;cursor=null;range=null;section=null;onRange(null);onLeave();parent.requestDisallowInterceptTouchEvent(false);invalidate();return true}
         };return true
     }
+    /** The chosen section (low end first), or null; at least [ElevationProfileView.MIN_SPAN]
+     * long, as Compare takes it. */
+    fun chosen():Pair<Double,Double>?{val r=range?:return null;val a=min(r.first,r.second);val b=max(r.first,r.second);return if(b-a>=MIN_SPAN)a to b else null}
+    /** One shaded span (a leg focused on), or null. */
+    fun focusedSpan():Pair<Double,Double>?=bands.singleOrNull()
+    /** Chooses the section [a] to [b], as a drag would (Compare's saved section). */
+    fun choose(a:Double,b:Double){if(samples.size<2)return;select(a,b)}
     /** Section ends in drag order: A where the drag started, B where it is now. */
     fun rangeEnds():Pair<Coordinate,Coordinate>?{val r=range?:return null;return (NativeGeo.profileAt(samples,r.first)?.point?:return null) to (NativeGeo.profileAt(samples,r.second)?.point?:return null)}
     override fun performClick():Boolean{super.performClick();return true}

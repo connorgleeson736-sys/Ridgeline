@@ -1,0 +1,376 @@
+package nz.ridgeline.nativeapp
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.*
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.*
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.*
+
+/** Compare (as the website's compare.js): the elevation profiles of walks, tracks, Te Araroa
+ * sections and routes, or sections of them, on one distance and height scale, with their
+ * figures side by side. What is compared is kept on the phone. */
+internal object CompareStore {
+    data class Item(val id:String,val name:String,val kind:String,val points:List<Coordinate>,val a:Double?,val b:Double?){
+        val section get()=if(a!=null&&b!=null)a to b else null
+    }
+    const val MAX=6
+    const val MIN_SECTION=60.0
+    val COLOURS=intArrayOf(Color.rgb(192,97,47),Color.rgb(47,111,209),Color.rgb(46,154,91),Color.rgb(138,79,200),Color.rgb(196,62,120),Color.rgb(40,150,160))
+    private val listeners=LinkedHashSet<()->Unit>()
+    fun listen(l:()->Unit){listeners.add(l)}
+    fun unlisten(l:()->Unit){listeners.remove(l)}
+    private fun changed(){for(l in listeners.toList())l()}
+    private fun prefs(c:Context)=c.getSharedPreferences("compare",0)
+    fun items(c:Context):List<Item> = runCatching{
+        val a=JSONArray(prefs(c).getString("items","[]"));(0 until a.length()).mapNotNull{i->val o=a.getJSONObject(i)
+            val p=o.getJSONArray("points");val pts=(0 until p.length()).mapNotNull{k->val x=p.getJSONArray(k);runCatching{Coordinate(x.getDouble(0),x.getDouble(1))}.getOrNull()}
+            if(pts.size<2)null else Item(o.getString("id"),o.optString("name","Track"),o.optString("kind","Track"),pts,
+                if(o.has("a")&&!o.isNull("a"))o.getDouble("a")else null,if(o.has("b")&&!o.isNull("b"))o.getDouble("b")else null)}
+    }.getOrDefault(emptyList())
+    fun count(c:Context)=items(c).size
+    fun save(c:Context,list:List<Item>){
+        val a=JSONArray()
+        for(it in list.take(MAX))a.put(JSONObject().apply{put("id",it.id);put("name",it.name);put("kind",it.kind)
+            put("points",JSONArray().apply{for(p in it.points)put(JSONArray().put(p.longitude).put(p.latitude))})
+            put("a",it.a?:JSONObject.NULL);put("b",it.b?:JSONObject.NULL)})
+        prefs(c).edit().putString("items",a.toString()).apply();changed()
+    }
+    /** At most ~1500 points kept (a long Te Araroa section has many more). */
+    fun thin(line:List<Coordinate>):List<Coordinate>{
+        val step=max(1,ceil(line.size/1500.0).toInt())
+        val out=line.filterIndexed{i,_->i%step==0}.toMutableList();if(out.last()!=line.last())out.add(line.last());return out
+    }
+    enum class Added{ADDED,ALREADY,FULL}
+    fun add(c:Context,name:String,kind:String,line:List<Coordinate>,range:Pair<Double,Double>?):Added{
+        val list=items(c).toMutableList()
+        val r=range?.let{(x,y)->if(abs(y-x)>=MIN_SECTION)min(x,y) to max(x,y) else null}
+        val pts=thin(line)
+        if(list.any{it.name==name&&it.points.size==pts.size&&it.points.first()==pts.first()&&it.a==r?.first&&it.b==r?.second})return Added.ALREADY
+        if(list.size>=MAX)return Added.FULL
+        list.add(Item(java.util.UUID.randomUUID().toString().take(8),name,kind,pts,r?.first,r?.second));save(c,list);return Added.ADDED
+    }
+    fun remove(c:Context,id:String)=save(c,items(c).filter{it.id!=id})
+    fun setSection(c:Context,id:String,a:Double?,b:Double?)=save(c,items(c).map{if(it.id==id)it.copy(a=a?.roundToInt()?.toDouble(),b=b?.roundToInt()?.toDouble())else it})
+    fun clear(c:Context)=save(c,emptyList())
+    /** The samples of [range] of a line's profile, measured from its start. */
+    fun part(samples:List<NativeGeo.ProfilePoint>,range:Pair<Double,Double>?):List<NativeGeo.ProfilePoint>{
+        val (a,b)=range?:return samples
+        if(samples.size<2)return samples
+        val first=NativeGeo.profileAt(samples,a)?:return samples;val last=NativeGeo.profileAt(samples,b)?:return samples
+        return (listOf(first)+samples.filter{it.distance>a&&it.distance<b}+last).map{it.copy(distance=it.distance-a)}
+    }
+}
+
+/** Every compared profile on one scale: overlaid, with the same distance and height axes;
+ * touch or drag to read each height (and grade) at the same distance; pinch to zoom,
+ * double-tap to show all. */
+internal class CompareChartView(context:Context):View(context){
+    class Series(val name:String,val colour:Int,val samples:List<NativeGeo.ProfilePoint>)
+    private var series=emptyList<Series>()
+    var align=false;set(v){field=v;invalidate()}
+    var onInspect:(Double?)->Unit={}
+    private val density=resources.displayMetrics.density
+    private val scaled=resources.displayMetrics.scaledDensity
+    private val paint=Paint(Paint.ANTI_ALIAS_FLAG);private val text=Paint(Paint.ANTI_ALIAS_FLAG);private val box=RectF()
+    private var cursor:Double?=null
+    private var v0=0.0;private var v1=0.0
+    private var pinching=false;private var anchorA=0.0;private var anchorB=0.0;private var lastTapAt=0L;private var lastTapX=0f
+    private val left get()=44*density
+    private val right get()=max(left+1,width-12*density)
+    private val top get()=22*density
+    private val bottom get()=max(top+1,height-30*density)
+    val total get()=max(1.0,series.maxOfOrNull{it.samples.lastOrNull()?.distance?:0.0}?:1.0)
+    private val zoomed get()=v1>v0
+    private val lo get()=if(zoomed)v0 else 0.0
+    private val hi get()=if(zoomed)v1 else total
+    private fun distanceAt(px:Float)=lo+((px-left)/(right-left)).coerceIn(0f,1f)*(hi-lo)
+    init{isFocusable=true;contentDescription="Elevation profiles on one scale. Touch to read each height at the same distance; pinch to zoom, double-tap to show all."}
+    fun set(value:List<Series>){series=value;if(zoomed&&v1>total){v0=0.0;v1=0.0};invalidate()}
+    private fun base(s:Series)=if(align)s.samples.firstOrNull{it.height!=null}?.height?:0.0 else 0.0
+    private fun step(range:Double,n:Int):Double{val raw=range/n;val p=10.0.pow(floor(log10(max(1e-9,raw))));val f=raw/p;return (if(f<=1)1.0 else if(f<=2)2.0 else if(f<=2.5)2.5 else if(f<=5)5.0 else 10.0)*p}
+    private fun comma(v:Double)=String.format(java.util.Locale.ROOT,"%,d",v.roundToInt().let{if(it==0)0 else it})
+    private fun heightAt(s:List<NativeGeo.ProfilePoint>,d:Double):Double?{if(s.isEmpty()||d<s.first().distance||d>s.last().distance)return null;return NativeGeo.profileAt(s,d)?.height}
+    override fun onDraw(canvas:Canvas){
+        canvas.drawColor(NativeUi.paper)
+        text.textSize=10*scaled;text.color=NativeUi.muted;text.textAlign=Paint.Align.LEFT
+        canvas.drawText(if(align)"Height gained (m)" else "Elevation (m)",left,13*density,text)
+        val km=total>=1000
+        text.textAlign=Paint.Align.CENTER;canvas.drawText(if(km)"Distance (km)" else "Distance (m)",(left+right)/2,height-3*density,text)
+        val shown=series.filter{s->s.samples.any{it.height!=null}}
+        if(shown.isEmpty()){text.textSize=12*scaled;canvas.drawText(if(series.isEmpty())"Nothing to compare yet" else "Getting the heights…",width/2f,height/2f,text);return}
+        var min=Double.MAX_VALUE;var max=-Double.MAX_VALUE
+        for(s in shown){val o=base(s);for(p in s.samples){val h=p.height?:continue;if(p.distance<lo||p.distance>hi)continue;min=min(min,h-o);max=max(max,h-o)}}
+        if(min>max){min=0.0;max=1.0}
+        val pad=max(15.0,(max-min)*.06);val low=min-pad;val high=max+pad;val hStep=step(high-low,4)
+        fun x(d:Double)=(left+(d-lo)/max(1e-6,hi-lo)*(right-left)).toFloat()
+        fun y(h:Double)=(bottom-(h-low)/(high-low)*(bottom-top)).toFloat()
+        // Grid and axes.
+        paint.style=Paint.Style.STROKE;paint.strokeWidth=.7f*density;paint.pathEffect=DashPathEffect(floatArrayOf(3*density,4*density),0f);paint.color=NativeUi.line
+        text.textAlign=Paint.Align.RIGHT;text.textSize=10*scaled
+        var h=ceil(low/hStep)*hStep
+        while(h<=high+1e-6){val yy=y(h);canvas.drawLine(left,yy,right,yy,paint);canvas.drawText((if(align&&h>0.5)"+" else "")+comma(h),left-6*density,yy+3.5f*density,text);h+=hStep}
+        paint.pathEffect=null
+        val dStep=step(hi-lo,max(2,min(5,((right-left)/(70*density)).toInt())))
+        text.textAlign=Paint.Align.CENTER
+        var d=ceil(lo/dStep)*dStep
+        while(d<=hi+1e-6){canvas.drawText(if(km)String.format(java.util.Locale.ROOT,if(dStep>=1000)"%.0f" else if(dStep%100==0.0)"%.1f" else "%.2f",d/1000)else"${d.roundToInt()}",x(d),bottom+16*density,text);d+=dStep}
+        paint.color=Color.rgb(167,178,168);canvas.drawLine(left,bottom,right,bottom,paint);canvas.drawLine(left,top,left,bottom,paint)
+        canvas.save();canvas.clipRect(left,top-2*density,right+2*density,bottom)
+        for(s in shown){val o=base(s);val path=Path();val fill=Path();var pen=false;var lastX=0f
+            for(p in RouteProfile.chartSamples(s.samples)){val ph=p.height
+                if(ph==null){if(pen){fill.lineTo(lastX,bottom);fill.close()};pen=false;continue}
+                val px=x(p.distance);val py=y(ph-o)
+                if(pen){path.lineTo(px,py);fill.lineTo(px,py)}else{path.moveTo(px,py);fill.moveTo(px,bottom);fill.lineTo(px,py)}
+                lastX=px;pen=true}
+            if(pen){fill.lineTo(lastX,bottom);fill.close()}
+            if(shown.size==1){paint.style=Paint.Style.FILL;paint.color=(s.colour and 0xFFFFFF) or 0x26000000;canvas.drawPath(fill,paint)}
+            paint.style=Paint.Style.STROKE;paint.strokeWidth=2*density;paint.strokeJoin=Paint.Join.ROUND;paint.color=s.colour;canvas.drawPath(path,paint)}
+        canvas.restore()
+        // The readout: each one's height and grade at the same distance.
+        val c=cursor?:return;if(c<lo||c>hi)return
+        val px=x(c);paint.style=Paint.Style.STROKE;paint.strokeWidth=density;paint.color=NativeUi.ink;canvas.drawLine(px,top,px,bottom,paint)
+        val lines=ArrayList<Triple<String,Int,Int?>>()
+        lines.add(Triple((if(km)String.format(java.util.Locale.ROOT,"%.2f km",c/1000)else"${c.roundToInt()} m")+" from start",NativeUi.muted,null))
+        for(s in shown){val ph=heightAt(s.samples,c);val o=base(s)
+            if(ph!=null){paint.style=Paint.Style.FILL;paint.color=s.colour;canvas.drawCircle(px,y(ph-o),4.5f*density,paint);paint.style=Paint.Style.STROKE;paint.strokeWidth=1.5f*density;paint.color=NativeUi.paper;canvas.drawCircle(px,y(ph-o),4.5f*density,paint)}
+            val g=if(ph==null)null else NativeGeo.grade(s.samples,c)
+            val name=if(s.name.length>22)s.name.removePrefix("Te Araroa: ").take(21).trimEnd()+"…" else s.name
+            val value=if(ph==null)"ended" else (if(align)(if(ph-o>=0)"+" else "")+comma(ph-o) else comma(ph))+" m"+(g?.let{" · "+(if(it>0)"+" else "")+"${it.roundToInt()}%"}?:"")
+            lines.add(Triple("$name: $value",NativeUi.ink,s.colour))}
+        text.textSize=11*scaled;text.textAlign=Paint.Align.LEFT
+        val w=lines.maxOf{text.measureText(it.first)}+28*density;val lh=15*density;val bh=lines.size*lh+8*density
+        val bx=(if(px+12*density+w<=right)px+12*density else px-12*density-w).coerceIn(left,max(left,right-w));val by=top+6*density
+        box.set(bx,by,bx+w,by+bh);paint.style=Paint.Style.FILL;paint.color=NativeUi.surface;canvas.drawRoundRect(box,6*density,6*density,paint)
+        paint.style=Paint.Style.STROKE;paint.strokeWidth=density;paint.color=NativeUi.line;canvas.drawRoundRect(box,6*density,6*density,paint)
+        for((i,row) in lines.withIndex()){val yy=by+lh*(i+1)
+            row.third?.let{paint.style=Paint.Style.FILL;paint.color=it;canvas.drawCircle(bx+12*density,yy-4*density,4*density,paint)}
+            text.color=row.second;canvas.drawText(row.first,bx+(if(row.third!=null)22 else 8)*density,yy,text)}
+    }
+    private fun inspect(d:Double?){cursor=d;onInspect(d);invalidate()}
+    override fun onTouchEvent(e:MotionEvent):Boolean{
+        if(series.isEmpty()||width==0)return false
+        when(e.actionMasked){
+            MotionEvent.ACTION_DOWN->{parent.requestDisallowInterceptTouchEvent(true);pinching=false;inspect(distanceAt(e.x))}
+            MotionEvent.ACTION_POINTER_DOWN->if(e.pointerCount==2){pinching=true;if(!zoomed){v0=0.0;v1=total};anchorA=distanceAt(e.getX(0));anchorB=distanceAt(e.getX(1));inspect(null)}
+            MotionEvent.ACTION_MOVE->{
+                if(pinching){if(e.pointerCount<2)return true
+                    val xa=e.getX(0);val xb=e.getX(1);if(abs(xb-xa)<8*density||anchorA==anchorB)return true
+                    val span=((anchorB-anchorA)*(right-left)/(xb-xa)).takeIf{it>0}?:return true
+                    val s=span.coerceIn(min(total,ElevationProfileView.MIN_SPAN),total)
+                    if(s>=total*.999){v0=0.0;v1=0.0}else{v0=(anchorA-(xa-left)/(right-left)*s).coerceIn(0.0,total-s);v1=v0+s}
+                    invalidate();return true}
+                inspect(distanceAt(e.x))}
+            MotionEvent.ACTION_UP->{parent.requestDisallowInterceptTouchEvent(false)
+                if(pinching){pinching=false;return true}
+                val now=android.os.SystemClock.uptimeMillis()
+                if(zoomed&&now-lastTapAt<300&&abs(e.x-lastTapX)<30*density){lastTapAt=0;v0=0.0;v1=0.0;inspect(null);return true}
+                lastTapAt=now;lastTapX=e.x;performClick()}
+            MotionEvent.ACTION_CANCEL->{pinching=false;parent.requestDisallowInterceptTouchEvent(false)}
+        };return true
+    }
+    override fun performClick():Boolean{super.performClick();return true}
+}
+
+/** A downward chevron (a compare row that opens; turned up while open). */
+internal class DownChevron(context:Context,colour:Int):Drawable(){
+    private val density=context.resources.displayMetrics.density
+    private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;strokeWidth=2f*density;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND;color=colour}
+    override fun getIntrinsicWidth()=(20*density).toInt();override fun getIntrinsicHeight()=(20*density).toInt()
+    override fun draw(canvas:Canvas){val b=bounds;val cx=b.exactCenterX();val cy=b.exactCenterY();val w=6*density;val h=3.5f*density
+        canvas.drawPath(Path().apply{moveTo(cx-w,cy-h);lineTo(cx,cy+h);lineTo(cx+w,cy-h)},paint)}
+    override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:ColorFilter?){}
+    @Deprecated("Drawable API") override fun getOpacity()=PixelFormat.TRANSLUCENT
+}
+
+/** A small elevation-graph mark (the map's Compare button). */
+internal class CompareIcon(private val context:Context):Drawable(){
+    private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;strokeJoin=Paint.Join.ROUND;strokeCap=Paint.Cap.ROUND}
+    override fun getIntrinsicWidth()=NativeUi.dp(context,20);override fun getIntrinsicHeight()=NativeUi.dp(context,20)
+    override fun draw(canvas:Canvas){
+        val b=bounds;val u=b.width()/24f;val x=b.left.toFloat();val y=b.top.toFloat()
+        paint.strokeWidth=1.8f*u
+        fun path(vararg p:Float)=Path().apply{moveTo(x+p[0]*u,y+p[1]*u);var i=2;while(i<p.size){lineTo(x+p[i]*u,y+p[i+1]*u);i+=2}}
+        paint.color=NativeUi.ink;canvas.drawPath(path(3f,19f,9f,9f,13f,14f,16f,10f,21f,19f),paint)
+        paint.color=(NativeUi.ink and 0xFFFFFF) or 0x73000000;canvas.drawPath(path(3f,14f,8f,8f,13f,11f,21f,4f),paint)
+    }
+    override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:ColorFilter?){}
+    @Deprecated("Drawable API") override fun getOpacity()=PixelFormat.TRANSLUCENT
+}
+
+/** The compare panel: over the map (Back closes it, to the sheet that was open). */
+internal class ComparePanel(private val activity:Activity,private val root:FrameLayout,private val loader:TileLoader,private val terrain:TerrainView){
+    /** Saved routes for "+ Add route" (name, then its points, loaded on demand). */
+    var savedRoutes:()->List<RouteSummary> ={emptyList()}
+    var loadRoute:(String,(SavedRoute?)->Unit)->Unit={_,cb->cb(null)}
+    private fun dp(v:Int)=NativeUi.dp(activity,v)
+    private var overlay:FrameLayout?=null
+    private var editing:String?=null
+    private var align=activity.getSharedPreferences("compare",0).getBoolean("align",false)
+    private val profiles=HashMap<String,List<NativeGeo.ProfilePoint>>()
+    private val pending=HashSet<String>()
+    private val refresh:()->Unit={if(overlay!=null)render()}
+    val showing get()=overlay!=null
+    fun back():Boolean{if(overlay==null)return false;hide();return true}
+    fun hide(){val o=overlay?:return;root.removeView(o);overlay=null;editing=null;CompareStore.unlisten(refresh);terrain.inspect(null);terrain.rangeMarkers(emptyList())}
+    private lateinit var chart:CompareChartView
+    private lateinit var rows:LinearLayout
+    private lateinit var empty:TextView
+    private lateinit var actions:LinearLayout
+    private lateinit var alignSwitch:Switch
+    private var series=ArrayList<CompareChartView.Series>()
+    fun show(){
+        if(overlay!=null){render();return}
+        val cover=FrameLayout(activity).apply{isClickable=true}
+        val panel=NativeUi.column(activity).apply{isClickable=true;elevation=dp(12).toFloat()
+            background=GradientDrawable().apply{setColor(NativeUi.paper);val r=dp(20).toFloat();cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)};clipToOutline=true}
+        val head=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(4),dp(6),dp(16),dp(2))}
+        head.addView(NativeUi.backLabel(activity,""){hide()},LinearLayout.LayoutParams(-2,dp(40)))
+        head.addView(NativeUi.text(activity,"Compare",19f).apply{setTypeface(null,Typeface.BOLD)},LinearLayout.LayoutParams(0,-2,1f))
+        alignSwitch=Switch(activity).apply{text="Line up starts";textSize=13f;setTextColor(NativeUi.ink);isChecked=align;switchPadding=dp(8)
+            setOnCheckedChangeListener{_,on->align=on;activity.getSharedPreferences("compare",0).edit().putBoolean("align",on).apply();chart.align=on}}
+        head.addView(alignSwitch,LinearLayout.LayoutParams(-2,-2))
+        panel.addView(head,LinearLayout.LayoutParams(-1,-2))
+        val body=NativeUi.column(activity).apply{setPadding(dp(16),0,dp(16),dp(18))}
+        chart=CompareChartView(activity).apply{this.align=this@ComparePanel.align;onInspect={d->terrain.inspect(d?.let{pointAt(it)})}}
+        body.addView(chart,LinearLayout.LayoutParams(-1,dp(230)))
+        empty=NativeUi.text(activity,"Open a walk, track, Te Araroa section or route and tap Compare to add it here. To compare part of one, drag across its elevation graph first: the button becomes Compare section.",12.5f).apply{setTextColor(NativeUi.muted);setLineSpacing(0f,1.15f)}
+        body.addView(empty,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        rows=NativeUi.column(activity);body.addView(rows,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+        actions=LinearLayout(activity)
+        val addButton=NativeUi.button(activity,"+ Add route"){}
+        addButton.setOnClickListener{addMenu(addButton)}
+        actions.addView(addButton,LinearLayout.LayoutParams(-2,dp(40)))
+        actions.addView(NativeUi.button(activity,"Clear"){CompareStore.clear(activity)},LinearLayout.LayoutParams(-2,dp(40)).apply{marginStart=dp(8)})
+        body.addView(actions,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        panel.addView(ScrollView(activity).apply{isVerticalScrollBarEnabled=false;addView(body)},LinearLayout.LayoutParams(-1,0,1f))
+        val h=root.height-root.paddingTop-root.paddingBottom
+        cover.addView(panel,FrameLayout.LayoutParams(-1,if(h>0)(h*.72f).toInt() else -1,Gravity.BOTTOM))
+        root.addView(cover,FrameLayout.LayoutParams(-1,-1));overlay=cover
+        // Only the panel is solid: the map above it stays in view (a tap there closes the panel).
+        cover.setOnClickListener{hide()}
+        CompareStore.listen(refresh)
+        render()
+        val lines=CompareStore.items(activity).flatMap{it.points}
+        if(lines.size>=2)terrain.post{terrain.focus(lines,animate=true)}
+    }
+    private fun pointAt(d:Double):Coordinate?{val s=series.firstOrNull{it.samples.isNotEmpty()&&d<=it.samples.last().distance}?:return null;return NativeGeo.profileAt(s.samples,d)?.point}
+    private fun profile(it:CompareStore.Item,done:(List<NativeGeo.ProfilePoint>)->Unit){
+        profiles[it.id]?.let{p->done(p);return}
+        if(!pending.add(it.id))return
+        loader.compareProfile(it.points){values->pending.remove(it.id);if(values.isNotEmpty())profiles[it.id]=values;if(overlay!=null)render()}
+    }
+    private fun render(){
+        val list=CompareStore.items(activity)
+        empty.visibility=if(list.isEmpty())View.VISIBLE else View.GONE
+        chart.visibility=if(list.isEmpty())View.GONE else View.VISIBLE
+        alignSwitch.visibility=chart.visibility;actions.getChildAt(1).visibility=chart.visibility
+        if(editing!=null&&list.none{it.id==editing})editing=null
+        series=ArrayList(list.mapIndexed{i,it->CompareChartView.Series(it.name,CompareStore.COLOURS[i%CompareStore.COLOURS.size],profiles[it.id]?.let{p->CompareStore.part(p,it.section)}?:emptyList())})
+        chart.set(series)
+        rows.removeAllViews()
+        for((i,it) in list.withIndex()){rows.addView(row(it,i),LinearLayout.LayoutParams(-1,-2).apply{if(i>0)topMargin=dp(6)});if(profiles[it.id]==null)profile(it){}}
+    }
+    private fun metres(v:Double)=String.format(java.util.Locale.ROOT,"%,d m",v.roundToInt())
+    private fun distance(m:Double)=if(m>=1000)String.format(java.util.Locale.ROOT,if(m>=10_000)"%.1f km" else "%.2f km",m/1000)else"${m.roundToInt()} m"
+    private fun stats(samples:List<NativeGeo.ProfilePoint>):List<String>{
+        if(samples.size<2)return listOf("…","…","…","…")
+        val t=NativeGeo.totals(samples.map{it.height});val measured=samples.count{it.height!=null}>=2
+        return listOf(distance(samples.last().distance),if(measured&&t.complete)metres(t.ascent)else"–",if(measured&&t.complete)metres(t.descent)else"–",t.high?.let(::metres)?:"–")
+    }
+    private fun statCell(label:String,value:String)=TextView(activity).apply{gravity=Gravity.CENTER;textSize=13f;setTextColor(NativeUi.ink)
+        val s=android.text.SpannableString("$label\n$value");s.setSpan(android.text.style.RelativeSizeSpan(.8f),0,label.length,0);s.setSpan(android.text.style.ForegroundColorSpan(NativeUi.muted),0,label.length,0);s.setSpan(android.text.style.RelativeSizeSpan(1.1f),label.length+1,s.length,0);text=s}
+    /** A compared line: colour, name, figures; tapped, it opens to choose its section. */
+    private fun row(it:CompareStore.Item,i:Int):View{
+        val open=editing==it.id
+        val card=NativeUi.column(activity).apply{background=GradientDrawable().apply{setColor(NativeUi.surface);cornerRadius=dp(10).toFloat();setStroke(dp(1),if(open)NativeUi.muted else NativeUi.line)}}
+        val head=NativeUi.column(activity).apply{setPadding(dp(10),dp(4),dp(4),dp(6));isClickable=true;background=NativeUi.pressable(activity,null)
+            contentDescription="${it.name}: choose the section to compare";setOnClickListener{_->toggle(it.id)}}
+        val top=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
+        top.addView(View(activity).apply{background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(CompareStore.COLOURS[i%CompareStore.COLOURS.size])}},LinearLayout.LayoutParams(dp(12),dp(12)).apply{marginEnd=dp(8)})
+        top.addView(NativeUi.text(activity,it.name,14f).apply{setTypeface(null,Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(0,-2,1f))
+        top.addView(ImageView(activity).apply{setImageDrawable(DownChevron(activity,NativeUi.muted));rotation=if(open)180f else 0f;scaleType=ImageView.ScaleType.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(dp(32),dp(32)))
+        top.addView(TextView(activity).apply{text="✕";textSize=15f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);background=NativeUi.pressable(activity,null);isClickable=true;contentDescription="Remove ${it.name}"
+            setOnClickListener{_->if(editing==it.id)editing=null;CompareStore.remove(activity,it.id)}},LinearLayout.LayoutParams(dp(36),dp(36)))
+        head.addView(top,LinearLayout.LayoutParams(-1,-2))
+        val samples=profiles[it.id]?.let{p->CompareStore.part(p,it.section)}?:emptyList()
+        val figures=LinearLayout(activity).apply{isBaselineAligned=false}
+        val values=stats(samples)
+        val cells=listOf("Distance","Ascent","Descent","Highest").mapIndexed{k,l->statCell(l,values[k])}
+        for((k,c) in cells.withIndex())figures.addView(c,LinearLayout.LayoutParams(0,-2,1f).apply{if(k>0)marginStart=dp(6)})
+        head.addView(figures,LinearLayout.LayoutParams(-1,-2))
+        card.addView(head,LinearLayout.LayoutParams(-1,-2))
+        if(open)card.addView(editor(it,i,cells),LinearLayout.LayoutParams(-1,-2))
+        return card
+    }
+    private fun toggle(id:String){
+        if(editing!=null&&editing!=id)commit?.invoke()
+        if(editing==id){commit?.invoke();editing=null;render();return}
+        editing=id;render()
+    }
+    /** Saves the open row's section (set as it is chosen). */
+    private var commit:(()->Unit)?=null
+    private fun editor(it:CompareStore.Item,i:Int,cells:List<TextView>):View{
+        val box=NativeUi.column(activity).apply{setPadding(dp(10),0,dp(10),dp(10))}
+        box.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,dp(1)).apply{bottomMargin=dp(4)})
+        var a=it.a;var b=it.b
+        val profile=ElevationProfileView(activity)
+        fun preview(){
+            val full=profiles[it.id]?:return
+            val part=CompareStore.part(full,if(a!=null&&b!=null)a!! to b!! else null)
+            if(i<series.size){series[i]=CompareChartView.Series(series[i].name,series[i].colour,part);chart.set(ArrayList(series))}
+            val v=stats(part);for(k in 0..3)cells[k].text=statCell(listOf("Distance","Ascent","Descent","Highest")[k],v[k]).text
+            val ends=profile.rangeEnds();terrain.rangeMarkers(if(ends!=null)listOf(ends.first,ends.second)else emptyList())
+        }
+        profile.onInspect={p,_->if(profile.rangeEnds()==null)terrain.inspect(p.point)}
+        profile.onRange={s->if(s==null){a=null;b=null}else{a=s.start;b=s.end};preview()}
+        profile.onLeave={terrain.inspect(null)}
+        profiles[it.id]?.let{p->profile.data(p);val x=a;val y=b;if(x!=null&&y!=null)profile.choose(x,y)}
+        box.addView(profile,LinearLayout.LayoutParams(-1,dp(180)))
+        val buttons=LinearLayout(activity).apply{gravity=Gravity.END}
+        buttons.addView(NativeUi.button(activity,"Whole track"){a=null;b=null;profile.clearInspection();preview()},LinearLayout.LayoutParams(-2,dp(40)))
+        buttons.addView(NativeUi.button(activity,"Done",primary=true){commit?.invoke();editing=null;render()},LinearLayout.LayoutParams(-2,dp(40)).apply{marginStart=dp(8)})
+        box.addView(buttons,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+        val id=it.id
+        commit={commit=null;terrain.rangeMarkers(emptyList());terrain.inspect(null);CompareStore.setSection(activity,id,a,b)}
+        terrain.post{terrain.focus(it.points,animate=true)}
+        return box
+    }
+    private fun addMenu(anchor:View){
+        val routes=savedRoutes().sortedByDescending{it.updatedMillis}.take(8)
+        val items=routes.map{r->Popups.Item(r.name.ifBlank{"Untitled route"}){loadRoute(r.id){route->
+            if(route!=null&&route.points.size>=2)added(CompareStore.add(activity,r.name.ifBlank{"Untitled route"},"Route",route.points,null))}}}
+            .ifEmpty{listOf(Popups.Item("No saved routes yet"){})}
+        Popups.menu(anchor,items,alignStart=true)
+    }
+    fun added(result:CompareStore.Added){if(result==CompareStore.Added.FULL)Popups.toast(activity,"Compare holds ${CompareStore.MAX} at a time. Remove one to add another.")}
+}
+
+/** The map's Compare button, under Layers: shown while anything is compared, with how many. */
+internal class CompareMapButton(context:Context,action:()->Unit):FrameLayout(context){
+    private val badge=TextView(context).apply{textSize=10.5f;setTextColor(Color.WHITE);setTypeface(null,Typeface.BOLD);gravity=Gravity.CENTER;includeFontPadding=false
+        setPadding(NativeUi.dp(context,4),0,NativeUi.dp(context,4),0);minWidth=NativeUi.dp(context,17)
+        background=GradientDrawable().apply{setColor(Color.rgb(192,97,47));cornerRadius=NativeUi.dp(context,9).toFloat();setStroke(NativeUi.dp(context,1),NativeUi.surface)};elevation=NativeUi.dp(context,3).toFloat()}
+    private val update={sync()}
+    init{
+        clipChildren=false;clipToPadding=false
+        addView(MapControls.iconButton(context,CompareIcon(context),"Compare elevation"){action()},LayoutParams(-1,-1))
+        addView(badge,LayoutParams(-2,NativeUi.dp(context,17),Gravity.TOP or Gravity.END).apply{topMargin=-NativeUi.dp(context,6);marginEnd=-NativeUi.dp(context,6)})
+        sync()
+    }
+    fun sync(){val n=CompareStore.count(context);visibility=if(n>0)View.VISIBLE else View.GONE;badge.text="$n";contentDescription="Compare elevation: $n ${if(n==1)"track" else "tracks"}"}
+    override fun onAttachedToWindow(){super.onAttachedToWindow();CompareStore.listen(update);sync()}
+    override fun onDetachedFromWindow(){super.onDetachedFromWindow();CompareStore.unlisten(update)}
+}
+
+/** A sheet's Compare button text: "Compare" or "Compare section", with how many are compared. */
+internal fun compareLabel(context:Context,section:Boolean):CharSequence{
+    val n=CompareStore.count(context);val label=if(section)"Compare section" else "Compare"
+    return if(n>0)"$label  ·  $n" else label
+}

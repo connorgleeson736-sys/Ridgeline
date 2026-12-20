@@ -73,6 +73,11 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private val edit=button("Done"){controller.drawing(!controller.state.drawing)}
     private val undo=button("Undo"){controller.undo()}
     private val delete=button("Delete point"){controller.deleteSelected()}
+    /** Adds the route (or the section chosen on its graph) to Compare and opens it. */
+    var onCompare:(String,List<Coordinate>,Pair<Double,Double>?)->Unit={_,_,_->}
+    private val compare=button("Compare"){val st=controller.state;if(st.points.size>=2)onCompare(st.name.trim().ifBlank{"Untitled route"},st.points,chart.chosen())}
+    private fun syncCompare(){val drawing=controller.state.drawing;val v=if(drawing)View.GONE else View.VISIBLE;if(compare.visibility!=v)compare.visibility=v
+        compare.isEnabled=controller.state.points.size>=2;val t=compareLabel(activity,chart.chosen()!=null).toString();if(compare.text.toString()!=t)compare.text=t}
     private val stats=listOf("Distance","Ascent","Descent","Highest").map{StatView(activity).apply{text=it+"\n—"}}
     /** Capacitor route stat: small muted label above a larger value. */
     private class StatView(context:android.content.Context):TextView(context){
@@ -222,7 +227,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         // Tools line up by their tops (not their text baselines) and all take the height of the
         // tallest, so a label on two lines ("Export GPX" on a narrow phone) is never cut off.
         tools.isBaselineAligned=false
-        val toolViews=listOf(edit,undo,export,delete)
+        val toolViews=listOf(edit,undo,export,delete,compare)
+        CompareStore.listen{syncCompare()}
         for((i,view) in toolViews.withIndex())tools.addView(view.apply{textSize=11f;minimumHeight=dp(30);minHeight=dp(30);maxLines=2;gravity=Gravity.CENTER;setPadding(dp(4),dp(2),dp(4),dp(2))},LinearLayout.LayoutParams(0,-1,1f).apply{if(i>0)marginStart=dp(6)})
         // A label that still wraps (a narrow phone, a large font) gets a smaller font.
         tools.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->for(v in toolViews)if(v.lineCount>1&&v.textSize>NativeUi.dp(activity,10).toFloat())v.textSize=9.5f}
@@ -254,7 +260,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         // The chart draws its own readout; the map shows one cursor, or A and B
         // for a dragged section (Capacitor hides the cursor while selecting).
         chart.onInspect={p,_->if(chart.rangeEnds()==null)onProfilePoint(p.point)}
-        chart.onRange={_->val ends=chart.rangeEnds();if(ends!=null){onProfilePoint(null);terrain.rangeMarkers(listOf(ends.first,ends.second))}else terrain.rangeMarkers(emptyList())}
+        chart.onRange={_->val ends=chart.rangeEnds();if(ends!=null){onProfilePoint(null);terrain.rangeMarkers(listOf(ends.first,ends.second))}else terrain.rangeMarkers(emptyList());syncCompare()}
         chart.onLeave={onProfilePoint(null);terrain.rangeMarkers(emptyList())}
         terrain.onMapTap=mapTap@{x,y,index->
             val state=controller.state
@@ -290,7 +296,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             if(state.drawing!=toolsDrawing){toolsDrawing=state.drawing;placeTools(state.drawing);if(sheet.lowered())sheet.refresh()}
             sheet.title(state.name)
             show(edit,if(state.drawing)"Done"else"Edit");edit.isEnabled=state.loaded&&!state.busy
-            undo.isEnabled=state.drawing&&state.canUndo&&!state.busy;delete.isEnabled=state.drawing&&state.selected>=0&&!state.busy
+            undo.isEnabled=state.drawing&&state.canUndo&&!state.busy;delete.isEnabled=state.drawing&&state.selected>=0&&!state.busy;syncCompare()
             if(change!=RouteController.Change.PREVIEW&&state.points!==summaryPoints){summaryPoints=state.points;routeLength=NativeGeo.length(state.points)}
             showSaveLabel()
             show(summary,state.error?:if(state.points.isEmpty())"Tap the map to add points" else "");(if(sheet.expanded()&&state.drawing&&summary.text.isNotEmpty())View.VISIBLE else View.GONE).let{if(summary.visibility!=it)summary.visibility=it}

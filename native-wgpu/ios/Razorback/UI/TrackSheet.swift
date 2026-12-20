@@ -25,6 +25,8 @@ final class TrackSheet: NSObject {
     var walkOptions: (String, [DocPages.Leg], [DocPages.Start], String, String, [[Coordinate]], @escaping (WalkOptions.Choice?) -> Void) -> Void = { _, _, _, _, _, _, cb in cb(nil) }
     /// Saves a line as a route in the route planner.
     var saveRoute: (String, [Coordinate]) -> Void = { _, _ in }
+    /// Adds the line (or the section chosen on its graph) to Compare and opens it: name, kind, line, section.
+    var onCompare: (String, String, [Coordinate], (Double, Double)?) -> Void = { _, _, _, _ in }
     /// The trail, once loaded.
     var teAraroa: TeAraroa?
     static let LOOP = JRegex("\\b(loop|circuit)\\b", ignoreCase: true)
@@ -83,6 +85,9 @@ final class TrackSheet: NSObject {
     var wxNow: [Weather.Warning] = []
     let taLink = NativeUi.column()
     let saveButton = ActionButton(type: .custom)
+    /// Compare (or Compare section, while one is chosen on the graph or a leg is shown).
+    let compareButton = ActionButton(type: .custom)
+    var compareLine: [Coordinate] = []
     /// Te Araroa pages: download this stretch of trail for offline use.
     let offlineButton = ActionButton(type: .custom)
     let offlineStatus = NativeUi.text("", 12.5, color: NativeUi.muted)
@@ -180,12 +185,14 @@ final class TrackSheet: NSObject {
         walkTitle.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(openWalkRef)))
         page.setTitle("DOC page", for: .normal); TrackSheet.outlined(page, NativeUi.orange, NativeUi.orange)
         saveButton.setTitle("Save as route", for: .normal); TrackSheet.outlined(saveButton, NativeUi.ink, NativeUi.line)
+        compareButton.setTitle("Compare", for: .normal); TrackSheet.outlined(compareButton, NativeUi.ink, NativeUi.line)
+        CompareStore.listen { [weak self] in self?.syncCompare() }
         offlineButton.setTitle("Download for offline", for: .normal); TrackSheet.outlined(offlineButton, NativeUi.ink, NativeUi.line)
         intro.isHidden = true
         spaced(statsRow, 0); spaced(taTop, 10); spaced(optionScroll, 8); spaced(chart, 8, 230); spaced(partScroll, 10); spaced(partText, 4)
         spaced(walkTitle, 12); spaced(intro, 12); spaced(docAlerts, 12); spaced(taBelow, 12); spaced(factsScroll, 12); spaced(huts, 10)
-        spaced(weatherBox, 8); spaced(sections, 0); spaced(page, 16, 44); spaced(saveButton, 10, 44); spaced(offlineButton, 10, 44); spaced(offlineStatus, 6); spaced(taLink, 16); spaced(fine, 14)
-        for v in [taTop, optionScroll, partScroll, partText, walkTitle, intro, docAlerts, taBelow, factsScroll, huts, weatherBox, sections, page, saveButton, offlineButton, offlineStatus, taLink, fine] as [UIView] { show(v, false) }
+        spaced(weatherBox, 8); spaced(sections, 0); spaced(page, 16, 44); spaced(saveButton, 10, 44); spaced(compareButton, 10, 44); spaced(offlineButton, 10, 44); spaced(offlineStatus, 6); spaced(taLink, 16); spaced(fine, 14)
+        for v in [taTop, optionScroll, partScroll, partText, walkTitle, intro, docAlerts, taBelow, factsScroll, huts, weatherBox, sections, page, saveButton, compareButton, offlineButton, offlineStatus, taLink, fine] as [UIView] { show(v, false) }
         bodyScroll.showsVerticalScrollIndicator = false; bodyScroll.alwaysBounceVertical = true
         bodyScroll.pin(body, top: 0, leading: 16, bottom: 18, trailing: 16)
         body.widthAnchor.constraint(equalTo: bodyScroll.widthAnchor, constant: -32).isActive = true
@@ -202,6 +209,7 @@ final class TrackSheet: NSObject {
         chart.onRange = { [weak self] _ in
             guard let self = self else { return }
             if let ends = self.chart.rangeEnds() { self.onPoint(nil); self.onRange([ends.0, ends.1]) } else { self.onRange([]) }
+            self.syncCompare()
         }
         chart.onLeave = { [weak self] in self?.onPoint(nil); self?.onRange([]) }
         chart.message = ""
@@ -328,7 +336,7 @@ final class TrackSheet: NSObject {
         trackTitle = title; show(walkTitle, false); clear(sections)
         show(intro, false); intro.text = ""; show(factsScroll, false); facts.arrangedSubviews.forEach { $0.removeFromSuperview() }; clear(huts); show(page, false); page.setTitle("DOC page", for: .normal)
         aside.subviews.forEach { $0.removeFromSuperview() }; clear(taTop); clear(taBelow); clear(docAlerts); lastAlerts = nil; wxNow = []; clear(weatherBox); clear(taLink)
-        show(saveButton, false); show(offlineButton, false); show(offlineStatus, false); show(fine, false); show(statsRow, true)
+        show(saveButton, false); show(compareButton, false); compareLine = []; show(offlineButton, false); show(offlineStatus, false); show(fine, false); show(statsRow, true)
         onLine(nil, nil); onPoint(nil); onRange([]); loader.cancelTrackProfile(); chart.showAll(); lineNow = []; avalanche.update([], nil)
         if panel.isHidden { panel.isHidden = false; root.layoutIfNeeded(); panel.transform = CGAffineTransform(translationX: 0, y: full()) }
         // In front of the map and its controls; behind the layers panel when it is open.
@@ -653,6 +661,7 @@ final class TrackSheet: NSObject {
         if !currentTa && !currentIsHut {
             let title = name.text ?? ""
             show(saveButton, true); saveButton.action = { [weak self] in guard let self = self else { return }; self.saveRoute(title, DocTracks.simplify(self.lineNow, 2000)) }
+            showCompare(title, walkRef == nil ? "Track" : "Walk", line)
             show(offlineButton, true); offlineButton.action = { [weak self] in guard let self = self else { return }; self.onOpenTrackOffline(self.lineNow, title) }
         }
         if keepView { keepView = false; fitNext = false } else { fitNext = false; onFit(line) }
@@ -718,8 +727,25 @@ final class TrackSheet: NSObject {
     }
     /// Shows part [i] alone (-1: the whole line): chart zoomed and shaded, its stats, DOC's
     /// time and distance for a leg, its DOC text, and on the map.
+    /// The part of the line Compare takes: the section dragged on the graph, else the leg shown.
+    func comparePart() -> (Double, Double)? {
+        if let c = chart.chosen() { return c }
+        guard selected >= 0 else { return nil }
+        if let f = chart.focusedSpan() { return f }
+        guard selected < parts.count, !parts[selected].spans.isEmpty else { return nil }
+        return (parts[selected].spans.map { $0.0 }.min()!, parts[selected].spans.map { $0.1 }.max()!)
+    }
+    func syncCompare() {
+        guard !compareButton.isHidden else { return }
+        let t = CompareStore.label(section: comparePart() != nil)
+        if compareButton.title(for: .normal) != t { compareButton.setTitle(t, for: .normal) }
+    }
+    func showCompare(_ title: String, _ kind: String, _ line: [Coordinate]) {
+        compareLine = line; show(compareButton, true); syncCompare()
+        compareButton.action = { [weak self] in guard let self = self else { return }; self.onCompare(title, kind, self.compareLine, self.comparePart()) }
+    }
     private func select(_ i: Int, _ move: Bool) {
-        selected = i.coerceIn(-1, parts.count - 1); styleChips()
+        selected = i.coerceIn(-1, parts.count - 1); styleChips(); DispatchQueue.main.async { [weak self] in self?.syncCompare() }
         if selected < 0 {
             chart.showAll(); onLine(lineNow, nil); for k in 0...3 { stats[k].value(wholeStats[k]) }
             subtitle.text = wholeSubtitle; subtitle.isHidden = wholeSubtitle.isEmpty

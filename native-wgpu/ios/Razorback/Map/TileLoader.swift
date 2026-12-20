@@ -746,6 +746,15 @@ final class TileLoader {
         }
     }
     func cancelTrackProfile() { trackLock.lock(); trackRevision += 1; trackLock.unlock() }
+    private let compareQueue = DispatchQueue(label: "RazorbackCompareProfile", qos: .userInitiated)
+    /// Compare's profiles: 5 m samples along [points], one line at a time, cancelling neither
+    /// the route's nor the track's profile. The callback runs on the main thread (empty: unread).
+    func compareProfile(_ points: [Coordinate], _ callback: @escaping ([NativeGeo.ProfilePoint]) -> Void) {
+        compareQueue.async { [weak self] in
+            let values = self?.sampleProfile(points, true, { false })?.values ?? []
+            DispatchQueue.main.async { callback(values) }
+        }
+    }
     /// A quick elevation pass along [points] for background work (saving a download's weather):
     /// blocking, so off the main thread; neither the route's nor the track's profile is cancelled.
     func profileNow(_ points: [Coordinate]) -> [NativeGeo.ProfilePoint]? { sampleProfile(points, false, { false })?.values }

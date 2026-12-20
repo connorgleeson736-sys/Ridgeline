@@ -130,6 +130,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     @Volatile var teAraroa:TeAraroa?=null
     /** Saves a line as a route in the route planner. */
     var saveRoute:(String,List<Coordinate>)->Unit={_,_->}
+    /** Adds the line (or the section chosen on its graph) to Compare and opens it: name, kind, line, section. */
+    var onCompare:(String,String,List<Coordinate>,Pair<Double,Double>?)->Unit={_,_,_,_->}
     private val prefs=activity.getSharedPreferences("te-araroa",0)
     /** The walker's direction: northbound (Bluff to Cape Reinga) or southbound. */
     private var nobo=prefs.getBoolean("nobo",false)
@@ -156,6 +158,18 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private val saveButton=TextView(activity).apply{
         text="Save as route";textSize=14f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD)
         background=NativeUi.pressable(activity,GradientDrawable().apply{setColor(Color.TRANSPARENT);cornerRadius=dpf(12f);setStroke(dp(1),NativeUi.line)});isClickable=true;visibility=View.GONE}
+    /** Compare (or Compare section, while one is chosen on the graph or a leg is shown). */
+    private val compareButton=TextView(activity).apply{
+        text="Compare";textSize=14f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD)
+        background=NativeUi.pressable(activity,GradientDrawable().apply{setColor(Color.TRANSPARENT);cornerRadius=dpf(12f);setStroke(dp(1),NativeUi.line)});isClickable=true;visibility=View.GONE}
+    private var compareLine=emptyList<Coordinate>()
+    /** The part of the line Compare takes: the section dragged on the graph, else the leg shown. */
+    private fun comparePart():Pair<Double,Double>?=chart.chosen()?:if(selected>=0)chart.focusedSpan()?:parts.getOrNull(selected)?.spans?.takeIf{it.isNotEmpty()}?.let{sp->sp.minOf{it.first} to sp.maxOf{it.second}} else null
+    private fun syncCompare(){if(compareButton.visibility==View.VISIBLE){val t=compareLabel(activity,comparePart()!=null);if(compareButton.text.toString()!=t.toString())compareButton.text=t}}
+    private fun showCompare(title:String,kind:String,line:List<Coordinate>){
+        compareLine=line;compareButton.visibility=View.VISIBLE;syncCompare()
+        compareButton.setOnClickListener{onCompare(title,kind,compareLine,comparePart())}
+    }
     /** Te Araroa pages: download this stretch of trail for offline use. */
     private val offlineButton=TextView(activity).apply{
         text="Download for offline";textSize=14f;gravity=Gravity.CENTER;setTextColor(NativeUi.ink);setTypeface(null,Typeface.BOLD)
@@ -211,6 +225,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         body.addView(sections,LinearLayout.LayoutParams(-1,-2))
         body.addView(page,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(16)})
         body.addView(saveButton,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(10)})
+        body.addView(compareButton,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(10)})
+        CompareStore.listen{syncCompare()}
         body.addView(offlineButton,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(10)})
         body.addView(offlineStatus,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
         body.addView(taLink,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(16)})
@@ -224,7 +240,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         header.addOnLayoutChangeListener{_,_,top,_,bottom,_,oldTop,_,oldBottom->if(visible&&!dragging&&level<2&&bottom-top!=oldBottom-oldTop)place(true)}
         chart.onInspect={p,_->if(chart.rangeEnds()==null)onPoint(p.point)}
         // As on routes: a dragged section shows A and B on the map (the chart shows its distance, ascent and descent).
-        chart.onRange={_->val ends=chart.rangeEnds();if(ends!=null){onPoint(null);onRange(listOf(ends.first,ends.second))}else onRange(emptyList())}
+        chart.onRange={_->val ends=chart.rangeEnds();if(ends!=null){onPoint(null);onRange(listOf(ends.first,ends.second))}else onRange(emptyList());syncCompare()}
         chart.onLeave={onPoint(null);onRange(emptyList())}
     }
 
@@ -295,7 +311,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         trackTitle=title;walkTitle.visibility=View.GONE;sections.removeAllViews();sections.visibility=View.GONE
         intro.visibility=View.GONE;intro.text="";factsScroll.visibility=View.GONE;facts.removeAllViews();huts.removeAllViews();huts.visibility=View.GONE;page.visibility=View.GONE;page.text="DOC page"
         aside.removeAllViews();taTop.removeAllViews();taTop.visibility=View.GONE;taBelow.removeAllViews();taBelow.visibility=View.GONE;docAlerts.removeAllViews();docAlerts.visibility=View.GONE;lastAlerts=null;wxNow=emptyList();weatherBox.removeAllViews();weatherBox.visibility=View.GONE
-        taLink.removeAllViews();taLink.visibility=View.GONE;saveButton.visibility=View.GONE;offlineButton.visibility=View.GONE;offlineStatus.visibility=View.GONE;fine.visibility=View.GONE;statsRow.visibility=View.VISIBLE;chart.markers=emptyList()
+        taLink.removeAllViews();taLink.visibility=View.GONE;saveButton.visibility=View.GONE;compareButton.visibility=View.GONE;compareLine=emptyList();offlineButton.visibility=View.GONE;offlineStatus.visibility=View.GONE;fine.visibility=View.GONE;statsRow.visibility=View.VISIBLE;chart.markers=emptyList()
         onLine(null,null);onPoint(null);onRange(emptyList());loader.cancelTrackProfile();chart.showAll();lineNow=emptyList();avalanche.update(emptyList(),null)
         if(panel.visibility!=View.VISIBLE){panel.visibility=View.VISIBLE;panel.translationY=full().toFloat()}
         if(!wasVisible)onShown()
@@ -725,6 +741,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         // A track or walk: Download for offline opens the offline page painted along it.
         if(!currentTa&&!currentIsHut){val title=name.text.toString()
             saveButton.visibility=View.VISIBLE;saveButton.setOnClickListener{saveRoute(title,DocTracks.simplify(lineNow,2000))}
+            showCompare(title,if(walkRef==null)"Track" else "Walk",line)
             offlineButton.visibility=View.VISIBLE;offlineButton.setOnClickListener{onOpenTrackOffline(lineNow,title)}}
         if(keepView){keepView=false;fitNext=false}else if(fitNext){fitNext=false;onFit(line)}else onFit(line)
         stats[0].value(distance(DocTracks.length(line)));wholeStats[0]=distance(DocTracks.length(line))
@@ -771,7 +788,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     /** Shows part [i] alone (-1: the whole line): chart zoomed and shaded,
      * its stats, DOC's time and distance for a leg, its DOC text, and on the map. */
     private fun select(i:Int,move:Boolean){
-        selected=i.coerceIn(-1,parts.size-1);styleChips()
+        selected=i.coerceIn(-1,parts.size-1);styleChips();compareButton.post{syncCompare()}
         if(selected<0){
             chart.showAll();onLine(lineNow,null);for(k in 0..3)stats[k].value(wholeStats[k])
             subtitle.text=wholeSubtitle;subtitle.visibility=if(wholeSubtitle.isEmpty())View.GONE else View.VISIBLE
@@ -1070,7 +1087,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
                 mapOf("Accommodation" to near,"Food and supplies" to shopsNear))
         }
         link=TeAraroa.sectionPage(slug);page.text="Te Araroa page";page.visibility=View.VISIBLE;page.setOnClickListener{open(link)}
-        if(line.size>=2){saveButton.visibility=View.VISIBLE;saveButton.setOnClickListener{saveRoute("Te Araroa: ${s.name}",DocTracks.simplify(line,2000))}}
+        if(line.size>=2){saveButton.visibility=View.VISIBLE;saveButton.setOnClickListener{saveRoute("Te Araroa: ${s.name}",DocTracks.simplify(line,2000))}
+            showCompare("Te Araroa: ${s.name}","Section",line)}
         offlineButton.visibility=View.VISIBLE;offlineButton.setOnClickListener{onOpenTaOffline(s.slug)}
         fine.text="From Te Araroa Trust (teararoa.org.nz, CC BY 4.0). Alerts are live.";fine.visibility=View.VISIBLE
         middle(id)

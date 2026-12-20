@@ -1272,6 +1272,16 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         }}
     }
     fun cancelTrackProfile(){trackRevision.incrementAndGet()}
+    private val compareJobs=Executors.newSingleThreadExecutor{Thread(it,"ridgeline-compare-profile").apply{isDaemon=true}}
+    /** Compare's profiles: 5 m samples along [points], one line at a time, cancelling neither
+     * the route's nor the track's profile ([callback]: empty when it could not be read). */
+    fun compareProfile(points:List<Coordinate>,callback:(List<NativeGeo.ProfilePoint>)->Unit){
+        val route=points.toList()
+        runCatching{compareJobs.execute{
+            val values=runCatching{sampleProfile(route,true,null){dead}?.values}.getOrNull()?:emptyList()
+            view.post{if(!dead)callback(values)}
+        }}.onFailure{callback(emptyList())}
+    }
     /** A quick elevation pass along [points] for work in the background (saving a download's
      * weather): blocking, and neither the route's nor the track's profile is cancelled. */
     fun profileNow(points:List<Coordinate>):List<NativeGeo.ProfilePoint>? = if(dead)null else runCatching{sampleProfile(points.toList(),false,null){dead}?.values}.getOrNull()

@@ -1,0 +1,524 @@
+import UIKit
+
+/// Compare (Compare.kt, as the website's compare.js): the elevation profiles of walks, tracks,
+/// Te Araroa sections and routes, or sections of them, on one distance and height scale, with
+/// their figures side by side. What is compared is kept on the phone.
+enum CompareStore {
+    struct Item: Equatable {
+        let id: String, name: String, kind: String, points: [Coordinate], a: Double?, b: Double?
+        var section: (Double, Double)? { if let a = a, let b = b { return (a, b) }; return nil }
+    }
+    static let MAX = 6
+    static let MIN_SECTION = 60.0
+    static let COLOURS: [UIColor] = [NativeUi.rgb(192, 97, 47), NativeUi.rgb(47, 111, 209), NativeUi.rgb(46, 154, 91),
+                                     NativeUi.rgb(138, 79, 200), NativeUi.rgb(196, 62, 120), NativeUi.rgb(40, 150, 160)]
+    static func colour(_ i: Int) -> UIColor { COLOURS[i % COLOURS.count] }
+    private static var listeners: [(Int, () -> Void)] = []
+    private static var nextListener = 0
+    /// Called on every change; returns a token for [unlisten].
+    @discardableResult static func listen(_ l: @escaping () -> Void) -> Int { nextListener += 1; listeners.append((nextListener, l)); return nextListener }
+    static func unlisten(_ token: Int) { listeners.removeAll { $0.0 == token } }
+    private static func changed() { for (_, l) in listeners { l() } }
+    private static let key = "compareItems"
+    static func items() -> [Item] {
+        guard let text = UserDefaults.standard.string(forKey: key), let data = text.data(using: .utf8),
+              let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
+        return list.compactMap { o in
+            guard let id = o["id"] as? String, let raw = o["points"] as? [[Double]] else { return nil }
+            let points = raw.compactMap { $0.count >= 2 ? Coordinate($0[0], $0[1]) : nil }
+            if points.count < 2 { return nil }
+            return Item(id: id, name: o["name"] as? String ?? "Track", kind: o["kind"] as? String ?? "Track", points: points, a: o["a"] as? Double, b: o["b"] as? Double)
+        }
+    }
+    static var count: Int { items().count }
+    static func save(_ list: [Item]) {
+        let out: [[String: Any]] = list.prefix(MAX).map { it in
+            var o: [String: Any] = ["id": it.id, "name": it.name, "kind": it.kind, "points": it.points.map { [$0.longitude, $0.latitude] }]
+            if let a = it.a, let b = it.b { o["a"] = a; o["b"] = b }
+            return o
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: out), let text = String(data: data, encoding: .utf8) { UserDefaults.standard.set(text, forKey: key) }
+        changed()
+    }
+    /// At most ~1500 points kept (a long Te Araroa section has many more).
+    static func thin(_ line: [Coordinate]) -> [Coordinate] {
+        let step = max(1, Int(ceil(Double(line.count) / 1500)))
+        var out = line.enumerated().filter { $0.offset % step == 0 }.map { $0.element }
+        if let last = line.last, out.last != last { out.append(last) }
+        return out
+    }
+    enum Added { case added, already, full }
+    static func add(_ name: String, _ kind: String, _ line: [Coordinate], _ range: (Double, Double)?) -> Added {
+        var list = items()
+        let r = range.flatMap { abs($0.1 - $0.0) >= MIN_SECTION ? (min($0.0, $0.1), max($0.0, $0.1)) : nil }
+        let points = thin(line)
+        if list.contains(where: { $0.name == name && $0.points.count == points.count && $0.points.first == points.first && $0.a == r?.0 && $0.b == r?.1 }) { return .already }
+        if list.count >= MAX { return .full }
+        list.append(Item(id: String(UUID().uuidString.prefix(8)).lowercased(), name: name, kind: kind, points: points, a: r?.0, b: r?.1))
+        save(list); return .added
+    }
+    static func remove(_ id: String) { save(items().filter { $0.id != id }) }
+    static func setSection(_ id: String, _ a: Double?, _ b: Double?) {
+        save(items().map { it in
+            guard it.id == id else { return it }
+            let r: (Double, Double)? = { if let a = a, let b = b { return (a.rounded(), b.rounded()) }; return nil }()
+            return Item(id: it.id, name: it.name, kind: it.kind, points: it.points, a: r?.0, b: r?.1)
+        })
+    }
+    static func clear() { save([]) }
+    /// The samples of [range] of a line's profile, measured from its start.
+    static func part(_ samples: [NativeGeo.ProfilePoint], _ range: (Double, Double)?) -> [NativeGeo.ProfilePoint] {
+        guard let (a, b) = range, samples.count >= 2, let first = NativeGeo.profileAt(samples, a), let last = NativeGeo.profileAt(samples, b) else { return samples }
+        return ([first] + samples.filter { $0.distance > a && $0.distance < b } + [last])
+            .map { NativeGeo.ProfilePoint(point: $0.point, distance: $0.distance - a, height: $0.height) }
+    }
+    /// A sheet's Compare button text: "Compare" or "Compare section", with how many are compared.
+    static func label(section: Bool) -> String {
+        let n = count, label = section ? "Compare section" : "Compare"
+        return n > 0 ? "\(label)  ·  \(n)" : label
+    }
+    private static let grouping: NumberFormatter = {
+        let f = NumberFormatter(); f.numberStyle = .decimal; f.locale = Locale(identifier: "en_NZ"); f.maximumFractionDigits = 0; return f
+    }()
+    /// Whole metres with thousands commas ("1,204"; never "-0").
+    static func comma(_ v: Double) -> String { let r = v.rounded(); return grouping.string(from: NSNumber(value: r == 0 ? 0 : r)) ?? "\(Int(r))" }
+}
+
+/// Every compared profile on one scale: overlaid, with the same distance and height axes;
+/// touch or drag to read each height (and grade) at the same distance; pinch to zoom,
+/// double-tap to show all.
+final class CompareChartView: UIView {
+    struct Series { let name: String; let colour: UIColor; let samples: [NativeGeo.ProfilePoint] }
+    private var series: [Series] = []
+    var align = false { didSet { setNeedsDisplay() } }
+    var onInspect: (Double?) -> Void = { _ in }
+    private var cursor: Double?
+    private var v0 = 0.0, v1 = 0.0
+    private var touches: [UITouch] = []
+    private var pinching = false, anchorA = 0.0, anchorB = 0.0, lastTapAt = 0.0, lastTapX: CGFloat = 0
+    private var left: CGFloat { 44 }
+    private var right: CGFloat { max(left + 1, bounds.width - 12) }
+    private var top: CGFloat { 22 }
+    private var bottom: CGFloat { max(top + 1, bounds.height - 30) }
+    var total: Double { max(1, series.map { $0.samples.last?.distance ?? 0 }.max() ?? 1) }
+    private var zoomed: Bool { v1 > v0 }
+    private var lo: Double { zoomed ? v0 : 0 }
+    private var hi: Double { zoomed ? v1 : total }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = NativeUi.paper; isMultipleTouchEnabled = true; contentMode = .redraw
+        isAccessibilityElement = true
+        accessibilityLabel = "Elevation profiles on one scale. Touch to read each height at the same distance; pinch to zoom, double-tap to show all."
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func set(_ value: [Series]) { series = value; if zoomed && v1 > total { v0 = 0; v1 = 0 }; setNeedsDisplay() }
+    private func distanceAt(_ px: CGFloat) -> Double { lo + Double(((px - left) / (right - left)).coerceIn(0, 1)) * (hi - lo) }
+    private func base(_ s: Series) -> Double { align ? (s.samples.first { $0.height != nil }?.height ?? 0) : 0 }
+    private func step(_ range: Double, _ n: Int) -> Double {
+        let raw = range / Double(n), p = pow(10, floor(log10(max(1e-9, raw)))), f = raw / p
+        return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p
+    }
+    private func heightAt(_ s: [NativeGeo.ProfilePoint], _ d: Double) -> Double? {
+        guard let first = s.first, let last = s.last, d >= first.distance, d <= last.distance else { return nil }
+        return NativeGeo.profileAt(s, d)?.height
+    }
+    private func attributes(_ size: CGFloat, _ color: UIColor) -> [NSAttributedString.Key: Any] { [.font: NativeUi.font(size), .foregroundColor: color] }
+    /// Draws [text] centred vertically on [y]; [align] places it from [x].
+    private func put(_ text: String, _ size: CGFloat, _ color: UIColor, _ x: CGFloat, _ y: CGFloat, _ align: NSTextAlignment = .left) {
+        let a = attributes(size, color), s = (text as NSString).size(withAttributes: a)
+        let ox = align == .center ? x - s.width / 2 : align == .right ? x - s.width : x
+        (text as NSString).draw(at: CGPoint(x: ox, y: y - s.height / 2), withAttributes: a)
+    }
+    override func draw(_ rect: CGRect) {
+        guard let c = UIGraphicsGetCurrentContext() else { return }
+        NativeUi.paper.setFill(); c.fill(bounds)
+        let lo = self.lo, hi = self.hi, left = self.left, right = self.right, top = self.top, bottom = self.bottom
+        put(align ? "Height gained (m)" : "Elevation (m)", 10, NativeUi.muted, left, 9)
+        let km = total >= 1000
+        put(km ? "Distance (km)" : "Distance (m)", 10, NativeUi.muted, (left + right) / 2, bounds.height - 8, .center)
+        let shown = series.filter { $0.samples.contains { $0.height != nil } }
+        if shown.isEmpty { put(series.isEmpty ? "Nothing to compare yet" : "Getting the heights…", 12, NativeUi.muted, bounds.midX, bounds.midY, .center); return }
+        var low0 = Double.greatestFiniteMagnitude, high0 = -Double.greatestFiniteMagnitude
+        for s in shown { let o = base(s); for p in s.samples { guard let h = p.height, p.distance >= lo, p.distance <= hi else { continue }; low0 = min(low0, h - o); high0 = max(high0, h - o) } }
+        if low0 > high0 { low0 = 0; high0 = 1 }
+        let pad = max(15, (high0 - low0) * 0.06), low = low0 - pad, high = high0 + pad, hStep = step(high - low, 4)
+        func x(_ d: Double) -> CGFloat { left + CGFloat((d - lo) / max(1e-6, hi - lo)) * (right - left) }
+        func y(_ h: Double) -> CGFloat { bottom - CGFloat((h - low) / (high - low)) * (bottom - top) }
+        // Grid and axes.
+        c.saveGState(); c.setLineWidth(0.7); c.setLineDash(phase: 0, lengths: [3, 4]); NativeUi.line.setStroke()
+        var h = ceil(low / hStep) * hStep
+        while h <= high + 1e-6 {
+            let yy = y(h); c.move(to: CGPoint(x: left, y: yy)); c.addLine(to: CGPoint(x: right, y: yy)); c.strokePath()
+            put((align && h > 0.5 ? "+" : "") + CompareStore.comma(h), 10, NativeUi.muted, left - 6, yy, .right); h += hStep
+        }
+        c.restoreGState()
+        let dStep = step(hi - lo, max(2, min(5, Int((right - left) / 70))))
+        var d = ceil(lo / dStep) * dStep
+        while d <= hi + 1e-6 {
+            let label = km ? String(format: dStep >= 1000 ? "%.0f" : dStep.truncatingRemainder(dividingBy: 100) == 0 ? "%.1f" : "%.2f", d / 1000) : "\(Int(d.rounded()))"
+            put(label, 10, NativeUi.muted, x(d), bottom + 12, .center); d += dStep
+        }
+        NativeUi.rgb(167, 178, 168).setStroke(); c.setLineWidth(0.7)
+        c.move(to: CGPoint(x: left, y: bottom)); c.addLine(to: CGPoint(x: right, y: bottom)); c.move(to: CGPoint(x: left, y: top)); c.addLine(to: CGPoint(x: left, y: bottom)); c.strokePath()
+        c.saveGState(); c.clip(to: CGRect(x: left, y: top - 2, width: right + 2 - left, height: bottom - top + 2))
+        for s in shown {
+            let o = base(s), path = CGMutablePath(), fill = CGMutablePath()
+            var pen = false, lastX: CGFloat = 0
+            for p in RouteProfile.chartSamples(s.samples) {
+                guard let ph = p.height else { if pen { fill.addLine(to: CGPoint(x: lastX, y: bottom)); fill.closeSubpath() }; pen = false; continue }
+                let pt = CGPoint(x: x(p.distance), y: y(ph - o))
+                if pen { path.addLine(to: pt); fill.addLine(to: pt) } else { path.move(to: pt); fill.move(to: CGPoint(x: pt.x, y: bottom)); fill.addLine(to: pt) }
+                lastX = pt.x; pen = true
+            }
+            if pen { fill.addLine(to: CGPoint(x: lastX, y: bottom)); fill.closeSubpath() }
+            if shown.count == 1 { s.colour.withAlphaComponent(0.15).setFill(); c.addPath(fill); c.fillPath() }
+            s.colour.setStroke(); c.setLineWidth(2); c.setLineJoin(.round); c.addPath(path); c.strokePath()
+        }
+        c.restoreGState()
+        // The readout: each one's height and grade at the same distance.
+        guard let at = cursor, at >= lo, at <= hi else { return }
+        let px = x(at)
+        NativeUi.ink.setStroke(); c.setLineWidth(1); c.move(to: CGPoint(x: px, y: top)); c.addLine(to: CGPoint(x: px, y: bottom)); c.strokePath()
+        var lines: [(String, UIColor, UIColor?)] = [((km ? String(format: "%.2f km", at / 1000) : "\(Int(at.rounded())) m") + " from start", NativeUi.muted, nil)]
+        for s in shown {
+            let ph = heightAt(s.samples, at), o = base(s)
+            if let ph = ph {
+                let dot = CGRect(x: px - 4.5, y: y(ph - o) - 4.5, width: 9, height: 9)
+                s.colour.setFill(); c.fillEllipse(in: dot); NativeUi.paper.setStroke(); c.setLineWidth(1.5); c.strokeEllipse(in: dot)
+            }
+            let g = ph == nil ? nil : NativeGeo.grade(s.samples, at)
+            var name = s.name
+            if name.count > 22 { name = String(name.replacingOccurrences(of: "Te Araroa: ", with: "").prefix(21)).trimmingCharacters(in: .whitespaces) + "…" }
+            var value = "ended"
+            if let ph = ph {
+                value = (align ? (ph - o >= 0 ? "+" : "") + CompareStore.comma(ph - o) : CompareStore.comma(ph)) + " m"
+                if let g = g { value += " · " + (g > 0 ? "+" : "") + "\(Int(g.rounded()))%" }
+            }
+            lines.append(("\(name): \(value)", NativeUi.ink, s.colour))
+        }
+        let a = attributes(11, NativeUi.ink)
+        let w = (lines.map { ($0.0 as NSString).size(withAttributes: a).width }.max() ?? 0) + 28, lh: CGFloat = 15, bh = CGFloat(lines.count) * lh + 8
+        let bx = (px + 12 + w <= right ? px + 12 : px - 12 - w).coerceIn(left, max(left, right - w)), by = top + 6
+        let box = UIBezierPath(roundedRect: CGRect(x: bx, y: by, width: w, height: bh), cornerRadius: 6)
+        NativeUi.surface.setFill(); box.fill(); NativeUi.line.setStroke(); box.lineWidth = 1; box.stroke()
+        for (i, row) in lines.enumerated() {
+            let cy = by + 4 + lh * (CGFloat(i) + 0.5)
+            if let dot = row.2 { dot.setFill(); c.fillEllipse(in: CGRect(x: bx + 8, y: cy - 4, width: 8, height: 8)) }
+            put(row.0, 11, row.1, bx + (row.2 != nil ? 22 : 8), cy)
+        }
+    }
+    private func inspect(_ d: Double?) { cursor = d; onInspect(d); setNeedsDisplay() }
+    // ---- Touch: the page does not scroll while the chart is touched ----
+    private var scrollHost: UIScrollView? { var v = superview; while let s = v { if let sv = s as? UIScrollView { return sv }; v = s.superview }; return nil }
+    private func hold(_ on: Bool) { scrollHost?.isScrollEnabled = !on }
+    override func touchesBegan(_ set: Set<UITouch>, with event: UIEvent?) {
+        if series.isEmpty || bounds.width == 0 { return }
+        for t in set where !touches.contains(where: { $0 === t }) { touches.append(t) }
+        hold(true)
+        if touches.count == 1 { pinching = false; inspect(distanceAt(touches[0].location(in: self).x)) }
+        else if touches.count == 2 {
+            pinching = true; if !zoomed { v0 = 0; v1 = total }
+            anchorA = distanceAt(touches[0].location(in: self).x); anchorB = distanceAt(touches[1].location(in: self).x); inspect(nil)
+        }
+    }
+    override func touchesMoved(_ set: Set<UITouch>, with event: UIEvent?) {
+        guard let first = touches.first else { return }
+        if pinching {
+            if touches.count < 2 { return }
+            let xa = touches[0].location(in: self).x, xb = touches[1].location(in: self).x
+            if abs(xb - xa) < 8 || anchorA == anchorB { return }
+            let width = (anchorB - anchorA) * Double(right - left) / Double(xb - xa)
+            if width <= 0 { return }
+            let span = width.coerceIn(min(total, ElevationProfileView.MIN_SPAN), total)
+            if span >= total * 0.999 { v0 = 0; v1 = 0 } else { v0 = (anchorA - Double((xa - left) / (right - left)) * span).coerceIn(0, total - span); v1 = v0 + span }
+            setNeedsDisplay(); return
+        }
+        inspect(distanceAt(first.location(in: self).x))
+    }
+    override func touchesEnded(_ set: Set<UITouch>, with event: UIEvent?) {
+        let e = touches.first?.location(in: self) ?? .zero
+        touches.removeAll { set.contains($0) }
+        if !touches.isEmpty { return }
+        hold(false)
+        if pinching { pinching = false; return }
+        let now = CACurrentMediaTime()
+        if zoomed && now - lastTapAt < 0.3 && abs(e.x - lastTapX) < 30 { lastTapAt = 0; v0 = 0; v1 = 0; inspect(nil); return }
+        lastTapAt = now; lastTapX = e.x
+    }
+    override func touchesCancelled(_ set: Set<UITouch>, with event: UIEvent?) {
+        touches.removeAll { set.contains($0) }
+        if touches.isEmpty { hold(false); pinching = false }
+    }
+}
+
+/// A view that runs [onTap] when tapped (a compare row's head; its ✕ keeps its own taps).
+private final class TapArea: UIView {
+    var onTap: () -> Void = {}
+    override init(frame: CGRect) { super.init(frame: frame); addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped))) }
+    required init?(coder: NSCoder) { fatalError() }
+    @objc private func tapped() { onTap() }
+}
+
+/// The compare panel: over the map (← or a tap on the map above closes it).
+final class ComparePanel: NSObject {
+    /// Saved routes for "+ Add route" (name, then its points, loaded on demand).
+    var savedRoutes: () -> [RouteSummary] = { [] }
+    var loadRoute: (String, @escaping (SavedRoute?) -> Void) -> Void = { _, cb in cb(nil) }
+    private let root: UIView, loader: TileLoader, terrain: TerrainView
+    private var overlay: UIView?
+    private var editing: String?
+    private var align = UserDefaults.standard.bool(forKey: "compareAlign")
+    private var profiles: [String: [NativeGeo.ProfilePoint]] = [:]
+    private var pending = Set<String>()
+    private var token: Int?
+    private var chart: CompareChartView!
+    private var rows: UIStackView!
+    private var empty: UILabel!
+    private var clearButton: UIButton!
+    private var alignRow: UIView!
+    private var series: [CompareChartView.Series] = []
+    /// Saves the open row's section (set as it is chosen).
+    private var commit: (() -> Void)?
+    private static let LABELS = ["Distance", "Ascent", "Descent", "Highest"]
+
+    init(_ root: UIView, _ loader: TileLoader, _ terrain: TerrainView) { self.root = root; self.loader = loader; self.terrain = terrain; super.init() }
+    var showing: Bool { overlay != nil }
+    @discardableResult func back() -> Bool { if overlay == nil { return false }; hide(); return true }
+    func hide() {
+        guard let o = overlay else { return }
+        o.removeFromSuperview(); overlay = nil; editing = nil; commit = nil
+        if let t = token { CompareStore.unlisten(t) }; token = nil
+        terrain.inspect(nil); terrain.rangeMarkers([])
+    }
+    func show() {
+        if overlay != nil { render(); return }
+        let cover = UIView(); cover.tag = NativeSheet.FRONT
+        root.pin(cover, top: 0, leading: 0, bottom: 0, trailing: 0)
+        // Only the panel is solid: the map above it stays in view (a tap there closes the panel).
+        let backdrop = ActionButton(type: .custom); backdrop.accessibilityLabel = "Close compare"; backdrop.action = { [weak self] in self?.hide() }
+        cover.pin(backdrop, top: 0, leading: 0, bottom: 0, trailing: 0)
+        let panel = UIView(); panel.backgroundColor = NativeUi.paper
+        panel.layer.cornerRadius = 20; panel.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]; panel.clipsToBounds = true
+        cover.pin(panel, leading: 0, bottom: 0, trailing: 0)
+        panel.heightAnchor.constraint(equalTo: cover.heightAnchor, multiplier: 0.72).isActive = true
+        // ← Compare, with "Line up starts" on the right.
+        let head = NativeUi.row(spacing: 4)
+        let backButton = ActionButton(type: .system); NativeUi.back(backButton, ""); backButton.action = { [weak self] in self?.hide() }
+        backButton.heightAnchor.constraint(equalToConstant: 40).isActive = true; backButton.setContentHuggingPriority(.required, for: .horizontal)
+        let title = NativeUi.text("Compare", 19, bold: true); title.numberOfLines = 1; title.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let alignLabel = NativeUi.text("Line up starts", 13); alignLabel.numberOfLines = 1; alignLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let toggle = UISwitch(); toggle.isOn = align; toggle.onTintColor = NativeUi.ink; toggle.accessibilityLabel = "Line up starts"
+        toggle.addTarget(self, action: #selector(alignChanged(_:)), for: .valueChanged); toggle.setContentHuggingPriority(.required, for: .horizontal)
+        let alignStack = NativeUi.row(spacing: 8); alignStack.addArrangedSubview(alignLabel); alignStack.addArrangedSubview(toggle); alignRow = alignStack
+        for v in [backButton, title, alignStack] as [UIView] { head.addArrangedSubview(v) }
+        panel.pin(head, top: 6, leading: 4, trailing: 16, height: 44)
+        let scroll = UIScrollView(); scroll.showsVerticalScrollIndicator = false; scroll.alwaysBounceVertical = true
+        scroll.translatesAutoresizingMaskIntoConstraints = false; panel.addSubview(scroll)
+        NSLayoutConstraint.activate([scroll.topAnchor.constraint(equalTo: head.bottomAnchor, constant: 2), scroll.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+                                     scroll.trailingAnchor.constraint(equalTo: panel.trailingAnchor), scroll.bottomAnchor.constraint(equalTo: panel.bottomAnchor)])
+        let body = NativeUi.column()
+        scroll.pin(body, top: 0, leading: 16, bottom: 18, trailing: 16)
+        body.widthAnchor.constraint(equalTo: scroll.widthAnchor, constant: -32).isActive = true
+        let chart = CompareChartView(); chart.align = align; self.chart = chart
+        chart.onInspect = { [weak self] d in self?.terrain.inspect(d.flatMap { self?.pointAt($0) }) }
+        chart.heightAnchor.constraint(equalToConstant: 230).isActive = true
+        body.addArrangedSubview(chart)
+        let empty = NativeUi.text("Open a walk, track, Te Araroa section or route and tap Compare to add it here. To compare part of one, drag across its elevation graph first: the button becomes Compare section.", 12.5, color: NativeUi.muted)
+        self.empty = empty
+        body.addArrangedSubview(empty); body.setCustomSpacing(8, after: chart)
+        let rows = NativeUi.column(spacing: 6); self.rows = rows
+        body.addArrangedSubview(rows); body.setCustomSpacing(8, after: empty)
+        let actions = NativeUi.row(spacing: 8)
+        let add = NativeUi.button("+ Add route") {}
+        (add as? ActionButton)?.action = { [weak self, weak add] in if let add = add { self?.addMenu(add) } }
+        let clear = NativeUi.button("Clear") { CompareStore.clear() }; clearButton = clear
+        let spacer = UIView(); spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        for b in [add, clear] { b.setContentHuggingPriority(.required, for: .horizontal); actions.addArrangedSubview(b) }
+        actions.addArrangedSubview(spacer)
+        body.addArrangedSubview(actions); body.setCustomSpacing(10, after: rows)
+        overlay = cover
+        token = CompareStore.listen { [weak self] in if self?.overlay != nil { self?.render() } }
+        render()
+        let lines = CompareStore.items().flatMap { $0.points }
+        if lines.count >= 2 { DispatchQueue.main.async { [weak self] in self?.terrain.focus(lines, animate: true) } }
+    }
+    @objc private func alignChanged(_ s: UISwitch) { align = s.isOn; UserDefaults.standard.set(align, forKey: "compareAlign"); chart?.align = align }
+    private func pointAt(_ d: Double) -> Coordinate? {
+        guard let s = series.first(where: { !$0.samples.isEmpty && d <= $0.samples.last!.distance }) else { return nil }
+        return NativeGeo.profileAt(s.samples, d)?.point
+    }
+    private func profile(_ it: CompareStore.Item) {
+        if profiles[it.id] != nil || pending.contains(it.id) { return }
+        pending.insert(it.id)
+        loader.compareProfile(it.points) { [weak self] values in
+            guard let self = self else { return }
+            self.pending.remove(it.id); if !values.isEmpty { self.profiles[it.id] = values }
+            if self.overlay != nil { self.render() }
+        }
+    }
+    private func render() {
+        guard overlay != nil else { return }
+        let list = CompareStore.items()
+        empty.isHidden = !list.isEmpty; chart.isHidden = list.isEmpty; alignRow.isHidden = list.isEmpty; clearButton.isHidden = list.isEmpty
+        if let e = editing, !list.contains(where: { $0.id == e }) { editing = nil; commit = nil }
+        series = list.enumerated().map { i, it in CompareChartView.Series(name: it.name, colour: CompareStore.colour(i), samples: profiles[it.id].map { CompareStore.part($0, it.section) } ?? []) }
+        chart.set(series)
+        rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (i, it) in list.enumerated() { rows.addArrangedSubview(row(it, i)); if profiles[it.id] == nil { profile(it) } }
+    }
+    private func metres(_ v: Double) -> String { CompareStore.comma(v) + " m" }
+    private func distance(_ m: Double) -> String { m >= 1000 ? String(format: m >= 10_000 ? "%.1f km" : "%.2f km", m / 1000) : "\(Int(m.rounded())) m" }
+    private func stats(_ samples: [NativeGeo.ProfilePoint]) -> [String] {
+        guard samples.count >= 2, let last = samples.last else { return ["…", "…", "…", "…"] }
+        let t = NativeGeo.totals(samples.map { $0.height }), measured = samples.filter { $0.height != nil }.count >= 2
+        return [distance(last.distance), measured && t.complete ? metres(t.ascent) : "–", measured && t.complete ? metres(t.descent) : "–", t.high.map(metres) ?? "–"]
+    }
+    private func cellText(_ label: String, _ value: String) -> NSAttributedString {
+        let s = NSMutableAttributedString(string: label + "\n", attributes: [.font: NativeUi.font(10.5), .foregroundColor: NativeUi.muted])
+        s.append(NSAttributedString(string: value, attributes: [.font: NativeUi.font(14.5, bold: true), .foregroundColor: NativeUi.ink]))
+        return s
+    }
+    /// A compared line: colour, name, figures; tapped, it opens to choose its section.
+    private func row(_ it: CompareStore.Item, _ i: Int) -> UIView {
+        let open = editing == it.id
+        let card = UIView(); card.backgroundColor = NativeUi.surface; card.layer.cornerRadius = 10; card.layer.borderWidth = 1
+        card.layer.borderColor = (open ? NativeUi.muted : NativeUi.line).resolvedColor(with: root.traitCollection).cgColor
+        let stack = NativeUi.column(); card.pin(stack, top: 0, leading: 0, bottom: 0, trailing: 0)
+        let head = TapArea(); head.onTap = { [weak self] in self?.toggle(it.id) }
+        head.isAccessibilityElement = false
+        let top = NativeUi.row(spacing: 0)
+        let dot = UIView(); dot.backgroundColor = CompareStore.colour(i); dot.layer.cornerRadius = 6
+        dot.widthAnchor.constraint(equalToConstant: 12).isActive = true; dot.heightAnchor.constraint(equalToConstant: 12).isActive = true
+        let name = NativeUi.text(it.name, 14, bold: true); name.numberOfLines = 1; name.lineBreakMode = .byTruncatingTail
+        name.setContentHuggingPriority(.defaultLow, for: .horizontal); name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let chevron = DrawnView { c, b in
+            NativeUi.muted.setStroke(); c.setLineWidth(2); c.setLineCap(.round); c.setLineJoin(.round)
+            c.move(to: CGPoint(x: b.midX - 6, y: b.midY - 3.5)); c.addLine(to: CGPoint(x: b.midX, y: b.midY + 3.5)); c.addLine(to: CGPoint(x: b.midX + 6, y: b.midY - 3.5)); c.strokePath()
+        }
+        chevron.isUserInteractionEnabled = false; if open { chevron.transform = CGAffineTransform(rotationAngle: .pi) }
+        chevron.widthAnchor.constraint(equalToConstant: 32).isActive = true; chevron.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        let remove = ActionButton(type: .system); remove.setTitle("✕", for: .normal); remove.titleLabel?.font = NativeUi.font(15); remove.setTitleColor(NativeUi.muted, for: .normal)
+        remove.accessibilityLabel = "Remove \(it.name)"
+        remove.action = { [weak self] in if self?.editing == it.id { self?.editing = nil; self?.commit = nil }; CompareStore.remove(it.id) }
+        remove.widthAnchor.constraint(equalToConstant: 36).isActive = true; remove.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        for v in [dot, name, chevron, remove] as [UIView] { top.addArrangedSubview(v) }
+        top.setCustomSpacing(8, after: dot)
+        // The name and chevron read as one control that opens the row.
+        name.isAccessibilityElement = true; name.accessibilityTraits = .button
+        name.accessibilityLabel = "\(it.name): " + (open ? "close section choice" : "choose the section to compare")
+        let samples = profiles[it.id].map { CompareStore.part($0, it.section) } ?? []
+        let values = stats(samples)
+        let figures = UIStackView(); figures.axis = .horizontal; figures.distribution = .fillEqually; figures.spacing = 6
+        let cells: [UILabel] = (0..<4).map { k in
+            let l = UILabel(); l.numberOfLines = 2; l.textAlignment = .center; l.adjustsFontSizeToFitWidth = true; l.minimumScaleFactor = 0.8
+            l.attributedText = cellText(ComparePanel.LABELS[k], values[k]); return l
+        }
+        cells.forEach { figures.addArrangedSubview($0) }
+        let headStack = NativeUi.column(spacing: 2); headStack.addArrangedSubview(top); headStack.addArrangedSubview(figures)
+        head.pin(headStack, top: 4, leading: 10, bottom: 8, trailing: 4)
+        stack.addArrangedSubview(head)
+        if open { stack.addArrangedSubview(editor(it, i, cells)) }
+        return card
+    }
+    private func toggle(_ id: String) {
+        let save = commit; commit = nil
+        editing = editing == id ? nil : id
+        save?()
+        render()
+    }
+    private func editor(_ it: CompareStore.Item, _ i: Int, _ cells: [UILabel]) -> UIView {
+        let box = NativeUi.column()
+        let rule = UIView(); rule.backgroundColor = NativeUi.line; rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        box.addArrangedSubview(rule); box.setCustomSpacing(4, after: rule)
+        var a = it.a, b = it.b
+        let profile = ElevationProfileView()
+        let preview = { [weak self, weak profile] in
+            guard let self = self, let full = self.profiles[it.id] else { return }
+            let range: (Double, Double)? = { if let a = a, let b = b { return (a, b) }; return nil }()
+            let part = CompareStore.part(full, range)
+            if i < self.series.count { self.series[i] = CompareChartView.Series(name: self.series[i].name, colour: self.series[i].colour, samples: part); self.chart.set(self.series) }
+            let v = self.stats(part); for k in 0..<4 { cells[k].attributedText = self.cellText(ComparePanel.LABELS[k], v[k]) }
+            if let ends = profile?.rangeEnds() { self.terrain.rangeMarkers([ends.0, ends.1]) } else { self.terrain.rangeMarkers([]) }
+        }
+        profile.onInspect = { [weak self, weak profile] p, _ in if profile?.rangeEnds() == nil { self?.terrain.inspect(p.point) } }
+        profile.onRange = { s in if let s = s { a = s.start; b = s.end } else { a = nil; b = nil }; preview() }
+        profile.onLeave = { [weak self] in self?.terrain.inspect(nil) }
+        if let p = profiles[it.id] { profile.data(p); if let x = a, let y = b { profile.choose(x, y) } }
+        profile.heightAnchor.constraint(equalToConstant: 180).isActive = true
+        let wrap = UIView(); wrap.pin(profile, top: 0, leading: 10, bottom: 0, trailing: 10)
+        box.addArrangedSubview(wrap)
+        let buttons = NativeUi.row(spacing: 8)
+        let spacer = UIView(); spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let whole = NativeUi.button("Whole track") { [weak profile] in a = nil; b = nil; profile?.clearInspection(); preview() }
+        let done = NativeUi.button("Done", primary: true) { [weak self] in
+            guard let self = self else { return }
+            let save = self.commit; self.commit = nil; self.editing = nil; save?(); self.render()
+        }
+        for v in [spacer, whole, done] as [UIView] { v.setContentHuggingPriority(v === spacer ? .defaultLow : .required, for: .horizontal); buttons.addArrangedSubview(v) }
+        let buttonWrap = UIView(); buttonWrap.pin(buttons, top: 6, leading: 10, bottom: 10, trailing: 10)
+        box.addArrangedSubview(buttonWrap)
+        let id = it.id
+        commit = { [weak self] in self?.terrain.rangeMarkers([]); self?.terrain.inspect(nil); CompareStore.setSection(id, a, b) }
+        let points = it.points
+        DispatchQueue.main.async { [weak self] in self?.terrain.focus(points, animate: true) }
+        return box
+    }
+    private func addMenu(_ anchor: UIView) {
+        let routes = savedRoutes().sorted { $0.updatedMillis > $1.updatedMillis }.prefix(8)
+        var items = routes.map { r -> Popups.Item in
+            let name = r.name.trimmingCharacters(in: .whitespaces).isEmpty ? "Untitled route" : r.name
+            return Popups.Item(name) { [weak self] in
+                self?.loadRoute(r.id) { route in
+                    guard let route = route, route.points.count >= 2 else { return }
+                    self?.added(CompareStore.add(name, "Route", route.points, nil))
+                }
+            }
+        }
+        if items.isEmpty { items = [Popups.Item("No saved routes yet")] }
+        Popups.menu(anchor, items, alignStart: true)
+    }
+    func added(_ result: CompareStore.Added) {
+        if result == .full { Popups.toast("Compare holds \(CompareStore.MAX) at a time. Remove one to add another.") }
+    }
+}
+
+/// The map's Compare button, under Layers: shown while anything is compared, with how many.
+final class CompareMapButton: UIView {
+    private let badge = PaddedLabel()
+    private var token: Int?
+    /// A small elevation-graph mark.
+    static let icon: (CGContext, CGRect) -> Void = { c, b in
+        let u = b.width / 24
+        func line(_ p: [CGFloat]) { c.move(to: CGPoint(x: b.minX + p[0] * u, y: b.minY + p[1] * u)); var i = 2; while i < p.count { c.addLine(to: CGPoint(x: b.minX + p[i] * u, y: b.minY + p[i + 1] * u)); i += 2 }; c.strokePath() }
+        c.setLineWidth(1.8 * u); c.setLineCap(.round); c.setLineJoin(.round)
+        NativeUi.ink.setStroke(); line([3, 19, 9, 9, 13, 14, 16, 10, 21, 19])
+        NativeUi.ink.withAlphaComponent(0.45).setStroke(); line([3, 14, 8, 8, 13, 11, 21, 4])
+    }
+    init(_ action: @escaping () -> Void) {
+        super.init(frame: .zero)
+        clipsToBounds = false
+        let b = MapControls.iconButton("Compare elevation", size: 20, CompareMapButton.icon, action)
+        pin(b, top: 0, leading: 0, bottom: 0, trailing: 0)
+        badge.insets = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
+        badge.font = NativeUi.font(10.5, bold: true); badge.textColor = .white; badge.textAlignment = .center
+        badge.backgroundColor = NativeUi.rgb(192, 97, 47); badge.layer.cornerRadius = 8.5; badge.clipsToBounds = true; badge.layer.borderWidth = 1
+        badge.isUserInteractionEnabled = false
+        badge.translatesAutoresizingMaskIntoConstraints = false; addSubview(badge)
+        NSLayoutConstraint.activate([badge.topAnchor.constraint(equalTo: topAnchor, constant: -6), badge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: 6),
+                                     badge.heightAnchor.constraint(equalToConstant: 17), badge.widthAnchor.constraint(greaterThanOrEqualToConstant: 17)])
+        token = CompareStore.listen { [weak self] in self?.sync() }
+        sync()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    deinit { if let t = token { CompareStore.unlisten(t) } }
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) { super.traitCollectionDidChange(previous); sync() }
+    func sync() {
+        let n = CompareStore.count
+        isHidden = n == 0; badge.text = "\(n)"
+        badge.layer.borderColor = NativeUi.surface.resolvedColor(with: traitCollection).cgColor
+        accessibilityLabel = "Compare elevation: \(n) \(n == 1 ? "track" : "tracks")"
+        subviews.first?.accessibilityLabel = accessibilityLabel
+    }
+}

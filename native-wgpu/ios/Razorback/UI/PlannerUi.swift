@@ -43,7 +43,17 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     }
     private let chart = ElevationProfileView()
     private let tools = UIStackView()
-    private var edit: UIButton!, undo: UIButton!, delete: UIButton!
+    private var edit: UIButton!, undo: UIButton!, delete: UIButton!, compare: UIButton!
+    /// Adds the route (or the section chosen on its graph) to Compare and opens it.
+    var onCompare: (String, [Coordinate], (Double, Double)?) -> Void = { _, _, _ in }
+    private func syncCompare() {
+        guard let compare = compare else { return }
+        let state = controller.state
+        if compare.isHidden != state.drawing { compare.isHidden = state.drawing }
+        compare.isEnabled = state.points.count >= 2
+        let t = CompareStore.label(section: chart.chosen() != nil)
+        if compare.title(for: .normal) != t { compare.setTitle(t, for: .normal) }
+    }
     private let stats = ["Distance", "Ascent", "Descent", "Highest"].map { TrackSheet.StatLabel($0) }
     private let statRow = UIStackView()
     private let heading = UIView()
@@ -154,7 +164,13 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         delete = tool("Delete point") { [weak self] in self?.controller.deleteSelected() }
         delete.setTitleColor(NativeUi.rgb(186, 99, 53), for: .normal); delete.setTitleColor(NativeUi.rgb(186, 99, 53, 110), for: .disabled)
         tools.axis = .horizontal; tools.distribution = .fillEqually; tools.spacing = 6; tools.alignment = .fill
-        for b in [edit!, undo!, export, delete!] { tools.addArrangedSubview(b) }
+        compare = tool("Compare") { [weak self] in
+            guard let self = self else { return }
+            let st = self.controller.state
+            if st.points.count >= 2 { self.onCompare(st.name.trimmingCharacters(in: .whitespaces).isEmpty ? "Untitled route" : st.name, st.points, self.chart.chosen()) }
+        }
+        CompareStore.listen { [weak self] in self?.syncCompare() }
+        for b in [edit!, undo!, export, delete!, compare!] { tools.addArrangedSubview(b) }
         toolsWrap.pin(tools, top: 6, leading: 0, bottom: 0, trailing: 0)
         sheet.content.addArrangedSubview(toolsWrap)
         sheet.content.addArrangedSubview(summary)
@@ -189,6 +205,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         chart.onRange = { [weak self] _ in
             guard let self = self else { return }
             if let ends = self.chart.rangeEnds() { self.onProfilePoint(nil); self.terrain.rangeMarkers([ends.0, ends.1]) } else { self.terrain.rangeMarkers([]) }
+            self.syncCompare()
         }
         chart.onLeave = { [weak self] in self?.onProfilePoint(nil); self?.terrain.rangeMarkers([]) }
         terrain.onMapTap = { [weak self] x, y, index in self?.mapTap(x, y, index) }
@@ -240,7 +257,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         if title.text != state.name && !title.isFirstResponder { title.text = state.name }
         sheet.setTitle(state.name)
         edit.setTitle(state.drawing ? "Done" : "Edit", for: .normal); edit.isEnabled = state.loaded && !state.busy
-        undo.isEnabled = state.drawing && state.canUndo && !state.busy; delete.isEnabled = state.drawing && state.selected >= 0 && !state.busy
+        undo.isEnabled = state.drawing && state.canUndo && !state.busy; delete.isEnabled = state.drawing && state.selected >= 0 && !state.busy; syncCompare()
         if change != .preview && state.points != summaryPoints { summaryPoints = state.points; routeLength = NativeGeo.length(state.points) }
         showSaveLabel()
         summary.text = state.error ?? (state.points.isEmpty ? "Tap the map to add points" : "")

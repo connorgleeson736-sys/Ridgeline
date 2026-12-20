@@ -20,6 +20,7 @@ class MainActivity:Activity(){
     private lateinit var location:LocationUi
     private lateinit var offlineUi:OfflineUi
     private lateinit var layersUi:LayersUi
+    private var comparePanel:ComparePanel?=null
     private lateinit var mapLayers:MapLayers
     private lateinit var field:FieldUi
     private var capture:CaptureMode?=null
@@ -293,6 +294,18 @@ class MainActivity:Activity(){
         val compass=MapControls.Compass(this){terrain.northUp()}
         mapHost.addView(compass,FrameLayout.LayoutParams(dp(34),dp(34),Gravity.TOP or Gravity.END).apply{marginEnd=dp(10);topMargin=dp(10)})
         mapHost.addView(MapControls.iconButton(this,MapControls.LayersIcon(this),"Map layers"){planner.dismissDrawer();layersUi.show()},FrameLayout.LayoutParams(dp(34),dp(34),Gravity.TOP or Gravity.END).apply{marginEnd=dp(10);topMargin=dp(52)})
+        // Compare: the elevation of tracks, walks and routes on one scale (Compare.kt); its map
+        // button sits under Layers while anything is compared.
+        val compare=ComparePanel(this,root,loader,terrain).also{comparePanel=it}
+        compare.savedRoutes={planner.controller.state.records}
+        compare.loadRoute={id,done->planner.controller.loadOther(id,done)}
+        fun openCompare(){layersUi.dismiss();planner.dismissDrawer();compare.show()}
+        fun addCompare(name:String,kind:String,line:List<Coordinate>,range:Pair<Double,Double>?){
+            if(line.size<2)return
+            val result=CompareStore.add(this,name,kind,line,range);compare.added(result);openCompare()}
+        trackSheet.onCompare={name,kind,line,range->addCompare(name,kind,line,range)}
+        planner.onCompare={name,line,range->addCompare(name,"Route",line,range)}
+        mapHost.addView(CompareMapButton(this){openCompare()},FrameLayout.LayoutParams(dp(34),dp(34),Gravity.TOP or Gravity.END).apply{marginEnd=dp(10);topMargin=dp(94)})
         // Keep the scale bar, "i" and credits clear of the route sheet's top edge; the scale
         // bar is hidden with a sheet at its full stop (over 70% of the map).
         // They ride on the sheet's top edge as it moves (a translation: no relayout).
@@ -324,7 +337,7 @@ class MainActivity:Activity(){
         if(loader.mapSettings.state.base==MapSettings.Base.TOPO)terrain.maxZoom=16.0
         terrain.configure(loader.mapSettings.state)
         setupPaywall(root)
-        if(android.os.Build.VERSION.SDK_INT>=33)onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(paywall?.showing==true){finish();return@registerOnBackInvokedCallback};if(!layersUi.dismiss()&&!field.back()&&!trackSheet.back()&&!offlineUi.back()&&!planner.back())finish()}
+        if(android.os.Build.VERSION.SDK_INT>=33)onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(paywall?.showing==true){finish();return@registerOnBackInvokedCallback};if(!layersUi.dismiss()&&!(comparePanel?.back()==true)&&!field.back()&&!trackSheet.back()&&!offlineUi.back()&&!planner.back())finish()}
     }
     override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
         if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN&&::layersUi.isInitialized)layersUi.touchDown(event.rawX,event.rawY)
@@ -340,7 +353,7 @@ class MainActivity:Activity(){
     @Deprecated("Legacy Android back dispatch")
     // API 33+ uses the OnBackInvokedDispatcher registered in onCreate above.
     @android.annotation.SuppressLint("GestureBackNavigation")
-    override fun onBackPressed(){if(paywall?.showing==true){finish();return};if((!::layersUi.isInitialized||!layersUi.dismiss())&&(!::field.isInitialized||!field.back())&&(!::trackSheet.isInitialized||!trackSheet.back())&&(!::offlineUi.isInitialized||!offlineUi.back())&&(!::planner.isInitialized||!planner.back()))super.onBackPressed()}
+    override fun onBackPressed(){if(paywall?.showing==true){finish();return};if((!::layersUi.isInitialized||!layersUi.dismiss())&&comparePanel?.back()!=true&&(!::field.isInitialized||!field.back())&&(!::trackSheet.isInitialized||!trackSheet.back())&&(!::offlineUi.isInitialized||!offlineUi.back())&&(!::planner.isInitialized||!planner.back()))super.onBackPressed()}
     override fun onRequestPermissionsResult(request:Int,permissions:Array<out String>,grants:IntArray){super.onRequestPermissionsResult(request,permissions,grants)
         if(::location.isInitialized&&grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})location.permission(request)
         if(::field.isInitialized){if(grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})field.permission(request)else field.permissionDenied(request)}}

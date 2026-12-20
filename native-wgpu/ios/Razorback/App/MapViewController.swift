@@ -32,6 +32,7 @@ final class MapViewController: UIViewController {
     }
     private var trackSheet: TrackSheet!
     private var planner: PlannerUi?
+    private var comparePanel: ComparePanel?
     /// A track kept drawn under a waypoint opened from it.
     private var keptTrack = false
     private var offlineUi: OfflineUi!
@@ -111,6 +112,19 @@ final class MapViewController: UIViewController {
             self.planner = planner
             wirePlanner(planner, status: status)
         } else { NSLog("Razorback: the route database could not be opened") }
+        // Compare: the elevation of tracks, walks and routes on one scale (CompareUi.swift); its
+        // map button sits under Layers while anything is compared.
+        let compare = ComparePanel(root, terrain.loader, terrain); comparePanel = compare
+        compare.savedRoutes = { [weak self] in self?.planner?.controller.state.records ?? [] }
+        compare.loadRoute = { [weak self] id, done in if let c = self?.planner?.controller { c.loadOther(id, done) } else { done(nil) } }
+        let openCompare = { [weak self, weak compare] in self?.layersUi.dismiss(); self?.planner?.dismissDrawer(); compare?.show() }
+        let addCompare = { [weak compare] (name: String, kind: String, line: [Coordinate], range: (Double, Double)?) in
+            guard line.count >= 2 else { return }
+            compare?.added(CompareStore.add(name, kind, line, range)); openCompare()
+        }
+        trackSheet.onCompare = { name, kind, line, range in addCompare(name, kind, line, range) }
+        planner?.onCompare = { name, line, range in addCompare(name, "Route", line, range) }
+        mapHost.pin(CompareMapButton { openCompare() }, top: 94, trailing: 10, width: 34, height: 34)
         terrain.onTeAraroa = { [weak self] t in self?.trackSheet.teAraroa = t }
         // Offline maps: the paint and region bar, saved regions in the drawer, Te Araroa.
         Weather.setUp()

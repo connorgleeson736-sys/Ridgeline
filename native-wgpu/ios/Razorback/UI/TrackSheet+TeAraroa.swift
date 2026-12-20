@@ -215,7 +215,8 @@ extension TrackSheet {
                          ["Accommodation": near, "Food and supplies": shopsNear])
         }
         link = TeAraroa.sectionPage(slug); page.setTitle("Te Araroa page", for: .normal); show(page, true); page.action = { [weak self] in self?.open(self?.link ?? "") }
-        if line.count >= 2 { show(saveButton, true); saveButton.action = { [weak self] in self?.saveRoute("Te Araroa: \(s.name)", DocTracks.simplify(line, 2000)) } }
+        if line.count >= 2 { show(saveButton, true); saveButton.action = { [weak self] in self?.saveRoute("Te Araroa: \(s.name)", DocTracks.simplify(line, 2000)) }
+            showCompare("Te Araroa: \(s.name)", "Section", line) }
         fine.text = "From Te Araroa Trust (teararoa.org.nz, CC BY 4.0). Alerts are live."; show(fine, true)
         show(offlineButton, true); offlineButton.action = { [weak self] in self?.onOpenTaOffline(s.slug) }
         middleStop(id)
