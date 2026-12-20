@@ -164,6 +164,7 @@ final class MapViewController: UIViewController {
             }
             return out
         }
+        compare.onLines = { [weak self] in self?.planner?.highlightCompare($0) }
         compare.onMapInset = { [weak self] inset in guard let self = self else { return }; self.terrain.bottomInset = Int(Double(self.belowSafeArea(inset)) * self.terrain.pixelScaleValue) }
         // Its × brings back a route it was opened over (as a track's × does).
         compare.onClosed = { [weak self] in self?.planner?.returnToRoute(); self?.planner?.relayout() }

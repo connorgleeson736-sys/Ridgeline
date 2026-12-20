@@ -464,6 +464,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         // with it every line): long walks are simplified for drawing only.
         trackLine?.let{paths.add(Triple(DocTracks.simplify(it),if(trackPart!=null)trackDim else trackColor,-1))}
         trackPart?.let{paths.add(Triple(DocTracks.simplify(it),trackColor,-1))}
+        // Compare's lines: all of them highlighted while its page is up (as a tapped track).
+        for(l in compareLines)paths.add(Triple(DocTracks.simplify(l),trackColor,-1))
         paths.addAll(extraPaths)
         if(paths!=lastPaths||state.shape!=lastShape){lastPaths=paths;lastShape=state.shape;terrain.routes(paths,state.shape)}
     }
@@ -476,6 +478,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     fun highlightTrack(points:List<Coordinate>?,part:List<Coordinate>?=null){
         val p=part?.takeIf{it.size>=2};if(trackLine==points&&trackPart==p)return
         trackLine=points?.takeIf{it.size>=2};trackPart=p;syncRoutes()}
+    private var compareLines=emptyList<List<Coordinate>>()
+    /** Every compared line highlighted (empty: none), while Compare is up. */
+    fun highlightCompare(lines:List<List<Coordinate>>){val l=lines.filter{it.size>=2};if(l==compareLines)return;compareLines=l;syncRoutes()}
     /** Sizes the map for the route sheet again (after the track sheet closes). */
     fun relayout()=sheet.refresh()
     fun showRoutes(){

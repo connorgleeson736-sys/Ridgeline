@@ -278,6 +278,8 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
     /// The map's controls ride the bar's top edge; framing uses the map above it.
     var onMapCover: (CGFloat) -> Void = { _ in }
     var onMapInset: (CGFloat) -> Void = { _ in }
+    /// The compared lines to highlight on the map (empty when the bar closes).
+    var onLines: ([[Coordinate]]) -> Void = { _ in }
     /// Closed by its × (not by Back, nor by another bar opening).
     var onClosed: () -> Void = {}
     private let root: UIView, loader: TileLoader, terrain: TerrainView
@@ -395,7 +397,7 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         showing = false; commit = nil; editing = nil; back = nil
         field.resignFirstResponder(); field.text = ""; query = ""; hits = []; showHits()
         if let t = token { CompareStore.unlisten(t) }; token = nil
-        sheet.show(false); terrain.inspect(nil); terrain.rangeMarkers([])
+        sheet.show(false); terrain.inspect(nil); terrain.rangeMarkers([]); onLines([])
         if byUser { onClosed() }
     }
     // ---- Search ----
@@ -523,6 +525,7 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
     }
     private func render() {
         let list = CompareStore.items(), any = !list.isEmpty
+        onLines(list.map { $0.points })
         empty.isHidden = any; chart.isHidden = !any; strip.isHidden = !any; top.isHidden = !any; clearButton.isHidden = !any
         if let e = editing, !list.contains(where: { $0.id == e }) { editing = nil; commit = nil }
         series = list.enumerated().map { i, it in CompareChartView.Series(name: it.name, colour: CompareStore.colour(i), samples: profiles[it.id].map { CompareStore.part($0, it.section) } ?? []) }

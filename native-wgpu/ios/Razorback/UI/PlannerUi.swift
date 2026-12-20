@@ -469,9 +469,18 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         // The map draws at most 2,000 points a line: long walks are simplified for drawing only.
         if let l = trackLine { paths.append((DocTracks.simplify(l), trackPart != nil ? PlannerUi.trackDim : PlannerUi.trackColor, -1)) }
         if let l = trackPart { paths.append((DocTracks.simplify(l), PlannerUi.trackColor, -1)) }
+        // Compare's lines: all of them highlighted while its page is up (as a tapped track).
+        for l in compareLines { paths.append((DocTracks.simplify(l), PlannerUi.trackColor, -1)) }
         paths.append(contentsOf: extraPaths)
         let same = paths.count == lastPaths.count && zip(paths, lastPaths).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 && $0.2 == $1.2 }
         if !same || state.shape != lastShape { lastPaths = paths; lastShape = state.shape; terrain.routes(paths, state.shape) }
+    }
+    private var compareLines: [[Coordinate]] = []
+    /// Every compared line highlighted (empty: none), while Compare is up.
+    func highlightCompare(_ lines: [[Coordinate]]) {
+        let l = lines.filter { $0.count >= 2 }
+        if l == compareLines { return }
+        compareLines = l; syncRoutes()
     }
     /// [points] highlighted; [part] (a section of it) brighter, the rest dimmed.
     func highlightTrack(_ points: [Coordinate]?, _ part: [Coordinate]? = nil) {

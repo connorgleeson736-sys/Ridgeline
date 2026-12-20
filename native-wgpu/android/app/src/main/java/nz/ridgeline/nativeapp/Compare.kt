@@ -383,6 +383,8 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         actions.addView(clearButton,LinearLayout.LayoutParams(-2,dp(40)).apply{marginStart=dp(8)})
         body.addView(actions,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
     }
+    /** The compared lines to highlight on the map (empty when the bar closes). */
+    var onLines:(List<List<Coordinate>>)->Unit={}
     /** Opens the bar (or brings it up to date); [back]: the page it was opened from. */
     fun show(back:(()->Unit)?){
         this.back=back
@@ -396,7 +398,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
     fun hide(byUser:Boolean){
         if(!showing)return
         showing=false;commit=null;editing=null;back=null;CompareStore.unlisten(refresh);hideKeyboard();field.setText("");sheet.show(false)
-        terrain.inspect(null);terrain.rangeMarkers(emptyList())
+        terrain.inspect(null);terrain.rangeMarkers(emptyList());onLines(emptyList())
         if(byUser)onClosed()
     }
     /** Android's Back: a raised bar comes down a stop, then Back (or ×) as its arrow does. */
@@ -414,6 +416,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
     private fun render(){
         val list=CompareStore.items(activity)
         val any=list.isNotEmpty()
+        onLines(list.map{it.points})
         empty.visibility=if(any)View.GONE else View.VISIBLE
         for(v in listOf(chart,top,strip,clearButton))v.visibility=if(any)View.VISIBLE else View.GONE
         if(editing!=null&&list.none{it.id==editing}){editing=null;commit=null}

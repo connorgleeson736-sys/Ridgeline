@@ -306,6 +306,7 @@ class MainActivity:Activity(){
         compare.savedRoutes={planner.controller.state.records}
         compare.loadRoute={id,done->planner.controller.loadOther(id,done)}
         compare.onMapCover={planner.onMapCover(it)};compare.onMapInset={terrain.bottomInset=it}
+        compare.onLines={planner.highlightCompare(it)}
         // Its search: saved routes, DOC walks (their line read as their page reads it) and Te
         // Araroa sections. A walk with no line of its own opens its page instead.
         compare.search={query,near,routes->
