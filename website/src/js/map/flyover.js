@@ -15,7 +15,7 @@ const FORMATS = {
   square: { w: 1080, h: 1080, label: 'Square 1:1' },
   wide: { w: 1920, h: 1080, label: 'Wide 16:9' },
 };
-const PACES = { short: ['Short', 0.6], normal: ['Normal', 1], long: ['Long', 1.7] };
+const PACES = { slow: ['Slow', 1.7], normal: ['Normal', 1], fast: ['Fast', 0.6] };
 const FPS = 30;
 const LINE = 'rgb(255,201,74)'; // the map's selected line
 const FONT = getComputedStyle(document.documentElement).getPropertyValue('--font').trim() || 'system-ui, sans-serif';
@@ -122,45 +122,50 @@ const logoReady = new Promise((resolve) => { logo = new Image(); logo.onload = r
 function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 function fit(g, text, max) { if (g.measureText(text).width <= max) return text; let t = text; while (t.length > 1 && g.measureText(`${t}…`).width > max) t = t.slice(0, -1); return `${t.trimEnd()}…`; }
 
-function drawOverlay(g, W, H, { name, path, x, showStats, format }) {
+function drawOverlay(g, W, H, { name, path, x, showStats, showName, format }) {
   g.clearRect(0, 0, W, H);
   const u = Math.min(W, H) / 1080;
   // Clear of a story's own bars (Instagram's: about 250 px above, 340 below).
   const story = format === 'story';
-  const top = story ? 250 : 64 * u, bottom = story ? 330 : 64 * u, side = story ? 72 : 64 * u;
+  const top = story ? 250 : 64 * u, bottom = story ? 220 : 84 * u, side = story ? 72 : 64 * u;
   g.textBaseline = 'alphabetic';
   // Shade top and bottom so white text reads over snow and sky.
-  let grad = g.createLinearGradient(0, 0, 0, top + 230 * u);
-  grad.addColorStop(0, 'rgba(8,10,12,0.55)'); grad.addColorStop(1, 'rgba(8,10,12,0)');
-  g.fillStyle = grad; g.fillRect(0, 0, W, top + 230 * u);
+  let grad;
+  if (showName) {
+    grad = g.createLinearGradient(0, 0, 0, top + 230 * u);
+    grad.addColorStop(0, 'rgba(8,10,12,0.55)'); grad.addColorStop(1, 'rgba(8,10,12,0)');
+    g.fillStyle = grad; g.fillRect(0, 0, W, top + 230 * u);
+  }
   if (showStats) {
-    const fromY = H - bottom - 400 * u;
+    const fromY = H - bottom - 300 * u;
     grad = g.createLinearGradient(0, fromY, 0, H);
     grad.addColorStop(0, 'rgba(8,10,12,0)'); grad.addColorStop(0.45, 'rgba(8,10,12,0.5)'); grad.addColorStop(1, 'rgba(8,10,12,0.62)');
     g.fillStyle = grad; g.fillRect(0, fromY, W, H - fromY);
   }
   g.shadowColor = 'rgba(0,0,0,0.45)'; g.shadowBlur = 10 * u; g.shadowOffsetY = 2 * u;
   // The name, and the whole route's figures under it.
-  g.fillStyle = '#fff';
-  g.font = `700 ${56 * u}px ${FONT}`;
-  g.fillText(fit(g, name, W - 2 * side), side, top + 56 * u);
-  g.font = `500 ${30 * u}px ${FONT}`;
-  g.fillStyle = 'rgba(255,255,255,0.86)';
-  g.fillText(`${distance(path.L)} · ${height(path.up[path.up.length - 1])} climb · highest ${height(path.high)}`, side, top + 104 * u);
+  if (showName) {
+    g.fillStyle = '#fff';
+    g.font = `700 ${56 * u}px ${FONT}`;
+    g.fillText(fit(g, name || 'Route', W - 2 * side), side, top + 56 * u);
+    g.font = `500 ${30 * u}px ${FONT}`;
+    g.fillStyle = 'rgba(255,255,255,0.86)';
+    g.fillText(`${distance(path.L)} · ${height(path.up[path.up.length - 1])} climb · highest ${height(path.high)}`, side, top + 104 * u);
+  }
   if (showStats) {
     const a = path.at(x);
     // Live figures.
-    const y0 = H - bottom - 236 * u, colW = (W - 2 * side) / 3;
+    const ph = 116 * u, y0 = H - bottom - ph - 30 * u, colW = (W - 2 * side) / 3;
     [['Distance', distance(x)], ['Elevation', height(a.h)], ['Climb', height(a.up)]].forEach(([label, value], i) => {
       const cx = side + i * colW;
       g.font = `600 ${24 * u}px ${FONT}`; g.fillStyle = 'rgba(255,255,255,0.75)';
-      g.fillText(label.toUpperCase(), cx, y0 - 58 * u);
+      g.fillText(label.toUpperCase(), cx, y0 - 54 * u);
       g.font = `700 ${50 * u}px ${FONT}`; g.fillStyle = '#fff';
       g.fillText(value, cx, y0);
     });
     // The profile, filled to the dot.
     g.shadowColor = 'transparent';
-    const px = side, pw = W - 2 * side, py = y0 + 40 * u, ph = 150 * u;
+    const px = side, pw = W - 2 * side, py = y0 + 22 * u;
     const span = Math.max(30, path.high - path.low), Y = (hh) => py + ph - ((hh - path.low) / span) * ph * 0.92;
     const X = (dd) => px + (dd / path.L) * pw;
     const area = (to) => {
@@ -256,7 +261,7 @@ export async function openFlyover(ctx, { name, line }) {
   if (!line || line.length < 2) return;
   const main = ctx.map;
   name = name || 'Route';
-  let format = 'story', pace = 'normal', showStats = true;
+  let format = 'story', pace = 'normal', showStats = true, showName = true;
   let map = null, path = null, flight = null, update = null, t = 0, playing = false, raf = 0, exporting = null, closed = false;
 
   // ---- The panel ----
@@ -274,20 +279,27 @@ export async function openFlyover(ctx, { name, line }) {
     render(current);
     return row;
   };
-  const statsToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: true, onchange: (e) => { showStats = e.target.checked; draw(); } }), 'Stats');
+  const statsToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: true, onchange: (e) => { showStats = e.target.checked; draw(); } }), 'Show stats');
+  const nameToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: true, onchange: (e) => { showName = e.target.checked; title.disabled = !showName; draw(); } }), 'Show name');
+  // The name on the video: theirs to change (the route itself keeps its own).
+  const title = el('input', { class: 'fly-title', type: 'text', value: name, maxlength: 80, 'aria-label': 'Name on the video', placeholder: 'Name on the video', enterkeyhint: 'done',
+    oninput: () => { name = title.value.trim(); nameLabel.textContent = name || 'Route'; draw(); },
+    onkeydown: (e) => { if (e.key === 'Enter') title.blur(); e.stopPropagation(); } });
+  const nameLabel = el('span', { class: 'fly-name' }, name);
   const exportButton = el('button', { class: 'btn primary fly-export', type: 'button', disabled: true, onclick: () => exportVideo() }, 'Export video');
   const progress = el('div', { class: 'fly-progress', hidden: true }, el('div', { class: 'fly-bar' }, el('i')), el('span', {}, ''), el('button', { class: 'btn', type: 'button', onclick: () => { if (exporting) exporting.cancelled = true; } }, 'Cancel'));
   const result = el('div', { class: 'fly-result', hidden: true });
   const close = el('button', { class: 'close fly-close', type: 'button', 'aria-label': 'Close flyover', onclick: () => shut() }, '✕');
   const panel = el('div', { class: 'flyover', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Flyover: ${name}` },
-    el('header', { class: 'fly-head' }, el('h2', {}, 'Flyover'), el('span', { class: 'fly-name' }, name), close),
+    el('header', { class: 'fly-head' }, el('h2', {}, 'Flyover'), nameLabel, close),
     el('div', { class: 'fly-view' }, stage),
     el('div', { class: 'fly-controls' },
       el('div', { class: 'fly-transport' }, playButton, scrub, clock),
       el('div', { class: 'fly-options' },
         chips(FORMATS, format, (k) => { format = k; layout(); }, 'Video shape'),
-        chips(PACES, pace, (k) => { pace = k; rebuild(); }, 'Length'),
-        statsToggle),
+        chips(PACES, pace, (k) => { pace = k; rebuild(); }, 'Speed'),
+        nameToggle, statsToggle),
+      el('div', { class: 'fly-naming' }, title),
       el('div', { class: 'fly-actions' }, exportButton, progress, result)));
   document.body.append(panel);
   document.body.classList.add('fly-open');
@@ -319,7 +331,7 @@ export async function openFlyover(ctx, { name, line }) {
   function draw() {
     if (!path || !flight) return;
     const fr = flight.frame(t);
-    drawOverlay(hud.getContext('2d'), hud.width, hud.height, { name, path, x: fr.x, showStats, format });
+    drawOverlay(hud.getContext('2d'), hud.width, hud.height, { name, path, x: fr.x, showStats, showName, format });
   }
   function seek(time) {
     if (!flight) return;
@@ -408,7 +420,7 @@ export async function openFlyover(ctx, { name, line }) {
     const url = URL.createObjectURL(file);
     const mb = (file.size / 1e6).toFixed(1);
     const download = el('a', { class: 'btn', href: url, download: file.name }, `Download (${mb} MB)`);
-    const share = navigator.canShare?.({ files: [file] }) ? el('button', { class: 'btn primary', type: 'button', onclick: () => navigator.share({ files: [file], title: `${name} flyover` }).catch(() => {}) }, 'Share') : null;
+    const share = navigator.canShare?.({ files: [file] }) ? el('button', { class: 'btn primary', type: 'button', onclick: () => navigator.share({ files: [file], title: `${name || 'Route'} flyover` }).catch(() => {}) }, 'Share') : null;
     result.replaceChildren(...[share, download].filter(Boolean));
     result.hidden = false;
   }

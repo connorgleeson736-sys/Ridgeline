@@ -671,3 +671,8 @@ body.fly-open { overflow: hidden; }
 .flyover.exporting .fly-options, .flyover.exporting .fly-play, .flyover.exporting .fly-scrub { pointer-events: none; opacity: .45; }
 @media (max-width: 560px) { .fly-options { gap: 8px; } .fly-chips .chip { padding: 6px 10px; font-size: 12px; } }
 .flyover .btn.primary { background: rgb(255 201 74); border-color: rgb(255 201 74); color: rgb(22 24 28); font-weight: 600; }
+.fly-naming { display: flex; }
+.fly-title { flex: 1; max-width: 420px; min-height: 38px; padding: 0 12px; border-radius: 8px; border: 1px solid rgb(255 255 255 / 22%); background: rgb(255 255 255 / 8%); color: #fff; font: inherit; font-size: 14px; }
+.fly-title:focus { outline: 2px solid rgb(255 201 74); outline-offset: 1px; }
+.fly-title:disabled { opacity: .45; }
+.flyover.exporting .fly-naming { pointer-events: none; opacity: .45; }
