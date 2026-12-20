@@ -1,5 +1,10 @@
 // Small DOM, formatting and storage helpers for the map.
 
+/** The Flyover button for a sheet's actions: the flyover (flyover.js) loads on the first press. */
+export function flyoverButton(ctx, name, line) {
+  return el('button', { class: 'btn', type: 'button', onclick: () => import('./flyover.js').then((m) => m.openFlyover(ctx, { name, line })) }, 'Flyover');
+}
+
 /** Create an element: el('div', { class: 'x', onclick }, child, 'text', …). */
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);

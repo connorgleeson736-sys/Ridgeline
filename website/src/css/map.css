@@ -633,3 +633,41 @@ body.promo .app-cta { display: none !important; }
 .near-mark.hot { min-width: 30px; height: 30px; border-radius: 15px; font-size: 14px; line-height: 26px; background: var(--orange, #e03e2d); z-index: 1; }
 .near-mark[hidden] { display: none; }
 body.promo .near-marks { display: none; }
+
+/* ---- Flyover (js/map/flyover.js): a full-screen player over the map ---- */
+body.fly-open { overflow: hidden; }
+.flyover { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: rgb(14 16 19); color: #fff; padding: max(10px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom)); }
+.fly-head { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.fly-head h2 { font-size: 16px; font-weight: 700; margin: 0; }
+.fly-name { color: rgb(255 255 255 / 66%); font-size: 13px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fly-close { background: rgb(255 255 255 / 12%); color: #fff; border: 0; width: 36px; height: 36px; border-radius: 50%; font-size: 15px; cursor: pointer; }
+.fly-close:hover { background: rgb(255 255 255 / 20%); }
+.fly-view { position: relative; flex: 1; min-height: 0; margin: 8px 0; }
+.fly-stage { position: absolute; left: 50%; top: 50%; transform-origin: center; border-radius: 14px; overflow: hidden; background: #1d2024; box-shadow: 0 10px 40px rgb(0 0 0 / 45%); }
+.fly-map, .fly-hud { position: absolute; inset: 0; width: 100%; height: 100%; }
+.fly-hud { pointer-events: none; }
+.fly-status { position: absolute; inset: auto 0 45% 0; text-align: center; margin: 0; font-size: 16px; color: rgb(255 255 255 / 85%); }
+.fly-controls { display: grid; gap: 10px; max-width: 760px; width: 100%; margin: 0 auto; }
+.fly-transport { display: flex; align-items: center; gap: 12px; }
+.fly-play { width: 44px; height: 44px; border-radius: 50%; border: 0; background: #fff; cursor: pointer; flex: none; position: relative; }
+.fly-play::before { content: ''; position: absolute; left: 17px; top: 13px; border-style: solid; border-width: 9px 0 9px 14px; border-color: transparent transparent transparent rgb(22 24 28); }
+.fly-play.on::before { left: 15px; top: 14px; width: 4px; height: 16px; border: 0; background: rgb(22 24 28); box-shadow: 9px 0 0 rgb(22 24 28); }
+.fly-play:disabled { opacity: .4; cursor: default; }
+.fly-scrub { flex: 1; accent-color: rgb(255 201 74); }
+.fly-time { font-variant-numeric: tabular-nums; font-size: 12px; color: rgb(255 255 255 / 70%); min-width: 76px; text-align: right; }
+.fly-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.fly-chips { display: flex; gap: 6px; }
+.fly-chips .chip { border: 1px solid rgb(255 255 255 / 22%); background: transparent; color: #fff; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.fly-chips .chip[aria-pressed="true"] { background: #fff; color: rgb(22 24 28); border-color: #fff; font-weight: 600; }
+.fly-toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.fly-toggle input { accent-color: rgb(255 201 74); width: 16px; height: 16px; }
+.fly-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.fly-actions .btn { min-height: 40px; }
+.fly-progress { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 240px; font-size: 13px; }
+.fly-progress[hidden], .fly-result[hidden] { display: none; }
+.fly-bar { flex: 1; height: 6px; border-radius: 3px; background: rgb(255 255 255 / 18%); overflow: hidden; }
+.fly-bar i { display: block; height: 100%; width: 0; background: rgb(255 201 74); transition: width .2s; }
+.fly-result { display: flex; gap: 10px; }
+.flyover.exporting .fly-options, .flyover.exporting .fly-play, .flyover.exporting .fly-scrub { pointer-events: none; opacity: .45; }
+@media (max-width: 560px) { .fly-options { gap: 8px; } .fly-chips .chip { padding: 6px 10px; font-size: 12px; } }
+.flyover .btn.primary { background: rgb(255 201 74); border-color: rgb(255 201 74); color: rgb(22 24 28); font-weight: 600; }

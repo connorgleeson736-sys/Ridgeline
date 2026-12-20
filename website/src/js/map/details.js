@@ -1,7 +1,7 @@
 // What a tap opens: a DOC walk's summary, a track, a hut or hunting areas.
 // The walk summary follows the app's: DOC's own line walked as DOC describes it
 // (DocRoute), its elevation profile and the huts along it.
-import { el, icon, distance, height, escape, offlineInApp } from './ui.js';
+import { el, icon, distance, height, escape, offlineInApp, flyoverButton } from './ui.js';
 import { Chart, stats } from './chart.js';
 import { foodBadge } from './food.js';
 import { route as docRoute, stated } from '../core/docroute.js';
@@ -233,7 +233,7 @@ export function openWalk(ctx, guid, { push = false } = {}) {
         // The weather, folded first among them (weather.js), once the profile has its heights.
         sectionsBox.prepend(weatherSlot);
         const actions = el('div', { class: 'sheet-actions' });
-        if (line.length >= 2) actions.append(el('button', { class: 'btn', type: 'button', onclick: () => ctx.planner.fromLine(name, line) }, 'Save as route'),
+        if (line.length >= 2) actions.append(flyoverButton(ctx, name, line), el('button', { class: 'btn', type: 'button', onclick: () => ctx.planner.fromLine(name, line) }, 'Save as route'),
           el('button', { class: 'btn', type: 'button', onclick: () => offlineInApp(name) }, 'Download for offline'));
         const link = docLink(info?.page || ctx.overlays.infos()[guid]?.page, 'DOC page ↗');
         if (link) actions.append(link);
@@ -310,6 +310,7 @@ export function openTrack(ctx, name, tapped, pieces, { push = false, walk = null
         extra.append(el('p', { class: 'fine' }, DOC_NOTE));
       }).catch(() => {});
       body.append(el('div', { class: 'sheet-actions' }, ...[
+        line.length >= 2 ? flyoverButton(ctx, name || 'Track', line) : null,
         line.length >= 2 ? el('button', { class: 'btn', type: 'button', onclick: () => ctx.planner.fromLine(name || 'Track', line) }, 'Save as route') : null,
         line.length >= 2 ? el('button', { class: 'btn', type: 'button', onclick: () => offlineInApp(name) }, 'Download for offline') : null,
       ].filter(Boolean)), ...[teAraroaLinks(ctx, line)].filter(Boolean));
@@ -432,6 +433,7 @@ function sectionPanel(ctx, d, s, { at = null, walk = null, fromList = false } = 
         });
         const walkName = walk && ctx.overlays.infos()[walk]?.name;
         body.append(el('div', { class: 'sheet-actions' }, ...[
+          line.length >= 2 ? flyoverButton(ctx, `Te Araroa: ${s.name}`, line) : null,
           line.length >= 2 ? el('button', { class: 'btn', type: 'button', onclick: () => ctx.planner.fromLine(`Te Araroa: ${s.name}`, line) }, 'Save as route') : null,
           walkName ? el('button', { class: 'btn', type: 'button', onclick: () => ctx.openWalk(walk) }, `DOC: ${walkName}`) : null,
           !fromList ? el('button', { class: 'btn', type: 'button', onclick: () => openTeAraroa(ctx, null) }, 'All sections') : null,
