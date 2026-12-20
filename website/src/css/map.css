@@ -727,7 +727,7 @@ body.fly-live-open .popup-cover, body.fly-open .popup-cover { z-index: 1100; }
 .sheet .compare-wrap, .side-panel .compare-wrap { height: 230px; margin-top: 0; }
 .compare-chart { touch-action: pan-y; }
 .compare-rows { display: grid; gap: 6px; margin: 6px 0 4px; }
-.compare-row { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.compare-row { border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
 .compare-row.open { border-color: var(--muted); }
 .compare-head { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto auto; grid-template-areas: "dot name more x" "nums nums nums nums"; gap: 2px 8px; align-items: center; padding: 4px 4px 6px 10px; cursor: pointer; border-radius: 10px; }
 .compare-head:hover .compare-name { text-decoration: underline; text-decoration-color: var(--line); }

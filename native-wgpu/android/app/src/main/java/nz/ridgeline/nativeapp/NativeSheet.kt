@@ -8,7 +8,7 @@ import kotlin.math.*
  * only), compact (stats and tools) and expanded (the chart too). It slides to a stop and a
  * fling carries it on; only the × closes it. The map keeps its size: the bar lies over it
  * and the map's controls ride its top edge. */
-internal class NativeSheet(private val root:FrameLayout,private val map:FrameLayout) {
+internal class NativeSheet(private val root:FrameLayout,private val map:FrameLayout,private val what:String="route") {
     private val context=root.context
     /** Vertical drags that start on the top of the sheet (grip, route name and
      * stats) move it too, not only the thin grip, which was easy to miss. */
@@ -41,7 +41,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     }
     val content=NativeUi.column(context).apply{setPadding(dp(16),0,dp(16),dp(8))}
     private val scroll by lazy{ScrollView(context).apply{isFillViewport=true;addView(content)}}
-    private val grip=FrameLayout(context).apply{contentDescription="Resize route panel";isClickable=true;isFocusable=true}
+    private val grip=FrameLayout(context).apply{contentDescription="Resize $what panel";isClickable=true;isFocusable=true}
     /** The route's "Saving…" / "✓ Saved": small, before the × on the grip row. */
     val status=android.widget.TextView(context).apply{textSize=12f;maxLines=1;gravity=Gravity.CENTER_VERTICAL;visibility=View.GONE
         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
@@ -64,7 +64,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     private val backArrow=NativeUi.backLabel(context,""){val back=onBack;onBack=null;placeBack();back?.invoke()}.apply{visibility=View.GONE;contentDescription="Back to offline maps"}
     private var onBack:(()->Unit)?=null
     /** Shows Back to [again] while this route is up (cleared when the sheet closes). */
-    fun backTo(again:()->Unit){onBack=again;placeBack()}
+    fun backTo(description:String="Back to offline maps",again:()->Unit){onBack=again;backArrow.contentDescription=description;placeBack()}
     private fun placeBack(){
         val v=if(onBack!=null)View.VISIBLE else View.GONE
         if(backArrow.visibility!=v){backArrow.visibility=v;placeHeader()}
@@ -84,7 +84,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     init{
         // The handle sits at the top; the name, status and × share the row below it.
         grip.addView(View(context).apply{background=NativeUi.background(context,NativeUi.grip,3)},FrameLayout.LayoutParams(dp(32),dp(4),Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply{topMargin=dp(HANDLE_TOP_DP)})
-        grip.addView(NativeUi.button(context,"×"){onClose()}.apply{contentDescription="Close route";background=null;textSize=19f;setPadding(0,0,0,0)},FrameLayout.LayoutParams(dp(46),dp(ROW_DP),Gravity.END or Gravity.BOTTOM))
+        grip.addView(NativeUi.button(context,"×"){onClose()}.apply{contentDescription="Close $what";background=null;textSize=19f;setPadding(0,0,0,0)},FrameLayout.LayoutParams(dp(46),dp(ROW_DP),Gravity.END or Gravity.BOTTOM))
         panel.addView(grip,LinearLayout.LayoutParams(-1,dp(GRIP_DP)))
         grip.addView(title,FrameLayout.LayoutParams(-1,dp(ROW_DP),Gravity.START or Gravity.BOTTOM).apply{marginStart=dp(16)})
         grip.addView(backArrow,FrameLayout.LayoutParams(-2,dp(ROW_DP),Gravity.START or Gravity.BOTTOM))
@@ -200,7 +200,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         val st=stops();val target=st[level].toFloat();val from=shown()
         if(map.layoutParams.height!=-1)map.layoutParams=map.layoutParams.apply{height=-1}
         onInset(target.toInt())
-        grip.contentDescription="Resize route panel · ${when(level){2->"expanded";1->"compact";else->"lowered"}}"
+        grip.contentDescription="Resize $what panel · ${when(level){2->"expanded";1->"compact";else->"lowered"}}"
         placeHeader()
         lowStop(level==0)
         fun go(translation:Float,end:()->Unit={}){

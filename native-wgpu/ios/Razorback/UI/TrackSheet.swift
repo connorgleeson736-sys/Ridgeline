@@ -465,6 +465,11 @@ final class TrackSheet: NSObject {
         return (lineNow, { [weak self] in self?.restoring = true; self?.keepView = true; again() })
     }
     /// Back (top left) to [again], outside the sheet: the route this page was opened over.
+    /// How to bring back the page shown now (any page), framed again; nil when none is up.
+    func pageAgain() -> (() -> Void)? {
+        guard visible, let again = current else { return nil }
+        return { [weak self] in self?.restoring = true; self?.keepView = false; again() }
+    }
     func backTo(_ label: String = "Route", _ again: @escaping () -> Void) {
         stack.insert((label, { [weak self] in self?.restoring = false; self?.keepView = false; self?.hide(); again() }), at: 0); returnTo = nil
         NativeUi.back(backButton, "", to: stack.last?.0 ?? ""); backButton.isHidden = false; spaceBack()

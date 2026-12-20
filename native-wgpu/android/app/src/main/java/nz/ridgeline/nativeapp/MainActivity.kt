@@ -21,6 +21,8 @@ class MainActivity:Activity(){
     private lateinit var offlineUi:OfflineUi
     private lateinit var layersUi:LayersUi
     private var comparePanel:ComparePanel?=null
+    /** Compare opening over a track: the track's closing leaves a route under it put away. */
+    private var compareOpening=false
     private lateinit var mapLayers:MapLayers
     private lateinit var field:FieldUi
     private var capture:CaptureMode?=null
@@ -138,18 +140,19 @@ class MainActivity:Activity(){
             offlineUi.openTeAraroa(slug,name){if(slug!=null)trackSheet.showTaSection(slug)else trackSheet.showTeAraroa()}}
         trackSheet.onOpenTrackOffline={line,title->trackSheet.hide();layersUi.dismiss();offlineUi.paintTrack(line,title)}
         // One bottom bar at a time: a track, a route or an offline page opening closes the others.
-        offlineUi.onOpened={trackSheet.hide();planner.closeRoute();if(::field.isInitialized)field.hide()}
+        offlineUi.onOpened={comparePanel?.hide(false);trackSheet.hide();planner.closeRoute();if(::field.isInitialized)field.hide()}
         // A track or hut tapped over an open route: the route stays open and drawn; the
         // track's × (or Back, top left) returns to it.
         // One opened over an offline page (a track, waypoint or route tapped by mistake): Back
         // (top left) returns to the page with what was painted still there.
-        trackSheet.onShown={val offline=offlineUi.detour();if(::field.isInitialized)field.hide()
+        trackSheet.onShown={comparePanel?.hide(false);val offline=offlineUi.detour();if(::field.isInitialized)field.hide()
             if(offline!=null)trackSheet.backTo("Offline maps",offline) else if(planner.parkRoute())trackSheet.backTo{}}
-        planner.onRouteSheet={trackSheet.hide();val offline=offlineUi.detour();if(::field.isInitialized)field.hide()
-            if(offline!=null)planner.sheet.backTo(offline)}
+        planner.onRouteSheet={comparePanel?.hide(false);trackSheet.hide();val offline=offlineUi.detour();if(::field.isInitialized)field.hide()
+            if(offline!=null)planner.sheet.backTo(again=offline)}
         loader.powerSaving=terrain.powerSaving
         trackSheet.onLine={line,part->planner.highlightTrack(line,part)}
-        trackSheet.onClosed={planner.returnToRoute();planner.relayout()}
+        // Not while Compare is up: the route Compare was opened over stays put away under it.
+        trackSheet.onClosed={if(comparePanel?.showing!=true&&!compareOpening)planner.returnToRoute();planner.relayout()}
         trackSheet.onPoint={terrain.inspect(it)}
         trackSheet.onRange={terrain.rangeMarkers(it)}
         trackSheet.mapLine={name,at,callback->mapLayers.trackLine(name,at,callback)}
@@ -250,7 +253,7 @@ class MainActivity:Activity(){
         // A waypoint tapped over a route (or a waypoint being added to it): the route stays open
         // and drawn, its sheet put away; × or Back (top left) returns to it.
         // A waypoint tapped from a track: the track stays drawn, and × or Back returns to its page.
-        field.onShown={val track=trackSheet.trackShown()
+        field.onShown={comparePanel?.hide(false);val track=trackSheet.trackShown()
             trackSheet.hide();val offline=offlineUi.detour();layersUi.dismiss()
             val parked=planner.parkRoute()
             if(offline!=null){if(!field.backTo(offline))offlineUi.dropParked()}
@@ -296,16 +299,27 @@ class MainActivity:Activity(){
         mapHost.addView(MapControls.iconButton(this,MapControls.LayersIcon(this),"Map layers"){planner.dismissDrawer();layersUi.show()},FrameLayout.LayoutParams(dp(34),dp(34),Gravity.TOP or Gravity.END).apply{marginEnd=dp(10);topMargin=dp(52)})
         // Compare: the elevation of tracks, walks and routes on one scale (Compare.kt); its map
         // button sits under Layers while anything is compared.
-        val compare=ComparePanel(this,root,loader,terrain).also{comparePanel=it}
+        val compare=ComparePanel(this,root,mapHost,loader,terrain).also{comparePanel=it}
         compare.savedRoutes={planner.controller.state.records}
         compare.loadRoute={id,done->planner.controller.loadOther(id,done)}
-        fun openCompare(){layersUi.dismiss();planner.dismissDrawer();compare.show()}
+        compare.onMapCover={planner.onMapCover(it)};compare.onMapInset={terrain.bottomInset=it}
+        // Its × brings back a route it was opened over (as a track's × does).
+        compare.onClosed={planner.returnToRoute();planner.relayout()}
+        // Compare takes the place of the page it was opened from; its Back returns there.
+        fun openCompare(){layersUi.dismiss();planner.dismissDrawer()
+            if(compare.showing){compare.show(null);return}
+            var back:(()->Unit)?=trackSheet.pageAgain()
+            if(trackSheet.visible){compareOpening=true;try{trackSheet.hide()}finally{compareOpening=false}}
+            if(planner.parkRoute()&&back==null)back={planner.returnToRoute();planner.relayout()}
+            if(back==null)back=offlineUi.detour()
+            if(::field.isInitialized)field.hide()
+            compare.show(back)}
         fun addCompare(name:String,kind:String,line:List<Coordinate>,range:Pair<Double,Double>?){
             if(line.size<2)return
             val result=CompareStore.add(this,name,kind,line,range);compare.added(result);openCompare()}
         trackSheet.onCompare={name,kind,line,range->addCompare(name,kind,line,range)}
         planner.onCompare={name,line,range->addCompare(name,"Route",line,range)}
-        mapHost.addView(CompareMapButton(this){openCompare()},FrameLayout.LayoutParams(dp(34),dp(34),Gravity.TOP or Gravity.END).apply{marginEnd=dp(10);topMargin=dp(94)})
+        mapHost.addView(CompareMapButton(this){openCompare()},FrameLayout.LayoutParams(dp(34+CompareMapButton.OVERHANG),dp(34+CompareMapButton.OVERHANG),Gravity.TOP or Gravity.END).apply{marginEnd=dp(10-CompareMapButton.OVERHANG);topMargin=dp(94-CompareMapButton.OVERHANG)})
         // Keep the scale bar, "i" and credits clear of the route sheet's top edge; the scale
         // bar is hidden with a sheet at its full stop (over 70% of the map).
         // They ride on the sheet's top edge as it moves (a translation: no relayout).

@@ -33,6 +33,8 @@ final class MapViewController: UIViewController {
     private var trackSheet: TrackSheet!
     private var planner: PlannerUi?
     private var comparePanel: ComparePanel?
+    /// Compare opening over a track: the track's closing leaves a route under it put away.
+    private var compareOpening = false
     /// A track kept drawn under a waypoint opened from it.
     private var keptTrack = false
     private var offlineUi: OfflineUi!
@@ -117,14 +119,30 @@ final class MapViewController: UIViewController {
         let compare = ComparePanel(root, terrain.loader, terrain); comparePanel = compare
         compare.savedRoutes = { [weak self] in self?.planner?.controller.state.records ?? [] }
         compare.loadRoute = { [weak self] id, done in if let c = self?.planner?.controller { c.loadOther(id, done) } else { done(nil) } }
-        let openCompare = { [weak self, weak compare] in self?.layersUi.dismiss(); self?.planner?.dismissDrawer(); compare?.show() }
+        compare.onMapCover = { [weak self] in self?.mapCover($0, strip: true) }
+        compare.onMapInset = { [weak self] inset in guard let self = self else { return }; self.terrain.bottomInset = Int(Double(self.belowSafeArea(inset)) * self.terrain.pixelScaleValue) }
+        // Its × brings back a route it was opened over (as a track's × does).
+        compare.onClosed = { [weak self] in self?.planner?.returnToRoute(); self?.planner?.relayout() }
+        // Compare takes the place of the page it was opened from; its Back returns there.
+        let openCompare = { [weak self, weak compare] in
+            guard let self = self, let compare = compare else { return }
+            self.layersUi.dismiss(); self.planner?.dismissDrawer()
+            if compare.showing { compare.show(nil); return }
+            var back = self.trackSheet.pageAgain()
+            if self.trackSheet.visible { self.compareOpening = true; self.trackSheet.hide(); self.compareOpening = false }
+            if self.planner?.parkRoute() == true && back == nil { back = { [weak self] in self?.planner?.returnToRoute(); self?.planner?.relayout() } }
+            if back == nil { back = self.offlineUi?.detour() }
+            self.field?.hide()
+            compare.show(back)
+        }
         let addCompare = { [weak compare] (name: String, kind: String, line: [Coordinate], range: (Double, Double)?) in
             guard line.count >= 2 else { return }
             compare?.added(CompareStore.add(name, kind, line, range)); openCompare()
         }
         trackSheet.onCompare = { name, kind, line, range in addCompare(name, kind, line, range) }
         planner?.onCompare = { name, line, range in addCompare(name, "Route", line, range) }
-        mapHost.pin(CompareMapButton { openCompare() }, top: 94, trailing: 10, width: 34, height: 34)
+        let o = CompareMapButton.OVERHANG
+        mapHost.pin(CompareMapButton { openCompare() }, top: 94 - o, trailing: 10 - o, width: 34 + o, height: 34 + o)
         terrain.onTeAraroa = { [weak self] t in self?.trackSheet.teAraroa = t }
         // Offline maps: the paint and region bar, saved regions in the drawer, Te Araroa.
         Weather.setUp()
@@ -150,7 +168,7 @@ final class MapViewController: UIViewController {
             self.trackSheet.hide(); self.layersUi.dismiss(); offline?.paintTrack(line, title)
         }
         // One bottom bar at a time: a track, a route or an offline page opening closes the others.
-        offline.onOpened = { [weak self] in self?.trackSheet.hide(); self?.planner?.closeRoute(); self?.field?.hide() }
+        offline.onOpened = { [weak self] in self?.comparePanel?.hide(byUser: false); self?.trackSheet.hide(); self?.planner?.closeRoute(); self?.field?.hide() }
         // Offline bars move the map and its controls as the route and track bars do.
         offline.onCover = { [weak self] cover in self?.mapCover(cover) }
         offline.onInset = { [weak self] inset in guard let terrain = self?.terrain else { return }; terrain.bottomInset = Int(Double(inset) * terrain.pixelScaleValue) }
@@ -160,12 +178,13 @@ final class MapViewController: UIViewController {
         // One opened over an offline page (a track, waypoint or route tapped by mistake): Back
         // (top left) returns to the page with what was painted still there.
         trackSheet.onShown = { [weak self, weak offline] in
+            self?.comparePanel?.hide(byUser: false)
             let back = offline?.detour(); self?.field?.hide()
             if let back = back { self?.trackSheet.backTo("Offline maps", back) }
             else if self?.planner?.parkRoute() == true { self?.trackSheet.backTo {} }
         }
         planner?.onRouteSheet = { [weak self, weak offline] in
-            self?.trackSheet.hide(); let back = offline?.detour(); self?.field?.hide()
+            self?.comparePanel?.hide(byUser: false); self?.trackSheet.hide(); let back = offline?.detour(); self?.field?.hide()
             if let back = back { self?.planner?.sheet.backTo(back) }
         }
         trackSheet.onOfflineDownload = { [weak offline] title, cells, base, extra, profiles, progress, done in
@@ -180,6 +199,7 @@ final class MapViewController: UIViewController {
             let field = FieldUi(root, mapHost, terrain, planner); self.field = field
             // A waypoint for a route keeps the route drawn; one tapped over a route has Back to it.
             field.onShown = { [weak self, weak offline, weak field] in
+                self?.comparePanel?.hide(byUser: false)
                 guard let self = self else { return }
                 let track = self.trackSheet.trackShown()
                 self.trackSheet.hide(); let back = offline?.detour(); self.layersUi.dismiss()
@@ -273,7 +293,11 @@ final class MapViewController: UIViewController {
         planner.onMapCover = { [weak self] in self?.mapCover($0, strip: true) }
         planner.onMapInset = { [weak self] in guard let self = self else { return }; terrain.bottomInset = Int(Double(self.belowSafeArea($0)) * terrain.pixelScaleValue) }
         sheet.onLine = { line, part in planner.highlightTrack(line, part) }
-        sheet.onClosed = { [weak planner] in planner?.returnToRoute(); planner?.relayout() }
+        // Not while Compare is up: the route Compare was opened over stays put away under it.
+        sheet.onClosed = { [weak self, weak planner] in
+            if self?.comparePanel?.showing != true && self?.compareOpening != true { planner?.returnToRoute() }
+            planner?.relayout()
+        }
         sheet.saveRoute = { name, line in sheet.hide(); planner.importLine(name, line) }
         if let layers = terrain.layers {
             planner.hutAt = { x, y in layers.hutAt(x, y) }

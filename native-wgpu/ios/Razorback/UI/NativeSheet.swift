@@ -25,7 +25,11 @@ final class NativeSheet: NSObject {
     private var titleStart: NSLayoutConstraint?
     private var onBack: (() -> Void)?
     /// Shows Back to [again] while this route is up (cleared when the sheet closes).
-    func backTo(_ again: @escaping () -> Void) { onBack = again; placeBack() }
+    func backTo(_ again: @escaping () -> Void) { backTo("offline maps", again) }
+    /// Back to [again], read out as "Back to [page]".
+    func backTo(_ page: String, _ again: @escaping () -> Void) { onBack = again; backArrow.accessibilityLabel = "Back to \(page)"; placeBack() }
+    /// What the bar holds, in its controls' spoken names ("Close route").
+    private let what: String
     private func placeBack() {
         backArrow.isHidden = onBack == nil
         titleStart?.constant = onBack == nil ? 16 : 44
@@ -61,8 +65,8 @@ final class NativeSheet: NSObject {
     private static let PEEK_RAISE: CGFloat = GRIP_DP - 18
     func lowered() -> Bool { level == 0 }
 
-    init(_ root: UIView) {
-        self.root = root
+    init(_ root: UIView, what: String = "route") {
+        self.root = root; self.what = what
         super.init()
         panel.backgroundColor = NativeUi.paper; panel.layer.cornerRadius = 20; panel.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         panel.elevate(12); panel.isHidden = true
@@ -71,7 +75,7 @@ final class NativeSheet: NSObject {
         // The handle sits at the top; the name, status and × share the row below it.
         grip.pin(bar, top: NativeSheet.HANDLE_TOP, width: 32, height: 4, centerX: true)
         close.setTitle("×", for: .normal); close.titleLabel?.font = NativeUi.buttonFont(19); close.setTitleColor(NativeUi.ink, for: .normal)
-        close.accessibilityLabel = "Close route"; close.action = { [weak self] in self?.onClose() }
+        close.accessibilityLabel = "Close \(what)"; close.action = { [weak self] in self?.onClose() }
         grip.pin(close, bottom: 0, trailing: 0, width: 46, height: NativeSheet.ROW_DP)
         grip.isAccessibilityElement = true; grip.accessibilityTraits = .button
         panel.pin(grip, top: 0, leading: 0, trailing: 0, height: NativeSheet.GRIP_DP)
@@ -237,7 +241,7 @@ final class NativeSheet: NSObject {
                               title.trailingAnchor.constraint(lessThanOrEqualTo: status.leadingAnchor, constant: -8)]
             NSLayoutConstraint.activate(lowConstraints)
         }
-        grip.accessibilityLabel = (titled ? "\(titleName ?? ""). " : "") + "Resize route panel · " + (level == 2 ? "expanded" : level == 1 ? "compact" : "lowered")
+        grip.accessibilityLabel = (titled ? "\(titleName ?? ""). " : "") + "Resize \(what) panel · " + (level == 2 ? "expanded" : level == 1 ? "compact" : "lowered")
     }
     private var titleName: String?
     /// Sets the name; blank or the default shows a grey "Untitled route".

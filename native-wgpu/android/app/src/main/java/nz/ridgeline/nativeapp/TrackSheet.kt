@@ -432,6 +432,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         current=again;currentIsHut=hut;currentLabel=label;currentTa=ta;taBack=false
         backButton.text="";backButton.contentDescription="Back to ${stack.lastOrNull()?.first.orEmpty()}";backButton.visibility=if(stack.isEmpty())View.GONE else View.VISIBLE;spaceBack()
     }
+    /** How to bring back the page shown now (any page), framed again; null when none is up. */
+    fun pageAgain():(()->Unit)?{val again=current;if(!visible||again==null)return null;return {restoring=true;keepView=false;again()}}
     /** The track or walk shown now (not a hut or Te Araroa page): its line, and how to come
      * back to its page with the map left where it is. Null when none is up. */
     fun trackShown():Pair<List<Coordinate>,()->Unit>?{
