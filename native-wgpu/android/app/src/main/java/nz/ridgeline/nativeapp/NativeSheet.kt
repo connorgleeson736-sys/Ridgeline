@@ -69,8 +69,11 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         val v=if(onBack!=null)View.VISIBLE else View.GONE
         if(backArrow.visibility!=v){backArrow.visibility=v;placeHeader()}
     }
-    /** 0 peek, 1 compact, 2 expanded. */
+    /** 0 peek, 1 compact, 2 expanded (3 full height, with [tallStop]). */
     private var level=1
+    /** A fourth stop near the top of the screen (the compare bar: room for its list and search over the keyboard). */
+    var tallStop=false
+    private fun topLevel()=if(tallStop)3 else 2
     private var startY=0f;private var startLevel=0;private var dragging=false;private var sliding=false
     private val tracker=SheetMotion.Tracker()
     private var visible=false
@@ -116,12 +119,12 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         // Pulled up from the lowest stop: the name and stats come back as it rises.
         if(level==0)lowStop(false)
         // Laid out at the tallest stop while dragged, slid down to where it was.
-        val top=stops()[2];height(top);panel.translationY=top-now
+        val top=stops().last();height(top);panel.translationY=top-now
     }
     private fun drag(rawY:Float){
         if(!dragging)return
         tracker.add(rawY)
-        val st=stops();val top=st[2]
+        val st=stops();val top=st.last()
         panel.translationY=(top-(st[startLevel]+startY-rawY)).coerceIn(0f,(top-st[0]).toFloat());cover()
     }
     /** [moved]: a drag from the sheet body (always a drag, never a tap). */
@@ -173,13 +176,17 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     private fun stops():IntArray{val h=(root.height-root.paddingTop-root.paddingBottom).takeIf{it>0}?:context.resources.displayMetrics.heightPixels
         // At least the stats and tools as laid out (larger phone fonts), at most half the screen.
         val compact=min(max(dp(COMPACT_DP),dp(GRIP_DP)+compactContent()),(h*.5).toInt())
-        return intArrayOf(peekContent()?.let{dp(GRIP_DP-PEEK_RAISE_DP)+it}?:dp(SheetMotion.STRIP_DP),compact,min(h-dp(80),max(compact+dp(80),(h*.64).toInt())))}
-    fun expanded()=level==2
+        val expanded=min(h-dp(80),max(compact+dp(80),(h*.64).toInt()))
+        val peek=peekContent()?.let{dp(GRIP_DP-PEEK_RAISE_DP)+it}?:dp(SheetMotion.STRIP_DP)
+        return if(tallStop)intArrayOf(peek,compact,expanded,max(expanded+dp(24),h-dp(TALL_GAP_DP))) else intArrayOf(peek,compact,expanded)}
+    fun expanded()=level>=2
+    /** At the full-height stop ([tallStop]). */
+    fun tall()=tallStop&&level==3
     fun lowered()=level==0
     /** Applies the current stop again (map size and cover). */
     fun refresh()=settle(level,false)
     /** Back: a raised bar comes down a stop first (as the track bar). */
-    fun lower():Boolean{if(!visible||level<2)return false;settle(1);return true}
+    fun lower():Boolean{if(!visible||level<2)return false;settle(level-1);return true}
     fun show(value:Boolean){
         if(visible==value)return
         visible=value
@@ -195,12 +202,12 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         }
     }
     fun settle(next:Int,animate:Boolean=true){
-        level=next.coerceIn(0,2)
+        level=next.coerceIn(0,topLevel())
         if(!visible)return
         val st=stops();val target=st[level].toFloat();val from=shown()
         if(map.layoutParams.height!=-1)map.layoutParams=map.layoutParams.apply{height=-1}
         onInset(target.toInt())
-        grip.contentDescription="Resize $what panel · ${when(level){2->"expanded";1->"compact";else->"lowered"}}"
+        grip.contentDescription="Resize $what panel · ${when(level){3->"full height";2->"expanded";1->"compact";else->"lowered"}}"
         placeHeader()
         lowStop(level==0)
         fun go(translation:Float,end:()->Unit={}){
@@ -208,13 +215,15 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
             sliding=true;SheetMotion.slide(panel,translation,update={cover()}){sliding=false;end()}
         }
         // Below expanded the bar is laid out compact; the peek is compact slid down to the name row.
-        val rest=st[1]-target
-        if(level==2){
+        // Expanded and full height are laid out at their own height.
+        val lay=if(level>=2)st[level] else st[1]
+        val rest=lay-target;val now=level
+        if(laidOut()>lay&&from>target+1){
+            // Down from a taller stop: slid down while still tall, then laid out at this stop.
+            go(laidOut()-target){if(!dragging&&(level==now||(now<2&&level<2))){height(lay);panel.translationY=rest;onSnap(level>=2);cover()}}
+        }else if(level>=2){
             // Up to expanded: laid out tall at once (the chart shows), slid up from where it was.
-            height(st[2]);onSnap(true);panel.translationY=st[2]-from;go(0f)
-        }else if(laidOut()>st[1]&&from>target+1){
-            // Down from expanded: slid down while still tall, then laid out compact.
-            go(laidOut()-target){if(!dragging&&level<2){height(st[1]);panel.translationY=rest;onSnap(false);cover()}}
+            height(lay);onSnap(true);panel.translationY=lay-from;go(0f)
         }else{
             // Compact or peek: laid out compact, slid into place.
             height(st[1]);onSnap(false);panel.translationY=st[1]-from;go(rest)
@@ -235,6 +244,8 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         title.contentDescription="$titleName. Rename route"
     }
     companion object{
+        /** The map left above the full-height stop. */
+        const val TALL_GAP_DP=56
         /** Compact stop: grip, stats and tools. */
         const val COMPACT_DP=132
         /** Top of the sheet that drags it: grip, route name and stats. */

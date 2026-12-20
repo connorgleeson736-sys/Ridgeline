@@ -96,6 +96,8 @@ final class CompareChartView: UIView {
     private var v0 = 0.0, v1 = 0.0
     private var touches: [UITouch] = []
     private var pinching = false, anchorA = 0.0, anchorB = 0.0, lastTapAt = 0.0, lastTapX: CGFloat = 0
+    /// A drag is the graph's once it moves sideways; up or down it scrolls the bar (the scroll takes it).
+    private var downAt: CGPoint = .zero, held = false
     private var left: CGFloat { 44 }
     private var right: CGFloat { max(left + 1, bounds.width - 12) }
     private var top: CGFloat { 22 }
@@ -209,16 +211,15 @@ final class CompareChartView: UIView {
         }
     }
     private func inspect(_ d: Double?) { cursor = d; onInspect(d); setNeedsDisplay() }
-    // ---- Touch: the page does not scroll while the chart is touched ----
+    // ---- Touch: a sideways drag reads the chart (the page holds still); up or down scrolls the page ----
     private var scrollHost: UIScrollView? { var v = superview; while let s = v { if let sv = s as? UIScrollView { return sv }; v = s.superview }; return nil }
     private func hold(_ on: Bool) { scrollHost?.isScrollEnabled = !on }
     override func touchesBegan(_ set: Set<UITouch>, with event: UIEvent?) {
         if series.isEmpty || bounds.width == 0 { return }
         for t in set where !touches.contains(where: { $0 === t }) { touches.append(t) }
-        hold(true)
-        if touches.count == 1 { pinching = false; inspect(distanceAt(touches[0].location(in: self).x)) }
+        if touches.count == 1 { pinching = false; held = false; downAt = touches[0].location(in: self) }
         else if touches.count == 2 {
-            pinching = true; if !zoomed { v0 = 0; v1 = total }
+            held = true; hold(true); pinching = true; if !zoomed { v0 = 0; v1 = total }
             anchorA = distanceAt(touches[0].location(in: self).x); anchorB = distanceAt(touches[1].location(in: self).x); inspect(nil)
         }
     }
@@ -234,21 +235,30 @@ final class CompareChartView: UIView {
             if span >= total * 0.999 { v0 = 0; v1 = 0 } else { v0 = (anchorA - Double((xa - left) / (right - left)) * span).coerceIn(0, total - span); v1 = v0 + span }
             setNeedsDisplay(); return
         }
-        inspect(distanceAt(first.location(in: self).x))
+        let p = first.location(in: self)
+        if !held {
+            let dx = abs(p.x - downAt.x), dy = abs(p.y - downAt.y)
+            // Sideways first: the graph holds the drag. Up or down: left to the scroll.
+            if dx > 4 && dx > dy * 1.2 { held = true; hold(true) } else { return }
+        }
+        inspect(distanceAt(p.x))
     }
     override func touchesEnded(_ set: Set<UITouch>, with event: UIEvent?) {
         let e = touches.first?.location(in: self) ?? .zero
         touches.removeAll { set.contains($0) }
         if !touches.isEmpty { return }
         hold(false)
-        if pinching { pinching = false; return }
+        if pinching { pinching = false; held = false; return }
+        // A tap (no drag) reads the graph where it was tapped.
+        if !held { inspect(distanceAt(e.x)) }
+        held = false
         let now = CACurrentMediaTime()
         if zoomed && now - lastTapAt < 0.3 && abs(e.x - lastTapX) < 30 { lastTapAt = 0; v0 = 0; v1 = 0; inspect(nil); return }
         lastTapAt = now; lastTapX = e.x
     }
     override func touchesCancelled(_ set: Set<UITouch>, with event: UIEvent?) {
         touches.removeAll { set.contains($0) }
-        if touches.isEmpty { hold(false); pinching = false }
+        if touches.isEmpty { hold(false); pinching = false; held = false }
     }
 }
 
@@ -307,7 +317,8 @@ final class ComparePanel: NSObject, UITextFieldDelegate {
         self.root = root; self.loader = loader; self.terrain = terrain
         sheet = NativeSheet(root, what: "compare")
         super.init()
-        sheet.attach(); sheet.setTitle("Compare")
+        sheet.attach(); sheet.setTitle("Compare"); sheet.tallStop = true
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         sheet.onClose = { [weak self] in self?.hide(byUser: true) }
         sheet.onCover = { [weak self] in self?.onMapCover($0) }
         sheet.onInset = { [weak self] in self?.onMapInset($0) }
@@ -382,8 +393,23 @@ final class ComparePanel: NSObject, UITextFieldDelegate {
         if byUser { onClosed() }
     }
     // ---- Search ----
-    /// Typing: the bar rises to its tallest stop, the box at its top above the keyboard.
-    func textFieldDidBeginEditing(_ textField: UITextField) { if !sheet.expanded() { sheet.settle(2) } }
+    /// Typing: the bar rises to full height, the box at its top and the results above the keyboard.
+    func textFieldDidBeginEditing(_ textField: UITextField) { if !sheet.tall() { sheet.settle(3) } }
+    /// The keyboard's top in the root (nil while it is down).
+    private var keyboardTop: CGFloat?
+    @objc private func keyboardChanged(_ note: Notification) {
+        guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, root.window != nil else { return }
+        let top = root.convert(end, from: nil).minY
+        keyboardTop = top < root.bounds.maxY - 1 ? top : nil
+        if showing { showHits() }
+    }
+    /// Results that fit between the box and the keyboard (or the bar's foot): 8 at most, 2 at least.
+    private func fits() -> Int {
+        let foot = min(keyboardTop ?? .greatestFiniteMagnitude, root.safeAreaLayoutGuide.layoutFrame.maxY)
+        // The box sits just under the grip at the top of the bar, where the bar comes to rest.
+        let boxFoot = root.safeAreaLayoutGuide.layoutFrame.maxY - sheet.restHeight() + NativeSheet.GRIP_DP + 48
+        return Int(((foot - boxFoot - 12) / 54).rounded(.down)).coerceIn(2, 8)
+    }
     func textFieldDidEndEditing(_ textField: UITextField) { showHits() }
     func textFieldShouldReturn(_ textField: UITextField) -> Bool { textField.resignFirstResponder(); return true }
     @objc private func queryChanged() {
@@ -413,7 +439,7 @@ final class ComparePanel: NSObject, UITextFieldDelegate {
         }
         let list = CompareStore.items()
         let stack = results
-        for (k, h) in hits.prefix(8).enumerated() {
+        for (k, h) in hits.prefix(fits()).enumerated() {
             if k > 0 { let l = UIView(); l.backgroundColor = NativeUi.line; l.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale).isActive = true; stack.addArrangedSubview(l) }
             let text = NativeUi.column(spacing: 1)
             let name = NativeUi.text(h.name, 14); name.numberOfLines = 1; name.lineBreakMode = .byTruncatingTail

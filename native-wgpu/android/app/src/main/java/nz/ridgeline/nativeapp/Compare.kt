@@ -82,6 +82,9 @@ internal class CompareChartView(context:Context):View(context){
     private var cursor:Double?=null
     private var v0=0.0;private var v1=0.0
     private var pinching=false;private var anchorA=0.0;private var anchorB=0.0;private var lastTapAt=0L;private var lastTapX=0f
+    /** A drag is the graph's once it moves sideways; up or down it scrolls the bar (the parent takes it). */
+    private var downX=0f;private var downY=0f;private var held=false
+    private val slop=android.view.ViewConfiguration.get(context).scaledTouchSlop
     private val left get()=44*density
     private val right get()=max(left+1,width-12*density)
     private val top get()=22*density
@@ -157,8 +160,8 @@ internal class CompareChartView(context:Context):View(context){
     override fun onTouchEvent(e:MotionEvent):Boolean{
         if(series.isEmpty()||width==0)return false
         when(e.actionMasked){
-            MotionEvent.ACTION_DOWN->{parent.requestDisallowInterceptTouchEvent(true);pinching=false;inspect(distanceAt(e.x))}
-            MotionEvent.ACTION_POINTER_DOWN->if(e.pointerCount==2){pinching=true;if(!zoomed){v0=0.0;v1=total};anchorA=distanceAt(e.getX(0));anchorB=distanceAt(e.getX(1));inspect(null)}
+            MotionEvent.ACTION_DOWN->{downX=e.x;downY=e.y;held=false;pinching=false}
+            MotionEvent.ACTION_POINTER_DOWN->if(e.pointerCount==2){held=true;parent.requestDisallowInterceptTouchEvent(true);pinching=true;if(!zoomed){v0=0.0;v1=total};anchorA=distanceAt(e.getX(0));anchorB=distanceAt(e.getX(1));inspect(null)}
             MotionEvent.ACTION_MOVE->{
                 if(pinching){if(e.pointerCount<2)return true
                     val xa=e.getX(0);val xb=e.getX(1);if(abs(xb-xa)<8*density||anchorA==anchorB)return true
@@ -166,13 +169,18 @@ internal class CompareChartView(context:Context):View(context){
                     val s=span.coerceIn(min(total,ElevationProfileView.MIN_SPAN),total)
                     if(s>=total*.999){v0=0.0;v1=0.0}else{v0=(anchorA-(xa-left)/(right-left)*s).coerceIn(0.0,total-s);v1=v0+s}
                     invalidate();return true}
+                if(!held){val dx=abs(e.x-downX);val dy=abs(e.y-downY)
+                    // Sideways first: the graph holds the drag. Up or down: left to the scroll.
+                    if(dx>slop*.5f&&dx>dy*1.2f){held=true;parent.requestDisallowInterceptTouchEvent(true)}else return true}
                 inspect(distanceAt(e.x))}
             MotionEvent.ACTION_UP->{parent.requestDisallowInterceptTouchEvent(false)
                 if(pinching){pinching=false;return true}
                 val now=android.os.SystemClock.uptimeMillis()
                 if(zoomed&&now-lastTapAt<300&&abs(e.x-lastTapX)<30*density){lastTapAt=0;v0=0.0;v1=0.0;inspect(null);return true}
-                lastTapAt=now;lastTapX=e.x;performClick()}
-            MotionEvent.ACTION_CANCEL->{pinching=false;parent.requestDisallowInterceptTouchEvent(false)}
+                // A tap (no drag) reads the graph where it was tapped.
+                if(!held)inspect(distanceAt(e.x))
+                held=false;lastTapAt=now;lastTapX=e.x;performClick()}
+            MotionEvent.ACTION_CANCEL->{pinching=false;held=false;parent.requestDisallowInterceptTouchEvent(false)}
         };return true
     }
     override fun performClick():Boolean{super.performClick();return true}
@@ -281,7 +289,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         if(hits.isEmpty()){results.addView(NativeUi.text(activity,"No walks, Te Araroa sections or saved routes match",12.5f).apply{setTextColor(NativeUi.muted);setPadding(dp(12),dp(10),dp(12),dp(10))});return}
         val list=CompareStore.items(activity)
         val card=results
-        for((k,h) in hits.take(8).withIndex()){
+        for((k,h) in hits.take(fits()).withIndex()){
             if(k>0)card.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
             val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(7),dp(8),dp(7))}
             val text=NativeUi.column(activity)
@@ -294,6 +302,11 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
             card.addView(row,LinearLayout.LayoutParams(-1,-2))
         }
     }
+    /** Results that fit between the box and the keyboard (or the bar's foot): 8 at most, 2 at least. */
+    private fun fits():Int{
+        val room=sheet.panel.layoutParams.height.takeIf{it>0}?.let{it-sheet.panel.paddingBottom-dp(NativeSheet.GRIP_DP)-dp(60)}?:return 8
+        return (room/dp(54)).coerceIn(2,8)
+    }
     private fun add(h:Hit){
         adding.add(h.name);showHits();hideKeyboard()
         h.line{points->
@@ -305,6 +318,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
     }
     init{
         sheet.title("Compare")
+        sheet.tallStop=true
         sheet.onClose={hide(true)}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
         // The compact stop: the legend and the chart (or the hint, with nothing compared).
@@ -318,7 +332,10 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         sheet.panel.setOnApplyWindowInsetsListener{v,insets->
             if(android.os.Build.VERSION.SDK_INT>=30){
                 val lift=max(0,insets.getInsets(android.view.WindowInsets.Type.ime()).bottom-insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom)
-                if(lift!=typing){typing=lift;v.setPadding(0,0,0,lift);if(lift>0&&showing&&!sheet.expanded())sheet.settle(2)}
+                if(lift!=typing){typing=lift;v.setPadding(0,0,0,lift)
+                    // Typing: up to full height, so the box and its results sit above the keyboard.
+                    if(lift>0&&showing&&!sheet.tall()){sheet.settle(3)}
+                    v.post{showHits()}}
             }
             insets}
         top.addView(legendScroll,LinearLayout.LayoutParams(0,-2,1f))
