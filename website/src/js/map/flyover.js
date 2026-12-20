@@ -99,7 +99,16 @@ function makePath(samples, line = samples.map((s) => s.p)) {
   const kx0 = Math.cos(lat0 * rad), run = [0];
   for (let i = 1; i < line.length; i++) run.push(run[i - 1] + Math.hypot((line[i][0] - line[i - 1][0]) * kx0, line[i][1] - line[i - 1][1]));
   const scale = L / (run[run.length - 1] || 1);
-  const drawn = line.map((q, i) => { const x = run[i] * scale; return { p: q, x, h: at(x).h }; });
+  // Close enough together that where a hill starts to hide the line reads as smooth.
+  const gap = Math.max(12, L / 2500), drawn = [];
+  for (let i = 0; i < line.length; i++) {
+    const x = run[i] * scale;
+    if (i) {
+      const x0 = run[i - 1] * scale, n = Math.floor((x - x0) / gap);
+      for (let k = 1; k < n; k++) { const f = k / n; drawn.push({ p: [lerp(line[i - 1][0], line[i][0], f), lerp(line[i - 1][1], line[i][1], f)], x: lerp(x0, x, f), h: at(lerp(x0, x, f)).h }); }
+    }
+    drawn.push({ p: line[i], x, h: at(x).h });
+  }
   const lons = p.map((q) => q[0]), lats = p.map((q) => q[1]);
   const box = [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
   const high = Math.max(...h), low = Math.min(...h);
@@ -268,9 +277,43 @@ function routePainter(map, path) {
   const line = path.drawn;
   const world = line.map((q) => [mercX(q.p[0]), mercY(q.p[1]), q.h * ex * mz]);
   const fixed = { getElevationForLngLat: () => fixed.h };
+  // The hills about the route (heights on a fixed grid, the same every frame): a point
+  // is hidden when the ground rises above the sight line from the camera to it.
+  const G = path.grid;
+  let ground = null, top = Infinity;
+  if (G?.h?.length) {
+    const [X0, Y0, X1, Y1] = G.box, sx = (G.cols - 1) / (X1 - X0), sy = (G.rows - 1) / (Y1 - Y0);
+    let max = -Infinity; for (const v of G.h) if (v > max) max = v;
+    top = max * ex * mz;
+    ground = (x, y) => {
+      const gx = (x - X0) * sx, gy = (y - Y0) * sy;
+      if (!(gx >= 0 && gy >= 0 && gx < G.cols - 1 && gy < G.rows - 1)) return null;
+      const i = Math.floor(gx), j = Math.floor(gy), tx = gx - i, ty = gy - j, h = G.h, c = G.cols, o = j * c + i;
+      return ((h[o] * (1 - tx) + h[o + 1] * tx) * (1 - ty) + (h[o + c] * (1 - tx) + h[o + c + 1] * tx) * ty) * ex * mz;
+    };
+  }
+  const lift = 6 * mz, skip = 30 * mz, STEPS = 40;
+  const hidden = (w, cam) => {
+    if (!ground) return false;
+    const ax = w[0], ay = w[1], az = w[2] + lift, dx = cam.x - ax, dy = cam.y - ay, dz = cam.z - az;
+    const len = Math.hypot(dx, dy, dz);
+    if (!(len > skip)) return false;
+    const t0 = skip / len;
+    for (let k = 1; k <= STEPS; k++) {
+      // Closer together near the point, where the ground under the sight line is nearest it.
+      const u = k / STEPS, t = t0 + (1 - t0) * u * u;
+      const z = az + dz * t;
+      if (z > top) return false;
+      const g = ground(ax + dx * t, ay + dy * t);
+      if (g == null) return false;
+      if (g > z) return true;
+    }
+    return false;
+  };
   return (g, x, px) => {
     // The camera as last drawn (the vendored engine keeps it on its camera; map.project would
     // take the terrain's own heights, which change as its tiles load).
+    const W = g.canvas.width / px, H = g.canvas.height / px;
     const tr = map._camera?.transform ?? map.transform, cl = tr?.getCameraLngLat?.(), alt = tr?.getCameraAltitude?.();
     if (!cl || !Number.isFinite(alt)) return;
     const cam = { x: mercX(cl.lng), y: mercY(cl.lat), z: alt * mz };
@@ -282,6 +325,9 @@ function routePainter(map, path) {
       if ((w[0] - cam.x) * fw[0] + (w[1] - cam.y) * fw[1] + (w[2] - cam.z) * fw[2] < near) return null;
       fixed.h = h * ex;
       const q = tr.locationToScreenPoint({ lng: lon, lat }, fixed);
+      // Off screen, nothing to hide (it only joins the line to the edge).
+      const on = q.x > -50 && q.y > -50 && q.x < W + 50 && q.y < H + 50;
+      if (on && hidden(w, cam)) return null;
       return [q.x * px, q.y * px];
     };
     const pts = line.map((q, i) => screen(world[i], q.p[0], q.p[1], q.h));
@@ -307,7 +353,7 @@ function routePainter(map, path) {
     g.save();
     g.lineJoin = 'round'; g.lineCap = 'round';
     const last = pts.length - 1;
-    trace(0, last); stroke('rgba(10,14,16,0.55)', 7); stroke('rgba(255,255,255,0.8)', 3);
+    trace(0, last); stroke('rgba(10,14,16,0.55)', 7); stroke('rgba(255,255,255,0.66)', 3);
     if (walked >= 0) { trace(0, walked, dot); stroke('rgba(10,14,16,0.6)', 9); stroke(LINE, 5); }
     if (dot) {
       const [dx, dy] = dot;
@@ -554,6 +600,15 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
   if (map.isStyleLoaded()) ready(); else map.once('style.load', ready);
 }
 
+/** The route's box, with room about it for the hills that can hide it. */
+function paddedBox(line) {
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const [x, y] of line) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
+  const k = Math.cos(((s + n) / 2) * rad), span = Math.max((e - w) * k, n - s) * 111_320;
+  const m = Math.max(3000, span * 0.3) / 111_320;
+  return [w - m / k, s - m, e + m / k, n + m];
+}
+
 /** Opens the flyover for a line ([lon, lat] points) and its name: played full screen
  * on the website's own map, with its controls in a bar; Export / share opens the
  * export screen (the video's shape, name and file). */
@@ -696,9 +751,14 @@ export async function openFlyover(ctx, { name, line }) {
   }
 
   sizeHud();
-  const samples = await worker.call({ type: 'profile', points: line, max: Math.min(900, Math.max(200, Math.round(length(line) / 15))) }).catch(() => null);
+  const box = paddedBox(line);
+  const [samples, grid] = await Promise.all([
+    worker.call({ type: 'profile', points: line, max: Math.min(900, Math.max(200, Math.round(length(line) / 15))) }).catch(() => null),
+    worker.call({ type: 'grid', box }).catch(() => null),
+  ]);
   if (closed) return;
   if (!samples?.length || samples.length < 2) { status.textContent = 'Couldn’t load this route’s heights. Try again in a moment.'; return; }
   path = makePath(samples, line);
+  path.grid = grid;
   startMap(0, !reducedMotion);
 }

@@ -161,6 +161,28 @@ async function profile({ points, max = 600 }) {
   });
 }
 
+/** Heights on a grid even in Web Mercator over `box` ([w, s, e, n]): what's around a
+ * route, for the flyover to tell where the hills hide it. {box, cols, rows, h}. */
+async function grid({ box, cells = 384 }) {
+  let z = 13;
+  while (z > 8 && tilesFor(box, z).length > 100) z--;
+  const n = 2 ** z, X0 = lonToX(box[0]), X1 = lonToX(box[2]), Y0 = latToY(box[3]), Y1 = latToY(box[1]);
+  const aspect = (X1 - X0) / (Y1 - Y0 || 1);
+  const cols = Math.max(2, Math.round(aspect >= 1 ? cells : cells * aspect)), rows = Math.max(2, Math.round(aspect >= 1 ? cells / aspect : cells));
+  const tiles = new Map();
+  await mapLimit(tilesFor(box, z), 8, async ([, x, y]) => tiles.set(`${x}/${y}`, await heightTile(z, x, y)));
+  const h = new Float32Array(cols * rows);
+  for (let j = 0; j < rows; j++) {
+    const fy = (Y0 + ((Y1 - Y0) * j) / (rows - 1)) * n;
+    for (let i = 0; i < cols; i++) {
+      const fx = (X0 + ((X1 - X0) * i) / (cols - 1)) * n;
+      const tile = tiles.get(`${Math.floor(fx)}/${Math.floor(fy)}`);
+      h[j * cols + i] = tile ? sample(tile, fx - Math.floor(fx), fy - Math.floor(fy)) : -1000;
+    }
+  }
+  return { box: [X0, Y0, X1, Y1], cols, rows, h };
+}
+
 // ---- Messages: {id, type, ...} → {id, result} or {id, error} ----
 let latestDrag = null, dragging = false;
 async function runDrag() {
@@ -194,7 +216,7 @@ self.onmessage = async (event) => {
   }
   if (m.type === 'dragEnd') { dragGraph = null; dragToken = -1; return; }
   try {
-    const result = m.type === 'follow' ? await follow(m) : m.type === 'dragStart' ? await dragStart(m) : m.type === 'profile' ? await profile(m) : null;
+    const result = m.type === 'follow' ? await follow(m) : m.type === 'dragStart' ? await dragStart(m) : m.type === 'profile' ? await profile(m) : m.type === 'grid' ? await grid(m) : null;
     postMessage({ id: m.id, result });
   } catch (error) {
     postMessage({ id: m.id, error: String(error?.message || error) });
