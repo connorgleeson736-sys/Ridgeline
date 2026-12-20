@@ -1,6 +1,6 @@
 // The bottom sheet, as the app's NativeSheet: a grip with × at the top right,
-// three stops (compact, expanded and full); tap the grip to go up a stop (from full,
-// back to compact), or drag it to the nearest.
+// four stops on a phone (peek: the handle only, compact, expanded and full); tap the grip to
+// go up a stop (from full, back to compact), or drag it to the nearest.
 import { el, store, backTo } from './ui.js';
 
 export class Sheet {
@@ -172,7 +172,7 @@ export class Sheet {
   }
   /** compact, expanded, full, or fit (its content's height: the field tools' bars). */
   size(s) { this.root.dataset.size = s; this.applyCard?.(); this.onSize?.(s); }
-  toggle() { if (this.root.dataset.size === 'fit') return; this.size({ compact: 'expanded', expanded: 'full' }[this.root.dataset.size] || 'compact'); }
+  toggle() { if (this.root.dataset.size === 'fit') return; this.size({ peek: 'compact', compact: 'expanded', expanded: 'full' }[this.root.dataset.size] || 'compact'); }
   /** On computers: a floating card moved by its top bar and resized from its
    * edges and corners, kept where it was left (position and size remembered). */
   card() {
@@ -238,7 +238,8 @@ export class Sheet {
    * however far it went; a longer drag settles at the nearest. */
   dragging() {
     let start = null;
-    const STOPS = ['compact', 'expanded', 'full'];
+    const PEEK = 34;
+    const STOPS = ['peek', 'compact', 'expanded', 'full'];
     const down = (e) => {
       // A sheet sized to its content (a waypoint's) stays put.
       if (this.root.dataset.size === 'fit' || e.target.closest('button, a, input, select, textarea, [role=switch], .switch') || matchMedia('(min-width: 800px)').matches) return;
@@ -248,17 +249,19 @@ export class Sheet {
     };
     const move = (e) => {
       if (!start) return;
-      this.root.style.height = `${Math.max(90, Math.min(innerHeight - 60, start.h - (e.clientY - start.y)))}px`;
+      this.root.style.height = `${Math.max(PEEK, Math.min(innerHeight - 60, start.h - (e.clientY - start.y)))}px`;
     };
     const up = (e) => {
       if (!start) return;
       const moved = e.clientY - start.y, h = start.h - moved;
       this.root.classList.remove('dragging');
       this.root.style.height = '';
-      const nearest = h < innerHeight * 0.32 ? 0 : h < innerHeight * 0.72 ? 1 : 2;
+      // The lowest stop: the handle only, as the app's bars (a short drag below compact).
+      const compact = parseFloat(getComputedStyle(this.root).getPropertyValue('--compact')) || 116;
+      const nearest = h < (PEEK + compact) / 2 ? 0 : h < innerHeight * 0.32 ? 1 : h < innerHeight * 0.72 ? 2 : 3;
       const at = start.at < 0 ? nearest : start.at;
       if (Math.abs(moved) < 6) { if (e.type === 'pointerup') this.toggle(); }
-      else if (moved < -30 && nearest <= at) this.size(STOPS[Math.min(2, at + 1)]);
+      else if (moved < -30 && nearest <= at) this.size(STOPS[Math.min(3, at + 1)]);
       else if (moved > 30 && nearest >= at) this.size(STOPS[Math.max(0, at - 1)]);
       else this.size(STOPS[nearest]);
       start = null;

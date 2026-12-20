@@ -24,6 +24,8 @@ import { attach as attachTrackpad } from './trackpad.js';
 import { Sheet } from './sheet.js';
 import { showNear } from './near.js';
 import { SidePanel } from './side.js';
+import { walkLineOf } from './details.js';
+import { chain } from '../core/geo.js';
 import { openWalk, openTrack, openHut, openHunting, openTeAraroa, openTeAraroaPlace, openTeAraroaStop, openTeAraroaShop, pickOnTeAraroa } from './details.js';
 import * as teAraroa from './te-araroa.js';
 import { attach as attachField } from './field.js';
@@ -553,6 +555,15 @@ async function main() {
   }
   function identify(e) {
     const point = e.point, lngLat = [e.lngLat.lng, e.lngLat.lat];
+    // On the compare page, a track, walk or Te Araroa section tapped on the map joins the
+    // comparison (the page stays); anything else opens as usual.
+    const comparing = sheet.isOpen && sheet.current?.kind === 'compare';
+    const join = async (name, kind, line) => {
+      toast(`Adding ${name} to Compare…`);
+      let l = [];
+      try { l = (await line()) || []; } catch { l = []; }
+      if (l.length >= 2) (await import('./compare.js')).add(ctx, { name, kind, line: l }); else toast(`Couldn't find that line. Open ${name} and tap Compare.`, 4000);
+    };
     // Tapped while on Te Araroa: Back returns to it (and leaves the map where it is).
     const push = /^te-araroa/.test(sheet.current?.kind || '');
     if (shown('nz-huts-dot', settings)) {
@@ -575,6 +586,8 @@ async function main() {
       if (ta && (!other || pixelDistance(map, ta.geometry, point) <= pixelDistance(map, other.geometry, point) + 4)) {
         const piece = ta.properties.kind === 'main' ? d.pieces[ta.properties.i] : null;
         const slug = piece ? piece.section : ta.properties.section;
+        const sec = comparing ? d.sections.find((x) => x.slug === slug) : null;
+        if (sec) { join(`Te Araroa: ${sec.name}`, 'Section', async () => teAraroa.sectionLine(d, sec)); return; }
         const found = piece ? walkFor(longest(ta.geometry), piece.name, overlays.walkLines(), overlays.infos()) : null;
         const at = piece ? teAraroa.kmOn(piece, lngLat) : null, walk = found?.line.guid || null;
         // On the Te Araroa page: beside the list. On a section opened from the map: in its place.
@@ -586,7 +599,12 @@ async function main() {
     if (shown('nz-tracks', settings)) {
       const track = nearestFeature(point, ['nz-tracks', 'nz-tracks-label', 'doc-walks', 'doc-walk-names'], 18);
       if (track) {
-        if (track.source === 'doc-walks' || track.layer.id === 'doc-walk-names') { openWalk(ctx, track.properties.guid, { push }); return; }
+        const walkName = (guid) => overlays.infos()[guid]?.name || 'Walk';
+        if (track.source === 'doc-walks' || track.layer.id === 'doc-walk-names') {
+          const guid = track.properties.guid;
+          if (comparing) join(walkName(guid), 'Walk', () => walkLineOf(guid)); else openWalk(ctx, guid, { push });
+          return;
+        }
         const name = (track.properties.name || '').trim();
         let geom = longest(track.geometry);
         // A name is a point (labels.js): the track is the named piece through it.
@@ -598,8 +616,13 @@ async function main() {
         // A track on a DOC walk opens the walk; close in (zoom 15), a named section
         // of a large walk opens as itself (the app's DocWalks.CHILD_NAMES).
         const section = found?.named && name && map.getZoom() >= 15 && !sameAsWalk(name, overlays.infos()[found.line.guid]?.name);
-        if (found && !section) { openWalk(ctx, found.line.guid, { push }); return; }
+        if (found && !section) {
+          const guid = found.line.guid;
+          if (comparing) join(walkName(guid), 'Walk', () => walkLineOf(guid)); else openWalk(ctx, guid, { push });
+          return;
+        }
         const pieces = name ? map.querySourceFeatures('ridgeline-tracks', { sourceLayer: 'streets', filter: ['==', ['get', 'name'], name] }).flatMap((f) => lines(f.geometry)) : [geom];
+        if (comparing) { join(name || 'Track', 'Track', async () => chain(pieces.length ? pieces : [geom], lngLat)); return; }
         openTrack(ctx, name || 'Track', lngLat, pieces.length ? pieces : [geom], { push, walk: found?.line.guid || null });
         return;
       }

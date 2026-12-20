@@ -144,6 +144,12 @@ body.loading .progress { opacity: 1; }
 .sheet { position: fixed; z-index: 15; left: 0; right: 0; bottom: 0; height: 55vh; height: 55dvh; display: flex; flex-direction: column; background: var(--paper); border-radius: 20px 20px 0 0; box-shadow: var(--shadow-8); overflow: hidden; transition: height .2s ease; padding-bottom: env(safe-area-inset-bottom); }
 .sheet.dragging { transition: none; }
 .sheet[data-size="compact"] { height: calc(var(--compact, 116px) + env(safe-area-inset-bottom)); }
+/* The lowest stop: the handle only (as the app's bars); the name, × and content fade away. */
+@media (max-width: 799.98px) {
+  .sheet[data-size="peek"] { height: calc(34px + env(safe-area-inset-bottom)); }
+  .sheet .sheet-head, .sheet .sheet-body, .sheet .grip .close, .sheet .grip .back { transition: opacity .15s; }
+  .sheet[data-size="peek"]:not(.dragging) .sheet-head, .sheet[data-size="peek"]:not(.dragging) .sheet-body, .sheet[data-size="peek"]:not(.dragging) .grip .close, .sheet[data-size="peek"]:not(.dragging) .grip .back { opacity: 0; pointer-events: none; }
+}
 .sheet[data-size="fit"] { height: auto; max-height: calc(88vh - var(--top)); max-height: calc(88dvh - var(--top)); }
 .sheet[data-size="fit"] .grip { cursor: default; }
 .sheet[data-size="fit"] .grip::before { display: none; }

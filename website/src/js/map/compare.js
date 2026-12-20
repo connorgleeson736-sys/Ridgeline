@@ -422,7 +422,8 @@ function searchBox(ctx) {
   const input = el('input', { type: 'search', placeholder: 'Search walks, tracks and routes', 'aria-label': 'Search walks, tracks and routes to compare', autocomplete: 'off', enterkeyhint: 'search' });
   const results = el('div', { class: 'compare-results', hidden: true });
   const node = el('form', { class: 'compare-search', role: 'search', onsubmit: (e) => { e.preventDefault(); input.blur(); } }, input, results);
-  let hits = [], token = 0, wasTyping = false;
+  let hits = [], token = 0, wasTyping = false, away = false;
+  document.addEventListener('pointerdown', (e) => { if (node.isConnected && input.value.trim() && !away && !node.contains(e.target)) { away = true; show(); } }, true);
   // The results keep to the room above the keyboard (the visual viewport's foot).
   const fit = () => requestAnimationFrame(() => {
     if (results.hidden) return;
@@ -464,12 +465,13 @@ function searchBox(ctx) {
     if (t !== token) return;
     hits = out.slice(0, 8); show();
   }
-  // The results float over the bar (the graph stays put), while the box is in use or one is being added.
+  // The results float over the bar (the graph stays put). Closing the keyboard keeps the text and
+  // the results (to scroll and pick from); a tap elsewhere puts them away, the text kept.
   function show() {
     const q = input.value.trim();
-    const typing = document.activeElement === input;
+    const typing = document.activeElement === input || (!!q && !away);
     if (typing !== wasTyping) { wasTyping = typing; api.onTyping(typing); }
-    results.hidden = !q || (!typing && !adding.size);
+    results.hidden = !q || away;
     fit();
     if (!q) { results.replaceChildren(); return; }
     if (!hits.length) { results.replaceChildren(el('p', { class: 'compare-hint' }, 'No walks, Te Araroa sections or saved routes match')); return; }
@@ -493,9 +495,12 @@ function searchBox(ctx) {
     show();
   }
   input.addEventListener('input', debounce(run, 150));
-  input.addEventListener('focus', show);
+  input.addEventListener('focus', () => { away = false; show(); });
+  input.addEventListener('input', () => { away = false; });
   input.addEventListener('blur', () => setTimeout(show, 0));
   input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { input.value = ''; hits = []; input.blur(); show(); } });
+  // The box's own × (a search field's clear): the results go with the text.
+  input.addEventListener('search', () => { if (!input.value) { hits = []; show(); } });
   const api = { node, show, onTyping: () => {} };
   return api;
 }
