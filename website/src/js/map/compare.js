@@ -1,5 +1,5 @@
 // Compare: the elevation profiles of walks, tracks, Te Araroa sections and routes (or
-// sections of them) on one distance and height scale, overlaid or stacked, with their
+// sections of them) overlaid on one distance and height scale, with their
 // figures side by side. What is being compared is kept in this browser.
 import { el, distance, height, store, toast, menu } from './ui.js';
 import { Chart, stats } from './chart.js';
@@ -30,11 +30,11 @@ export function add(ctx, { name, kind, line, a = null, b = null }) {
   const list = items();
   const section = a != null && b != null && Math.abs(b - a) >= MIN_SECTION ? [Math.min(a, b), Math.max(a, b)] : null;
   const same = list.findIndex((x) => x.name === name && x.points.length === thin(line).length && (x.a ?? null) === (section?.[0] ?? null) && (x.b ?? null) === (section?.[1] ?? null));
-  if (same >= 0) { toast(el('span', {}, 'Already in compare. ', el('a', { href: '#', onclick: (e) => { e.preventDefault(); openCompare(ctx); } }, 'Open'))); return; }
+  if (same >= 0) { openCompare(ctx); return; }
   if (list.length >= MAX) { toast(`Compare holds ${MAX} at a time. Remove one to add another.`, 4000); openCompare(ctx); return; }
   list.push({ id: uid(), name, kind: kind || 'Track', points: thin(line), a: section?.[0] ?? null, b: section?.[1] ?? null, added: Date.now() });
   keep(list); changed();
-  toast(el('span', { class: 'compare-toast' }, `${section ? 'Section added' : 'Added'} to compare (${list.length}) `, el('a', { href: '#', onclick: (e) => { e.preventDefault(); openCompare(ctx); } }, 'Open')), 5000);
+  openCompare(ctx);
 }
 
 /** A sheet's Compare button: "Compare section" while an A–B section (or one of DOC's
@@ -111,28 +111,84 @@ function gradeAt(s, d) {
 
 class CompareChart {
   constructor(canvas, onInspect) {
-    Object.assign(this, { canvas, onInspect, series: [], mode: 'overlay', align: false, cursor: null });
+    Object.assign(this, { canvas, onInspect, series: [], align: false, cursor: null, v0: 0, v1: 0 });
     canvas.tabIndex = 0;
-    canvas.setAttribute('aria-label', 'Elevation profiles on one scale. Touch or hover to read each height at the same distance.');
+    canvas.setAttribute('aria-label', 'Elevation profiles on one scale. Touch or hover to read each height at the same distance; pinch or scroll to zoom, double-tap to show all.');
+    const pointers = new Map();
+    let pinch = null, lastTap = 0, lastTapX = 0;
     const local = (e) => e.clientX - canvas.getBoundingClientRect().left;
-    const move = (e) => { this.cursor = this.dAt(local(e)); this.draw(); this.onInspect?.(this.cursor); };
-    canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); move(e); });
-    canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons) move(e); });
-    canvas.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { this.cursor = null; this.draw(); this.onInspect?.(null); } });
+    const inspect = (d) => { this.cursor = d; this.draw(); this.onInspect?.(d); };
+    const zoomTo = (span, d, f) => {
+      const total = this.total;
+      span = Math.min(total, Math.max(Math.min(total, MIN_SECTION), span));
+      if (span >= total * 0.999) { this.v0 = this.v1 = 0; return; }
+      this.v0 = Math.min(total - span, Math.max(0, d - f * span)); this.v1 = this.v0 + span;
+    };
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, local(e));
+      if (pointers.size === 2) {
+        const [xa, xb] = [...pointers.values()];
+        pinch = { a: this.dAt(xa), b: this.dAt(xb) };
+        inspect(null);
+        return;
+      }
+      inspect(this.dAt(local(e)));
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (pointers.has(e.pointerId)) pointers.set(e.pointerId, local(e));
+      if (pinch && pointers.size === 2) {
+        const [xa, xb] = [...pointers.values()];
+        if (Math.abs(xb - xa) < 8 || pinch.a === pinch.b) return;
+        const b = this.box(), w = b.right - b.left;
+        const span = ((pinch.b - pinch.a) * w) / (xb - xa);
+        if (span > 0) { zoomTo(span, pinch.a, (xa - b.left) / w); this.draw(); }
+        return;
+      }
+      if (pinch) return;
+      if (e.pointerType === 'mouse' || pointers.has(e.pointerId)) inspect(this.dAt(local(e)));
+    });
+    const up = (e) => {
+      const was = pointers.has(e.pointerId);
+      pointers.delete(e.pointerId);
+      if (pinch) { if (!pointers.size) pinch = null; return; }
+      if (!was || e.pointerType === 'mouse') return;
+      const now = performance.now();
+      if (this.zoomed && now - lastTap < 300 && Math.abs(local(e) - lastTapX) < 30) { lastTap = 0; this.v0 = this.v1 = 0; inspect(null); return; }
+      lastTap = now; lastTapX = local(e);
+    };
+    canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); pinch = null; });
+    canvas.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') inspect(null); });
+    canvas.addEventListener('dblclick', () => { this.v0 = this.v1 = 0; this.draw(); });
+    canvas.addEventListener('wheel', (e) => {
+      if (!this.series.length) return;
+      e.preventDefault();
+      const d = this.dAt(local(e)), lo = this.lo, hi = this.hi;
+      zoomTo((hi - lo) * Math.exp(e.deltaY * 0.0015), d, (d - lo) / (hi - lo));
+      this.cursor = d; this.draw();
+    }, { passive: false });
     canvas.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { this.cursor = null; this.draw(); this.onInspect?.(null); return; }
+      if (e.key === 'Escape') { inspect(null); return; }
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
-      const step = this.total / 100;
-      this.cursor = Math.min(this.total, Math.max(0, (this.cursor ?? 0) + (e.key === 'ArrowRight' ? step : -step)));
-      this.draw(); this.onInspect?.(this.cursor);
+      const step = (this.hi - this.lo) / 100;
+      inspect(Math.min(this.hi, Math.max(this.lo, (this.cursor ?? this.lo) + (e.key === 'ArrowRight' ? step : -step))));
     });
     new ResizeObserver(() => this.draw()).observe(canvas);
   }
   get total() { return Math.max(1, ...this.series.map((s) => s.samples[s.samples.length - 1]?.d || 0)); }
+  get zoomed() { return this.v1 > this.v0; }
+  get lo() { return this.zoomed ? this.v0 : 0; }
+  get hi() { return this.zoomed ? this.v1 : this.total; }
   box() { const w = this.canvas.clientWidth, h = this.canvas.clientHeight; return { left: 44, right: Math.max(45, w - 12), top: 22, bottom: Math.max(23, h - 30), w, h }; }
-  dAt(px) { const b = this.box(); return Math.min(1, Math.max(0, (px - b.left) / (b.right - b.left))) * this.total; }
-  set(series, { mode = this.mode, align = this.align } = {}) { Object.assign(this, { series, mode, align }); this.draw(); }
+  dAt(px) { const b = this.box(); return this.lo + Math.min(1, Math.max(0, (px - b.left) / (b.right - b.left))) * (this.hi - this.lo); }
+  set(series, { align = this.align } = {}) {
+    // A different total (one added or removed) shows all again.
+    const total = Math.max(1, ...series.map((s) => s.samples[s.samples.length - 1]?.d || 0));
+    if (this.zoomed && this.v1 > total) this.v0 = this.v1 = 0;
+    Object.assign(this, { series, align }); this.draw();
+  }
   draw() {
     const c = this.canvas, dpr = Math.min(3, devicePixelRatio || 1), b = this.box();
     if (!b.w || !b.h) return;
@@ -145,62 +201,55 @@ class CompareChart {
     g.fillStyle = paper; g.fillRect(0, 0, b.w, b.h);
     g.fillStyle = muted; g.font = font(10); g.textAlign = 'left'; g.textBaseline = 'alphabetic';
     g.fillText(this.align ? 'Height gained (m)' : 'Elevation (m)', b.left, 13);
-    const total = this.total;
+    const lo = this.lo, hi = this.hi, km = hi - lo >= 1000 || this.total >= 1000;
     g.textAlign = 'center';
-    g.fillText(total >= 1000 ? 'Distance (km)' : 'Distance (m)', (b.left + b.right) / 2, b.h - 3);
+    g.fillText(km ? 'Distance (km)' : 'Distance (m)', (b.left + b.right) / 2, b.h - 3);
     const shown = this.series.filter((s) => s.samples.some((x) => x.h != null));
     if (!shown.length) { g.font = font(12); g.fillText(this.series.length ? 'Getting the heights…' : 'Nothing to compare yet', b.w / 2, b.h / 2); return; }
-    // One height scale for all: from the lowest to the highest of any (or of the height gained).
+    // One height scale for all, fitted to what is in view (as the other graphs).
     const base = (s) => (this.align ? (s.samples.find((x) => x.h != null)?.h ?? 0) : 0);
     let min = Infinity, max = -Infinity;
-    for (const s of shown) { const o = base(s); for (const x of s.samples) if (x.h != null) { min = Math.min(min, x.h - o); max = Math.max(max, x.h - o); } }
+    for (const s of shown) { const o = base(s); for (const x of s.samples) if (x.h != null && x.d >= lo && x.d <= hi) { min = Math.min(min, x.h - o); max = Math.max(max, x.h - o); } }
+    if (!isFinite(min)) { min = 0; max = 1; }
     const pad = Math.max(15, (max - min) * 0.06);
-    const rows = this.mode === 'stacked' ? shown.length : 1, gap = rows > 1 ? 12 : 0;
-    const rh = (b.bottom - b.top - gap * (rows - 1)) / rows;
-    const step = niceStep(max - min + 2 * pad, rows > 1 ? Math.max(1, Math.min(3, Math.floor(rh / 34))) : 5);
+    const rh = b.bottom - b.top;
+    const step = niceStep(max - min + 2 * pad, 5);
     const low = min - pad, high = max + pad;
-    const X = (d) => b.left + (d / total) * (b.right - b.left);
+    const X = (d) => b.left + ((d - lo) / (hi - lo)) * (b.right - b.left);
+    const Y = (h) => b.bottom - ((h - low) / (high - low)) * rh;
+    this.Y = Y;
     // Distance ticks.
-    const dStep = niceStep(total, Math.max(2, Math.min(6, Math.floor((b.right - b.left) / 70))));
+    const dStep = niceStep(hi - lo, Math.max(2, Math.min(6, Math.floor((b.right - b.left) / 70))));
     g.fillStyle = muted; g.font = font(10); g.textAlign = 'center';
-    for (let d = 0; d <= total + 1e-6; d += dStep) g.fillText(total >= 1000 ? (d / 1000).toLocaleString('en-NZ', { maximumFractionDigits: dStep >= 1000 ? 0 : 1 }) : `${Math.round(d)}`, X(d), b.bottom + 16);
-    this.rowsAt = [];
-    for (let r = 0; r < rows; r++) {
-      const y0 = b.top + r * (rh + gap), y1 = y0 + rh;
-      const Y = (h) => y1 - ((h - low) / (high - low)) * rh;
-      this.rowsAt.push({ y0, y1, Y });
-      g.lineWidth = 0.7; g.strokeStyle = line; g.setLineDash([3, 4]); g.textAlign = 'right'; g.fillStyle = muted; g.font = font(10);
-      for (let h = Math.ceil(low / step) * step; h <= high + 1e-6; h += step) { const y = Y(h); g.beginPath(); g.moveTo(b.left, y); g.lineTo(b.right, y); g.stroke(); g.fillText(`${this.align && h > 0 ? '+' : ''}${comma(h)}`, b.left - 6, y + 3.5); }
-      g.setLineDash([]);
-      g.strokeStyle = 'rgb(167,178,168)'; g.beginPath(); g.moveTo(b.left, y0); g.lineTo(b.left, y1); g.lineTo(b.right, y1); g.stroke();
-      const list = rows > 1 ? [shown[r]] : shown;
-      g.save(); g.beginPath(); g.rect(b.left, y0 - 2, b.right - b.left + 2, rh + 4); g.clip();
-      for (const s of list) {
-        const o = base(s), path = new Path2D(), fill = new Path2D();
-        let pen = false, lastX = 0;
-        for (const x of s.samples) {
-          if (x.h == null) { if (pen) { fill.lineTo(lastX, y1); fill.closePath(); } pen = false; continue; }
-          const px = X(x.d), py = Y(x.h - o);
-          if (pen) { path.lineTo(px, py); fill.lineTo(px, py); } else { path.moveTo(px, py); fill.moveTo(px, y1); fill.lineTo(px, py); }
-          lastX = px; pen = true;
-        }
-        if (pen) { fill.lineTo(lastX, y1); fill.closePath(); }
-        if (rows > 1 || shown.length === 1) { g.globalAlpha = 0.15; g.fillStyle = s.colour; g.fill(fill); g.globalAlpha = 1; }
-        g.strokeStyle = s.colour; g.lineWidth = 2; g.lineJoin = 'round'; g.stroke(path);
+    for (let d = Math.ceil(lo / dStep) * dStep; d <= hi + 1e-6; d += dStep) g.fillText(km ? (d / 1000).toLocaleString('en-NZ', { maximumFractionDigits: dStep >= 1000 ? 0 : dStep % 100 === 0 ? 1 : 2 }) : `${Math.round(d)}`, X(d), b.bottom + 16);
+    g.lineWidth = 0.7; g.strokeStyle = line; g.setLineDash([3, 4]); g.textAlign = 'right'; g.fillStyle = muted; g.font = font(10);
+    for (let h = Math.ceil(low / step) * step; h <= high + 1e-6; h += step) { const y = Y(h); g.beginPath(); g.moveTo(b.left, y); g.lineTo(b.right, y); g.stroke(); g.fillText(`${this.align && h > 0 ? '+' : ''}${comma(h)}`, b.left - 6, y + 3.5); }
+    g.setLineDash([]);
+    g.strokeStyle = 'rgb(167,178,168)'; g.beginPath(); g.moveTo(b.left, b.top); g.lineTo(b.left, b.bottom); g.lineTo(b.right, b.bottom); g.stroke();
+    g.save(); g.beginPath(); g.rect(b.left, b.top - 2, b.right - b.left + 2, rh + 4); g.clip();
+    for (const s of shown) {
+      const o = base(s), path = new Path2D(), fill = new Path2D();
+      let pen = false, lastX = 0;
+      for (const x of s.samples) {
+        if (x.h == null) { if (pen) { fill.lineTo(lastX, b.bottom); fill.closePath(); } pen = false; continue; }
+        const px = X(x.d), py = Y(x.h - o);
+        if (pen) { path.lineTo(px, py); fill.lineTo(px, py); } else { path.moveTo(px, py); fill.moveTo(px, b.bottom); fill.lineTo(px, py); }
+        lastX = px; pen = true;
       }
-      g.restore();
-      if (rows > 1) { g.fillStyle = shown[r].colour; g.font = font(11, true); g.textAlign = 'left'; g.fillText(shown[r].name, b.left + 6, y0 + 12, b.right - b.left - 12); }
+      if (pen) { fill.lineTo(lastX, b.bottom); fill.closePath(); }
+      if (shown.length === 1) { g.globalAlpha = 0.15; g.fillStyle = s.colour; g.fill(fill); g.globalAlpha = 1; }
+      g.strokeStyle = s.colour; g.lineWidth = 2; g.lineJoin = 'round'; g.stroke(path);
     }
+    g.restore();
     // The readout: each one's height (and grade) at the same distance.
-    if (this.cursor == null) return;
+    if (this.cursor == null || this.cursor < lo || this.cursor > hi) return;
     const d = this.cursor, px = X(d);
     g.strokeStyle = ink; g.lineWidth = 1;
-    for (const row of this.rowsAt) { g.beginPath(); g.moveTo(px, row.y0); g.lineTo(px, row.y1); g.stroke(); }
-    const lines = [[`${total >= 1000 ? `${(d / 1000).toFixed(2)} km` : `${Math.round(d)} m`} from start`, muted, null]];
-    shown.forEach((s, i) => {
+    g.beginPath(); g.moveTo(px, b.top); g.lineTo(px, b.bottom); g.stroke();
+    const lines = [[`${km ? `${(d / 1000).toFixed(2)} km` : `${Math.round(d)} m`} from start`, muted, null]];
+    shown.forEach((s) => {
       const h = hAt(s.samples, d);
-      const row = this.rowsAt[rows > 1 ? i : 0];
-      if (h != null) { g.fillStyle = s.colour; g.beginPath(); g.arc(px, row.Y(h - base(s)), 4.5, 0, Math.PI * 2); g.fill(); g.strokeStyle = paper; g.lineWidth = 1.5; g.stroke(); }
+      if (h != null) { g.fillStyle = s.colour; g.beginPath(); g.arc(px, Y(h - base(s)), 4.5, 0, Math.PI * 2); g.fill(); g.strokeStyle = paper; g.lineWidth = 1.5; g.stroke(); }
       const gr = h == null ? null : gradeAt(s.samples, d);
       lines.push([h == null ? `${s.short}: ended` : `${s.short}: ${this.align ? `${h - base(s) >= 0 ? '+' : ''}${comma(h - base(s))}` : comma(h)} m${gr == null ? '' : ` · ${gr > 0 ? '+' : ''}${Math.round(gr)}%`}`, ink, s.colour]);
     });
@@ -220,78 +269,134 @@ function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcT
 // ---- The panel ----
 /** The comparison, as a panel (Back returns to what was open). */
 export function openCompare(ctx) {
+  // Already showing (a route added from its own menu): it updates itself.
+  if (ctx.sheet.current?.kind === 'compare' && ctx.sheet.isOpen) return;
   ctx.sheet.open({
-    kind: 'compare', title: 'Compare', subtitle: subtitle(items().length),
+    kind: 'compare', title: 'Compare',
     render(body, alive) {
-      let mode = store.get('compareMode', 'overlay'), align = store.get('compareAlign', false);
+      let align = store.get('compareAlign', false), editing = null, full = [], list = [], series = [];
       const canvas = el('canvas', { class: 'chart compare-chart' });
       const wrap = el('div', { class: 'chart-wrap compare-wrap' }, canvas);
       const chart = new CompareChart(canvas, (d) => {
-        // The point on the map: of the first one (the one listed first) at that distance.
+        // The point on the map: of the first one at that distance.
         const s = series.find((x) => hAt(x.samples, d ?? -1) != null);
         if (d == null || !s) { ctx.marker(null); return; }
-        let lo = 0, hi = s.samples.length - 1;
-        while (hi - lo > 1) { const m = (lo + hi) >> 1; if (s.samples[m].d <= d) lo = m; else hi = m; }
-        ctx.marker(s.samples[lo].p);
+        ctx.marker(pointAt(s.samples, d));
       });
-      const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Chart layout' },
-        ...[['overlay', 'Overlay'], ['stacked', 'Stacked']].map(([k, label]) => el('button', { type: 'button', 'aria-pressed': String(mode === k), onclick: () => { mode = k; store.set('compareMode', k); seg.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x.textContent === label))); draw(); } }, label)));
-      const alignBox = el('input', { type: 'checkbox', role: 'switch', checked: align, onchange: () => { align = alignBox.checked; store.set('compareAlign', align); draw(); } });
-      const controls = el('div', { class: 'compare-controls' }, seg, el('label', { class: 'switch' }, alignBox, el('i', { 'aria-hidden': 'true' }), 'Line up starts'));
+      const alignBox = el('input', { type: 'checkbox', role: 'switch', checked: align, onchange: () => { align = alignBox.checked; store.set('compareAlign', align); chart.set(series, { align }); } });
+      const toggle = el('label', { class: 'switch' }, alignBox, el('i', { 'aria-hidden': 'true' }), 'Line up starts');
+      ctx.sheet.setAside(toggle);
       const rows = el('div', { class: 'compare-rows' });
       const addButton = el('button', { class: 'btn', type: 'button', onclick: () => addMenu(ctx, addButton) }, '+ Add track or route');
       const clearButton = el('button', { class: 'btn', type: 'button', onclick: () => { keep([]); changed(); } }, 'Clear');
       const empty = el('p', { class: 'compare-empty' }, 'Open a walk, track, Te Araroa section or route and tap Compare to add it here. To compare part of one, drag across its elevation graph first: the button becomes Compare section.');
-      body.append(controls, wrap, empty, rows, el('div', { class: 'sheet-actions' }, addButton, clearButton));
-      let series = [];
-      const draw = () => {
-        const n = series.length;
-        wrap.style.height = mode === 'stacked' && n > 1 ? `${Math.max(220, 52 + n * 118)}px` : '';
-        chart.set(series, { mode, align });
+      body.append(wrap, empty, rows, el('div', { class: 'sheet-actions' }, addButton, clearButton));
+      const showMap = () => {
+        const lines = list.map((it) => it.points);
+        if (lines.length) ctx.select(lines); else ctx.select(null);
+        return lines;
+      };
+      // One line's section, chosen in its row: the graph and its figures follow as it is dragged.
+      const preview = (i, a, b) => {
+        if (!full[i]) return;
+        const it = { ...list[i], a, b };
+        series[i].samples = part(full[i], it);
+        const s = series[i].samples;
+        rows.children[i]?.fill(s.length ? { distance: s[s.length - 1].d, ...stats(s) } : null);
+        chart.set(series, { align });
+      };
+      const save = (id, a, b) => {
+        const all = items(), k = all.findIndex((x) => x.id === id);
+        if (k >= 0) { all[k] = { ...all[k], a: a != null ? Math.round(a) : null, b: b != null ? Math.round(b) : null }; keep(all); }
+        editing = null; changed();
+      };
+      const toggleEdit = (id) => {
+        if (editing === id) { const r = rows.querySelector('.compare-row.open'); r?.commit?.(); return; }
+        rows.querySelector('.compare-row.open')?.commit?.(true);
+        editing = id; render();
       };
       const render = async () => {
-        const list = items();
-        ctx.sheet.setTitle(null, subtitle(list.length));
+        list = items();
         empty.hidden = list.length > 0;
-        controls.hidden = wrap.hidden = clearButton.hidden = !list.length;
-        // The lines on the map, and the view on them.
-        const lines = list.map((it) => it.points);
-        if (lines.length) { ctx.select(lines); ctx.fit(lines.flat()); } else ctx.select(null);
-        rows.replaceChildren(...list.map((it, i) => row(ctx, it, i)));
+        wrap.hidden = clearButton.hidden = toggle.hidden = !list.length;
+        const lines = showMap();
+        if (lines.length && !editing) ctx.fit(lines.flat());
         series = list.map((it, i) => ({ id: it.id, name: it.name, short: shortName(it.name), colour: COLOURS[i % COLOURS.length], samples: [] }));
-        draw();
-        const all = await Promise.all(list.map((it) => profileOf(it)));
+        rows.replaceChildren(...list.map((it, i) => row(ctx, it, i, {
+          open: editing === it.id, onToggle: () => toggleEdit(it.id),
+          onPreview: (a, b) => preview(i, a, b), onSave: (a, b) => save(it.id, a, b),
+          onClose: () => { ctx.range(null); showMap(); },
+        })));
+        chart.set(series, { align });
+        full = await Promise.all(list.map((it) => profileOf(it)));
         if (!alive()) return;
         list.forEach((it, i) => {
-          const samples = all[i] ? part(all[i], it) : [];
+          const samples = full[i] ? part(full[i], it) : [];
           series[i].samples = samples;
-          const s = samples.length ? stats(samples) : null;
-          rows.children[i]?.fill(s && { distance: samples[samples.length - 1].d, ...s });
+          rows.children[i]?.fill(samples.length ? { distance: samples[samples.length - 1].d, ...stats(samples) } : null, full[i]);
         });
-        draw();
+        chart.set(series, { align });
       };
       listeners.add(render);
       render();
-      return () => { listeners.delete(render); ctx.select(null); ctx.marker(null); };
+      return () => { listeners.delete(render); ctx.select(null); ctx.marker(null); ctx.range(null); };
     },
   }, { push: true });
 }
-const subtitle = (n) => (n ? `${n} ${n === 1 ? 'track' : 'tracks'} · same scale` : 'Elevation side by side');
 const shortName = (name) => (name.length > 22 ? `${name.replace(/^Te Araroa: /, 'TA: ').replace(/ (Track|Route|Walk|Tramping Track|Great Walk)$/i, '').slice(0, 22).trimEnd()}${name.length > 22 ? '…' : ''}` : name);
 
-/** A compared line: its colour, name, which part, its figures; tap to choose its section. */
-function row(ctx, it, i) {
+/** A compared line: its colour, name and figures. Tapped, it opens to choose its section:
+ * drag A to B on its own graph (pinch or scroll to zoom), or type the distances. */
+function row(ctx, it, i, { open, onToggle, onPreview, onSave, onClose }) {
   const r = span(it);
   const nums = el('div', { class: 'compare-nums' }, ...['Distance', 'Ascent', 'Descent', 'Highest'].map((l) => el('span', {}, l)), ...[0, 1, 2, 3].map(() => el('b', {}, '…')));
   const remove = el('button', { class: 'compare-remove', type: 'button', 'aria-label': `Remove ${it.name}`, onclick: (e) => { e.stopPropagation(); keep(items().filter((x) => x.id !== it.id)); changed(); } }, '✕');
-  const node = el('div', { class: 'compare-row', role: 'button', tabindex: 0, 'aria-label': `${it.name}: choose the section to compare`, onclick: () => editSection(ctx, it.id), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); editSection(ctx, it.id); } } },
+  const head = el('div', { class: 'compare-head', role: 'button', tabindex: 0, 'aria-expanded': String(open), 'aria-label': `${it.name}${r ? `, ${kmText(r[0])} to ${kmText(r[1])} km` : ''}: choose the section to compare`,
+    onclick: onToggle, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } } },
     el('i', { class: 'compare-dot', style: `background:${COLOURS[i % COLOURS.length]}` }),
-    el('div', { class: 'compare-name' }, it.name, el('small', {}, r ? `Section ${kmText(r[0])}–${kmText(r[1])} km · ${it.kind}` : `Whole ${it.kind.toLowerCase()}`)),
-    nums, remove);
-  node.fill = (s) => {
+    el('div', { class: 'compare-name' }, it.name), remove, nums);
+  const node = el('div', { class: `compare-row${open ? ' open' : ''}` }, head);
+  node.fill = (s, samples) => {
     const v = s ? [distance(s.distance), height(s.ascent), height(s.descent), height(s.high)] : ['–', '–', '–', '–'];
     [...nums.querySelectorAll('b')].forEach((b, k) => { b.textContent = v[k]; });
+    if (samples && node.load) node.load(samples);
   };
+  if (!open) return node;
+  // The section chooser, in the row.
+  let a = it.a, b = it.b, total = length(it.points);
+  const canvas = el('canvas', { class: 'chart' });
+  const chart = new Chart(canvas, {
+    onInspect: (s) => ctx.marker(s?.p || null),
+    onRange: (sec, pa, pb, rr) => { if (!sec || !rr) { a = b = null; } else { a = Math.min(...rr); b = Math.max(...rr); } sync(false); },
+  });
+  const box = (label) => el('input', { type: 'number', inputmode: 'decimal', min: 0, step: 0.1, 'aria-label': label, enterkeyhint: 'done' });
+  const from = box('Start, km from the start'), to = box('End, km from the start');
+  const typed = () => {
+    const x = parseFloat(from.value) * 1000, y = parseFloat(to.value) * 1000;
+    if (!isFinite(x) || !isFinite(y)) return;
+    const lo = Math.max(0, Math.min(x, y)), hi = Math.min(total, Math.max(x, y));
+    if (hi - lo < MIN_SECTION) return;
+    a = lo; b = hi; chart.select(a, b); sync(true);
+  };
+  for (const f of [from, to]) { f.addEventListener('change', typed); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { f.blur(); typed(); } e.stopPropagation(); }); }
+  const sync = (fromBoxes) => {
+    if (!fromBoxes) { from.value = a != null ? (a / 1000).toFixed(2) : ''; to.value = a != null ? (b / 1000).toFixed(2) : ''; }
+    if (!chart.samples.length) return;
+    onPreview(a, b);
+    if (a != null) ctx.range({ a: pointAt(chart.samples, a), b: pointAt(chart.samples, b), part: chart.samples.filter((x) => x.d >= a && x.d <= b).map((x) => x.p) });
+    else ctx.range(null);
+  };
+  node.commit = (quiet) => { onClose(); if (quiet) { const all = items(), k = all.findIndex((x) => x.id === it.id); if (k >= 0) { all[k] = { ...all[k], a: a != null ? Math.round(a) : null, b: b != null ? Math.round(b) : null }; keep(all); } return; } onSave(a, b); };
+  node.load = (samples) => { if (chart.samples.length) return; chart.set(samples); total = samples[samples.length - 1].d; if (a != null) chart.select(a, b); else sync(false); };
+  node.append(el('div', { class: 'compare-edit' },
+    el('div', { class: 'chart-wrap' }, canvas),
+    el('p', { class: 'compare-hint' }, 'Drag across the graph from where the section starts to where it ends, then drag A or B to move that end. Pinch or scroll to zoom.'),
+    el('div', { class: 'compare-range' }, el('label', {}, 'From', from, 'km'), el('label', {}, 'to', to, 'km'),
+      el('span', { class: 'compare-edit-actions' },
+        el('button', { class: 'btn', type: 'button', onclick: () => { a = b = null; chart.clear(); sync(false); } }, 'Whole track'),
+        el('button', { class: 'btn primary', type: 'button', onclick: () => node.commit() }, 'Done')))));
+  ctx.fit(it.points);
+  sync(false);
   return node;
 }
 
@@ -301,65 +406,6 @@ function addMenu(ctx, anchor) {
   const entries = routes.map((r) => ({ label: r.name || 'Untitled route', icon: 'route', action: () => add(ctx, { name: r.name || 'Untitled route', kind: 'Route', line: r.points }) }));
   entries.push({ label: 'A walk or track: open it, then tap Compare', divider: entries.length > 0, action: () => ctx.sheet.close() });
   menu(anchor, entries, { alignStart: true });
-}
-
-/** Choosing the part of one line that is compared: drag on its profile (A to B, then
- * move either end; pinch or scroll to zoom in), or type the distances. */
-function editSection(ctx, id) {
-  const it = items().find((x) => x.id === id);
-  if (!it) return;
-  ctx.sheet.open({
-    kind: 'compare-section', title: it.name, subtitle: 'Choose the section to compare', backLabel: 'Compare',
-    render(body, alive) {
-      let a = it.a, b = it.b, total = length(it.points);
-      const statsRow = el('div', { class: 'stats' });
-      const canvas = el('canvas', { class: 'chart' });
-      const chart = new Chart(canvas, {
-        onInspect: (s) => ctx.marker(s?.p || null),
-        onRange: (sec, pa, pb, rr) => {
-          if (!sec || !rr) { a = b = null; } else { a = Math.min(...rr); b = Math.max(...rr); }
-          sync(false);
-        },
-      });
-      const box = (label) => el('input', { type: 'number', inputmode: 'decimal', min: 0, step: 0.1, 'aria-label': label, enterkeyhint: 'done' });
-      const from = box('Start, km from the start'), to = box('End, km from the start');
-      const typed = () => {
-        const x = parseFloat(from.value) * 1000, y = parseFloat(to.value) * 1000;
-        if (!isFinite(x) || !isFinite(y)) return;
-        const lo = Math.max(0, Math.min(x, y)), hi = Math.min(total, Math.max(x, y));
-        if (hi - lo < MIN_SECTION) return;
-        a = lo; b = hi; chart.select(a, b); sync(true);
-      };
-      for (const f of [from, to]) { f.addEventListener('change', typed); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { f.blur(); typed(); } e.stopPropagation(); }); }
-      const sync = (fromBoxes) => {
-        const s = a != null ? chart.spanStats(a, b) : null, whole = stats(chart.samples);
-        const v = a != null ? [b - a, s?.ascent, s?.descent, s?.high] : [total, whole.ascent, whole.descent, whole.high];
-        statsRow.replaceChildren(...[['Distance', distance(v[0])], ['Ascent', height(v[1])], ['Descent', height(v[2])], ['Highest', height(v[3])]].map(([l, x]) => el('div', { class: 'stat' }, el('span', {}, l), el('b', {}, x))));
-        if (!fromBoxes) { from.value = a != null ? (a / 1000).toFixed(2) : ''; to.value = a != null ? (b / 1000).toFixed(2) : ''; }
-        if (a != null) ctx.range({ a: chart.samples.length ? pointAt(chart.samples, a) : it.points[0], b: chart.samples.length ? pointAt(chart.samples, b) : it.points[it.points.length - 1], part: chart.samples.filter((x) => x.d >= a && x.d <= b).map((x) => x.p) });
-        else ctx.range(null);
-      };
-      const done = () => {
-        const list = items(), k = list.findIndex((x) => x.id === id);
-        if (k >= 0) { list[k] = { ...list[k], a: a != null ? Math.round(a) : null, b: b != null ? Math.round(b) : null }; keep(list); changed(); }
-        ctx.sheet.pop();
-      };
-      body.append(statsRow, el('div', { class: 'chart-wrap grow' }, canvas),
-        el('p', { class: 'compare-hint' }, 'Drag across the graph from where the section starts to where it ends, then drag A or B to move that end. Pinch or scroll to zoom in.'),
-        el('div', { class: 'compare-range' }, el('label', {}, 'From', from, 'km'), el('label', {}, 'to', to, 'km')),
-        el('div', { class: 'sheet-actions' }, el('button', { class: 'btn primary', type: 'button', onclick: done }, 'Done'), el('button', { class: 'btn', type: 'button', onclick: () => { a = b = null; chart.clear(); sync(false); } }, 'Whole track')));
-      ctx.select([it.points]); ctx.fit(it.points);
-      profileOf(it).then((samples) => {
-        if (!alive() || !samples) return;
-        chart.set(samples);
-        total = samples[samples.length - 1].d;
-        if (a != null) chart.select(a, b);
-        sync(false);
-      });
-      sync(false);
-      return () => { ctx.select(null); ctx.marker(null); ctx.range(null); };
-    },
-  }, { push: true });
 }
 function pointAt(samples, d) {
   let lo = 0, hi = samples.length - 1;
