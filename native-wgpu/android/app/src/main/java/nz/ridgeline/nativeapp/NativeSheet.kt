@@ -180,6 +180,8 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         val peek=peekContent()?.let{dp(GRIP_DP-PEEK_RAISE_DP)+it}?:dp(SheetMotion.STRIP_DP)
         return if(tallStop)intArrayOf(peek,compact,expanded,max(expanded+dp(24),h-dp(TALL_GAP_DP))) else intArrayOf(peek,compact,expanded)}
     fun expanded()=level>=2
+    /** Back to the top of the bar's content. */
+    fun scrollToTop(){scroll.smoothScrollTo(0,0)}
     /** At the full-height stop ([tallStop]). */
     fun tall()=tallStop&&level==3
     fun lowered()=level==0

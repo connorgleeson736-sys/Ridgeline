@@ -130,6 +130,8 @@ final class NativeSheet: NSObject {
     private func shift(_ ty: CGFloat) { panel.transform = CGAffineTransform(translationX: 0, y: ty) }
     private func coverNow(_ ty: CGFloat) { onCover(panel.isHidden ? 0 : max(0, laidOut() - ty)) }
     func expanded() -> Bool { level >= 2 }
+    /// Back to the top of the bar's content.
+    func scrollToTop() { scroll?.setContentOffset(.zero, animated: true) }
     /// Height shown at the current stop, once settled.
     func restHeight() -> CGFloat { stops()[level.coerceIn(0, stops().count - 1)] }
     /// At the full-height stop (`tallStop`).

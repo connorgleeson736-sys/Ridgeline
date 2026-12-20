@@ -78,7 +78,7 @@ internal class CompareChartView(context:Context):View(context){
     var onInspect:(Double?)->Unit={}
     private val density=resources.displayMetrics.density
     private val scaled=resources.displayMetrics.scaledDensity
-    private val paint=Paint(Paint.ANTI_ALIAS_FLAG);private val text=Paint(Paint.ANTI_ALIAS_FLAG);private val box=RectF()
+    private val paint=Paint(Paint.ANTI_ALIAS_FLAG);private val text=Paint(Paint.ANTI_ALIAS_FLAG)
     private var cursor:Double?=null
     private var v0=0.0;private var v1=0.0
     private var pinching=false;private var anchorA=0.0;private var anchorB=0.0;private var lastTapAt=0L;private var lastTapX=0f
@@ -136,26 +136,22 @@ internal class CompareChartView(context:Context):View(context){
             if(shown.size==1){paint.style=Paint.Style.FILL;paint.color=(s.colour and 0xFFFFFF) or 0x26000000;canvas.drawPath(fill,paint)}
             paint.style=Paint.Style.STROKE;paint.strokeWidth=2*density;paint.strokeJoin=Paint.Join.ROUND;paint.color=s.colour;canvas.drawPath(path,paint)}
         canvas.restore()
-        // The readout: each one's height and grade at the same distance.
-        val c=cursor?:return;if(c<lo||c>hi)return
+        // The readout: the line and a dot on each; the figures go to the strip under the graph.
+        val c=cursor?.takeIf{it in lo..hi};if(c==null){readout(null,emptyList());return}
         val px=x(c);paint.style=Paint.Style.STROKE;paint.strokeWidth=density;paint.color=NativeUi.ink;canvas.drawLine(px,top,px,bottom,paint)
-        val lines=ArrayList<Triple<String,Int,Int?>>()
-        lines.add(Triple((if(km)String.format(java.util.Locale.ROOT,"%.2f km",c/1000)else"${c.roundToInt()} m")+" from start",NativeUi.muted,null))
+        val rows=ArrayList<Readout>()
         for(s in shown){val ph=heightAt(s.samples,c);val o=base(s)
             if(ph!=null){paint.style=Paint.Style.FILL;paint.color=s.colour;canvas.drawCircle(px,y(ph-o),4.5f*density,paint);paint.style=Paint.Style.STROKE;paint.strokeWidth=1.5f*density;paint.color=NativeUi.paper;canvas.drawCircle(px,y(ph-o),4.5f*density,paint)}
             val g=if(ph==null)null else NativeGeo.grade(s.samples,c)
-            val name=if(s.name.length>22)s.name.removePrefix("Te Araroa: ").take(21).trimEnd()+"…" else s.name
-            val value=if(ph==null)"ended" else (if(align)(if(ph-o>=0)"+" else "")+comma(ph-o) else comma(ph))+" m"+(g?.let{" · "+(if(it>0)"+" else "")+"${it.roundToInt()}%"}?:"")
-            lines.add(Triple("$name: $value",NativeUi.ink,s.colour))}
-        text.textSize=11*scaled;text.textAlign=Paint.Align.LEFT
-        val w=lines.maxOf{text.measureText(it.first)}+28*density;val lh=15*density;val bh=lines.size*lh+8*density
-        val bx=(if(px+12*density+w<=right)px+12*density else px-12*density-w).coerceIn(left,max(left,right-w));val by=top+6*density
-        box.set(bx,by,bx+w,by+bh);paint.style=Paint.Style.FILL;paint.color=NativeUi.surface;canvas.drawRoundRect(box,6*density,6*density,paint)
-        paint.style=Paint.Style.STROKE;paint.strokeWidth=density;paint.color=NativeUi.line;canvas.drawRoundRect(box,6*density,6*density,paint)
-        for((i,row) in lines.withIndex()){val yy=by+lh*(i+1)
-            row.third?.let{paint.style=Paint.Style.FILL;paint.color=it;canvas.drawCircle(bx+12*density,yy-4*density,4*density,paint)}
-            text.color=row.second;canvas.drawText(row.first,bx+(if(row.third!=null)22 else 8)*density,yy,text)}
+            rows.add(Readout(s.colour,s.name,if(ph==null)"ended" else (if(align)(if(ph-o>=0)"+" else "")+comma(ph-o) else comma(ph))+" m",g?.let{(if(it>0)"+" else if(it<0)"−" else "")+"${abs(it).roundToInt()}%"}?:""))}
+        readout(if(km)String.format(java.util.Locale.ROOT,"%.1f km",c/1000)else"${c.roundToInt()} m",rows)
     }
+    /** One line's figures at the cursor, for the strip under the graph. */
+    data class Readout(val colour:Int,val name:String,val height:String,val grade:String)
+    /** The figures at the cursor (null: none), to the strip under the graph; posted (not from inside a draw). */
+    var onReadout:(String?,List<Readout>)->Unit={_,_->}
+    private var lastReadout:Pair<String?,List<Readout>>?=null
+    private fun readout(at:String?,rows:List<Readout>){val now=at to rows;if(now==lastReadout)return;lastReadout=now;post{onReadout(at,rows)}}
     private fun inspect(d:Double?){cursor=d;onInspect(d);invalidate()}
     override fun onTouchEvent(e:MotionEvent):Boolean{
         if(series.isEmpty()||width==0)return false
@@ -239,7 +235,19 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
     private val alignSwitch=Switch(activity).apply{text="Line up starts";textSize=13f;setTextColor(NativeUi.ink);isChecked=align;switchPadding=dp(8)
         setOnCheckedChangeListener{_,on->align=on;activity.getSharedPreferences("compare",0).edit().putBoolean("align",on).apply();chart.align=on}}
     private val top=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
-    private val chart=CompareChartView(activity).apply{this.align=this@ComparePanel.align;onInspect={d->terrain.inspect(d?.let{pointAt(it)})}}
+    private val chart=CompareChartView(activity).apply{this.align=this@ComparePanel.align;onInspect={d->terrain.inspect(d?.let{pointAt(it)})};onReadout={at,rows->showReadout(at,rows)}}
+    /** Under the graph: the distance, then each line's height and grade there (the graph stays clear). */
+    private val strip=TextView(activity).apply{textSize=12.5f;setTextColor(NativeUi.muted);maxLines=2;setPadding(0,dp(6),0,dp(2));text="Touch the graph to read each height"}
+    private fun showReadout(at:String?,rows:List<CompareChartView.Readout>){
+        if(at==null){strip.text="Touch the graph to read each height";strip.contentDescription=null;return}
+        val t=android.text.SpannableStringBuilder()
+        fun add(text:String,vararg spans:Any){val start=t.length;t.append(text);for(sp in spans)t.setSpan(sp,start,t.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)}
+        add(at,android.text.style.ForegroundColorSpan(NativeUi.ink))
+        for(r in rows){add("   ");add("● ",android.text.style.ForegroundColorSpan(r.colour))
+            add(r.height,android.text.style.ForegroundColorSpan(NativeUi.ink),android.text.style.StyleSpan(Typeface.BOLD))
+            if(r.grade.isNotEmpty())add(" "+r.grade)}
+        strip.text=t;strip.contentDescription="$at from start. "+rows.joinToString(". "){"${it.name}: ${it.height}"+(if(it.grade.isNotEmpty())", ${it.grade}" else "")}
+    }
     private val empty=NativeUi.text(activity,"Open a walk, track, Te Araroa section or route and tap Compare to add it here. To compare part of one, drag across its elevation graph first: the button becomes Compare section.",12.5f).apply{setTextColor(NativeUi.muted);setLineSpacing(0f,1.15f)}
     private val rows=NativeUi.column(activity)
     private val actions=LinearLayout(activity)
@@ -287,8 +295,8 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
     private fun showHits(){
         results.removeAllViews()
         // Shown while the box is in use, or while one is being added.
-        if(query.isBlank()||(away&&adding.isEmpty())){results.visibility=View.GONE;return}
-        results.visibility=View.VISIBLE
+        if(query.isBlank()||(away&&adding.isEmpty())){results.visibility=View.GONE;placeField();return}
+        results.visibility=View.VISIBLE;placeField()
         if(hits.isEmpty()){results.addView(NativeUi.text(activity,"No walks, Te Araroa sections or saved routes match",12.5f).apply{setTextColor(NativeUi.muted);setPadding(dp(12),dp(10),dp(12),dp(10))});return}
         val list=CompareStore.items(activity)
         val card=results
@@ -304,6 +312,17 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
             row.addView(b,LinearLayout.LayoutParams(-2,dp(36)).apply{marginStart=dp(8)})
             card.addView(row,LinearLayout.LayoutParams(-1,-2))
         }
+    }
+    /** The box above the cards; while in use (typing, or its results up) at the top of the bar,
+     * the legend and graph moved under it (the box itself never leaves: it keeps the keyboard). */
+    private fun placeField(){
+        val up=field.hasFocus()||results.visibility==View.VISIBLE
+        val above=listOf(top,chart,strip,empty)
+        if(up==(body.indexOfChild(field)==0))return
+        for(v in above)body.removeView(v)
+        val at=if(up)1 else 0
+        for((k,v) in above.withIndex())body.addView(v,at+k)
+        if(up)sheet.scrollToTop()
     }
     /** Results that fit between the box and the keyboard (or the bar's foot): 8 at most, 2 at least. */
     private fun fits():Int{
@@ -325,7 +344,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         sheet.onClose={hide(true)}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
         // The compact stop: the legend and the chart (or the hint, with nothing compared).
-        sheet.compactContent={dp(48)+(if(chart.visibility==View.VISIBLE)top.height+chart.height+dp(14) else empty.height+actions.height+dp(16))}
+        sheet.compactContent={if(chart.visibility==View.VISIBLE)top.height+chart.height+max(strip.height,dp(28))+dp(16) else empty.height+dp(48)+actions.height+dp(16)}
         // Search at the top of the bar: walks, Te Araroa sections and saved routes to add.
         val layer=object:FrameLayout(activity){
             override fun onInterceptTouchEvent(e:MotionEvent):Boolean{
@@ -338,7 +357,8 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         layer.addView(body,FrameLayout.LayoutParams(-1,-2))
         layer.addView(results,FrameLayout.LayoutParams(-1,-2).apply{topMargin=dp(48)})
         sheet.content.addView(layer,LinearLayout.LayoutParams(-1,-2))
-        body.addView(field,LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(2)})
+        // The results sit just under the box, wherever it is.
+        body.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->val lp=results.layoutParams as FrameLayout.LayoutParams;val y=field.bottom+dp(6);if(lp.topMargin!=y){lp.topMargin=y;results.layoutParams=lp}}
         sheet.panel.setOnApplyWindowInsetsListener{v,insets->
             if(android.os.Build.VERSION.SDK_INT>=30){
                 val lift=max(0,insets.getInsets(android.view.WindowInsets.Type.ime()).bottom-insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom)
@@ -352,7 +372,10 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         top.addView(alignSwitch,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
         body.addView(top,LinearLayout.LayoutParams(-1,dp(36)).apply{topMargin=dp(4)})
         body.addView(chart,LinearLayout.LayoutParams(-1,dp(220)).apply{topMargin=dp(4)})
+        body.addView(strip,LinearLayout.LayoutParams(-1,-2))
         body.addView(empty,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
+        // Search above the cards; while in use it moves to the top (placeField).
+        body.addView(field,LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(8)})
         body.addView(rows,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val addButton=NativeUi.button(activity,"+ Add"){}
         addButton.setOnClickListener{addMenu(addButton)}
@@ -392,7 +415,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         val list=CompareStore.items(activity)
         val any=list.isNotEmpty()
         empty.visibility=if(any)View.GONE else View.VISIBLE
-        for(v in listOf(chart,top,clearButton))v.visibility=if(any)View.VISIBLE else View.GONE
+        for(v in listOf(chart,top,strip,clearButton))v.visibility=if(any)View.VISIBLE else View.GONE
         if(editing!=null&&list.none{it.id==editing}){editing=null;commit=null}
         series=ArrayList(list.mapIndexed{i,it->CompareChartView.Series(it.name,CompareStore.COLOURS[i%CompareStore.COLOURS.size],profiles[it.id]?.let{p->CompareStore.part(p,it.section)}?:emptyList())})
         chart.set(series)

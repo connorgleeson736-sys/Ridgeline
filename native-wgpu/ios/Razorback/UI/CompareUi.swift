@@ -178,11 +178,11 @@ final class CompareChartView: UIView {
             s.colour.setStroke(); c.setLineWidth(2); c.setLineJoin(.round); c.addPath(path); c.strokePath()
         }
         c.restoreGState()
-        // The readout: each one's height and grade at the same distance.
-        guard let at = cursor, at >= lo, at <= hi else { return }
+        // The readout: the line and a dot on each; the figures go to the strip under the graph.
+        guard let at = cursor, at >= lo, at <= hi else { readout(nil, []); return }
         let px = x(at)
         NativeUi.ink.setStroke(); c.setLineWidth(1); c.move(to: CGPoint(x: px, y: top)); c.addLine(to: CGPoint(x: px, y: bottom)); c.strokePath()
-        var lines: [(String, UIColor, UIColor?)] = [((km ? String(format: "%.2f km", at / 1000) : "\(Int(at.rounded())) m") + " from start", NativeUi.muted, nil)]
+        var rows: [Readout] = []
         for s in shown {
             let ph = heightAt(s.samples, at), o = base(s)
             if let ph = ph {
@@ -190,25 +190,22 @@ final class CompareChartView: UIView {
                 s.colour.setFill(); c.fillEllipse(in: dot); NativeUi.paper.setStroke(); c.setLineWidth(1.5); c.strokeEllipse(in: dot)
             }
             let g = ph == nil ? nil : NativeGeo.grade(s.samples, at)
-            var name = s.name
-            if name.count > 22 { name = String(name.replacingOccurrences(of: "Te Araroa: ", with: "").prefix(21)).trimmingCharacters(in: .whitespaces) + "…" }
-            var value = "ended"
-            if let ph = ph {
-                value = (align ? (ph - o >= 0 ? "+" : "") + CompareStore.comma(ph - o) : CompareStore.comma(ph)) + " m"
-                if let g = g { value += " · " + (g > 0 ? "+" : "") + "\(Int(g.rounded()))%" }
-            }
-            lines.append(("\(name): \(value)", NativeUi.ink, s.colour))
+            var height = "ended", grade = ""
+            if let ph = ph { height = (align ? (ph - o >= 0 ? "+" : "") + CompareStore.comma(ph - o) : CompareStore.comma(ph)) + " m" }
+            if let g = g { let n = Int(g.rounded()); grade = (n > 0 ? "+" : n < 0 ? "−" : "") + "\(abs(n))%" }
+            rows.append(Readout(colour: s.colour, name: s.name, height: height, grade: grade))
         }
-        let a = attributes(11, NativeUi.ink)
-        let w = (lines.map { ($0.0 as NSString).size(withAttributes: a).width }.max() ?? 0) + 28, lh: CGFloat = 15, bh = CGFloat(lines.count) * lh + 8
-        let bx = (px + 12 + w <= right ? px + 12 : px - 12 - w).coerceIn(left, max(left, right - w)), by = top + 6
-        let box = UIBezierPath(roundedRect: CGRect(x: bx, y: by, width: w, height: bh), cornerRadius: 6)
-        NativeUi.surface.setFill(); box.fill(); NativeUi.line.setStroke(); box.lineWidth = 1; box.stroke()
-        for (i, row) in lines.enumerated() {
-            let cy = by + 4 + lh * (CGFloat(i) + 0.5)
-            if let dot = row.2 { dot.setFill(); c.fillEllipse(in: CGRect(x: bx + 8, y: cy - 4, width: 8, height: 8)) }
-            put(row.0, 11, row.1, bx + (row.2 != nil ? 22 : 8), cy)
-        }
+        readout(km ? String(format: "%.1f km", at / 1000) : "\(Int(at.rounded())) m", rows)
+    }
+    /// One line's figures at the cursor, for the strip under the graph.
+    struct Readout: Equatable { let colour: UIColor; let name: String; let height: String; let grade: String }
+    /// The figures at the cursor (nil: none), to the strip under the graph (after the draw, not inside it).
+    var onReadout: (String?, [Readout]) -> Void = { _, _ in }
+    private var lastAt: String?, lastRows: [Readout] = [], readOnce = false
+    private func readout(_ at: String?, _ rows: [Readout]) {
+        if readOnce && at == lastAt && rows == lastRows { return }
+        readOnce = true; lastAt = at; lastRows = rows
+        DispatchQueue.main.async { [weak self] in self?.onReadout(at, rows) }
     }
     private func inspect(_ d: Double?) { cursor = d; onInspect(d); setNeedsDisplay() }
     // ---- Touch: a sideways drag reads the chart (the page holds still); up or down scrolls the page ----
@@ -325,8 +322,8 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         // The compact stop: the legend and the chart (or the hint, with nothing compared).
         sheet.compactContent = { [weak self] in
             guard let self = self else { return 0 }
-            let search: CGFloat = 48
-            return search + (self.chart.isHidden ? self.empty.bounds.height + self.actions.bounds.height + 16 : 36 + 4 + 220 + 10)
+            // Legend, graph and readout strip; with nothing compared, the hint, search and buttons.
+            return self.chart.isHidden ? self.empty.bounds.height + 48 + self.actions.bounds.height + 16 : 36 + 4 + 220 + 4 + max(self.strip.bounds.height, 30) + 12
         }
         let content = sheet.content
         // Search at the top of the bar: walks, Te Araroa sections and saved routes to add.
@@ -341,7 +338,6 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         // Watches touches in the bar (never takes them): one outside the results puts them away.
         let watch = UITapGestureRecognizer(target: nil, action: nil); watch.cancelsTouchesInView = false; watch.delegate = self; content.addGestureRecognizer(watch)
         field.heightAnchor.constraint(equalToConstant: 40).isActive = true
-        content.addArrangedSubview(field); content.setCustomSpacing(8, after: field)
         // The results float over the bar's content (the graph stays put), under the box.
         results.isHidden = true; results.backgroundColor = NativeUi.paper; results.layer.cornerRadius = 12; results.layer.borderWidth = 1
         results.layer.shadowColor = UIColor.black.cgColor; results.layer.shadowOpacity = 0.2; results.layer.shadowRadius = 10; results.layer.shadowOffset = CGSize(width: 0, height: 4)
@@ -364,8 +360,14 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         chart.align = align
         chart.onInspect = { [weak self] d in self?.terrain.inspect(d.flatMap { self?.pointAt($0) }) }
         chart.heightAnchor.constraint(equalToConstant: 220).isActive = true
-        content.addArrangedSubview(chart); content.setCustomSpacing(8, after: chart)
+        chart.onReadout = { [weak self] at, rows in self?.showReadout(at, rows) }
+        content.addArrangedSubview(chart); content.setCustomSpacing(4, after: chart)
+        // Under the graph: the distance, then each line's height and grade there.
+        strip.font = NativeUi.font(12.5); strip.textColor = NativeUi.muted; strip.numberOfLines = 2; showReadout(nil, [])
+        content.addArrangedSubview(strip); content.setCustomSpacing(10, after: strip)
         content.addArrangedSubview(empty); content.setCustomSpacing(8, after: empty)
+        // Search above the cards; while in use it moves to the top (placeField).
+        content.addArrangedSubview(field); content.setCustomSpacing(8, after: field)
         content.addArrangedSubview(rows); content.setCustomSpacing(10, after: rows)
         let add = NativeUi.button("+ Add") {}
         (add as? ActionButton)?.action = { [weak self, weak add] in if let add = add { self?.addMenu(add) } }
@@ -405,6 +407,30 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         keyboardTop = top < root.bounds.maxY - 1 ? top : nil
         if showing { showHits() }
     }
+    /// Under the graph: the distance, then each line's height and grade (the graph stays clear).
+    private let strip = UILabel()
+    private func showReadout(_ at: String?, _ rows: [CompareChartView.Readout]) {
+        guard let at = at else { strip.text = "Touch the graph to read each height"; strip.accessibilityLabel = nil; return }
+        let t = NSMutableAttributedString(string: at, attributes: [.foregroundColor: NativeUi.ink, .font: NativeUi.font(12.5)])
+        for r in rows {
+            t.append(NSAttributedString(string: "   ● ", attributes: [.foregroundColor: r.colour, .font: NativeUi.font(12.5)]))
+            t.append(NSAttributedString(string: r.height, attributes: [.foregroundColor: NativeUi.ink, .font: UIFont.systemFont(ofSize: 12.5, weight: .semibold)]))
+            if !r.grade.isEmpty { t.append(NSAttributedString(string: " " + r.grade, attributes: [.foregroundColor: NativeUi.muted, .font: NativeUi.font(12.5)])) }
+        }
+        strip.attributedText = t
+        strip.accessibilityLabel = "\(at) from start. " + rows.map { "\($0.name): \($0.height)" + ($0.grade.isEmpty ? "" : ", \($0.grade)") }.joined(separator: ". ")
+    }
+    /// The box above the cards; while in use (typing, or its results up) at the top of the bar,
+    /// the legend and graph under it (moved within the stack: the box keeps the keyboard).
+    private func placeField() {
+        let up = field.isFirstResponder || !results.isHidden
+        guard let content = field.superview as? UIStackView else { return }
+        let at = content.arrangedSubviews.firstIndex(of: field) ?? 0
+        if up == (at == 0) { return }
+        if up { content.insertArrangedSubview(field, at: 0); content.setCustomSpacing(8, after: field); sheet.scrollToTop() }
+        else { content.insertArrangedSubview(field, at: content.arrangedSubviews.firstIndex(of: rows) ?? at) }
+        content.bringSubviewToFront(results)
+    }
     /// Results that fit between the box and the keyboard (or the bar's foot): 8 at most, 2 at least.
     private func fits() -> Int {
         let foot = min(keyboardTop ?? .greatestFiniteMagnitude, root.safeAreaLayoutGuide.layoutFrame.maxY)
@@ -441,8 +467,8 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
     private func showHits() {
         results.arrangedSubviews.forEach { $0.removeFromSuperview() }
         // Shown while the box is in use, or while one is being added.
-        if query.trimmingCharacters(in: .whitespaces).isEmpty || (away && adding.isEmpty) { results.isHidden = true; return }
-        results.isHidden = false; results.superview?.bringSubviewToFront(results)
+        if query.trimmingCharacters(in: .whitespaces).isEmpty || (away && adding.isEmpty) { results.isHidden = true; placeField(); return }
+        results.isHidden = false; placeField(); results.superview?.bringSubviewToFront(results)
         results.layer.borderColor = NativeUi.line.resolvedColor(with: root.traitCollection).cgColor
         if hits.isEmpty {
             let none = NativeUi.text("No walks, Te Araroa sections or saved routes match", 12.5, color: NativeUi.muted)
@@ -495,7 +521,7 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
     }
     private func render() {
         let list = CompareStore.items(), any = !list.isEmpty
-        empty.isHidden = any; chart.isHidden = !any; top.isHidden = !any; clearButton.isHidden = !any
+        empty.isHidden = any; chart.isHidden = !any; strip.isHidden = !any; top.isHidden = !any; clearButton.isHidden = !any
         if let e = editing, !list.contains(where: { $0.id == e }) { editing = nil; commit = nil }
         series = list.enumerated().map { i, it in CompareChartView.Series(name: it.name, colour: CompareStore.colour(i), samples: profiles[it.id].map { CompareStore.part($0, it.section) } ?? []) }
         chart.set(series)
