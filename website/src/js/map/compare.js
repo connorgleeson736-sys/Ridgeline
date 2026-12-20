@@ -1,7 +1,7 @@
 // Compare: the elevation profiles of walks, tracks, Te Araroa sections and routes (or
 // sections of them) overlaid on one distance and height scale, with their
 // figures side by side. What is being compared is kept in this browser.
-import { el, distance, height, store, toast, menu } from './ui.js';
+import { el, icon, distance, height, store, toast, menu } from './ui.js';
 import { Chart, stats } from './chart.js';
 import { data as worker } from './workers.js';
 import { length } from '../core/geo.js';
@@ -346,7 +346,7 @@ export function openCompare(ctx) {
 const shortName = (name) => (name.length > 22 ? `${name.replace(/^Te Araroa: /, 'TA: ').replace(/ (Track|Route|Walk|Tramping Track|Great Walk)$/i, '').slice(0, 22).trimEnd()}${name.length > 22 ? '…' : ''}` : name);
 
 /** A compared line: its colour, name and figures. Tapped, it opens to choose its section:
- * drag A to B on its own graph (pinch or scroll to zoom), or type the distances. */
+ * drag A to B on its own graph (pinch or scroll to zoom). */
 function row(ctx, it, i, { open, onToggle, onPreview, onSave, onClose }) {
   const r = span(it);
   const nums = el('div', { class: 'compare-nums' }, ...['Distance', 'Ascent', 'Descent', 'Highest'].map((l) => el('span', {}, l)), ...[0, 1, 2, 3].map(() => el('b', {}, '…')));
@@ -354,7 +354,8 @@ function row(ctx, it, i, { open, onToggle, onPreview, onSave, onClose }) {
   const head = el('div', { class: 'compare-head', role: 'button', tabindex: 0, 'aria-expanded': String(open), 'aria-label': `${it.name}${r ? `, ${kmText(r[0])} to ${kmText(r[1])} km` : ''}: choose the section to compare`,
     onclick: onToggle, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } } },
     el('i', { class: 'compare-dot', style: `background:${COLOURS[i % COLOURS.length]}` }),
-    el('div', { class: 'compare-name' }, it.name), remove, nums);
+    el('div', { class: 'compare-name' }, it.name),
+    el('span', { class: 'compare-more' }, open ? 'Close' : 'Section', icon('chevron', 18)), remove, nums);
   const node = el('div', { class: `compare-row${open ? ' open' : ''}` }, head);
   node.fill = (s, samples) => {
     const v = s ? [distance(s.distance), height(s.ascent), height(s.descent), height(s.high)] : ['–', '–', '–', '–'];
@@ -367,36 +368,23 @@ function row(ctx, it, i, { open, onToggle, onPreview, onSave, onClose }) {
   const canvas = el('canvas', { class: 'chart' });
   const chart = new Chart(canvas, {
     onInspect: (s) => ctx.marker(s?.p || null),
-    onRange: (sec, pa, pb, rr) => { if (!sec || !rr) { a = b = null; } else { a = Math.min(...rr); b = Math.max(...rr); } sync(false); },
+    onRange: (sec, pa, pb, rr) => { if (!sec || !rr) { a = b = null; } else { a = Math.min(...rr); b = Math.max(...rr); } sync(); },
   });
-  const box = (label) => el('input', { type: 'number', inputmode: 'decimal', min: 0, step: 0.1, 'aria-label': label, enterkeyhint: 'done' });
-  const from = box('Start, km from the start'), to = box('End, km from the start');
-  const typed = () => {
-    const x = parseFloat(from.value) * 1000, y = parseFloat(to.value) * 1000;
-    if (!isFinite(x) || !isFinite(y)) return;
-    const lo = Math.max(0, Math.min(x, y)), hi = Math.min(total, Math.max(x, y));
-    if (hi - lo < MIN_SECTION) return;
-    a = lo; b = hi; chart.select(a, b); sync(true);
-  };
-  for (const f of [from, to]) { f.addEventListener('change', typed); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { f.blur(); typed(); } e.stopPropagation(); }); }
-  const sync = (fromBoxes) => {
-    if (!fromBoxes) { from.value = a != null ? (a / 1000).toFixed(2) : ''; to.value = a != null ? (b / 1000).toFixed(2) : ''; }
+  const sync = () => {
     if (!chart.samples.length) return;
     onPreview(a, b);
     if (a != null) ctx.range({ a: pointAt(chart.samples, a), b: pointAt(chart.samples, b), part: chart.samples.filter((x) => x.d >= a && x.d <= b).map((x) => x.p) });
     else ctx.range(null);
   };
   node.commit = (quiet) => { onClose(); if (quiet) { const all = items(), k = all.findIndex((x) => x.id === it.id); if (k >= 0) { all[k] = { ...all[k], a: a != null ? Math.round(a) : null, b: b != null ? Math.round(b) : null }; keep(all); } return; } onSave(a, b); };
-  node.load = (samples) => { if (chart.samples.length) return; chart.set(samples); total = samples[samples.length - 1].d; if (a != null) chart.select(a, b); else sync(false); };
+  node.load = (samples) => { if (chart.samples.length) return; chart.set(samples); total = samples[samples.length - 1].d; if (a != null) chart.select(a, b); else sync(); };
   node.append(el('div', { class: 'compare-edit' },
     el('div', { class: 'chart-wrap' }, canvas),
-    el('p', { class: 'compare-hint' }, 'Drag across the graph from where the section starts to where it ends, then drag A or B to move that end. Pinch or scroll to zoom.'),
-    el('div', { class: 'compare-range' }, el('label', {}, 'From', from, 'km'), el('label', {}, 'to', to, 'km'),
-      el('span', { class: 'compare-edit-actions' },
-        el('button', { class: 'btn', type: 'button', onclick: () => { a = b = null; chart.clear(); sync(false); } }, 'Whole track'),
-        el('button', { class: 'btn primary', type: 'button', onclick: () => node.commit() }, 'Done')))));
+    el('div', { class: 'compare-edit-actions' },
+        el('button', { class: 'btn', type: 'button', onclick: () => { a = b = null; chart.clear(); sync(); } }, 'Whole track'),
+        el('button', { class: 'btn primary', type: 'button', onclick: () => node.commit() }, 'Done'))));
   ctx.fit(it.points);
-  sync(false);
+  sync();
   return node;
 }
 
