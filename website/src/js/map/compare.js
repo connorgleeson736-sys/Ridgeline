@@ -289,10 +289,9 @@ export function openCompare(ctx) {
       const canvas = el('canvas', { class: 'chart compare-chart' });
       const wrap = el('div', { class: 'chart-wrap compare-wrap' }, canvas);
       const chart = new CompareChart(canvas, (d) => {
-        // The point on the map: of the first one at that distance.
-        const s = series.find((x) => hAt(x.samples, d ?? -1) != null);
-        if (d == null || !s) { ctx.marker(null); return; }
-        ctx.marker(pointAt(s.samples, d));
+        // On the map: a dot on every line that reaches that distance, in its colour.
+        const dots = d == null ? [] : series.filter((x) => hAt(x.samples, d) != null).map((x) => ({ p: pointAt(x.samples, d), colour: x.colour }));
+        ctx.marker(dots.length ? dots : null);
       }, (r) => readout(r));
       // Under the graph: the distance, then each one's height and grade there.
       const strip = el('div', { class: 'compare-readout', 'aria-live': 'polite' });

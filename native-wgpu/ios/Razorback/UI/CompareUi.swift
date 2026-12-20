@@ -358,7 +358,8 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         for v in [alignLabel, toggle] as [UIView] { top.addArrangedSubview(v) }
         sheet.aside(top)
         chart.align = align
-        chart.onInspect = { [weak self] d in self?.terrain.inspect(d.flatMap { self?.pointAt($0) }) }
+        chart.onInspect = { [weak self] d in self?.showDots(d) }
+        terrain.onDots = { [weak self] _, positions in self?.placeDots(positions) }
         let chartHeight = chart.heightAnchor.constraint(equalToConstant: ComparePanel.CHART); chartHeight.isActive = true
         // A little more graph at the top stop.
         sheet.onLevel = { [weak self] l in let h = l >= 3 ? ComparePanel.CHART_TALL : ComparePanel.CHART; if chartHeight.constant != h { chartHeight.constant = h; self?.sheet.content.layoutIfNeeded() } }
@@ -395,7 +396,7 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         showing = false; commit = nil; editing = nil; back = nil
         field.resignFirstResponder(); field.text = ""; query = ""; hits = []; showHits()
         if let t = token { CompareStore.unlisten(t) }; token = nil
-        sheet.show(false); terrain.inspect(nil); terrain.rangeMarkers([]); onLines([])
+        sheet.show(false); terrain.inspect(nil); showDots(nil); terrain.rangeMarkers([]); onLines([])
         if byUser { onClosed() }
     }
     // ---- Search ----
@@ -508,9 +509,27 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         }
     }
     @objc private func alignChanged(_ s: UISwitch) { align = s.isOn; UserDefaults.standard.set(align, forKey: "compareAlign"); chart.align = align }
-    private func pointAt(_ d: Double) -> Coordinate? {
-        guard let s = series.first(where: { !$0.samples.isEmpty && d <= $0.samples.last!.distance }) else { return nil }
-        return NativeGeo.profileAt(s.samples, d)?.point
+    /// The graph's cursor on the map: a dot on every line that reaches that distance, in its colour.
+    private var dotColours: [UIColor] = []
+    private var dotViews: [UIView] = []
+    private func showDots(_ d: Double?) {
+        let hits: [(Coordinate, UIColor)] = d.map { d in series.compactMap { s in
+            guard s.samples.count >= 2, d <= s.samples.last!.distance, let p = NativeGeo.profileAt(s.samples, d)?.point else { return nil }
+            return (p, s.colour) } } ?? []
+        dotColours = hits.map { $0.1 }; terrain.dots(hits.map { $0.0 })
+    }
+    private func placeDots(_ positions: [Float]) {
+        guard let host = terrain.superview else { return }
+        while dotViews.count < dotColours.count {
+            let v = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 14)); v.layer.cornerRadius = 7; v.layer.borderWidth = 2; v.layer.borderColor = UIColor.white.cgColor
+            v.isUserInteractionEnabled = false; v.isHidden = true; host.insertSubview(v, aboveSubview: terrain); dotViews.append(v)
+        }
+        let scale = CGFloat(terrain.pixelScaleValue), origin = terrain.frame.origin
+        for (i, v) in dotViews.enumerated() {
+            let shown = i < dotColours.count && i * 3 + 2 < positions.count && positions[i * 3 + 2] > 0
+            v.isHidden = !shown
+            if shown { v.backgroundColor = dotColours[i]; v.center = CGPoint(x: origin.x + CGFloat(positions[i * 3]) / scale, y: origin.y + CGFloat(positions[i * 3 + 1]) / scale) }
+        }
     }
     private func profile(_ it: CompareStore.Item) {
         if profiles[it.id] != nil || pending.contains(it.id) { return }

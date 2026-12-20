@@ -246,7 +246,8 @@ async function main() {
     drawSelection();
     geo('range', { type: 'FeatureCollection', features: r ? [['A', A_COLOUR, r.a], ['B', B_COLOUR, r.b]].map(([label, color, p]) => ({ type: 'Feature', properties: { label, color }, geometry: { type: 'Point', coordinates: p } })) : [] });
   }
-  function marker(p) { geo('marker', { type: 'FeatureCollection', features: p ? [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: p } }] : [] }); }
+  // One point ([lon, lat]), or several as [{ p, colour }] (Compare's cursor on each line).
+  function marker(p) { const list = !p ? [] : typeof p[0] === 'number' ? [{ p }] : p; geo('marker', { type: 'FeatureCollection', features: list.map(({ p, colour }) => ({ type: 'Feature', properties: colour ? { colour } : {}, geometry: { type: 'Point', coordinates: p } })) }); }
   /** Frames a box beside the panel: worked out flat, then tilted (a pitched fit
    * around a half-screen sheet would zoom far out). */
   function fitBox(b) {

@@ -149,7 +149,7 @@ final class TerrainView: UIView {
         let h = Double(pixelDimensions.1)
         let f = h > 0 ? (Double(px) / h).coerceIn(0, 0.7) : 0
         if abs(f - CameraMath.shift) < 1e-4 { return }
-        CameraMath.shift = f; rl_view_shift(Float(f)); labelPose = nil; markerPose = nil; pinPose = nil; cameraChanged = true
+        CameraMath.shift = f; rl_view_shift(Float(f)); labelPose = nil; markerPose = nil; pinPose = nil; dotPose = nil; cameraChanged = true
     }
     private var focusAnimation: CADisplayLink?
     private var focusFrom = CameraPose(), focusTo = CameraPose(), focusStart = 0.0
@@ -274,6 +274,27 @@ final class TerrainView: UIView {
         let n = Int(input.withUnsafeMutableBufferPointer { i in output.withUnsafeMutableBufferPointer { o in rl_project(handle, i.baseAddress, i.count, o.baseAddress, o.count) } })
         let r = ByteReader(output)
         onRangeMarkers(markers, (0..<(max(0, n) * 3)).map { r.float(at: $0 * 4) })
+    }
+    /// Compare's cursor: a dot on each line at the graph's distance, projected as A and B.
+    private var dotPoints: [Coordinate] = []
+    private var dotPose: CameraPose?
+    private var dotsShown = false
+    var onDots: ([Coordinate], [Float]) -> Void = { _, _ in }
+    func dots(_ points: [Coordinate]) {
+        if points == dotPoints { return }
+        dotPoints = points; dotPose = nil
+        if points.isEmpty { if dotsShown { dotsShown = false; onDots([], []) } } else { requestFrame() }
+    }
+    private func projectDots(_ pose: CameraPose) {
+        let points = dotPoints
+        if points.isEmpty { dotPose = nil; if dotsShown { dotsShown = false; onDots([], []) }; return }
+        if dotPose == pose { return }
+        dotPose = pose; dotsShown = true
+        var w = ByteWriter(); for m in points { w.double((m.longitude + 180) / 360); w.double(CameraMath.mercatorY(m.latitude)) }
+        var input = w.bytes, output = [UInt8](repeating: 0, count: points.count * 12)
+        let n = Int(input.withUnsafeMutableBufferPointer { i in output.withUnsafeMutableBufferPointer { o in rl_project(handle, i.baseAddress, i.count, o.baseAddress, o.count) } })
+        let r = ByteReader(output)
+        onDots(points, (0..<(max(0, min(n, points.count)) * 3)).map { r.float(at: $0 * 4) })
     }
     /// Pins over the map (waypoints, the ruler, a dropped pin): projected after each frame
     /// the camera moved, as A and B; [onPins] gets x, y (pixels) and a visible flag each.
@@ -542,7 +563,7 @@ final class TerrainView: UIView {
         appliedLayers = nil; appliedPlacement = nil; curvePose = nil; labelPose = nil
         labelVisible = nil; labelVisiblePrevious = nil; labelVisibilityRevision = -1
         refusedLines = nil; lineRefusals = 0
-        submittedPose = nil; markerPose = nil; pinPose = nil; adaptiveAt = 0
+        submittedPose = nil; markerPose = nil; pinPose = nil; dotPose = nil; adaptiveAt = 0
         resident.removeAll(); coverageIndex = (ResidentCoverage.Index([]), ResidentCoverage.Index([]))
         residencyGeneration += 1; residencyWanted = false
         focusCoverDirty = true; recenterPending = true
@@ -886,6 +907,7 @@ final class TerrainView: UIView {
             if let p = result.waypoints { projected = p }
             projectMarkers(rendered)
             projectPins(rendered)
+            projectDots(rendered)
             // Refined terrain changes the pivot, not the physical eye.
             let shouldRecenter = result.ground.isFinite && result.groundZoom >= 0 && !job.gestureActive && (result.geometryChanged || recenterPending)
             // The detail focus: the ground under the view's centre, measured after frames.

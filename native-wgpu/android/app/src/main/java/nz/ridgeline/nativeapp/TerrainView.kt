@@ -157,6 +157,12 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     private var pinInput:ByteBuffer?=null;private var pinOutput:ByteBuffer?=null
     internal var onPins:(List<Coordinate>,FloatArray)->Unit={_,_->}
     fun pins(points:List<Coordinate>){if(points==pinPoints)return;pinPoints=points;requestFrame()}
+    /** Compare's cursor: a dot on each line at the graph's distance, projected as the pins. */
+    @Volatile private var dotPoints:List<Coordinate> = emptyList()
+    private var appliedDots:List<Coordinate>?=null;private var dotPose:CameraPose?=null;private var dotSize=0L;private var dotShift=0.0
+    private var dotInput:ByteBuffer?=null;private var dotOutput:ByteBuffer?=null
+    internal var onDots:(List<Coordinate>,FloatArray)->Unit={_,_->}
+    fun dots(points:List<Coordinate>){if(points==dotPoints)return;dotPoints=points;requestFrame()}
     /** Press and hold the map (not while drawing a route or painting): x, y in pixels. */
     var onLongPress:((Double,Double)->Unit)?=null
     @Volatile private var labelPlacement:Pair<NativeLabelAtlas,ByteBuffer>?=null
@@ -603,6 +609,18 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
                 }
                 appliedPins=pinsNow;pinPose=pose;pinSize=size;pinShift=CameraMath.shift
                 post{if(pinPoints===pinsNow)onPins(pinsNow,positions)}
+            }
+            val dotsNow=dotPoints
+            if(dotsNow!==appliedDots||dotsNow.isNotEmpty()&&(dotPose!=pose||dotSize!=size||dotShift!=CameraMath.shift||geometryChanged)){
+                val positions=if(dotsNow.isEmpty())FloatArray(0)else{
+                    val input=dotInput?.takeIf{it.capacity()==dotsNow.size*16}?:ByteBuffer.allocateDirect(dotsNow.size*16).order(ByteOrder.LITTLE_ENDIAN).also{dotInput=it}
+                    val output=dotOutput?.takeIf{it.capacity()==dotsNow.size*12}?:ByteBuffer.allocateDirect(dotsNow.size*12).order(ByteOrder.LITTLE_ENDIAN).also{dotOutput=it}
+                    input.clear();for(m in dotsNow)input.putDouble((m.longitude+180)/360).putDouble(CameraMath.mercatorY(m.latitude))
+                    input.rewind();output.clear()
+                    val n=NativeBridge.project(handle,input,output);output.rewind();FloatArray(n*3){output.float}
+                }
+                appliedDots=dotsNow;dotPose=pose;dotSize=size;dotShift=CameraMath.shift
+                post{if(dotPoints===dotsNow)onDots(dotsNow,positions)}
             }
             val atlas=appliedLayers?.atlas;val now=android.os.SystemClock.uptimeMillis()
             if(atlas!=null&&atlas.labels.isNotEmpty()){

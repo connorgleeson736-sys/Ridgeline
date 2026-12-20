@@ -212,7 +212,7 @@ internal class CompareIcon(private val context:Context):Drawable(){
  * a fling carries it on, the map stays live above it). Its compact stop shows the
  * chart, raised it shows each line's figures too. Back (top left) returns to the page Compare
  * was opened from; × closes it. */
-internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:FrameLayout,private val loader:TileLoader,private val terrain:TerrainView){
+internal class ComparePanel(private val activity:Activity,root:FrameLayout,private val mapHost:FrameLayout,private val loader:TileLoader,private val terrain:TerrainView){
     /** Saved routes for "+ Add route" (name, then its points, loaded on demand). */
     var savedRoutes:()->List<RouteSummary> ={emptyList()}
     var loadRoute:(String,(SavedRoute?)->Unit)->Unit={_,cb->cb(null)}
@@ -222,7 +222,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
     /** Closed by its × (not by Back, nor by another bar opening). */
     var onClosed:()->Unit={}
     private fun dp(v:Int)=NativeUi.dp(activity,v)
-    val sheet=NativeSheet(root,map,"compare")
+    val sheet=NativeSheet(root,mapHost,"compare")
     var showing=false;private set
     private var editing:String?=null
     private var back:(()->Unit)?=null
@@ -232,7 +232,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
     private val refresh:()->Unit={if(showing)render()}
     private val alignSwitch=Switch(activity).apply{text="Line up starts";textSize=13f;setTextColor(NativeUi.ink);isChecked=align;switchPadding=dp(8)
         setOnCheckedChangeListener{_,on->align=on;activity.getSharedPreferences("compare",0).edit().putBoolean("align",on).apply();chart.align=on}}
-    private val chart=CompareChartView(activity).apply{this.align=this@ComparePanel.align;onInspect={d->terrain.inspect(d?.let{pointAt(it)})};onReadout={at,rows->showReadout(at,rows)}}
+    private val chart=CompareChartView(activity).apply{this.align=this@ComparePanel.align;onInspect={d->showDots(d)};onReadout={at,rows->showReadout(at,rows)}}
     /** Under the graph: the distance, then each line's height and grade there (the graph stays clear). */
     private val strip=TextView(activity).apply{textSize=12.5f;setTextColor(NativeUi.muted);maxLines=2;setPadding(0,dp(6),0,dp(2));text="Touch the graph to read each height"}
     private fun showReadout(at:String?,rows:List<CompareChartView.Readout>){
@@ -337,6 +337,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
     }
     init{
         sheet.title("Compare")
+        terrain.onDots={_,positions->placeDots(positions)}
         sheet.tallStop=true
         sheet.onClose={hide(true)}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
@@ -396,7 +397,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
     fun hide(byUser:Boolean){
         if(!showing)return
         showing=false;commit=null;editing=null;back=null;CompareStore.unlisten(refresh);hideKeyboard();field.setText("");sheet.show(false)
-        terrain.inspect(null);terrain.rangeMarkers(emptyList());onLines(emptyList())
+        terrain.inspect(null);showDots(null);terrain.rangeMarkers(emptyList());onLines(emptyList())
         if(byUser)onClosed()
     }
     /** Android's Back: a raised bar comes down a stop, then Back (or ×) as its arrow does. */
@@ -406,7 +407,21 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         val b=back;if(b!=null){back=null;hide(false);b()}else hide(true)
         return true
     }
-    private fun pointAt(d:Double):Coordinate?{val s=series.firstOrNull{it.samples.isNotEmpty()&&d<=it.samples.last().distance}?:return null;return NativeGeo.profileAt(s.samples,d)?.point}
+    /** The graph's cursor on the map: a dot on every line that reaches that distance, in its colour. */
+    private var dotColours=emptyList<Int>()
+    private val dotViews=ArrayList<View>()
+    private fun showDots(d:Double?){
+        val hits=if(d==null)emptyList() else series.filter{it.samples.size>=2&&d<=it.samples.last().distance}.mapNotNull{s->NativeGeo.profileAt(s.samples,d)?.point?.let{it to s.colour}}
+        dotColours=hits.map{it.second};terrain.dots(hits.map{it.first})
+    }
+    private fun placeDots(positions:FloatArray){
+        while(dotViews.size<dotColours.size)dotViews.add(View(activity).also{v->v.visibility=View.GONE;mapHost.addView(v,1,FrameLayout.LayoutParams(dp(14),dp(14)))})
+        for((i,v) in dotViews.withIndex()){
+            val shown=i<dotColours.size&&i*3+2<positions.size&&positions[i*3+2]>0f
+            v.visibility=if(shown)View.VISIBLE else View.GONE
+            if(shown){v.background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(dotColours[i]);setStroke(dp(2),Color.WHITE)};v.translationX=positions[i*3]-dp(7);v.translationY=positions[i*3+1]-dp(7)}
+        }
+    }
     private fun profile(it:CompareStore.Item){
         if(profiles.containsKey(it.id)||!pending.add(it.id))return
         loader.compareProfile(it.points){values->pending.remove(it.id);if(values.isNotEmpty())profiles[it.id]=values;if(showing)render()}

@@ -236,7 +236,7 @@ function buildStyle({ topography, settings, dark, fine = false, topoSize = 256, 
       { id: 'range-label', type: 'symbol', source: 'range', layout: { 'text-field': ['get', 'label'], 'text-font': ['Open Sans Bold'], 'text-size': 12, 'text-allow-overlap': true, 'text-ignore-placement': true, 'text-pitch-alignment': 'viewport' }, paint: { 'text-color': '#ffffff' } },
       { id: 'you-accuracy', type: 'circle', source: 'you', paint: { 'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 8, ['/', ['get', 'accuracy'], 600], 18, ['/', ['get', 'accuracy'], 0.6]], 'circle-color': 'rgba(47,127,216,.14)', 'circle-stroke-color': 'rgba(47,127,216,.35)', 'circle-stroke-width': 1, 'circle-pitch-alignment': 'map' } },
       { id: 'you', type: 'circle', source: 'you', paint: { 'circle-radius': 7, 'circle-color': '#2f7fd8', 'circle-stroke-width': 2.5, 'circle-stroke-color': '#ffffff', 'circle-pitch-alignment': 'viewport' } },
-      { id: 'marker', type: 'circle', source: 'marker', paint: { 'circle-radius': 6, 'circle-color': 'rgb(186,99,53)', 'circle-stroke-width': 2.5, 'circle-stroke-color': '#ffffff', 'circle-pitch-alignment': 'viewport' } },
+      { id: 'marker', type: 'circle', source: 'marker', paint: { 'circle-radius': 6, 'circle-color': ['coalesce', ['get', 'colour'], 'rgb(186,99,53)'], 'circle-stroke-width': 2.5, 'circle-stroke-color': '#ffffff', 'circle-pitch-alignment': 'viewport' } },
     ],
   };
 }
