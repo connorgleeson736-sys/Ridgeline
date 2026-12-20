@@ -6,6 +6,7 @@
 import { el, icon, distance, height, store, toast, metresPerPixel, ago, ask, confirmPopup, showText, menu } from './ui.js';
 import { Chart, stats } from './chart.js';
 import { chartEvents } from './details.js';
+import { compareButton } from './compare.js';
 import { meters, length, nearestOn, bounds } from '../core/geo.js';
 import { encodeRoute, decodeRoute } from '../core/share.js';
 import { data as worker, search } from './workers.js';
@@ -285,6 +286,7 @@ export function attach(ctx) {
           el('button', { class: 'btn', type: 'button', onclick: undo, disabled: !drawing || !history.length }, 'Undo'),
           el('button', { class: 'btn', type: 'button', onclick: share, disabled: route.legs.length < 2 }, 'Share'),
           drawing ? null : el('button', { class: 'btn', type: 'button', disabled: route.legs.length < 2, onclick: () => { if (route?.legs.length >= 2) import('./flyover.js').then((m) => m.openFlyover(ctx, { name: route.name || 'Route', line: flatten(route.legs).points })); } }, 'Flyover'),
+          drawing || route.legs.length < 2 ? null : compareButton(ctx, route.name || 'Route', () => flatten(route.legs).points, { chart: () => view, kind: 'Route' }),
           el('button', { class: 'btn danger', type: 'button', onclick: () => deletePoint(selected), disabled: !drawing || selected < 0 }, 'Delete point'));
         // Add waypoint, under the graph: the next map tap, anywhere (the app's); the route
         // stays drawn and Save or Cancel comes back to it.
