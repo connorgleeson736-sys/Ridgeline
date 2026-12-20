@@ -355,7 +355,7 @@ function row(ctx, it, i, { open, onToggle, onPreview, onSave, onClose }) {
     onclick: onToggle, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } } },
     el('i', { class: 'compare-dot', style: `background:${COLOURS[i % COLOURS.length]}` }),
     el('div', { class: 'compare-name' }, it.name),
-    el('span', { class: 'compare-more' }, open ? 'Close' : 'Section', icon('chevron', 18)), remove, nums);
+    el('span', { class: 'compare-more', 'aria-hidden': 'true' }, icon('chevron', 24)), remove, nums);
   const node = el('div', { class: `compare-row${open ? ' open' : ''}` }, head);
   node.fill = (s, samples) => {
     const v = s ? [distance(s.distance), height(s.ascent), height(s.descent), height(s.high)] : ['–', '–', '–', '–'];
