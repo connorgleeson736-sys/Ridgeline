@@ -444,9 +444,10 @@ function searchBox(ctx) {
     if (t !== token) return;
     hits = out.slice(0, 8); show();
   }
+  // The results float over the bar (the graph stays put), while the box is in use or one is being added.
   function show() {
     const q = input.value.trim();
-    results.hidden = !q;
+    results.hidden = !q || (document.activeElement !== input && !adding.size);
     if (!q) { results.replaceChildren(); return; }
     if (!hits.length) { results.replaceChildren(el('p', { class: 'compare-hint' }, 'No walks, Te Araroa sections or saved routes match')); return; }
     const list = items();
@@ -454,19 +455,24 @@ function searchBox(ctx) {
       const inList = list.some((x) => x.name === h.name), busy = adding.has(h.name);
       return el('div', { class: 'compare-hit' },
         el('div', { class: 'compare-hit-text' }, el('b', {}, h.name), h.detail ? el('small', {}, h.detail) : null),
-        el('button', { class: `btn${inList ? ' primary' : ''}`, type: 'button', disabled: inList || busy, 'aria-label': inList ? `${h.name} added` : `Add ${h.name}`, onclick: () => addHit(h) }, inList ? '✓ Added' : busy ? 'Adding…' : '+ Add'));
+        el('button', { class: `btn${inList ? ' primary' : ''}`, type: 'button', onmousedown: (e) => e.preventDefault(), disabled: inList || busy, 'aria-label': inList ? `${h.name} added` : `Add ${h.name}`, onclick: () => addHit(h) }, inList ? '✓ Added' : busy ? 'Adding…' : '+ Add'));
     })));
   }
   async function addHit(h) {
-    input.blur(); adding.add(h.name); show();
+    adding.add(h.name); show();
     let line = [];
     try { line = (await h.line()) || []; } catch { line = []; }
     adding.delete(h.name);
     if (line.length < 2) { show(); if (h.open) { toast(`Opening ${h.name}: tap Compare once its line shows.`); h.open(); } return; }
+    // In: the box clears and the results close, the new line on the graph.
+    input.value = ''; hits = []; input.blur();
     add(ctx, { name: h.name, kind: h.kind, line });
     show();
   }
   input.addEventListener('input', debounce(run, 150));
+  input.addEventListener('focus', show);
+  input.addEventListener('blur', () => setTimeout(show, 0));
+  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { input.value = ''; hits = []; input.blur(); show(); } });
   return { node, show };
 }
 

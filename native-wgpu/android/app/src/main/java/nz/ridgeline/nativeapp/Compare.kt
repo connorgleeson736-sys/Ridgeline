@@ -246,12 +246,17 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
     private val main=android.os.Handler(android.os.Looper.getMainLooper())
     private var query="";private var hits=emptyList<Hit>();private val adding=HashSet<String>()
     private val searchRun=Runnable{runSearch()}
-    private val results=NativeUi.column(activity).apply{visibility=View.GONE}
+    /** The results float over the bar's content (the graph stays put), under the box. */
+    private val results=NativeUi.column(activity).apply{visibility=View.GONE;elevation=NativeUi.dp(activity,8).toFloat();clipToOutline=true;isClickable=true
+        background=GradientDrawable().apply{setColor(NativeUi.paper);cornerRadius=NativeUi.dp(activity,12).toFloat();setStroke(NativeUi.dp(activity,1),NativeUi.line)}}
+    /** The bar's content, under the floating results. */
+    private val body=NativeUi.column(activity)
     private val field=EditText(activity).apply{
         hint="Search walks, tracks and routes";textSize=14f;setSingleLine();imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
         setTextColor(NativeUi.ink);setHintTextColor(NativeUi.hint);setPadding(dp(12),0,dp(12),0)
         background=NativeUi.background(activity,NativeUi.chip,10,true);contentDescription="Search walks, tracks and routes to compare"
         setOnEditorActionListener{_,_,_->hideKeyboard();true}
+        setOnFocusChangeListener{_,_->showHits()}
         addTextChangedListener(object:android.text.TextWatcher{
             override fun beforeTextChanged(t:CharSequence?,a:Int,b:Int,c:Int){}
             override fun onTextChanged(t:CharSequence?,a:Int,b:Int,c:Int){}
@@ -270,11 +275,12 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
     /** The results under the box: each with + Add (Adding… while its line is read, ✓ Added once in). */
     private fun showHits(){
         results.removeAllViews()
-        if(query.isBlank()){results.visibility=View.GONE;return}
+        // Shown while the box is in use, or while one is being added.
+        if(query.isBlank()||(!field.hasFocus()&&adding.isEmpty())){results.visibility=View.GONE;return}
         results.visibility=View.VISIBLE
-        if(hits.isEmpty()){results.addView(NativeUi.text(activity,"No walks, Te Araroa sections or saved routes match",12.5f).apply{setTextColor(NativeUi.muted);setPadding(dp(4),dp(8),dp(4),dp(4))});return}
+        if(hits.isEmpty()){results.addView(NativeUi.text(activity,"No walks, Te Araroa sections or saved routes match",12.5f).apply{setTextColor(NativeUi.muted);setPadding(dp(12),dp(10),dp(12),dp(10))});return}
         val list=CompareStore.items(activity)
-        val card=NativeUi.column(activity).apply{background=GradientDrawable().apply{setColor(NativeUi.paper);cornerRadius=dp(12).toFloat();setStroke(dp(1),NativeUi.line)}}
+        val card=results
         for((k,h) in hits.take(8).withIndex()){
             if(k>0)card.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
             val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(7),dp(8),dp(7))}
@@ -287,14 +293,14 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
             row.addView(b,LinearLayout.LayoutParams(-2,dp(36)).apply{marginStart=dp(8)})
             card.addView(row,LinearLayout.LayoutParams(-1,-2))
         }
-        results.addView(card,LinearLayout.LayoutParams(-1,-2))
     }
     private fun add(h:Hit){
-        hideKeyboard();adding.add(h.name);showHits()
+        adding.add(h.name);showHits();hideKeyboard()
         h.line{points->
             adding.remove(h.name)
             if(points==null||points.size<2){showHits();Popups.toast(activity,"Opening ${h.name}: tap Compare once its line shows.");h.open();return@line}
-            added(CompareStore.add(activity,h.name,h.kind,points,null));if(showing)showHits()
+            // In: the box clears and the results close, the new line on the graph.
+            hits=emptyList();field.setText("");added(CompareStore.add(activity,h.name,h.kind,points,null));if(showing)showHits()
         }
     }
     init{
@@ -302,10 +308,13 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
         sheet.onClose={hide(true)}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
         // The compact stop: the legend and the chart (or the hint, with nothing compared).
-        sheet.compactContent={dp(48)+(if(results.visibility==View.VISIBLE)results.height+dp(6) else 0)+(if(chart.visibility==View.VISIBLE)top.height+chart.height+dp(14) else empty.height+actions.height+dp(16))}
+        sheet.compactContent={dp(48)+(if(chart.visibility==View.VISIBLE)top.height+chart.height+dp(14) else empty.height+actions.height+dp(16))}
         // Search at the top of the bar: walks, Te Araroa sections and saved routes to add.
-        sheet.content.addView(field,LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(2)})
-        sheet.content.addView(results,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+        val layer=FrameLayout(activity).apply{clipChildren=false;clipToPadding=false}
+        layer.addView(body,FrameLayout.LayoutParams(-1,-2))
+        layer.addView(results,FrameLayout.LayoutParams(-1,-2).apply{topMargin=dp(48)})
+        sheet.content.addView(layer,LinearLayout.LayoutParams(-1,-2))
+        body.addView(field,LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(2)})
         sheet.panel.setOnApplyWindowInsetsListener{v,insets->
             if(android.os.Build.VERSION.SDK_INT>=30){
                 val lift=max(0,insets.getInsets(android.view.WindowInsets.Type.ime()).bottom-insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom)
@@ -314,15 +323,15 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,map:F
             insets}
         top.addView(legendScroll,LinearLayout.LayoutParams(0,-2,1f))
         top.addView(alignSwitch,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
-        sheet.content.addView(top,LinearLayout.LayoutParams(-1,dp(36)).apply{topMargin=dp(4)})
-        sheet.content.addView(chart,LinearLayout.LayoutParams(-1,dp(220)).apply{topMargin=dp(4)})
-        sheet.content.addView(empty,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
-        sheet.content.addView(rows,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        body.addView(top,LinearLayout.LayoutParams(-1,dp(36)).apply{topMargin=dp(4)})
+        body.addView(chart,LinearLayout.LayoutParams(-1,dp(220)).apply{topMargin=dp(4)})
+        body.addView(empty,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
+        body.addView(rows,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val addButton=NativeUi.button(activity,"+ Add"){}
         addButton.setOnClickListener{addMenu(addButton)}
         actions.addView(addButton,LinearLayout.LayoutParams(-2,dp(40)))
         actions.addView(clearButton,LinearLayout.LayoutParams(-2,dp(40)).apply{marginStart=dp(8)})
-        sheet.content.addView(actions,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
+        body.addView(actions,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
     }
     /** Opens the bar (or brings it up to date); [back]: the page it was opened from. */
     fun show(back:(()->Unit)?){

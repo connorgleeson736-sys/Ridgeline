@@ -314,7 +314,7 @@ final class ComparePanel: NSObject, UITextFieldDelegate {
         // The compact stop: the legend and the chart (or the hint, with nothing compared).
         sheet.compactContent = { [weak self] in
             guard let self = self else { return 0 }
-            let search = 46 + (self.results.isHidden ? 0 : self.results.bounds.height + 8)
+            let search: CGFloat = 48
             return search + (self.chart.isHidden ? self.empty.bounds.height + self.actions.bounds.height + 16 : 36 + 4 + 220 + 10)
         }
         let content = sheet.content
@@ -328,9 +328,13 @@ final class ComparePanel: NSObject, UITextFieldDelegate {
         field.accessibilityLabel = "Search walks, tracks and routes to compare"
         field.addTarget(self, action: #selector(queryChanged), for: .editingChanged)
         field.heightAnchor.constraint(equalToConstant: 40).isActive = true
-        content.addArrangedSubview(field); content.setCustomSpacing(6, after: field)
-        results.isHidden = true
-        content.addArrangedSubview(results); content.setCustomSpacing(8, after: results)
+        content.addArrangedSubview(field); content.setCustomSpacing(8, after: field)
+        // The results float over the bar's content (the graph stays put), under the box.
+        results.isHidden = true; results.backgroundColor = NativeUi.paper; results.layer.cornerRadius = 12; results.layer.borderWidth = 1
+        results.layer.shadowColor = UIColor.black.cgColor; results.layer.shadowOpacity = 0.2; results.layer.shadowRadius = 10; results.layer.shadowOffset = CGSize(width: 0, height: 4)
+        results.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(results)
+        NSLayoutConstraint.activate([results.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 6),
+                                     results.leadingAnchor.constraint(equalTo: content.leadingAnchor), results.trailingAnchor.constraint(equalTo: content.trailingAnchor)])
         // The legend (scrolls sideways when long) and "Line up starts".
         let legendScroll = UIScrollView(); legendScroll.showsHorizontalScrollIndicator = false
         legendScroll.pin(legend, top: 0, leading: 0, bottom: 0, trailing: 0)
@@ -380,6 +384,7 @@ final class ComparePanel: NSObject, UITextFieldDelegate {
     // ---- Search ----
     /// Typing: the bar rises to its tallest stop, the box at its top above the keyboard.
     func textFieldDidBeginEditing(_ textField: UITextField) { if !sheet.expanded() { sheet.settle(2) } }
+    func textFieldDidEndEditing(_ textField: UITextField) { showHits() }
     func textFieldShouldReturn(_ textField: UITextField) -> Bool { textField.resignFirstResponder(); return true }
     @objc private func queryChanged() {
         query = field.text ?? ""; searchWork?.cancel()
@@ -398,13 +403,16 @@ final class ComparePanel: NSObject, UITextFieldDelegate {
     /// The results under the box: each with + Add (Adding… while its line is read, ✓ Added once in).
     private func showHits() {
         results.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if query.trimmingCharacters(in: .whitespaces).isEmpty { results.isHidden = true; return }
-        results.isHidden = false
-        if hits.isEmpty { results.addArrangedSubview(NativeUi.text("No walks, Te Araroa sections or saved routes match", 12.5, color: NativeUi.muted)); return }
+        // Shown while the box is in use, or while one is being added.
+        if query.trimmingCharacters(in: .whitespaces).isEmpty || (!field.isFirstResponder && adding.isEmpty) { results.isHidden = true; return }
+        results.isHidden = false; results.superview?.bringSubviewToFront(results)
+        results.layer.borderColor = NativeUi.line.resolvedColor(with: root.traitCollection).cgColor
+        if hits.isEmpty {
+            let none = NativeUi.text("No walks, Te Araroa sections or saved routes match", 12.5, color: NativeUi.muted)
+            let wrap = UIView(); wrap.pin(none, top: 10, leading: 12, bottom: 10, trailing: 12); results.addArrangedSubview(wrap); return
+        }
         let list = CompareStore.items()
-        let card = UIView(); card.backgroundColor = NativeUi.paper; card.layer.cornerRadius = 12; card.layer.borderWidth = 1
-        card.layer.borderColor = NativeUi.line.resolvedColor(with: root.traitCollection).cgColor
-        let stack = NativeUi.column(); card.pin(stack, top: 0, leading: 0, bottom: 0, trailing: 0)
+        let stack = results
         for (k, h) in hits.prefix(8).enumerated() {
             if k > 0 { let l = UIView(); l.backgroundColor = NativeUi.line; l.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale).isActive = true; stack.addArrangedSubview(l) }
             let text = NativeUi.column(spacing: 1)
@@ -422,14 +430,15 @@ final class ComparePanel: NSObject, UITextFieldDelegate {
             let wrap = UIView(); wrap.pin(row, top: 7, leading: 12, bottom: 7, trailing: 8)
             stack.addArrangedSubview(wrap)
         }
-        results.addArrangedSubview(card)
     }
     private func add(_ h: Hit) {
-        field.resignFirstResponder(); adding.insert(h.name); showHits()
+        adding.insert(h.name); field.resignFirstResponder(); showHits()
         h.line { [weak self] points in
             guard let self = self else { return }
             self.adding.remove(h.name)
             guard let points = points, points.count >= 2 else { self.showHits(); Popups.toast("Opening \(h.name): tap Compare once its line shows."); h.open(); return }
+            // In: the box clears and the results close, the new line on the graph.
+            self.hits = []; self.field.text = ""; self.query = ""
             self.added(CompareStore.add(h.name, h.kind, points, nil)); if self.showing { self.showHits() }
         }
     }
