@@ -32,6 +32,9 @@ struct FrameJob {
     let inspection: (revision: Int, point: Coordinate?)?
     let gps: (revision: Int, point: Coordinate?)?
     let renderScale: (scale: Float, prepare: Float)?
+    /// The share of the view a bar covers (rl_view_shift), set here so a whole frame, and the
+    /// names and markers placed after it, use one value (a bar moving set it mid-frame).
+    let shift: Float
 }
 
 struct FrameResult {
@@ -91,6 +94,7 @@ final class FrameWorker {
 
     func run(_ job: FrameJob) -> FrameResult {
         let handle = job.handle
+        rl_view_shift(job.shift)
         var result = FrameResult()
         result.resident = job.resident
         var changed = false

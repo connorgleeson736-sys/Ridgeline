@@ -16,6 +16,8 @@ final class NativeSheet: NSObject {
     /// Grip row: the handle above a ROW_DP row of name, status and ×.
     static let GRIP_DP: CGFloat = 44
     static let ROW_DP: CGFloat = 28
+    /// An aside's gap from the bar's right edge: clear of the ×'s 46 pt column.
+    static let ASIDE_END: CGFloat = 52
     private unowned let root: UIView
     let panel = UIView()
     let content = NativeUi.column()
@@ -47,7 +49,11 @@ final class NativeSheet: NSObject {
         asideView?.removeFromSuperview(); asideView = v
         closeLow?.isActive = v == nil; closeHigh?.isActive = v != nil
         guard let v = v else { return }
-        v.removeFromSuperview(); grip.pin(v, bottom: 0, trailing: 12, height: NativeSheet.ROW_DP)
+        // Its own height (a switch squeezed to the row looks odd), centred on the name row, and
+        // left of the ×'s column so the two keep apart.
+        v.removeFromSuperview(); v.translatesAutoresizingMaskIntoConstraints = false; grip.addSubview(v)
+        NSLayoutConstraint.activate([v.centerYAnchor.constraint(equalTo: grip.bottomAnchor, constant: -NativeSheet.ROW_DP / 2),
+                                     v.trailingAnchor.constraint(equalTo: grip.trailingAnchor, constant: -NativeSheet.ASIDE_END)])
         title.trailingAnchor.constraint(lessThanOrEqualTo: v.leadingAnchor, constant: -8).isActive = true
     }
     private var lowConstraints: [NSLayoutConstraint] = []

@@ -67,7 +67,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
     fun aside(v:View?){
         asideView?.let{grip.removeView(it)};asideView=v
         (close.layoutParams as FrameLayout.LayoutParams).let{it.gravity=Gravity.END or(if(v!=null)Gravity.TOP else Gravity.BOTTOM);close.layoutParams=it}
-        if(v!=null){(v.parent as? ViewGroup)?.removeView(v);grip.addView(v,FrameLayout.LayoutParams(-2,dp(ROW_DP),Gravity.END or Gravity.BOTTOM).apply{marginEnd=dp(12)})}
+        if(v!=null){(v.parent as? ViewGroup)?.removeView(v);grip.addView(v,FrameLayout.LayoutParams(-2,dp(ROW_DP),Gravity.END or Gravity.BOTTOM).apply{marginEnd=dp(ASIDE_END_DP)})}
         placeHeader()
     }
     /** Back (top left of the grip row) to the offline page this route was opened over. */
@@ -254,7 +254,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         val tp=title.layoutParams as FrameLayout.LayoutParams
         val start=if(backArrow.visibility==View.VISIBLE)dp(44) else dp(16)
         if(tp.marginStart!=start){tp.marginStart=start;title.layoutParams=tp}
-        val room=(asideView?.let{it.measuredWidth.coerceAtLeast(dp(120))+dp(20)}?:dp(46))+(if(status.parent===grip&&status.visibility==View.VISIBLE)status.width+dp(8) else 0)
+        val room=(asideView?.let{it.measuredWidth.coerceAtLeast(dp(120))+dp(ASIDE_END_DP)+dp(8)}?:dp(46))+(if(status.parent===grip&&status.visibility==View.VISIBLE)status.width+dp(8) else 0)
         if(tp.marginEnd!=room){tp.marginEnd=room;title.layoutParams=tp}
         title.contentDescription="$titleName. Rename route"
     }
@@ -272,5 +272,7 @@ internal class NativeSheet(private val root:FrameLayout,private val map:FrameLay
         /** How far the content rises at the lowest stop while drawing: the name row's height. */
         const val PEEK_RAISE_DP=GRIP_DP-18
         const val ROW_DP=28
+        /** An aside's gap from the bar's right edge: clear of the ×'s 46 dp column. */
+        const val ASIDE_END_DP=52
     }
 }

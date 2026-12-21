@@ -435,7 +435,13 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         let at = content.arrangedSubviews.firstIndex(of: field) ?? 0
         if up == (at == 0) { return }
         if up { content.insertArrangedSubview(field, at: 0); content.setCustomSpacing(8, after: field); sheet.scrollToTop() }
-        else { content.insertArrangedSubview(field, at: content.arrangedSubviews.firstIndex(of: rows) ?? at) }
+        else {
+            // Back above the cards: the cards' place counted without the box (it was first),
+            // else it lands one past them, under the cards.
+            content.removeArrangedSubview(field)
+            content.insertArrangedSubview(field, at: content.arrangedSubviews.firstIndex(of: rows) ?? content.arrangedSubviews.count)
+            content.setCustomSpacing(8, after: field)
+        }
         content.bringSubviewToFront(results)
     }
     /// Results that fit between the box and the keyboard (or the bar's foot): 8 at most, 2 at least.

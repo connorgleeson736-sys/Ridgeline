@@ -77,7 +77,10 @@ final class TerrainView: UIView {
         // dropped meanwhile were recorded as done: tiles showed another tile's imagery
         // or none, and tracks went missing, until the app was closed.
         let centre = NotificationCenter.default
-        centre.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.suspend(background: false) }
+        // Only inactive (a swipe at the home indicator, Control Center, a call banner): the map
+        // keeps drawing and its place is kept; pausing there froze it for a moment as a bar was
+        // swiped up from its lowest stop. It stops in the background.
+        centre.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.savePose() }
         centre.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.suspend(background: true) }
         centre.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.resume() }
     }
@@ -149,7 +152,7 @@ final class TerrainView: UIView {
         let h = Double(pixelDimensions.1)
         let f = h > 0 ? (Double(px) / h).coerceIn(0, 0.7) : 0
         if abs(f - CameraMath.shift) < 1e-4 { return }
-        CameraMath.shift = f; rl_view_shift(Float(f)); labelPose = nil; markerPose = nil; pinPose = nil; dotPose = nil; cameraChanged = true
+        CameraMath.shift = f; labelPose = nil; markerPose = nil; pinPose = nil; dotPose = nil; cameraChanged = true
     }
     private var focusAnimation: CADisplayLink?
     private var focusFrom = CameraPose(), focusTo = CameraPose(), focusStart = 0.0
@@ -847,7 +850,7 @@ final class TerrainView: UIView {
             lateness: Int64(max(0, started - link.timestamp) * 1e9),
             idle: !(cameraChanged || gestures.active), draw: draw, revision: revision,
             resident: resident, coverage: coverageIndex, wantResidency: residencyWanted, interiors: sent,
-            style: style, demand: demandPacket, routes: routePacket, tint: tint, inspection: inspect, gps: gps, renderScale: rescale)
+            style: style, demand: demandPacket, routes: routePacket, tint: tint, inspection: inspect, gps: gps, renderScale: rescale, shift: Float(CameraMath.shift))
         residencyWanted = false
         rendering = true
         let generation = residencyGeneration, worker = self.worker
