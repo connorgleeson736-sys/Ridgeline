@@ -408,6 +408,8 @@ async function main() {
     }
     overlays.refresh();
     openAddress();
+    // Tiles just past the edges, loaded ahead (prefetch.js), once the first view is in.
+    if (!promo) import('./prefetch.js').then((m) => m.prefetch(map)).catch(() => {});
   };
   map.on('load', start);
   const late = () => setTimeout(() => { if (!started) { console.warn('Map: first tiles still loading after 12 s; shown anyway'); start(); } }, 12_000);

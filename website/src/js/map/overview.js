@@ -83,6 +83,20 @@ function baseUrl(z, x, y, natural) {
   return linz(z, x, y);
 }
 
+/** The files an aerial tile is made from (its photograph, and the shading block when
+ * one is applied here), for loading ahead of the view (prefetch.js). */
+export async function warmUrls(z, x, y, natural) {
+  if (z <= 12 && !overview) await loadOverview();
+  const own = baseUrl(z, x, y, natural), ours = own !== linz(z, x, y);
+  const out = [own];
+  if (!(ours && config.overviewCorrected)) {
+    const s = await shade(z, x, y);
+    if (Array.isArray(s)) out.push(...s);
+    else if (s?.block) out.push(s.block);
+  }
+  return out;
+}
+
 // ---- The app's SourceGeometry: which source a tile takes ----
 function relation(rings, box) {
   for (const ring of rings) for (let i = 1; i < ring.length; i++) {
