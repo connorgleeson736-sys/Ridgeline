@@ -302,7 +302,10 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     }
     private func showLog() {
         let l = log.flatMap { $0.matches(controller.state.points) ? $0 : nil }
-        if let l = l { for (s, v) in zip(timing, [TrackLog.time(l.elapsed), TrackLog.time(l.moving), l.speed.map { FieldGeo.speed($0) }, l.speed.map { TrackLog.pace($0) }]) { s.value(v) } }
+        if let l = l {
+            let values: [String?] = [TrackLog.time(l.elapsed), TrackLog.time(l.moving), l.speed.map { FieldGeo.speed($0) }, l.speed.map { TrackLog.pace($0) }]
+            for (s, v) in zip(timing, values) { s.value(v) }
+        }
         if timingRow.isHidden != (l == nil) {
             timingRow.isHidden = l == nil
             if !sheet.expanded() { DispatchQueue.main.async { [weak self] in self?.sheet.content.layoutIfNeeded(); self?.sheet.refresh() } }

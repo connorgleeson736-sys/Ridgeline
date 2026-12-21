@@ -217,10 +217,12 @@ final class ElevationProfileView: UIView {
                      ("↓ Descent " + (s.complete ? "\(Int(s.descent.rounded())) m" : "unavailable"), ElevationProfileView.END)]
         } else {
             guard let p = p else { return }
-            let grade = index.grade(p.distance)
+            // Whole per cent: tenths suggest more than the terrain's heights can say.
+            var slope = "Grade unavailable"
+            if let g = index.grade(p.distance) { let n = Int(g.rounded()); slope = "Grade \(n > 0 ? "+" : n < 0 ? "−" : "")\(abs(n))%" }
             lines = [(p.height.map { ElevationProfileView.grouped(Int($0.rounded())) + " m" } ?? "Elevation unavailable", NativeUi.ink),
                      (ElevationProfileView.distance(p.distance) + " from start", NativeUi.muted),
-                     (grade.map { "Grade " + { (n: Int) in (n > 0 ? "+" : n < 0 ? "−" : "") + "\(abs(n))%" }(Int($0.rounded())) } ?? "Grade unavailable", NativeUi.muted)]
+                     (slope, NativeUi.muted)]
         }
         let texts = lines.map { label($0.0, 11, $0.1) }
         let w = (texts.map { $0.size().width }.max() ?? 0) + 16, line: CGFloat = 15, h = CGFloat(lines.count) * line + 8
