@@ -326,7 +326,7 @@ export function attach(ctx) {
           : el('div', { class: 'route-tools' },
             el('button', { class: 'btn', type: 'button', onclick: () => setDrawing(true) }, 'Edit'),
             many ? compareButton(ctx, route.name || 'Route', () => flatten(route.legs).points, { chart: () => view, kind: 'Route' }) : null,
-            ctx.field ? el('button', { class: 'btn', type: 'button', 'aria-label': 'Add waypoint', disabled: !many, onclick: () => { renderPanel({ size: 'compact' }); ctx.field.placeAnywhere(); } }, '+ Waypoint') : null,
+            ctx.field ? el('button', { class: 'btn', type: 'button', 'aria-label': 'Add waypoint', disabled: !many, onclick: () => { renderPanel({ size: 'compact' }); ctx.field.placeAnywhere(); } }, el('span', { class: 'wide-only' }, '+'), 'Waypoint') : null,
             el('button', { class: 'btn', type: 'button', onclick: share, disabled: !many }, 'Share'),
             el('button', { class: 'btn', type: 'button', 'aria-label': 'Export GPX', title: 'Export GPX', disabled: !many, onclick: () => exportGpx(route.name, flatten(route.legs).points) }, el('span', { class: 'wide-only' }, 'Export'), 'GPX'),
             el('button', { class: 'btn', type: 'button', disabled: !many, onclick: () => { if (route?.legs.length >= 2) import('./flyover.js').then((m) => m.openFlyover(ctx, { name: route.name || 'Route', line: flatten(route.legs).points })); } }, 'Flyover'));

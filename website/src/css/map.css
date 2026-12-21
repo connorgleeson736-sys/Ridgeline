@@ -264,7 +264,7 @@ body.loading .progress { opacity: 1; }
 .route-name { display: block; width: 100%; font: inherit; font-size: 17px; font-weight: 700; text-align: left; padding: 2px 2px 6px; border: 0; background: none; color: var(--ink); cursor: text; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .route-name:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 4px; }
 .route-tools { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; margin-top: 6px; }
-.route-tools .btn { min-height: 30px; font-size: 11px; padding: 2px 4px; }
+.route-tools .btn { min-height: 30px; font-size: 11px; padding: 2px 4px; gap: 3px; }
 @media (max-width: 799.98px) { .route-tools .wide-only { display: none; } }
 .app-cta { display: flex; align-items: center; gap: 10px; margin: 10px 0 2px; padding: 10px 12px; border-radius: 10px; background: var(--chip); font-size: 12.5px; }
 .app-cta p { margin: 0; flex: 1; color: var(--ink); }

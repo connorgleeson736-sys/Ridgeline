@@ -10,7 +10,7 @@
 //   routing, elevation and search on worker threads.
 // - Camera saved in an idle callback, not on every move.
 import config from './config.js';
-import { Map as MapLibre, setWorkerUrl, addProtocol, getVersion, setMaxParallelImageRequests, ScaleControl, AttributionControl, config as maplibreConfig } from '/vendor/maplibre-gl-6.16.0-p1/maplibre-gl.mjs';
+import { Map as MapLibre, setWorkerUrl, addProtocol, getVersion, setMaxParallelImageRequests, ScaleControl, AttributionControl, config as maplibreConfig } from '/vendor/maplibre-gl-6.16.0-p2/maplibre-gl.mjs';
 import { build, GROUPS, sky, hatch, shown, grade, NZ_BOUNDS, COVER, aerialTiles } from './style.js';
 import { START as A_COLOUR, END as B_COLOUR } from './chart.js';
 import { install as installOverview, loadOverview, loadGapIndex } from './overview.js';
@@ -47,7 +47,7 @@ import { dataUrl } from './data-url.js';
   }
 }
 
-setWorkerUrl('/vendor/maplibre-gl-6.16.0-p1/maplibre-gl-worker.mjs');
+setWorkerUrl('/vendor/maplibre-gl-6.16.0-p2/maplibre-gl-worker.mjs');
 installOverview({ addProtocol });
 installVector({ addProtocol });
 // Route following reads the map's own vector tiles (one download each).

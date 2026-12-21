@@ -5,7 +5,7 @@
 // Export: the same flight drawn frame by frame (each frame waits for its tiles, so the
 // video is never blurry), encoded to MP4 (WebCodecs, lib/mp4-muxer.mjs) for stories,
 // reels and posts, with a small Razorback Maps mark in its corner.
-import { Map as MapLibre } from '/vendor/maplibre-gl-6.16.0-p1/maplibre-gl.mjs';
+import { Map as MapLibre } from '/vendor/maplibre-gl-6.16.0-p2/maplibre-gl.mjs';
 import { el, distance, height, toast, ask } from './ui.js';
 import { data as worker } from './workers.js';
 import { length } from '../core/geo.js';
