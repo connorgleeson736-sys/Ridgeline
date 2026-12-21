@@ -32,7 +32,7 @@ export const SITE = {
   appStoreUrl: process.env.APP_STORE_URL || '',
   appStoreId: process.env.APP_STORE_ID || '',
   betaUrl: process.env.BETA_URL || '',
-  updated: '10 December 2026',
+  updated: '22 December 2026',
 };
 
 const defaults = JSON.parse(readFileSync(join(appAssets, 'map-defaults.json'), 'utf8'));
