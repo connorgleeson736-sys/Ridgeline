@@ -49,7 +49,7 @@ class RecordingTest{
     @Test fun paidTimeKeepsTheAppOpen(){
         val day=86_400_000L;val bought=1_700_000_000_000L
         val until=Entitlement.paidUntil(bought,bought+40*day,true);assertEquals(366.0,(until-bought)/day.toDouble(),1.0)
-        assertTrue(Entitlement.trusted(Entitlement.Stored(true,bought+40*day,until),bought+100*day));assertFalse(Entitlement.trusted(Entitlement.Stored(true,bought+40*day,until),bought+370*day))
+        assertTrue(Entitlement.trusted(Entitlement.Stored(true,bought+40*day,until),bought+100*day));assertFalse(Entitlement.trusted(Entitlement.Stored(true,bought+40*day,until),bought+400*day))
         assertEquals(61.0,(Entitlement.paidUntil(bought,bought+40*day,false)-bought)/day.toDouble(),1.5)
     }
 }

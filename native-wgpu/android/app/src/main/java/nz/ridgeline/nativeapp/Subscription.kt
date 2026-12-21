@@ -17,7 +17,7 @@ import com.android.billingclient.api.QueryPurchasesParams
 /** The app's subscription through Google Play Billing: whether this Google account has one
  * (Google Play asked at launch and on each return to the app), the plans and prices to sell,
  * buying, acknowledging and restoring. No accounts of our own: Google Play is the record.
- * The last confirmed subscription is kept for 7 days (Entitlement), so the app opens out of
+ * The last confirmed subscription is kept for 30 days past the time paid for (Entitlement), so the app opens out of
  * signal; Play's own cache usually answers offline too. */
 internal class Subscription(
     private val activity:Activity,
@@ -38,7 +38,7 @@ internal class Subscription(
     private var closed=false
 
     private val stored get()=Entitlement.Stored(prefs.getBoolean("active",false),prefs.getLong("confirmedAt",0),prefs.getLong("paidUntil",0))
-    /** Opens without asking Google Play (a subscription confirmed in the last 7 days). */
+    /** Opens without asking Google Play (a subscription confirmed or paid for in the last 30 days). */
     fun trusted()=Entitlement.trusted(stored,System.currentTimeMillis())
 
     /** For Settings: the plan's name (Yearly, Monthly), "Active" when it isn't known
@@ -85,6 +85,9 @@ internal class Subscription(
                     handle(purchases)
                     val active=Entitlement.active(purchases.map{it.products to it.purchaseState})
                     if(!active&&justBought()){onAccess(true);return@ui}
+                    // Google Play's own copy on the phone drops a plan whose renewal falls due out
+                    // of signal: only a check made with a connection ends it.
+                    if(!active&&!restore&&!online()&&trusted()){onAccess(true);return@ui}
                     remember(active,purchases)
                     if(restore&&!active)onNote(if(purchases.any{it.purchaseState==Purchase.PurchaseState.PENDING})PENDING else "No subscription found for the Google account on this phone.")
                     onAccess(active)
@@ -93,7 +96,10 @@ internal class Subscription(
         },{unanswered(restore)})
     }
 
-    /** Google Play could not be asked: the last confirmed subscription decides (7 days). */
+    private fun online()=runCatching{val c=activity.getSystemService(android.net.ConnectivityManager::class.java)
+        c.getNetworkCapabilities(c.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)==true}.getOrDefault(true)
+
+    /** Google Play could not be asked: the last confirmed subscription decides (Entitlement). */
     private fun unanswered(restore:Boolean){
         val open=trusted()||justBought()
         if(!open&&restore)onNote(OFFLINE)

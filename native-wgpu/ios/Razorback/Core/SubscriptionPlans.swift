@@ -114,12 +114,13 @@ enum SubscriptionPlans {
     }
 }
 
-/// Whether the app opens without asking the App Store: a subscription confirmed in the last
-/// 7 days (Entitlement in SubscriptionPlans.kt). Out of signal on a trip the app keeps
+/// Whether the app opens without asking the App Store: until 30 days after the subscription was
+/// last confirmed, or after the time paid for if that ends later (a renewal that falls due in
+/// the middle of a long trip). Entitlement in SubscriptionPlans.kt. Out of signal on a trip the app keeps
 /// working; a lapsed subscription is only found (and the paywall shown) once Apple can be asked.
 enum Entitlement {
-    static let offlineSeconds: TimeInterval = 7 * 86_400
-    static func trusted(active: Bool, confirmedAt: TimeInterval, now: TimeInterval) -> Bool {
-        active && now >= confirmedAt - 86_400 && now - confirmedAt <= offlineSeconds
+    static let offlineSeconds: TimeInterval = 30 * 86_400
+    static func trusted(active: Bool, confirmedAt: TimeInterval, paidUntil: TimeInterval = 0, now: TimeInterval) -> Bool {
+        active && now >= confirmedAt - 86_400 && now <= max(confirmedAt, paidUntil) + offlineSeconds
     }
 }

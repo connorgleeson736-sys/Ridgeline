@@ -131,13 +131,13 @@ internal object SubscriptionPlans {
 }
 
 /** Whether the app opens without asking Google Play: a subscription Google confirmed in the
- * last 7 days. Out of signal on a trip the app keeps working; a lapsed subscription is
+ * last 30 days, or whose paid time ended in them (a renewal due mid-trip). Out of signal on a trip the app keeps working; a lapsed subscription is
  * only found (and the paywall shown) once Google Play can be asked. */
 internal object Entitlement {
-    const val OFFLINE_MILLIS=7L*86_400_000L
+    const val OFFLINE_MILLIS=30L*86_400_000L
     /** [paidUntil]: the end of the time paid for when Google Play last confirmed it (0: not known). */
     data class Stored(val active:Boolean,val confirmedAt:Long,val paidUntil:Long=0)
-    fun trusted(s:Stored,now:Long)=s.active&&now>=s.confirmedAt-86_400_000L&&(now-s.confirmedAt<=OFFLINE_MILLIS||now<=s.paidUntil)
+    fun trusted(s:Stored,now:Long)=s.active&&now>=s.confirmedAt-86_400_000L&&now<=maxOf(s.confirmedAt,s.paidUntil)+OFFLINE_MILLIS
     /** The end of the billing period [confirmedAt] fell in, for a plan bought at [purchasedAt]:
      * paid for, so the app stays open out of signal until then (a long trip, a yearly plan). A
      * plan not known (bought on another phone) counts as monthly. */

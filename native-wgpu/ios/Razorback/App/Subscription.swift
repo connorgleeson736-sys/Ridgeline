@@ -1,11 +1,12 @@
+import Network
 import StoreKit
 import UIKit
 
 /// The app's subscription through the App Store (StoreKit 2; Subscription.kt on Android):
 /// whether this Apple ID has one (asked at launch and on each return to the app), the plans
 /// and prices to sell, buying and restoring. No accounts of our own: the App Store is the
-/// record. The last confirmed subscription is kept for 7 days (Entitlement), so the app
-/// opens out of signal; StoreKit's own cache usually answers offline too.
+/// record. The last confirmed subscription is kept for 30 days past the time paid for
+/// (Entitlement), so the app opens out of signal; StoreKit's own cache usually answers offline too.
 @MainActor
 final class Subscription {
     /// true: open the app; false: the paywall.
@@ -23,6 +24,7 @@ final class Subscription {
     private nonisolated var defaults: UserDefaults { .standard }
     private var products: [String: Product] = [:]
     private var updates: Task<Void, Never>?
+    private let network = NWPathMonitor()
     /// A purchase or restore under way: further taps are ignored, not queued (queued
     /// purchases each showed Apple's "You're currently subscribed" once the first went through).
     private var busy = false { didSet { onBusy(busy) } }
@@ -31,6 +33,7 @@ final class Subscription {
     private var purchasedAt: Date?
 
     init() {
+        network.start(queue: .main)
         // Renewals, refunds, Ask to Buy approvals and purchases made on another device.
         updates = Task { [weak self] in
             for await result in Transaction.updates {
@@ -48,9 +51,9 @@ final class Subscription {
         }
     }
 
-    /// Opens without asking the App Store (a subscription confirmed in the last 7 days).
+    /// Opens without asking the App Store (a subscription confirmed or paid for in the last 30 days).
     nonisolated func trusted() -> Bool {
-        Entitlement.trusted(active: defaults.bool(forKey: "subscriptionActive"), confirmedAt: defaults.double(forKey: "subscriptionConfirmedAt"), now: Date().timeIntervalSince1970)
+        Entitlement.trusted(active: defaults.bool(forKey: "subscriptionActive"), confirmedAt: defaults.double(forKey: "subscriptionConfirmedAt"), paidUntil: defaults.double(forKey: "subscriptionPaidUntil"), now: Date().timeIntervalSince1970)
     }
 
     /// For Settings: the plan's name (Yearly, Monthly), or nil without a subscription.
@@ -82,6 +85,12 @@ final class Subscription {
         defaults.bool(forKey: "subscriptionActive") && defaults.double(forKey: "subscriptionPaidUntil") > Date().timeIntervalSince1970
     }
 
+    /// The App Store answers now.
+    private func reachable() async -> Bool {
+        guard let found = try? await Product.products(for: SubscriptionPlans.ids), !found.isEmpty else { return false }
+        return network.currentPath.status == .satisfied
+    }
+
     private func remember(_ product: String?) {
         defaults.set(product != nil, forKey: "subscriptionActive")
         if let p = product { defaults.set(Date().timeIntervalSince1970, forKey: "subscriptionConfirmedAt"); defaults.set(p, forKey: "subscriptionProduct") }
@@ -101,9 +110,15 @@ final class Subscription {
                 return
             }
         }
-        let answer = await current()
+        var answer = await current()
         if answer == nil, let at = purchasedAt, Date().timeIntervalSince(at) < 600 { onAccess(true); return }
         if answer == nil && !restore && paidUp() { onAccess(true); return }
+        // The time paid for has run out by this iPhone's record: only the App Store knows
+        // whether it renewed, so out of signal the app stays open until it can be asked.
+        if answer == nil && !restore && trusted() {
+            if await !reachable() { onAccess(true); return }
+            answer = await current()
+        }
         remember(answer)
         if restore && answer == nil { onNote("No subscription found for the Apple ID on this iPhone.") }
         onAccess(answer != nil)
