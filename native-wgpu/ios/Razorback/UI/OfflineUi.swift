@@ -53,7 +53,7 @@ final class OfflineUi: NSObject {
     private var barLimits: [NSLayoutConstraint] = []
     private var barTyping: CGFloat = 0
     @objc private func keyboardChanged(_ note: Notification) {
-        guard let foot = barScrollFoot, let full = barFull, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, root.window != nil else { return }
+        guard bar != nil, let foot = barScrollFoot, let full = barFull, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, root.window != nil else { return }
         let overlap = max(0, root.bounds.maxY - root.convert(end, from: nil).minY)
         if abs(overlap - barTyping) < 0.5 { return }
         let wasTyping = barTyping > 0; barTyping = overlap
@@ -295,6 +295,9 @@ final class OfflineUi: NSObject {
             }
         }
         bar = nil; footers.removeAll()
+        // A constraint does not keep its views: one of a bar that has gone, switched on as the
+        // keyboard next came up (a search in the menu), closed the app.
+        barBottom = nil; barScroll = nil; barScrollFoot = nil; barFull = nil; barLimits = []; barTyping = 0
         tintSource = nil; tintTimer?.invalidate(); tintTimer = nil
         tick?.invalidate(); tick = nil
         restoreStyle(); loader.coverageOverride = false
@@ -636,6 +639,7 @@ final class OfflineUi: NSObject {
         download.action = { [weak self] in
             guard let self = self else { return }
             if self.downloading { self.stopDownload(); return }
+            if self.justFinished { return }
             let pick = chosen(); if pick.isEmpty { return }
             let detail = self.taDetail, base = self.taBase
             download.isEnabled = false; self.twoLines(estimate, "Preparing…", "")
@@ -1565,10 +1569,14 @@ final class OfflineUi: NSObject {
     }
     /// A download just finished: "Download complete" in the footer for a few seconds (and a message).
     private var completeUntil = Date.distantPast, completeTitle = ""
+    /// Stop turned back into Download a moment ago: a tap meant for Stop starts nothing.
+    private var finishedAt = Date.distantPast
+    private var justFinished: Bool { Date().timeIntervalSince(finishedAt) < 1.2 }
     private func downloadDone() {
         let outcome = loader.lastDownloadOutcome, id = loader.downloadRegionId, original = currentReplaces
         let next = afterStop, discard = discardStopped
         afterStop = nil; discardStopped = false; currentReplaces = nil
+        if next == nil { finishedAt = Date() }
         if outcome != "Ready" && next == nil {
             // Stopped or failed: its own page (percent and Resume), not the page it was started from.
             // A discarded edit goes, and the region it was an edit of shows (unchanged).
@@ -1639,7 +1647,7 @@ final class OfflineUi: NSObject {
         let other = downloadTitle.isBlank ? "The download" : downloadTitle
         _ = Popups.dialog("Stop the current download?", message: "\(other) stops and is kept to resume later. Then the changes to \(editing?.name ?? "this region") download.", buttons: [
             Popups.Button("Cancel"),
-            Popups.Button("Stop and save", .primary) { [weak self] in guard let self = self else { return }; if self.downloading { self.afterStop = save; self.loader.cancelDownload() } else { save() } }])
+            Popups.Button("Stop and save", .primary) { [weak self] in guard let self = self else { return }; if self.downloading { self.afterStop = save; self.loader.cancelDownload() } else { self.finishedAt = .distantPast; save() } }])
     }
     /// The running download's own page (the offline pages when it has not begun yet).
     private func openActive() {
@@ -1880,6 +1888,7 @@ final class OfflineUi: NSObject {
         root.endEditing(true)
         // Editing while another download runs: Save changes stops that one first (it is kept to resume).
         if downloading { if editing != nil && editing?.id != activeRegion() { saveAfterStop { [weak self] in self?.downloadPainted(name) } } else { stopDownload() }; return }
+        if justFinished { return }
         let cells = area.snapshot()
         guard let bounds = PaintedArea.boundsOf(cells), let top = cells.values.max() else { toast("Paint the area you want first.", long: false); return }
         let edit = editing
@@ -2236,6 +2245,7 @@ final class OfflineUi: NSObject {
             guard let self = self else { return }
             self.root.endEditing(true)
             if self.downloading { if self.editing != nil && self.editing?.id != self.activeRegion() { self.saveAfterStop { [weak self] in self?.regionSave?() } } else { self.stopDownload() }; return }
+            if self.justFinished { return }
             do {
                 let b = try bounds()
                 let edit = self.editing, typed = name.text ?? ""

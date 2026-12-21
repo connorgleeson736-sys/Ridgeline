@@ -426,6 +426,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         content.addView(legsScroll,LinearLayout.LayoutParams(-1,dp(230)))
         download.setOnClickListener{
             if(downloading){stopDownload();return@setOnClickListener}
+            if(justFinished)return@setOnClickListener
             val pick=chosen();if(pick.isEmpty())return@setOnClickListener
             val detail=taDetail
             download.isEnabled=false;twoLines(estimate,"Preparing…","")
@@ -747,9 +748,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** A download just finished: "Download complete" in the footer for a few seconds (and a message). */
     private var completeUntil=0L;private var completeTitle=""
+    /** Stop turned back into Download a moment ago: a tap meant for Stop starts nothing. */
+    private var finishedAt=-10_000L;private val justFinished get()=android.os.SystemClock.uptimeMillis()-finishedAt<1200
     private fun downloadDone(){
         val outcome=loader.lastDownloadOutcome;val id=loader.downloadRegionId;val original=currentReplaces
-        val next=afterStop;afterStop=null;val discard=discardStopped;discardStopped=false;currentReplaces=null
+        val next=afterStop;afterStop=null;if(next==null)finishedAt=android.os.SystemClock.uptimeMillis();val discard=discardStopped;discardStopped=false;currentReplaces=null
         if(outcome!="Ready"&&next==null){
             // Stopped or failed: its own page (percent and Resume), not the page it was started from.
             // A discarded edit goes, and the region it was an edit of shows (unchanged).
@@ -790,7 +793,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun saveAfterStop(save:()->Unit){
         Popups.dialog(activity,"Stop the current download?","${downloadTitle.ifBlank{"The download"}} stops and is kept to resume later. Then the changes to ${editing?.name.orEmpty()} download.",buttons=listOf(
             Popups.Button("Cancel"),
-            Popups.Button("Stop and save",Popups.Kind.PRIMARY){if(downloading){afterStop=save;loader.cancelDownload()}else save()}))
+            Popups.Button("Stop and save",Popups.Kind.PRIMARY){if(downloading){afterStop=save;loader.cancelDownload()}else{finishedAt=-10_000L;save()}}))
     }
     /** Overview imagery ZIPs: attached packs (detach) and Add (Layers > Advanced). */
     fun imageryPacks(){
@@ -1316,6 +1319,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // Editing while another download runs: Save changes stops that one first (it is kept to resume).
         // Editing the region that is downloading, its page shows the download and Stop.
         if(downloading){if(editing!=null&&editing?.id!=activeRegion())saveAfterStop{downloadPainted(name)}else stopDownload();return}
+        if(justFinished)return
         val cells=area.snapshot();val bounds=PaintedArea.boundsOf(cells)
         if(bounds==null){Popups.toast(activity,"Paint the area you want first.",false);return}
         val edit=editing
@@ -1559,6 +1563,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val self=arrayOfNulls<TextView>(1)
         val download=NativeUi.button(activity,if(editing!=null)"Save changes" else "Download",true){
             if(downloading){if(editing!=null&&editing?.id!=activeRegion())saveAfterStop{self[0]?.performClick()}else stopDownload();return@button}
+            if(justFinished)return@button
             try{
                 val b=bounds();val maps=regionMaps();loader.regionEstimate(b,zoom(),maps,regionOverlays)
                 val imagery=maps.filter{it!=MapSettings.Base.TOPO}

@@ -195,7 +195,7 @@ details p { margin: 12px 0 0; color: var(--muted); }
    and faded (site.js adds .cover; without it the grid above, or on phones a row to swipe).
    A side one, the arrows, the dots, a swipe or the arrow keys bring the next one in. */
 /* As large as fits the screen's height with its words and arrows under it. */
-.carousel.cover { --cw: min(clamp(280px, 30vw, 470px), max(250px, calc((100vh - 250px) * 430 / 932))); position: relative; }
+.carousel.cover { --cw: min(clamp(280px, 30vw, 470px), max(250px, calc((100vh - 250px) * 430 / 932))); position: relative; isolation: isolate; }
 .carousel.cover .trio { display: block; position: relative; max-width: none; margin: 0; height: var(--stage, 900px); overflow: hidden; transition: height .4s; touch-action: pan-y; }
 .carousel.cover .trio > figure { position: absolute; top: 0; left: 50%; width: var(--cw); margin-left: calc(var(--cw) / -2);
   transition: transform .55s cubic-bezier(.2, .7, .2, 1), opacity .55s, filter .55s; will-change: transform, opacity; }
