@@ -318,7 +318,7 @@ final class ScreenshotTests: XCTestCase {
         if region.waitForExistence(timeout: 3) { region.tap(); sleep(3) }
         let download = app.buttons["Download"]
         XCTAssertTrue(download.waitForExistence(timeout: 5)); download.tap()
-        XCTAssertTrue(download.waitForExistence(timeout: 90)); sleep(2); download.tap(); sleep(3)
+        XCTAssertTrue(download.waitForExistence(timeout: 90)); download.tap(); sleep(3)
         app.buttons["Close offline maps"].tap(); sleep(1)
         app.buttons["Razorback Maps — open planner"].tap(); sleep(1)
         let field = app.textFields["Search places, huts and tracks"]
