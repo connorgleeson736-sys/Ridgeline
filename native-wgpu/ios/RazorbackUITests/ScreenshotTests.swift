@@ -157,7 +157,7 @@ final class ScreenshotTests: XCTestCase {
             map.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45)).tap(); sleep(10)
             // The route sheet expanded, its elevation chart: a dragged section (A and B on the
             // map), then a tap that clears it (A and B must go).
-            let grip = element(app, "BEGINSWITH", "Resize route panel")
+            let grip = element(app, "CONTAINS", "Resize route panel")
             if grip.waitForExistence(timeout: 3) { grip.tap(); sleep(3); keep("15-route-expanded", app) }
             let chart = element(app, "BEGINSWITH", "Route elevation profile")
             if chart.waitForExistence(timeout: 3) {
@@ -305,10 +305,9 @@ final class ScreenshotTests: XCTestCase {
     private func cancel(_ app: XCUIApplication) {
         let c = app.buttons["Cancel"]; if c.exists { c.tap(); sleep(1) }
     }
-    /// The routes menu's Offline maps tab, then Create new: the offline bar's Paint page.
-    /// Two downloads one after the other, the second ending with the menu open and a search begun
-    /// (the app once closed there).
-    func testDownloadsWithTheMenuOpen() {
+    /// A download, a tap as it ends, then a search with the offline page closed
+    /// (the keyboard coming up once closed the app there).
+    func testSearchAfterADownload() {
         let app = XCUIApplication()
         app.launch()
         XCTAssertTrue(app.otherElements["map"].waitForExistence(timeout: 20))
@@ -318,15 +317,16 @@ final class ScreenshotTests: XCTestCase {
         if region.waitForExistence(timeout: 3) { region.tap(); sleep(3) }
         let download = app.buttons["Download"]
         XCTAssertTrue(download.waitForExistence(timeout: 5)); download.tap()
-        XCTAssertTrue(download.waitForExistence(timeout: 90)); download.tap(); sleep(3)
+        XCTAssertTrue(download.waitForExistence(timeout: 90)); download.tap(); sleep(4)
         app.buttons["Close offline maps"].tap(); sleep(1)
         app.buttons["Razorback Maps — open planner"].tap(); sleep(1)
         let field = app.textFields["Search places, huts and tracks"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); sleep(15)
+        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); sleep(3)
         field.typeText("Mueller Hut"); sleep(4)
         keep("45-search-after-download", app)
         XCTAssertEqual(app.state, .runningForeground)
     }
+    /// The routes menu's Offline maps tab, then Create new: the offline bar's Paint page.
     private func openOffline(_ app: XCUIApplication) -> Bool {
         let kea = app.buttons["Razorback Maps — open planner"]
         guard kea.waitForExistence(timeout: 3) else { return false }
