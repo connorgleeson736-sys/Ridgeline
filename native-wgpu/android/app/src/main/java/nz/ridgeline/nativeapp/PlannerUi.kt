@@ -188,8 +188,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     var chartPinIcon:(Int)->android.graphics.drawable.Drawable?
         get()=chart.pinIcon
         set(v){chart.pinIcon=v}
-    /** Under the graph (expanded, not drawing): a waypoint on the route. */
-    private val waypointButton=NativeUi.button(activity,"+ Add waypoint"){
+    /** In the tools row (not drawing): a waypoint on the route. */
+    private val waypointButton=NativeUi.button(activity,"+ Waypoint"){
         val points=controller.state.points;if(points.size<2)return@button
         val id=controller.state.id
         // Lowered so the route shows above it while the place is tapped; Save or Cancel brings the route back.
@@ -197,8 +197,19 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         if(id==null)return@button
         park()
         onPlaceWaypoint(points){unpark()}
-    }.apply{textSize=13.5f;setTypeface(null,android.graphics.Typeface.BOLD);minimumHeight=0;minHeight=0}
-    private fun showWaypointButton(){val on=sheet.expanded()&&!controller.state.drawing&&controller.state.points.size>=2;(if(on)View.VISIBLE else View.GONE).let{if(waypointButton.visibility!=it)waypointButton.visibility=it}}
+    }.apply{contentDescription="Add waypoint"}
+    /** The tools row: drawing, Done (black), Undo, Export GPX and Delete point; looking at a
+     * route, Edit, Compare, + Waypoint and Export GPX. */
+    private fun showWaypointButton(){
+        val drawing=controller.state.drawing
+        fun shown(v:View,on:Boolean){val want=if(on)View.VISIBLE else View.GONE;if(v.visibility!=want)v.visibility=want}
+        shown(waypointButton,!drawing);shown(undo,drawing);shown(delete,drawing)
+        waypointButton.isEnabled=controller.state.points.size>=2&&controller.state.id!=null&&!controller.state.busy
+        if(editPrimary!=drawing){editPrimary=drawing
+            edit.setTextColor(if(drawing)NativeUi.onInk else NativeUi.ink)
+            edit.background=NativeUi.pressable(activity,NativeUi.background(activity,if(drawing)NativeUi.ink else NativeUi.surface,7,true))}
+    }
+    private var editPrimary:Boolean?=null
     /** The route sheet was closed (a waiting Add waypoint stops). */
     var onRouteClosed:()->Unit={}
     /** The waypoints changed: the profile's pins follow. */
@@ -221,13 +232,12 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         val statRow=LinearLayout(activity)
         panel.addView(statRow.apply{isBaselineAligned=false;for((i,v) in stats.withIndex())addView(v.apply{gravity=Gravity.CENTER;minHeight=dp(40);maxLines=2},LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(8)})})
         panel.addView(chart,LinearLayout.LayoutParams(-1,0,1f).apply{topMargin=dp(4)})
-        panel.addView(waypointButton.apply{visibility=View.GONE},LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(6)})
         val export=button("Export GPX"){exportGpx()}.apply{setOnLongClickListener{shareGpx();true};contentDescription="Export GPX. Long press to share."}
         delete.setTextColor(android.content.res.ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(Color.argb(110,186,99,53),Color.rgb(186,99,53))))
         // Tools line up by their tops (not their text baselines) and all take the height of the
         // tallest, so a label on two lines ("Export GPX" on a narrow phone) is never cut off.
         tools.isBaselineAligned=false
-        val toolViews=listOf(edit,undo,export,delete,compare)
+        val toolViews=listOf(edit,undo,compare,waypointButton,export,delete)
         CompareStore.listen{syncCompare()}
         for((i,view) in toolViews.withIndex())tools.addView(view.apply{textSize=11f;minimumHeight=dp(30);minHeight=dp(30);maxLines=2;gravity=Gravity.CENTER;setPadding(dp(4),dp(2),dp(4),dp(2))},LinearLayout.LayoutParams(0,-1,1f).apply{if(i>0)marginStart=dp(6)})
         // A label that still wraps (a narrow phone, a large font) gets a smaller font.

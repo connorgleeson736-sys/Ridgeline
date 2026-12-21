@@ -82,13 +82,13 @@ export function attach(ctx) {
     const show = drawing || legs.length < 2;
     map.getSource('waypoints')?.setData({ type: 'FeatureCollection', features: legs.map((l, i) => ({ type: 'Feature', id: i, properties: { i, end: i === 0 || i === legs.length - 1, selected: i === selected }, geometry: { type: 'Point', coordinates: l.p } })).filter((f) => show || f.properties.end) });
   }
-  /** The route sheet's tools follow the route (Undo, Share, Delete point). */
+  /** While drawing, the route sheet's tools follow the route (Undo, Share, Delete point). */
   function updateTools() {
-    const tools = sheet.current?.kind === 'route' ? sheet.body.querySelectorAll('.route-tools .btn') : [];
+    const tools = drawing && sheet.current?.kind === 'route' ? sheet.body.querySelectorAll('.route-tools .btn') : [];
     if (tools.length !== 4) return;
-    tools[1].disabled = !drawing || !history.length;
+    tools[1].disabled = !history.length;
     tools[2].disabled = !route || route.legs.length < 2;
-    tools[3].disabled = !drawing || selected < 0;
+    tools[3].disabled = selected < 0;
   }
   function changed({ save = true } = {}) {
     render();
@@ -281,18 +281,23 @@ export function attach(ctx) {
         const canvas = el('canvas', { class: 'chart', role: 'img', 'aria-label': 'Elevation profile' });
         const view = new Chart(canvas, chartEvents(ctx, () => view));
         chart = view;
-        const tools = el('div', { class: 'route-tools' },
-          el('button', { class: 'btn', type: 'button', onclick: () => setDrawing(!drawing) }, drawing ? 'Done' : 'Edit'),
-          el('button', { class: 'btn', type: 'button', onclick: undo, disabled: !drawing || !history.length }, 'Undo'),
-          el('button', { class: 'btn', type: 'button', onclick: share, disabled: route.legs.length < 2 }, 'Share'),
-          drawing ? null : el('button', { class: 'btn', type: 'button', disabled: route.legs.length < 2, onclick: () => { if (route?.legs.length >= 2) import('./flyover.js').then((m) => m.openFlyover(ctx, { name: route.name || 'Route', line: flatten(route.legs).points })); } }, 'Flyover'),
-          drawing || route.legs.length < 2 ? null : compareButton(ctx, route.name || 'Route', () => flatten(route.legs).points, { chart: () => view, kind: 'Route' }),
-          el('button', { class: 'btn danger', type: 'button', onclick: () => deletePoint(selected), disabled: !drawing || selected < 0 }, 'Delete point'));
-        // Add waypoint, under the graph: the next map tap, anywhere (the app's); the route
-        // stays drawn and Save or Cancel comes back to it.
-        const addWaypoint = !drawing && route.legs.length >= 2 && ctx.field
-          ? el('button', { class: 'btn block add-waypoint route-extra', type: 'button', onclick: () => { renderPanel({ size: 'compact' }); ctx.field.placeAnywhere(); } }, '+ Add waypoint') : null;
-        body.append(name, statsBox, el('div', { class: 'chart-wrap grow' }, canvas), ...(addWaypoint ? [addWaypoint] : []), tools);
+        // Drawing: Done (black), Undo, Share, Delete point. Looking at the route: Edit, Compare,
+        // + Waypoint (the next map tap, anywhere, as the app's; Save or Cancel comes back to the
+        // route), Share and Flyover.
+        const many = route.legs.length >= 2;
+        const tools = drawing
+          ? el('div', { class: 'route-tools' },
+            el('button', { class: 'btn primary', type: 'button', onclick: () => setDrawing(false) }, 'Done'),
+            el('button', { class: 'btn', type: 'button', onclick: undo, disabled: !history.length }, 'Undo'),
+            el('button', { class: 'btn', type: 'button', onclick: share, disabled: !many }, 'Share'),
+            el('button', { class: 'btn danger', type: 'button', onclick: () => deletePoint(selected), disabled: selected < 0 }, 'Delete point'))
+          : el('div', { class: 'route-tools' },
+            el('button', { class: 'btn', type: 'button', onclick: () => setDrawing(true) }, 'Edit'),
+            many ? compareButton(ctx, route.name || 'Route', () => flatten(route.legs).points, { chart: () => view, kind: 'Route' }) : null,
+            ctx.field ? el('button', { class: 'btn', type: 'button', 'aria-label': 'Add waypoint', disabled: !many, onclick: () => { renderPanel({ size: 'compact' }); ctx.field.placeAnywhere(); } }, '+ Waypoint') : null,
+            el('button', { class: 'btn', type: 'button', onclick: share, disabled: !many }, 'Share'),
+            el('button', { class: 'btn', type: 'button', disabled: !many, onclick: () => { if (route?.legs.length >= 2) import('./flyover.js').then((m) => m.openFlyover(ctx, { name: route.name || 'Route', line: flatten(route.legs).points })); } }, 'Flyover'));
+        body.append(name, statsBox, el('div', { class: 'chart-wrap grow' }, canvas), tools);
         if (!drawing) body.append(el('div', { class: 'app-cta route-extra' }, el('p', {}, 'Take your routes offline with the Razorback Maps app.'), el('a', { class: 'btn', href: '/about/#app' }, 'Get the app')));
         updateStats();
         updateProfile();

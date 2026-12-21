@@ -43,7 +43,8 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     }
     private let chart = ElevationProfileView()
     private let tools = UIStackView()
-    private var edit: UIButton!, undo: UIButton!, delete: UIButton!, compare: UIButton!
+    private var edit: UIButton!, undo: UIButton!, delete: UIButton!, compare: UIButton!, waypoint: UIButton!
+    private var editPrimary: Bool?
     /// Adds the route (or the section chosen on its graph) to Compare and opens it.
     var onCompare: (String, [Coordinate], (Double, Double)?) -> Void = { _, _, _ in }
     private func syncCompare() {
@@ -147,13 +148,6 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         let chartWrap = UIView(); chartWrap.pin(chart, top: 4, leading: 0, bottom: 0, trailing: 0)
         chartWrap.setContentHuggingPriority(.defaultLow, for: .vertical); chart.heightAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
         sheet.content.addArrangedSubview(chartWrap)
-        // Add waypoint, under the graph (expanded, not drawing): the next map tap, moved onto the route.
-        waypointButton.setTitle("+ Add waypoint", for: .normal); waypointButton.titleLabel?.font = NativeUi.font(13.5, bold: true)
-        waypointButton.setTitleColor(NativeUi.ink, for: .normal); waypointButton.backgroundColor = NativeUi.surface
-        waypointButton.layer.cornerRadius = 8; waypointButton.layer.borderWidth = 1; waypointButton.layer.borderColor = NativeUi.line.cgColor
-        waypointButton.action = { [weak self] in self?.addWaypoint() }
-        waypointWrap.pin(waypointButton, top: 6, leading: 0, bottom: 0, trailing: 0, height: 40); waypointWrap.isHidden = true
-        sheet.content.addArrangedSubview(waypointWrap)
         spacer.setContentHuggingPriority(.defaultLow, for: .vertical)
         sheet.content.addArrangedSubview(spacer)
         edit = tool("Edit") { [weak self] in guard let c = self?.controller else { return }; c.drawing(!c.state.drawing) }
@@ -170,7 +164,12 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             if st.points.count >= 2 { self.onCompare(st.name.trimmingCharacters(in: .whitespaces).isEmpty ? "Untitled route" : st.name, st.points, self.chart.chosen()) }
         }
         CompareStore.listen { [weak self] in self?.syncCompare() }
-        for b in [edit!, undo!, export, delete!, compare!] { tools.addArrangedSubview(b) }
+        // + Waypoint, in the row (not drawing): the next map tap, moved onto the route.
+        waypoint = tool("+ Waypoint") { [weak self] in self?.addWaypoint() }
+        waypoint.accessibilityLabel = "Add waypoint"
+        // Drawing: Done (black), Undo, Export GPX, Delete point. Looking at a route: Edit,
+        // Compare, + Waypoint, Export GPX (hidden ones take no room).
+        for b in [edit!, undo!, compare!, waypoint!, export, delete!] { tools.addArrangedSubview(b) }
         toolsWrap.pin(tools, top: 6, leading: 0, bottom: 0, trailing: 0)
         sheet.content.addArrangedSubview(toolsWrap)
         sheet.content.addArrangedSubview(summary)
@@ -902,16 +901,26 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private var routeSheetOpen = false
     /// Closes the route bar (the route stays saved; the routes drawer opens it again).
     // ---- Waypoints along the route ----
-    private let waypointButton = ActionButton(type: .custom), waypointWrap = UIView()
     /// Saved waypoints near a line (distance along, name, kind), shown on the profile.
     var nearWaypoints: ([Coordinate]) -> [(Double, String, Int)] = { _ in [] }
     /// "Add waypoint": the next map tap on the line places one; the callback reopens the route.
     var onPlaceWaypoint: ([Coordinate], @escaping () -> Void) -> Void = { _, _ in }
     /// The route sheet was closed (a waiting Add waypoint stops).
     var onRouteClosed: () -> Void = {}
+    /// The tools row for drawing or for looking at the route.
     private func showWaypointButton() {
-        let on = sheet.expanded() && !controller.state.drawing && controller.state.points.count >= 2
-        if waypointWrap.isHidden == on { waypointWrap.isHidden = !on }
+        guard let waypoint = waypoint else { return }
+        let state = controller.state, drawing = state.drawing
+        if waypoint.isHidden != drawing { waypoint.isHidden = drawing }
+        if undo.isHidden == drawing { undo.isHidden = !drawing }
+        if delete.isHidden == drawing { delete.isHidden = !drawing }
+        waypoint.isEnabled = state.points.count >= 2 && state.id != nil && !state.busy
+        if editPrimary != drawing {
+            editPrimary = drawing
+            edit.backgroundColor = drawing ? NativeUi.ink : NativeUi.surface
+            edit.setTitleColor(drawing ? NativeUi.onInk : NativeUi.ink, for: .normal)
+            edit.layer.borderColor = (drawing ? NativeUi.ink : NativeUi.line).cgColor
+        }
     }
     private func addWaypoint() {
         let points = controller.state.points; if points.count < 2 { return }
