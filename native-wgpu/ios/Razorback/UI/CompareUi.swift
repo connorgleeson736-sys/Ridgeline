@@ -50,7 +50,8 @@ enum CompareStore {
     enum Added { case added, already, full }
     static func add(_ name: String, _ kind: String, _ line: [Coordinate], _ range: (Double, Double)?) -> Added {
         var list = items()
-        let r = range.flatMap { abs($0.1 - $0.0) >= MIN_SECTION ? (min($0.0, $0.1), max($0.0, $0.1)) : nil }
+        // A and B as dragged: B before A runs the section in reverse.
+        let r = range.flatMap { abs($0.1 - $0.0) >= MIN_SECTION ? ($0.0, $0.1) : nil }
         let points = thin(line)
         if list.contains(where: { $0.name == name && $0.points.count == points.count && $0.points.first == points.first && $0.a == r?.0 && $0.b == r?.1 }) { return .already }
         if list.count >= MAX { return .full }
@@ -66,11 +67,14 @@ enum CompareStore {
         })
     }
     static func clear() { save([]) }
-    /// The samples of [range] of a line's profile, measured from its start.
+    /// The samples of [range] of a line's profile, measured from A: with B before A, run in reverse.
     static func part(_ samples: [NativeGeo.ProfilePoint], _ range: (Double, Double)?) -> [NativeGeo.ProfilePoint] {
-        guard let (a, b) = range, samples.count >= 2, let first = NativeGeo.profileAt(samples, a), let last = NativeGeo.profileAt(samples, b) else { return samples }
-        return ([first] + samples.filter { $0.distance > a && $0.distance < b } + [last])
-            .map { NativeGeo.ProfilePoint(point: $0.point, distance: $0.distance - a, height: $0.height) }
+        guard let (from, to) = range else { return samples }
+        let a = min(from, to), b = max(from, to)
+        guard samples.count >= 2, let first = NativeGeo.profileAt(samples, a), let last = NativeGeo.profileAt(samples, b) else { return samples }
+        let forward = [first] + samples.filter { $0.distance > a && $0.distance < b } + [last]
+        return (from > to ? Array(forward.reversed()) : forward)
+            .map { NativeGeo.ProfilePoint(point: $0.point, distance: abs($0.distance - from), height: $0.height) }
     }
     /// A sheet's Compare button text: "Compare" or "Compare section", with how many are compared.
     static func label(section: Bool) -> String {
@@ -627,7 +631,7 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         }
         profile.onInspect = { [weak self, weak profile] p, _ in if profile?.rangeEnds() == nil { self?.terrain.inspect(p.point) } }
         // A section shows A and B on the map: drop the cursor dot that sat on A.
-        profile.onRange = { [weak self] s in if let s = s { a = s.start; b = s.end; self?.terrain.inspect(nil) } else { a = nil; b = nil }; preview() }
+        profile.onRange = { [weak self, weak profile] s in if s != nil, let r = profile?.ends() { a = r.0; b = r.1; self?.terrain.inspect(nil) } else { a = nil; b = nil }; preview() }
         profile.onLeave = { [weak self] in self?.terrain.inspect(nil) }
         if let p = profiles[it.id] { profile.data(p); if let x = a, let y = b { profile.choose(x, y) } }
         profile.heightAnchor.constraint(equalToConstant: 180).isActive = true

@@ -32,7 +32,8 @@ const kmText = (m) => (m / 1000).toLocaleString('en-NZ', { minimumFractionDigits
 /** Adds a line (or a section of it, a to b metres along) to the comparison. */
 export function add(ctx, { name, kind, line, a = null, b = null }) {
   const list = items();
-  const section = a != null && b != null && Math.abs(b - a) >= MIN_SECTION ? [Math.min(a, b), Math.max(a, b)] : null;
+  // A and B as dragged: B before A runs the section in reverse.
+  const section = a != null && b != null && Math.abs(b - a) >= MIN_SECTION ? [a, b] : null;
   const same = list.findIndex((x) => x.name === name && x.points.length === thin(line).length && (x.a ?? null) === (section?.[0] ?? null) && (x.b ?? null) === (section?.[1] ?? null));
   if (same >= 0) { openCompare(ctx); return; }
   if (list.length >= MAX) { toast(`Compare holds ${MAX} at a time. Remove one to add another.`, 4000); openCompare(ctx); return; }
@@ -74,7 +75,7 @@ export function compareButton(ctx, name, line, { chart = null, kind = 'Track' } 
 /** The part chosen on a profile: its A–B section, else a single leg it is focused on. */
 function picked(c) {
   if (!c) return null;
-  if (c.range) { const a = Math.min(...c.range), b = Math.max(...c.range); return b - a >= MIN_SECTION ? [a, b] : null; }
+  if (c.range) { const [a, b] = c.range; return Math.abs(b - a) >= MIN_SECTION ? [a, b] : null; }
   if (c.bands?.length === 1) return c.bands[0];
   return null;
 }
@@ -86,11 +87,11 @@ function profileOf(it) {
   if (!profiles.has(key)) profiles.set(key, worker.call({ type: 'profile', points: it.points, max: 700 }).catch(() => null));
   return profiles.get(key);
 }
-/** The samples of an item's part, measured from its start. */
+/** The samples of an item's part, measured from A: with B before A, run in reverse. */
 function part(samples, it) {
   const r = span(it);
   if (!r) return samples;
-  const [a, b] = r, out = [];
+  const [from, to] = r, a = Math.min(from, to), b = Math.max(from, to), out = [];
   const at = (d) => {
     let i = samples.findIndex((s) => s.d >= d);
     if (i < 0) return samples[samples.length - 1];
@@ -101,7 +102,8 @@ function part(samples, it) {
   out.push(at(a));
   for (const s of samples) if (s.d > a && s.d < b) out.push(s);
   out.push(at(b));
-  return out.map((s) => ({ ...s, d: s.d - a }));
+  if (from > to) out.reverse();
+  return out.map((s) => ({ ...s, d: Math.abs(s.d - from) }));
 }
 
 // ---- The chart: every profile on one scale ----
@@ -394,12 +396,12 @@ function row(ctx, it, i, { open, onToggle, onPreview, onSave, onClose }) {
   const canvas = el('canvas', { class: 'chart' });
   const chart = new Chart(canvas, {
     onInspect: (s) => ctx.marker(s?.p || null),
-    onRange: (sec, pa, pb, rr) => { if (!sec || !rr) { a = b = null; } else { a = Math.min(...rr); b = Math.max(...rr); } sync(); },
+    onRange: (sec, pa, pb, rr) => { if (!sec || !rr) { a = b = null; } else { [a, b] = rr; } sync(); },
   });
   const sync = () => {
     if (!chart.samples.length) return;
     onPreview(a, b);
-    if (a != null) ctx.range({ a: pointAt(chart.samples, a), b: pointAt(chart.samples, b), part: chart.samples.filter((x) => x.d >= a && x.d <= b).map((x) => x.p) });
+    if (a != null) { const lo = Math.min(a, b), hi = Math.max(a, b); ctx.range({ a: pointAt(chart.samples, a), b: pointAt(chart.samples, b), part: chart.samples.filter((x) => x.d >= lo && x.d <= hi).map((x) => x.p) }); }
     else ctx.range(null);
   };
   node.commit = (quiet) => { onClose(); if (quiet) { const all = items(), k = all.findIndex((x) => x.id === it.id); if (k >= 0) { all[k] = { ...all[k], a: a != null ? Math.round(a) : null, b: b != null ? Math.round(b) : null }; keep(all); } return; } onSave(a, b); };

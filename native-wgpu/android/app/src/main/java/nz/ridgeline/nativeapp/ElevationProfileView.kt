@@ -298,7 +298,10 @@ class ElevationProfileView(context:Context):View(context){
     }
     /** The chosen section (low end first), or null; at least [ElevationProfileView.MIN_SPAN]
      * long, as Compare takes it. */
-    fun chosen():Pair<Double,Double>?{val r=range?:return null;val a=min(r.first,r.second);val b=max(r.first,r.second);return if(b-a>=MIN_SPAN)a to b else null}
+    /** The dragged section, A then B as dragged (B before A runs it in reverse). */
+    fun chosen():Pair<Double,Double>?{val r=range?:return null;return if(abs(r.second-r.first)>=MIN_SPAN)r else null}
+    /** A and B as dragged, however short. */
+    fun ends():Pair<Double,Double>?=range
     /** One shaded span (a leg focused on), or null. */
     fun focusedSpan():Pair<Double,Double>?=bands.singleOrNull()
     /** Chooses the section [a] to [b], as a drag would (Compare's saved section). */

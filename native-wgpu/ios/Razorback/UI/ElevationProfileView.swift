@@ -242,12 +242,14 @@ final class ElevationProfileView: UIView {
         return to < from ? NativeGeo.Section(start: s.start, end: s.end, distance: s.distance, ascent: s.descent, descent: s.ascent, complete: s.complete) : s
     }
     private func select(_ from: Double, _ to: Double) { range = (from, to); section = directed(from, to); cursor = NativeGeo.profileAt(samples, to); onRange(section); setNeedsDisplay() }
-    /// The chosen section (low end first), or nil; at least MIN_SPAN long, as Compare takes it.
+    /// The chosen section, A then B as dragged (B before A runs it in reverse), or nil;
+    /// at least MIN_SPAN long, as Compare takes it.
     func chosen() -> (Double, Double)? {
         guard let r = range else { return nil }
-        let a = min(r.0, r.1), b = max(r.0, r.1)
-        return b - a >= ElevationProfileView.MIN_SPAN ? (a, b) : nil
+        return abs(r.1 - r.0) >= ElevationProfileView.MIN_SPAN ? r : nil
     }
+    /// A and B as dragged, however short.
+    func ends() -> (Double, Double)? { range }
     /// One shaded span (a leg focused on), or nil.
     func focusedSpan() -> (Double, Double)? { bands.count == 1 ? bands[0] : nil }
     /// Chooses the section [a] to [b], as a drag would (Compare's saved section).

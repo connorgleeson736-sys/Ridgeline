@@ -50,7 +50,8 @@ internal object CompareStore {
     enum class Added{ADDED,ALREADY,FULL}
     fun add(c:Context,name:String,kind:String,line:List<Coordinate>,range:Pair<Double,Double>?):Added{
         val list=items(c).toMutableList()
-        val r=range?.let{(x,y)->if(abs(y-x)>=MIN_SECTION)min(x,y) to max(x,y) else null}
+        // A and B as dragged: B before A runs the section in reverse.
+        val r=range?.let{(x,y)->if(abs(y-x)>=MIN_SECTION)x to y else null}
         val pts=thin(line)
         if(list.any{it.name==name&&it.points.size==pts.size&&it.points.first()==pts.first()&&it.a==r?.first&&it.b==r?.second})return Added.ALREADY
         if(list.size>=MAX)return Added.FULL
@@ -59,12 +60,14 @@ internal object CompareStore {
     fun remove(c:Context,id:String)=save(c,items(c).filter{it.id!=id})
     fun setSection(c:Context,id:String,a:Double?,b:Double?)=save(c,items(c).map{if(it.id==id)it.copy(a=a?.roundToInt()?.toDouble(),b=b?.roundToInt()?.toDouble())else it})
     fun clear(c:Context)=save(c,emptyList())
-    /** The samples of [range] of a line's profile, measured from its start. */
+    /** The samples of [range] of a line's profile, measured from A: with B before A, run in reverse. */
     fun part(samples:List<NativeGeo.ProfilePoint>,range:Pair<Double,Double>?):List<NativeGeo.ProfilePoint>{
-        val (a,b)=range?:return samples
+        val (from,to)=range?:return samples
         if(samples.size<2)return samples
+        val a=min(from,to);val b=max(from,to)
         val first=NativeGeo.profileAt(samples,a)?:return samples;val last=NativeGeo.profileAt(samples,b)?:return samples
-        return (listOf(first)+samples.filter{it.distance>a&&it.distance<b}+last).map{it.copy(distance=it.distance-a)}
+        val forward=listOf(first)+samples.filter{it.distance>a&&it.distance<b}+last
+        return (if(from>to)forward.asReversed()else forward).map{it.copy(distance=abs(it.distance-from))}
     }
 }
 
@@ -497,7 +500,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,priva
         }
         profile.onInspect={p,_->if(profile.rangeEnds()==null)terrain.inspect(p.point)}
         // A section shows A and B on the map: drop the cursor dot that sat on A.
-        profile.onRange={s->if(s==null){a=null;b=null}else{a=s.start;b=s.end;terrain.inspect(null)};preview()}
+        profile.onRange={s->val r=profile.ends();if(s==null||r==null){a=null;b=null}else{a=r.first;b=r.second;terrain.inspect(null)};preview()}
         profile.onLeave={terrain.inspect(null)}
         profiles[it.id]?.let{p->profile.data(p);val x=a;val y=b;if(x!=null&&y!=null)profile.choose(x,y)}
         box.addView(profile,LinearLayout.LayoutParams(-1,dp(180)))
