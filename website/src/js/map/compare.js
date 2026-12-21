@@ -311,9 +311,12 @@ export function openCompare(ctx) {
       const clearButton = el('button', { class: 'btn', type: 'button', onclick: () => { keep([]); changed(); } }, 'Clear');
       const empty = el('p', { class: 'compare-empty' }, 'Open a walk, track, Te Araroa section or route and tap Compare to add it here. To compare part of one, drag across its elevation graph first: the button becomes Compare section.');
       const finder = searchBox(ctx);
-      // Search above the cards; while typing it moves to the top, its results under it.
+      // Search above the cards; while typing on a touch screen it moves to the top, its results under it.
       const layout = el('div', { class: 'compare-layout' }, wrap, strip, empty, finder.node, rows, el('div', { class: 'sheet-actions' }, addButton, clearButton));
+      // Only on touch screens (phones, tablets), where the on-screen keyboard covers the lower
+      // half: with a mouse and keyboard the box stays where it is.
       finder.onTyping = (on) => {
+        if (on && !matchMedia('(pointer: coarse)').matches) return;
         layout.classList.toggle('typing', on);
         if (on) { if (!matchMedia('(min-width: 800px)').matches) ctx.sheet.size('full'); body.scrollTop = 0; }
       };
