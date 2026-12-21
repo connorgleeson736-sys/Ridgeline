@@ -1,0 +1,251 @@
+// Razorback Maps ad: a deterministic film stage. Every frame is a pure function of time,
+// so any frame can be rendered on its own (render.mjs splits a film across processes).
+// Terrain: LINZ elevation and aerial photography, Esri World Imagery in LINZ's gaps (tools/).
+import * as THREE from 'three';
+import { Line2 } from 'three/addons/lines/Line2.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+
+export const W = 720, H = 1280;
+export const C = { ink: '#14161a', paper: '#fafafa', red: '#e03e2d', orange: '#ee7a3f', track: '#f6cd6b', green: '#1f8a4c' };
+
+// ---- Time ----
+export const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+export const lerp = (a, b, k) => a + (b - a) * k;
+export const ease = {
+  lin: (x) => x, io: (x) => x * x * x * (x * (6 * x - 15) + 10), out: (x) => 1 - (1 - x) ** 4, in: (x) => x ** 3,
+  back: (x) => 1 + 2.2 * (x - 1) ** 3 + 1.2 * (x - 1) ** 2, expo: (x) => (x >= 1 ? 1 : 1 - 2 ** (-10 * x)),
+};
+/** 0 to 1 between a and b. */
+export const P = (t, a, b, e = 'io') => ease[e](clamp((t - a) / (b - a)));
+/** In at a (over i), out at b (over o). */
+export const hold = (t, a, b, i = 0.35, o = 0.3) => P(t, a, a + i, 'out') * (1 - P(t, b - o, b, 'in'));
+const rand = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+export { rand };
+
+// ---- Page ----
+export const stage = document.getElementById('stage');
+export function el(html, parent = stage) { const d = document.createElement('div'); d.innerHTML = html.trim(); const n = d.firstElementChild; parent.append(n); return n; }
+export function css(n, o) { for (const k in o) k.startsWith('--') ? n.style.setProperty(k, o[k]) : (n.style[k] = o[k]); }
+export const show = (n, a) => { n.style.opacity = a; n.style.visibility = a <= 0.002 ? 'hidden' : 'visible'; };
+/** Words that rise out of their own line, one after another. */
+export function words(html, cls = '', style = '') {
+  const lines = html.split('|');
+  const n = el(`<div class="words ${cls}" style="${style}">${lines.map((l) => `<div class="ln">${l.trim().split(' ').map((w) => `<span class="w"><i>${w.replaceAll('_', ' ')}</i></span>`).join(' ')}</div>`).join('')}</div>`);
+  const ws = [...n.querySelectorAll('i')];
+  n.at = (t, a, b, { gap = 0.055, i = 0.5, o = 0.28, from = 112 } = {}) => {
+    const on = t >= a - 0.01 && t <= b + 0.01; n.style.visibility = on ? 'visible' : 'hidden'; if (!on) return;
+    ws.forEach((w, k) => {
+      const x = P(t, a + k * gap, a + k * gap + i, 'expo'), y = P(t, b - o + k * 0.012, b, 'in');
+      w.style.transform = `translateY(${(1 - x) * from - y * from}%)`;
+    });
+  };
+  return n;
+}
+/** A phone with the app's own screen in it. */
+export function phone(src, { w = 330, ratio = 860 / 1864, android = false } = {}) {
+  const h = w / ratio, r = w * (android ? 0.085 : 0.135);
+  const n = el(`<div class="phone" style="width:${w}px;height:${h}px;border-radius:${r}px;--b:${w * 0.026}px"><div class="scr" style="border-radius:${r}px">${src ? `<img src="${src}">` : ''}</div><div class="${android ? 'punch' : 'isle'}"></div></div>`);
+  n.img = n.querySelector('img'); n.scr = n.querySelector('.scr'); n.w = w; n.h = h;
+  n.place = (x, y, s = 1, rx = 0, ry = 0, rz = 0, a = 1) => { show(n, a); n.style.transform = `translate(${x - w / 2}px,${y - h / 2}px) perspective(1500px) rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${rz}deg) scale(${s})`; };
+  return n;
+}
+/** The closing card, the same in every film. */
+export function endCard({ tag, dark = true, y = 0 }) {
+  const n = el(`<div class="end ${dark ? 'dark' : 'light'}" style="top:${y}px"><img class="icon" src="/shots/icon.png"><div class="name">Razorback Maps</div><div class="tag">${tag}</div>
+    <div class="try">Free for 7 days</div><div class="stores"><img src="/shots/app-store.svg"><img src="/shots/google-play.png"></div>
+    <div class="fine">Subscription after the free trial. Imagery and maps: LINZ, DOC (CC BY 4.0), Esri World Imagery and contributors.</div></div>`);
+  const q = (s) => n.querySelector(s), pop = (e, t, a, d = 24) => { const k = P(t, a, a + 0.6, 'expo'); show(e, k); e.style.transform = `translateY(${(1 - k) * d}px)`; };
+  n.at = (t, a, { icon = true } = {}) => {
+    show(n, t >= a ? 1 : 0); if (t < a) return;
+    const k = P(t, a, a + 0.55, 'back'); if (icon) { show(q('.icon'), clamp(k * 1.5)); q('.icon').style.transform = `scale(${0.6 + 0.4 * k})`; } else show(q('.icon'), 0);
+    pop(q('.name'), t, a + 0.18); pop(q('.tag'), t, a + 0.34); pop(q('.try'), t, a + 0.62); pop(q('.stores'), t, a + 0.76); pop(q('.fine'), t, a + 1.0, 8);
+  };
+  return n;
+}
+
+// ---- The 3D world ----
+export let renderer, camera, scene; let sky, screenRes;
+export const env = {
+  sun: new THREE.Vector3(0.6, 0.35, 0.4), sunCol: new THREE.Color(1.5, 1.32, 1.1), amb: new THREE.Color(0.42, 0.5, 0.62),
+  fogCol: new THREE.Color(0.66, 0.76, 0.86), fogSun: new THREE.Color(0.95, 0.85, 0.7), fog: 0.012, zen: new THREE.Color(0.2, 0.42, 0.72),
+  night: 0, exposure: 1, glow: 1, mist: 0, mistTop: 0.9,
+};
+const shared = {
+  uSun: { value: env.sun }, uSunCol: { value: env.sunCol }, uAmb: { value: env.amb }, uFogCol: { value: env.fogCol }, uFogSun: { value: env.fogSun }, uFog: { value: 0 },
+  uZen: { value: env.zen }, uNight: { value: 0 }, uExp: { value: 1 }, uGlow: { value: 1 }, uTime: { value: 0 }, uMist: { value: 0 }, uMistTop: { value: 1 },
+};
+const COMMON = `
+precision highp float; uniform vec3 uSun,uSunCol,uAmb,uFogCol,uFogSun,uZen; uniform float uFog,uNight,uExp,uGlow,uTime,uMist,uMistTop;
+vec3 tone(vec3 c){c*=uExp;c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);return pow(clamp(c,0.,1.),vec3(1./2.2));}
+float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<5;i++){s+=a*vn(p);p=mat2(1.6,1.2,-1.2,1.6)*p;a*=.5;}return s;}
+vec3 haze(vec3 d){float s=max(dot(d,normalize(uSun)),0.);return mix(uFogCol,uFogSun,pow(s,5.)*.9*uGlow);}
+vec3 skyc(vec3 d){float y=max(d.y,0.);vec3 c=mix(haze(d),uZen,1.-exp(-y*6.5));float s=max(dot(d,normalize(uSun)),0.);
+ c+=uFogSun*(pow(s,900.)*6.+pow(s,60.)*.35)*uGlow*step(0.,uSun.y+.05);
+ if(uNight>.01){vec2 g=vec2(atan(d.x,-d.z)*70.,asin(d.y)*70.);vec2 i=floor(g);float r=h21(i);vec2 o=vec2(h21(i+3.1),h21(i+7.7))-.5;float q=length(fract(g)-.5-o*.7);c+=uNight*smoothstep(.13,.0,q)*step(.86,r)*(r-.8)*7.*smoothstep(.02,.25,d.y);}
+ return c;}`;
+const SHAPE = new THREE.Vector3();
+
+export function initWorld() {
+  const canvas = document.getElementById('gl');
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1); renderer.setSize(W, H, false); renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.autoClear = true;
+  renderer.setClearColor(0x14161a);
+  scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(42, W / H, 0.05, 260); screenRes = new THREE.Vector2(W, H);
+  sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: { ...shared, uInv: { value: new THREE.Matrix4() }, uInk: { value: 0 }, uInkCol: { value: new THREE.Color(C.ink) } }, depthWrite: false, depthTest: false,
+    vertexShader: 'varying vec2 vP;void main(){vP=position.xy;gl_Position=vec4(position.xy,1.,1.);}',
+    fragmentShader: `${COMMON} uniform mat4 uInv;uniform float uInk;uniform vec3 uInkCol;varying vec2 vP;void main(){vec4 a=uInv*vec4(vP,1.,1.),b=uInv*vec4(vP,-1.,1.);vec3 d=normalize(a.xyz/a.w-b.xyz/b.w);gl_FragColor=vec4(mix(tone(skyc(d)),uInkCol,uInk),1.);}`,
+  }));
+  sky.frustumCulled = false; sky.renderOrder = -10; scene.add(sky);
+}
+const tex = (img, srgb) => { const t = new THREE.Texture(img); t.flipY = false; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 8; t.needsUpdate = true; return t; };
+const image = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error(src)); i.src = src; });
+export { image };
+
+const mercator = (lon, lat) => [(lon + 180) / 360, (1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2];
+const VERT = `
+precision highp float; uniform sampler2D uDem;uniform float uKm,uRise,uDrop;varying vec2 vUv;varying vec3 vW;varying float vHt;
+void main(){vUv=uv;float h=texture2D(uDem,uv).r/1000.;vHt=h*1000.;vec3 p=vec3((uv.x-.5)*uKm,h*uRise-uDrop,(uv.y-.5)*uKm);vW=p;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`;
+// Three looks (0 aerial, 1 NZ Topo, 2 ink with contours), mixed from A to B by a front that crosses the land.
+const FRAG = `${COMMON}
+uniform sampler2D uDem,uAer,uTop,uNrm,uPaint;uniform float uKm,uRise,uShadow,uA,uB,uWipe,uSoft,uContour,uEdge,uFarHole,uPaintK,uSat,uReveal;uniform vec2 uDir,uAt;uniform vec3 uConCol,uEdgeCol,uInkCol,uPaintCol;
+varying vec2 vUv;varying vec3 vW;varying float vHt;
+float dem(vec2 p){return texture2D(uDem,p/uKm+.5).r*.001*uRise;}
+float shade(vec3 p,vec3 n){vec3 s=normalize(uSun);if(s.y<=0.)return 0.;float k=1.,d=.09;p+=n*.02+vec3(0,.02,0);for(int i=0;i<17;i++){vec3 q=p+s*d;if(abs(q.x)>uKm*.5||abs(q.z)>uKm*.5||q.y>4.)break;k=min(k,(q.y-dem(q.xz))*7./d+.0);if(k<0.)return 0.;d*=1.33;}return smoothstep(0.,1.,k);}
+float line(float h,float st,float w){float f=h/st,d=fwidth(f),a=abs(fract(f-.5)-.5)/max(d,1e-5);return (1.-smoothstep(w-.5,w+.6,a))*(1.-smoothstep(.22,.5,d));}
+vec3 look(float m,vec3 n,float sh,float ndl){
+ if(m<.5){vec3 t=pow(texture2D(uAer,vUv).rgb,vec3(2.2));float l=dot(t,vec3(.3,.59,.11));t=mix(vec3(l),t,uSat);t=pow(t,vec3(.82));
+  vec3 L=uSunCol*ndl*sh*1.55+uAmb*(.55+.45*n.y);return t*L*1.25;}
+ if(m<1.5){vec3 t=pow(texture2D(uTop,vUv).rgb,vec3(2.2));float k=mix(1.,.45+.75*ndl*(.4+.6*sh),clamp(uRise*1.3,0.,1.));return t*k*mix(vec3(1.),uSunCol*.75+uAmb*.25,.55);}
+ return uInkCol*(.55+1.9*ndl)+uInkCol*.25;}
+void main(){
+ if(uFarHole>0.&&abs(vW.x)<uFarHole&&abs(vW.z)<uFarHole)discard;
+ vec3 n=texture2D(uNrm,vUv).xyz*2.-1.;n=normalize(vec3(n.x*max(uRise,.02),n.y,n.z*max(uRise,.02)));vec3 s=normalize(uSun);float ndl=max(dot(n,s),0.);
+ float sh=uShadow>.5&&uRise>.05?shade(vW,n):smoothstep(-.02,.12,s.y);
+ float x=uDir.x>8.?length(vW.xz-uAt):dot(vW.xz-uAt,uDir);float m=1.-smoothstep(uWipe-uSoft,uWipe+uSoft,x+(fbm(vW.xz*1.3)-.5)*uSoft*1.6);
+ vec3 c=m<=0.?look(uA,n,sh,ndl):m>=1.?look(uB,n,sh,ndl):mix(look(uA,n,sh,ndl),look(uB,n,sh,ndl),m);
+ float ink=mix(step(1.5,uA),step(1.5,uB),m);
+ float con=max(line(vHt,100.,1.15),line(vHt,20.,.55)*.42)*uContour;c=mix(c,uConCol*(ink>.5?1.:.9),clamp(con,0.,1.)*(ink>.5?.95:.7));
+ c+=uEdgeCol*uEdge*exp(-pow((x-uWipe)/(uSoft*.5+.03),2.));
+ if(uPaintK>0.){float q=texture2D(uPaint,vUv).r;c=mix(c,uPaintCol*(.35+.8*(uAmb+uSunCol*ndl*.6)),q*uPaintK);}
+ vec3 v=vW-cameraPosition;float D=length(v);vec3 d=v/D;float f=1.-exp(-D*uFog*(1.+uMist*4.*exp(-max(vW.y-uMistTop*.3,0.)*3.)));
+ vec3 o=tone(mix(c,haze(d),clamp(f,0.,1.)*(1.-ink*.9)));
+ if(ink>0.){vec3 k=pow(clamp(mix(uInkCol*0.+c,uInkCol*.6,clamp(D*.012,0.,1.)),0.,1.),vec3(1./2.2));o=mix(o,k,ink);}
+ if(uReveal<1.)o=mix(vec3(.0784,.0863,.102),o,uReveal);
+ gl_FragColor=vec4(o,1.);}`;
+
+/** A region of real ground: near (1024 heights) inside far. */
+export async function region(name, { topo = false, seg = 520 } = {}) {
+  const meta = await (await fetch(`/geo/${name}.json`)).json();
+  const f32 = async (n) => new Float32Array(await (await fetch(`/geo/${name}_${n}.f32`)).arrayBuffer());
+  const [near, far, aer, faer, top] = await Promise.all([f32('dem'), f32('fdem'), image(`/geo/${name}_aer.jpg`), image(`/geo/${name}_faer.jpg`), topo ? image(`/geo/${name}_top.jpg`) : null]);
+  const [mx, my] = mercator(meta.lon, meta.lat), kmPer = 40075.016686 * Math.cos((meta.lat * Math.PI) / 180);
+  const R = { meta, km: meta.km, group: new THREE.Group(), rise: 1 };
+  R.xz = (lon, lat) => { const [x, y] = mercator(lon, lat); return [(x - mx) * kmPer, (y - my) * kmPer]; };
+  const sample = (a, n, km, x, z) => { const u = clamp((x / km + 0.5) * (n - 1), 0, n - 1.001), v = clamp((z / km + 0.5) * (n - 1), 0, n - 1.001), i = u | 0, j = v | 0, s = u - i, q = v - j; return lerp(lerp(a[j * n + i], a[j * n + i + 1], s), lerp(a[(j + 1) * n + i], a[(j + 1) * n + i + 1], s), q); };
+  /** Ground height in metres at local km. */
+  R.ground = (x, z) => (Math.abs(x) < meta.km / 2 && Math.abs(z) < meta.km / 2 ? sample(near, 1024, meta.km, x, z) : sample(far, 512, meta.far, x, z));
+  R.at = (lon, lat, up = 0) => { const [x, z] = R.xz(lon, lat); return new THREE.Vector3(x, (R.ground(x, z) + up) / 1000, z); };
+  const demTex = (a, n) => { const t = new THREE.DataTexture(a, n, n, THREE.RedFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
+  const normals = (a, n, km) => {
+    const o = new Uint8Array(n * n * 4), s = (2 * km * 1000) / (n - 1);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const l = a[j * n + Math.max(0, i - 1)], r = a[j * n + Math.min(n - 1, i + 1)], u = a[Math.max(0, j - 1) * n + i], d = a[Math.min(n - 1, j + 1) * n + i];
+      const x = (l - r) / s, z = (u - d) / s, q = 127.5 / Math.hypot(x, 1, z), k = (j * n + i) * 4; o[k] = 127.5 + x * q; o[k + 1] = 127.5 + q; o[k + 2] = 127.5 + z * q; o[k + 3] = 255;
+    }
+    const t = new THREE.DataTexture(o, n, n); t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
+  };
+  const grid = (n) => {
+    const uv = new Float32Array((n + 1) ** 2 * 2), idx = new Uint32Array(n * n * 6); let k = 0;
+    for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { uv[k++] = i / n; uv[k++] = j / n; } k = 0;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1; idx.set([a, c, b, b, c, d], k); k += 6; }
+    const g = new THREE.BufferGeometry(); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array((n + 1) ** 2 * 3), 3)); g.setIndex(new THREE.BufferAttribute(idx, 1)); return g;
+  };
+  R.paint = document.createElement('canvas'); R.paint.width = R.paint.height = 128; R.paintTex = new THREE.CanvasTexture(R.paint); R.paintTex.flipY = false; R.paintTex.minFilter = R.paintTex.magFilter = THREE.NearestFilter;
+  R.u = {
+    ...shared, uRise: { value: 1 }, uShadow: { value: 1 }, uA: { value: 0 }, uB: { value: 0 }, uWipe: { value: 0 }, uSoft: { value: 0.3 }, uContour: { value: 0 }, uEdge: { value: 0 }, uDir: { value: new THREE.Vector2(9, 0) }, uAt: { value: new THREE.Vector2() },
+    uConCol: { value: new THREE.Color(1, 0.62, 0.3) }, uEdgeCol: { value: new THREE.Color(2.2, 1.0, 0.4) }, uInkCol: { value: new THREE.Color(0.012, 0.014, 0.019) }, uPaint: { value: R.paintTex }, uPaintK: { value: 0 }, uPaintCol: { value: new THREE.Color(1.0, 0.72, 0.1) }, uSat: { value: 0.92 }, uReveal: { value: 1 },
+  };
+  const mesh = (a, n, km, img, sg, extra) => {
+    const m = new THREE.Mesh(grid(sg), new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { ...R.u, uDem: { value: demTex(a, n) }, uNrm: { value: normals(a, n, km) }, uAer: { value: tex(img) }, uTop: { value: top ? tex(top) : null }, uKm: { value: km }, uDrop: { value: 0 }, uFarHole: { value: 0 }, ...extra } }));
+    m.frustumCulled = false; R.group.add(m); return m;
+  };
+  R.near = mesh(near, 1024, meta.km, aer, seg, {}); R.far = mesh(far, 512, meta.far, faer, 260, { uDrop: { value: 0.05 }, uFarHole: { value: meta.km / 2 - 0.12 } });
+  scene.add(R.group); return R;
+}
+
+/** Real track geometry on the ground: evenly spaced points with distance and height. */
+export function trace(R, pts, step = 0.06) {
+  const q = pts.map((p) => R.xz(p[0], p[1])), out = [], cum = []; let d = 0;
+  for (let i = 0; i < q.length - 1; i++) { const [ax, az] = q[i], [bx, bz] = q[i + 1], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / step)); for (let k = 0; k < n; k++) { out.push([lerp(ax, bx, k / n), lerp(az, bz, k / n)]); cum.push(d + (L * k) / n); } d += L; }
+  out.push(q.at(-1)); cum.push(d);
+  const h = out.map(([x, z]) => R.ground(x, z)); return { xz: out, cum, h, km: d, n: out.length, pos: (k, up = 0.02) => { const f = clamp(k) * (out.length - 1), i = Math.min(out.length - 2, f | 0), s = f - i; return new THREE.Vector3(lerp(out[i][0], out[i + 1][0], s), (lerp(h[i], h[i + 1], s) / 1000) * R.rise + up, lerp(out[i][1], out[i + 1][1], s)); } };
+}
+/** A line drawn on the land as the app draws it: a colour with a pale edge, seen faintly through hills. */
+export function ribbon(T, { color = C.orange, halo = '#fff3e4', w = 5, up = 0.03, ghost = 0.22 } = {}) {
+  const g = new THREE.Group(), pos = []; for (let i = 0; i < T.n; i++) { const p = T.pos(i / (T.n - 1), up); pos.push(p.x, p.y, p.z); }
+  const geo = new LineGeometry(); geo.setPositions(pos);
+  const mk = (col, lw, o, depth, ord) => { const m = new LineMaterial({ color: new THREE.Color().setStyle(col, THREE.LinearSRGBColorSpace), linewidth: lw, transparent: true, opacity: o, depthTest: depth, depthWrite: false }); m.resolution.copy(screenRes); const l = new Line2(geo, m); l.renderOrder = ord; l.frustumCulled = false; g.add(l); return m; };
+  const ms = [mk(color, w * 0.8, ghost, false, 3), mk(halo, w * 1.75, 0.9, true, 4), mk(color, w, 1, true, 5)], base = ms.map((m) => m.opacity); scene.add(g);
+  g.set = (k, a = 1) => { g.visible = k > 0.001 && a > 0.01; geo.instanceCount = Math.max(1, Math.round((T.n - 1) * clamp(k))); ms.forEach((m, i) => { m.opacity = base[i] * a; }); };
+  g.set(0); return g;
+}
+/** A sea of cloud: thins out where the land comes up through it. */
+export function clouds(R, y = 1.15) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(R.meta.far, R.meta.far).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { ...shared, uDem: R.near.material.uniforms.uDem, uFdem: R.far.material.uniforms.uDem, uKm: { value: R.km }, uFar: { value: R.meta.far }, uA: { value: 1 }, uRise: R.u.uRise, uCov: { value: 0.5 } },
+    vertexShader: 'varying vec3 vW;void main(){vec4 p=modelMatrix*vec4(position,1.);vW=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}',
+    fragmentShader: `${COMMON} uniform sampler2D uDem,uFdem;uniform float uKm,uFar,uA,uRise,uCov;varying vec3 vW;void main(){vec2 p=vW.xz;float h=(abs(p.x)<uKm*.5&&abs(p.y)<uKm*.5?texture2D(uDem,p/uKm+.5).r:texture2D(uFdem,p/uFar+.5).r)*.001*uRise;
+     float n=fbm(p*.32+vec2(uTime*.05,uTime*.02)),e=fbm(p*1.7-vec2(uTime*.06,0.));float d=vW.y-h;float a=smoothstep(.02,.42,d+(n-.5)*.5)*smoothstep(uCov-.22,uCov+.16,n*.75+e*.25+.12);
+     float l=fbm(p*.32+vec2(uTime*.05,uTime*.02)+normalize(uSun.xz)*.35);vec3 c=mix(uAmb*1.15,uSunCol*.95+uAmb*.5,clamp(.55+(n-l)*2.4+(e-.5)*.5,0.,1.));
+     vec3 v=vW-cameraPosition;float D=length(v);float f=1.-exp(-D*uFog*1.2);gl_FragColor=vec4(tone(mix(c,haze(v/D),f)),a*uA*smoothstep(.15,1.2,D));}`,
+  }));
+  m.position.y = y; m.renderOrder = 2; m.frustumCulled = false; scene.add(m); m.a = m.material.uniforms.uA; m.cov = m.material.uniforms.uCov; return m;
+}
+
+/** A camera move: keys of [time, x, z, height, distance, bearing, pitch, fov], smooth through every key. */
+export function path(keys) {
+  const n = keys.length, D = keys[0].length;
+  const slope = (i, c) => { if (i === 0 || i === n - 1) return 0; const a = keys[i - 1], b = keys[i], d = keys[i + 1], s0 = (b[c] - a[c]) / (b[0] - a[0]), s1 = (d[c] - b[c]) / (d[0] - b[0]); return s0 * s1 <= 0 ? 0 : (2 * s0 * s1) / (s0 + s1); };
+  return (t) => {
+    let i = 0; while (i < n - 2 && t > keys[i + 1][0]) i++; const a = keys[i], b = keys[i + 1], h = b[0] - a[0], s = clamp((t - a[0]) / h), out = [t];
+    for (let c = 1; c < D; c++) { const m0 = slope(i, c) * h, m1 = slope(i + 1, c) * h, s2 = s * s, s3 = s2 * s; out.push((2 * s3 - 3 * s2 + 1) * a[c] + (s3 - 2 * s2 + s) * m0 + (3 * s2 - 2 * s3) * b[c] + (s3 - s2) * m1); }
+    return out;
+  };
+}
+/** bearing: the way the camera looks (0 north, 90 east). pitch: 90 straight down, 0 level. */
+export function look(R, k, t = 0, shake = 0.4) {
+  const [, x, z, y, dist, brg, pit, fov] = k, b = ((brg + Math.sin(t * 0.7) * 0.25 * shake) * Math.PI) / 180, p = (Math.min(89.9, pit + Math.sin(t * 0.9 + 1) * 0.18 * shake) * Math.PI) / 180;
+  const T = SHAPE.set(x, y, z); camera.position.set(T.x - Math.sin(b) * Math.cos(p) * dist, T.y + Math.sin(p) * dist, T.z + Math.cos(b) * Math.cos(p) * dist);
+  if (R) { const g = (R.ground(camera.position.x, camera.position.z) / 1000) * R.rise + 0.12; if (camera.position.y < g) camera.position.y = g; }
+  camera.up.set(pit > 80 ? Math.sin(b) : 0, pit > 80 ? 0 : 1, pit > 80 ? -Math.cos(b) : 0); if (pit > 80) camera.up.lerp(new THREE.Vector3(0, 1, 0), 0.0001);
+  camera.fov = fov || 42; camera.updateProjectionMatrix(); camera.lookAt(T); camera.updateMatrixWorld();
+}
+const v = new THREE.Vector3();
+/** Screen pixels of a point in the world. */
+export function project(p) { v.copy(p).project(camera); return { x: (v.x * 0.5 + 0.5) * W, y: (-v.y * 0.5 + 0.5) * H, front: v.z < 1 && v.z > -1 }; }
+/** Whether the land hides a point. */
+export function hidden(R, p) { const a = camera.position, n = 60; for (let i = 1; i < n; i++) { const k = i / n, x = lerp(a.x, p.x, k), y = lerp(a.y, p.y, k), z = lerp(a.z, p.z, k); if (k < 0.985 && (R.ground(x, z) / 1000) * R.rise > y + 0.015) return true; } return false; }
+export function draw(t) {
+  shared.uFog.value = env.fog; shared.uNight.value = env.night; shared.uExp.value = env.exposure; shared.uGlow.value = env.glow; shared.uTime.value = t; shared.uMist.value = env.mist; shared.uMistTop.value = env.mistTop;
+  sky.material.uniforms.uInv.value.copy(camera.projectionMatrixInverse).premultiply(camera.matrixWorld); renderer.render(scene, camera);
+}
+export const skyInk = (k, col) => { sky.material.uniforms.uInk.value = k; if (col) sky.material.uniforms.uInkCol.value.set(col); };
+/** Sun from a compass bearing and a height, both in degrees. */
+export function sun(brg, alt) { const b = (brg * Math.PI) / 180, a = (alt * Math.PI) / 180; env.sun.set(Math.sin(b) * Math.cos(a), Math.sin(a), -Math.cos(b) * Math.cos(a)); }
+/** Light by name, mixed: day, gold, dawn, night. */
+const L = {
+  day: [[1.55, 1.42, 1.22], [0.44, 0.53, 0.66], [0.62, 0.74, 0.86], [0.92, 0.9, 0.84], [0.16, 0.38, 0.7], 0.011, 0, 1.05, 0.7],
+  gold: [[2.2, 1.32, 0.66], [0.32, 0.41, 0.62], [0.6, 0.62, 0.72], [1.7, 0.98, 0.5], [0.07, 0.27, 0.78], 0.012, 0, 1.0, 1],
+  dawn: [[2.3, 0.9, 0.42], [0.22, 0.31, 0.56], [0.52, 0.36, 0.5], [2.0, 0.74, 0.34], [0.04, 0.12, 0.46], 0.013, 0.1, 1.0, 1],
+  night: [[0.16, 0.22, 0.38], [0.05, 0.075, 0.14], [0.03, 0.05, 0.1], [0.05, 0.08, 0.15], [0.006, 0.012, 0.035], 0.012, 1, 1.0, 0.2],
+};
+export function light(a, b = a, k = 0) {
+  const A = L[a], B = L[b], m = (i) => A[i].map((x, j) => lerp(x, B[i][j], k));
+  env.sunCol.setRGB(...m(0), THREE.LinearSRGBColorSpace); env.amb.setRGB(...m(1), THREE.LinearSRGBColorSpace); env.fogCol.setRGB(...m(2), THREE.LinearSRGBColorSpace); env.fogSun.setRGB(...m(3), THREE.LinearSRGBColorSpace); env.zen.setRGB(...m(4), THREE.LinearSRGBColorSpace);
+  env.fog = lerp(A[5], B[5], k); env.night = lerp(A[6], B[6], k); env.exposure = lerp(A[7], B[7], k); env.glow = lerp(A[8], B[8], k);
+}
+export { THREE };
