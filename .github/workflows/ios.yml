@@ -255,6 +255,10 @@ jobs:
           PY
             fi
           done
+          # The app's crash reports, whole (a UI test's "Lost connection to the application").
+          mkdir -p "$RUNNER_TEMP/shots/crashes"
+          cp ~/Library/Logs/DiagnosticReports/Razorback* "$RUNNER_TEMP/shots/crashes/" 2>/dev/null || true
+          xcrun simctl spawn "${UI_DEVICE:-$DEVICE}" log show --last 25m --style compact --predicate 'process == "Razorback" AND NOT subsystem BEGINSWITH "com.apple.dt.xctest"' 2>/dev/null | tail -4000 > "$RUNNER_TEMP/shots/crashes/app.log" || true
           ls -la "$RUNNER_TEMP/shots"
       - uses: actions/upload-artifact@v4
         if: always()
