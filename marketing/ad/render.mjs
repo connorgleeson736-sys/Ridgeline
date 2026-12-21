@@ -14,9 +14,9 @@ if (mode === 'still') {
   const { b, p } = await open(), ts = a3.split(',').map(Number), { writeFileSync } = await import('node:fs'); let k = 0; const t0 = Date.now();
   for (const t of ts) writeFileSync(out.replace('.jpg', `-${String(k++).padStart(2, '0')}.jpg`), await shot(p, t)); console.log(film, ts.length, 'stills', ((Date.now() - t0) / ts.length | 0), 'ms each'); await b.close();
 } else {
-  const fps = +(a3 || 30), n = +(a4 || 4), first = await open(), secs = await first.p.evaluate('window.film.seconds'), N = Math.round(secs * fps), dir = `${out}.parts`; rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  const fps = +(a3 || 30), n = +(a4 || 4), first = await open(), secs = await first.p.evaluate('window.film.seconds'), N0 = Math.round(+(process.env.FROM || 0) * fps), N = Math.round(secs * fps), dir = `${out}.parts`; rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
   await Promise.all(Array.from({ length: n }, async (_, w) => {
-    const { b, p } = w ? await open() : first, i0 = Math.round((N * w) / n), i1 = Math.round((N * (w + 1)) / n);
+    const { b, p } = w ? await open() : first, i0 = N0 + Math.round(((N - N0) * w) / n), i1 = N0 + Math.round(((N - N0) * (w + 1)) / n);
     const f = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-pix_fmt', 'yuv420p', '-g', String(fps), `${dir}/${w}.mp4`], { stdio: ['pipe', 'inherit', 'inherit'] });
     for (let i = i0; i < i1; i++) { const j = await shot(p, i / fps); if (!f.stdin.write(j)) await new Promise((r) => f.stdin.once('drain', r)); if ((i - i0) % 60 === 0) console.log(film, 'worker', w, i - i0, '/', i1 - i0); }
     f.stdin.end(); await new Promise((r) => f.on('close', r)); await b.close();

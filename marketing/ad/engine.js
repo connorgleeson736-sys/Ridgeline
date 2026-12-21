@@ -52,12 +52,12 @@ export function phone(src, { w = 330, ratio = 860 / 1864, android = false } = {}
 }
 /** The closing card, the same in every film. */
 export function endCard({ tag, dark = true, y = 0 }) {
-  const n = el(`<div class="end ${dark ? 'dark' : 'light'}" style="top:${y}px"><img class="icon" src="/shots/icon.png"><div class="name">Razorback Maps</div><div class="tag">${tag}</div>
+  const n = el(`<div class="end ${dark ? 'dark' : 'light'}" style="top:${y}px"><div class="scrim" style="top:${-y}px"></div><img class="icon" src="/shots/icon.png"><div class="name">Razorback Maps</div><div class="tag">${tag}</div>
     <div class="try">Free for 7 days</div><div class="stores"><img src="/shots/app-store.svg"><img src="/shots/google-play.png"></div>
     <div class="fine">Subscription after the free trial. Imagery and maps: LINZ, DOC (CC BY 4.0), Esri World Imagery and contributors.</div></div>`);
   const q = (s) => n.querySelector(s), pop = (e, t, a, d = 24) => { const k = P(t, a, a + 0.6, 'expo'); show(e, k); e.style.transform = `translateY(${(1 - k) * d}px)`; };
   n.at = (t, a, { icon = true } = {}) => {
-    show(n, t >= a ? 1 : 0); if (t < a) return;
+    show(n, t >= a ? 1 : 0); if (t < a) return; show(q('.scrim'), P(t, a, a + 0.7));
     const k = P(t, a, a + 0.55, 'back'); if (icon) { show(q('.icon'), clamp(k * 1.5)); q('.icon').style.transform = `scale(${0.6 + 0.4 * k})`; } else show(q('.icon'), 0);
     pop(q('.name'), t, a + 0.18); pop(q('.tag'), t, a + 0.34); pop(q('.try'), t, a + 0.62); pop(q('.stores'), t, a + 0.76); pop(q('.fine'), t, a + 1.0, 8);
   };
@@ -111,13 +111,13 @@ precision highp float; uniform sampler2D uDem;uniform float uKm,uRise,uDrop;vary
 void main(){vUv=uv;float h=texture2D(uDem,uv).r/1000.;vHt=h*1000.;vec3 p=vec3((uv.x-.5)*uKm,h*uRise-uDrop,(uv.y-.5)*uKm);vW=p;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`;
 // Three looks (0 aerial, 1 NZ Topo, 2 ink with contours), mixed from A to B by a front that crosses the land.
 const FRAG = `${COMMON}
-uniform sampler2D uDem,uAer,uTop,uNrm,uPaint;uniform float uKm,uRise,uShadow,uA,uB,uWipe,uSoft,uContour,uEdge,uFarHole,uPaintK,uSat,uReveal;uniform vec2 uDir,uAt;uniform vec3 uConCol,uEdgeCol,uInkCol,uPaintCol;
+uniform sampler2D uDem,uAer,uTop,uNrm,uPaint;uniform float uKm,uRise,uShadow,uA,uB,uWipe,uSoft,uContour,uEdge,uFarHole,uPaintK,uSat,uReveal,uFade,uFeather;uniform sampler2D uHd;uniform vec3 uHdBox;uniform vec2 uDir,uAt;uniform vec3 uConCol,uEdgeCol,uInkCol,uPaintCol;
 varying vec2 vUv;varying vec3 vW;varying float vHt;
 float dem(vec2 p){return texture2D(uDem,p/uKm+.5).r*.001*uRise;}
 float shade(vec3 p,vec3 n){vec3 s=normalize(uSun);if(s.y<=0.)return 0.;float k=1.,d=.09;p+=n*.02+vec3(0,.02,0);for(int i=0;i<17;i++){vec3 q=p+s*d;if(abs(q.x)>uKm*.5||abs(q.z)>uKm*.5||q.y>4.)break;k=min(k,(q.y-dem(q.xz))*7./d+.0);if(k<0.)return 0.;d*=1.33;}return smoothstep(0.,1.,k);}
 float line(float h,float st,float w){float f=h/st,d=fwidth(f),a=abs(fract(f-.5)-.5)/max(d,1e-5);return (1.-smoothstep(w-.5,w+.6,a))*(1.-smoothstep(.22,.5,d));}
 vec3 look(float m,vec3 n,float sh,float ndl){
- if(m<.5){vec3 t=pow(texture2D(uAer,vUv).rgb,vec3(2.2));float l=dot(t,vec3(.3,.59,.11));t=mix(vec3(l),t,uSat);t=pow(t,vec3(.82));
+ if(m<.5){vec3 a=texture2D(uAer,vUv).rgb;if(uHdBox.z>0.){vec2 q=(vW.xz-uHdBox.xy)/uHdBox.z;float e=max(abs(q.x),abs(q.y));if(e<1.)a=mix(a,texture2D(uHd,q*.5+.5).rgb,smoothstep(1.,.86,e));}vec3 t=pow(a,vec3(2.2));float l=dot(t,vec3(.3,.59,.11));t=mix(vec3(l),t,uSat);t=pow(t,vec3(.82));
   vec3 L=uSunCol*ndl*sh*1.55+uAmb*(.55+.45*n.y);return t*L*1.25;}
  if(m<1.5){vec3 t=pow(texture2D(uTop,vUv).rgb,vec3(2.2));float k=mix(1.,.45+.75*ndl*(.4+.6*sh),clamp(uRise*1.3,0.,1.));return t*k*mix(vec3(1.),uSunCol*.75+uAmb*.25,.55);}
  return uInkCol*(.55+1.9*ndl)+uInkCol*.25;}
@@ -135,7 +135,7 @@ void main(){
  vec3 o=tone(mix(c,haze(d),clamp(f,0.,1.)*(1.-ink*.9)));
  if(ink>0.){vec3 k=pow(clamp(mix(uInkCol*0.+c,uInkCol*.6,clamp(D*.012,0.,1.)),0.,1.),vec3(1./2.2));o=mix(o,k,ink);}
  if(uReveal<1.)o=mix(vec3(.0784,.0863,.102),o,uReveal);
- gl_FragColor=vec4(o,1.);}`;
+ float eg=uFeather>0.?smoothstep(uKm*.5,uKm*.5*(1.-uFeather),max(abs(vW.x),abs(vW.z))+(fbm(vW.xz*.6)-.5)*uKm*.06*uFeather):1.;gl_FragColor=vec4(o,uFade*eg);}`;
 
 /** A region of real ground: near (1024 heights) inside far. */
 export async function region(name, { topo = false, seg = 520 } = {}) {
@@ -167,15 +167,30 @@ export async function region(name, { topo = false, seg = 520 } = {}) {
   R.paint = document.createElement('canvas'); R.paint.width = R.paint.height = 128; R.paintTex = new THREE.CanvasTexture(R.paint); R.paintTex.flipY = false; R.paintTex.minFilter = R.paintTex.magFilter = THREE.NearestFilter;
   R.u = {
     ...shared, uRise: { value: 1 }, uShadow: { value: 1 }, uA: { value: 0 }, uB: { value: 0 }, uWipe: { value: 0 }, uSoft: { value: 0.3 }, uContour: { value: 0 }, uEdge: { value: 0 }, uDir: { value: new THREE.Vector2(9, 0) }, uAt: { value: new THREE.Vector2() },
-    uConCol: { value: new THREE.Color(1, 0.62, 0.3) }, uEdgeCol: { value: new THREE.Color(2.2, 1.0, 0.4) }, uInkCol: { value: new THREE.Color(0.012, 0.014, 0.019) }, uPaint: { value: R.paintTex }, uPaintK: { value: 0 }, uPaintCol: { value: new THREE.Color(1.0, 0.72, 0.1) }, uSat: { value: 0.92 }, uReveal: { value: 1 },
+    uConCol: { value: new THREE.Color(1, 0.62, 0.3) }, uEdgeCol: { value: new THREE.Color(2.2, 1.0, 0.4) }, uInkCol: { value: new THREE.Color(0.012, 0.014, 0.019) }, uPaint: { value: R.paintTex }, uPaintK: { value: 0 }, uPaintCol: { value: new THREE.Color(1.0, 0.72, 0.1) }, uSat: { value: 0.92 }, uReveal: { value: 1 }, uFade: { value: 1 }, uFeather: { value: 0 }, uHd: { value: null }, uHdBox: { value: new THREE.Vector3() },
   };
   const mesh = (a, n, km, img, sg, extra) => {
     const m = new THREE.Mesh(grid(sg), new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { ...R.u, uDem: { value: demTex(a, n) }, uNrm: { value: normals(a, n, km) }, uAer: { value: tex(img) }, uTop: { value: top ? tex(top) : null }, uKm: { value: km }, uDrop: { value: 0 }, uFarHole: { value: 0 }, ...extra } }));
     m.frustumCulled = false; R.group.add(m); return m;
   };
-  R.near = mesh(near, 1024, meta.km, aer, seg, {}); R.far = mesh(far, 512, meta.far, faer, 260, { uDrop: { value: 0.05 }, uFarHole: { value: meta.km / 2 - 0.12 } });
+  R.near = mesh(near, 1024, meta.km, aer, seg, {}); R.far = mesh(far, 512, meta.far, faer, 260, { uDrop: { value: 0.05 }, uFarHole: { value: meta.km / 2 - 0.12 } }); const hole = meta.km / 2 - 0.12;
+  /** A finer photograph over part of the near ground. */
+  R.detail = async (name) => { const d = await (await fetch(`/geo/${name}.json`)).json(), [x, z] = R.xz(d.lon, d.lat); R.near.material.uniforms.uHd.value = tex(await image(`/geo/${name}_aer.jpg`)); R.near.material.uniforms.uHdBox.value = new THREE.Vector3(x, z, (d.km / 2) * Math.cos((meta.lat * Math.PI) / 180) / Math.cos((d.lat * Math.PI) / 180)); };
+  /** Lets the near ground melt into the far, and both into what lies under them, once the land is flat. */
+  R.melt = (on, alpha) => { for (const [m, o] of [[R.far, -3], [R.near, -2]]) { m.material.transparent = on; m.renderOrder = on ? o : 0; } R.far.material.uniforms.uFarHole.value = on ? 0 : hole; R.u.uFeather.value = on ? 0.45 : 0; R.u.uFade.value = alpha; };
   scene.add(R.group); return R;
 }
+
+/** A flat photograph under everything, for the pull-back to the whole country. */
+export async function flat(R, src, lon, lat, km, order) {
+  const [x, z] = R.xz(lon, lat), size = (km * Math.cos((R.meta.lat * Math.PI) / 180)) / Math.cos((lat * Math.PI) / 180);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, uniforms: { uT: { value: tex(await image(src)) }, uA: { value: 1 }, uDim: { value: 1 }, uEdge: { value: 0.04 } },
+    vertexShader: 'varying vec2 vU;void main(){vU=vec2(uv.x,1.-uv.y);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader: 'precision highp float;uniform sampler2D uT;uniform float uA,uDim,uEdge;varying vec2 vU;void main(){vec3 c=texture2D(uT,vU).rgb;float l=dot(c,vec3(.3,.59,.11));c=mix(vec3(l),c,.85)*uDim;vec2 e=min(vU,1.-vU);gl_FragColor=vec4(c,uA*smoothstep(0.,uEdge,min(e.x,e.y)));}' }));
+  m.position.set(x, 0, z); m.renderOrder = order; m.frustumCulled = false; m.visible = false; scene.add(m); m.a = m.material.uniforms.uA; m.dim = m.material.uniforms.uDim; return m;
+}
+/** Slides the picture up by some pixels, to sit above a panel. */
+export const lift = (px) => { camera.setViewOffset(W, H, 0, px, W, H); camera.updateProjectionMatrix(); };
 
 /** Real track geometry on the ground: evenly spaced points with distance and height. */
 export function trace(R, pts, step = 0.06) {

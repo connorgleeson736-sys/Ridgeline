@@ -51,7 +51,15 @@ def fill(kind,km,z,size):
     Image.fromarray(np.clip(B*(1-w)+I*w,0,255).astype(np.uint8)).save(f,quality=92)
     print(n,kind,f'gap {share:.0%}',len(jobs),'Esri tiles, miss',miss,flush=True)
 print('rings',len(rings),'closed',closed)
-fill('aer',R['km'],15,4096); fill('faer',R['far'],11,2048)
+fill('aer',R['km'],R.get('ez',15),4096)
+if 'far' not in R:
+    # A fine patch inside another region: its detail, that region's colours.
+    P=json.load(open(f"{G}/{R['of']}.json")); a=px(R['lon'],R['lat'],13); b=px(P['lon'],P['lat'],13); m=156543.03392*math.cos(math.radians(P['lat']))/2**13/1000
+    s=4096/P['km']; cx,cy=((a[i]-b[i])*m*s+2048 for i in(0,1)); h=R['km']*s/2*math.cos(math.radians(P['lat']))/math.cos(math.radians(R['lat'])); f=f'{G}/{n}_aer.jpg'
+    hd=Image.open(f); lo=Image.open(f"{G}/{R['of']}_aer.jpg").resize((512,512),Image.BILINEAR,box=(cx-h,cy-h,cx+h,cy+h)); q=np.asarray(hd.resize((512,512),Image.BOX)).astype(np.float32)
+    d=np.asarray(lo).astype(np.float32)-q; d=np.asarray(Image.fromarray(np.clip(d/2+128,0,255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(9)).resize(hd.size,Image.BICUBIC)).astype(np.float32)*2-256
+    Image.fromarray(np.clip(np.asarray(hd).astype(np.float32)+d,0,255).astype(np.uint8)).save(f,quality=93); print(n,'matched to',R['of'],'mean shift',np.abs(d).mean().round(1)); sys.exit()
+fill('faer',R['far'],11,2048)
 # The far ground's colours matched to the near ground's.
 near=np.asarray(Image.open(f'{G}/{n}_aer.jpg').resize((512,512))).astype(np.float32); F=np.asarray(Image.open(f'{G}/{n}_faer.jpg')).astype(np.float32)
 q=R['km']/R['far']; a,b=int(1024-1024*q),int(1024+1024*q); c0=F[a:b,a:b]
