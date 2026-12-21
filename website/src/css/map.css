@@ -782,3 +782,12 @@ body.fly-live-open .popup-cover, body.fly-open .popup-cover { z-index: 1100; }
 .compare-hit .btn { min-height: 32px; flex: none; }
 .compare-hit .btn[disabled] { cursor: default; }
 .compare-hit .btn.primary[disabled] { opacity: 1; }
+
+/* Offline: a cover over the map (offline.js). */
+.offline-cover { outline: none; position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 20px; background: rgb(24 25 28 / .55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.offline-card { width: min(340px, 100%); display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 24px 20px 18px; background: var(--paper); color: var(--ink); border-radius: 16px; box-shadow: var(--shadow-12); }
+.offline-card .empty-art { color: rgb(163 170 177); }
+.offline-card b { font-size: 16px; }
+.offline-card p { margin: 0; color: var(--muted); line-height: 1.4; }
+.offline-actions { display: flex; gap: 8px; margin-top: 8px; width: 100%; }
+.offline-actions .btn { flex: 1; }

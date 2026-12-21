@@ -166,6 +166,8 @@ async function main() {
     locale: { 'NavigationControl.ZoomIn': 'Zoom in', 'NavigationControl.ZoomOut': 'Zoom out' },
   });
   window.bushlineMap = map;
+  // Offline: a cover over the map pointing to the app (offline.js).
+  import('./offline.js').then((m) => m.watch(map));
   // Drawn images (hunting hatching), added as soon as the style
   // is in, before any tile asks for them; and again if one is ever missing.
   const images = () => {
