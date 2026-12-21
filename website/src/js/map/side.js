@@ -17,7 +17,6 @@ export class SidePanel {
       el('div', { class: 'side-top' }, this.backButton, el('button', { class: 'close', type: 'button', 'aria-label': 'Close', onclick: () => this.close() }, '×')),
       el('header', { class: 'sheet-head' }, el('div', { class: 'sheet-heading' }, this.title, this.subtitle), this.aside = el('div', { class: 'sheet-aside' })),
       this.body);
-    this.root.addEventListener('keydown', (e) => { if (e.key === 'Escape') this.back(); });
     document.body.append(this.root);
     this.token = 0;
     this.stack = [];

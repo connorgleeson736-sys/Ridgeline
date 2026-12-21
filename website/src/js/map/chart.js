@@ -5,6 +5,7 @@
 // the line in reverse, so ascent and descent swap); pinch or wheel to zoom the
 // distance axis, double-tap to show it all.
 import { drawWaypoint } from './field.js';
+import * as axis from '../core/axis.js';
 
 const START = 'rgb(72,115,88)', END = 'rgb(186,99,53)';
 const MIN_SPAN = 60;
@@ -143,7 +144,7 @@ export class Chart {
       this.draw();
     }, { passive: false });
     canvas.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { this.clear(); return; }
+      if (e.key === 'Escape') { if (this.cursor || this.range) { e.stopPropagation(); this.clear(); } return; }
       if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && this.samples.length) {
         e.preventDefault();
         let i = this.samples.findIndex((s) => s.d >= (this.cursor?.d ?? 0));
@@ -212,21 +213,21 @@ export class Chart {
     g.textAlign = 'center';
     g.fillText(this.total >= 1000 ? 'Distance (km)' : 'Distance (m)', (b.left + b.right) / 2, b.h - 3);
     if (!this.measured) { g.font = font(12); g.fillText(this.samples.length ? 'No elevation here' : this.message, b.w / 2, b.h / 2); return; }
-    // Heights in view, padded (8%, at least 15 m), in tens of metres.
+    // Heights in view, padded (8%, at least 15 m), ending on round numbers.
     const lo = this.lo, hi = this.hi;
     const visible = this.samples.filter((s) => s.d >= lo && s.d <= hi && s.h != null).map((s) => s.h);
     const hs = visible.length ? visible : this.samples.filter((s) => s.h != null).map((s) => s.h);
     const min = Math.min(...hs), max = Math.max(...hs), pad = Math.max(15, (max - min) * 0.08);
-    let low = Math.floor((min - pad) / 10) * 10, high = Math.ceil((max + pad) / 10) * 10;
-    if (high <= low) high = low + 30;
+    const hStep = axis.step(max - min + 2 * pad, 3), low = Math.floor((min - pad) / hStep) * hStep, high = Math.ceil((max + pad) / hStep) * hStep;
     this.y = (h) => b.bottom - ((h - low) / (high - low)) * (b.bottom - b.top);
     g.lineWidth = 0.7; g.strokeStyle = line; g.setLineDash([3, 4]);
     g.textAlign = 'right'; g.fillStyle = muted; g.font = font(10);
-    for (let i = 0; i <= 2; i++) { const h = low + ((high - low) * i) / 2, yy = this.y(h); g.beginPath(); g.moveTo(b.left, yy); g.lineTo(b.right, yy); g.stroke(); g.fillText(comma(h), b.left - 6, yy + 3.5); }
+    for (const h of axis.ticks(low, high, hStep)) { const yy = this.y(h); g.beginPath(); g.moveTo(b.left, yy); g.lineTo(b.right, yy); g.stroke(); g.fillText(comma(h), b.left - 6, yy + 3.5); }
     g.setLineDash([]);
     g.textAlign = 'center';
     const span = hi - lo;
-    for (let i = 0; i <= 2; i++) { const d = lo + (span * i) / 2; g.fillText(this.total >= 1000 ? (d / 1000).toFixed(span >= 20000 ? 0 : span >= 2000 ? 1 : 2) : `${Math.round(d)}`, this.x(d), b.bottom + 16); }
+    const dStep = axis.step(span, Math.max(2, Math.min(5, Math.floor((b.right - b.left) / 70))));
+    for (const d of axis.ticks(lo, hi, dStep)) g.fillText(this.total >= 1000 ? axis.kilometres(d, dStep) : `${Math.round(d)}`, this.x(d), b.bottom + 16);
     g.strokeStyle = 'rgb(167,178,168)'; g.beginPath(); g.moveTo(b.left, b.bottom); g.lineTo(b.right, b.bottom); g.moveTo(b.left, b.top); g.lineTo(b.left, b.bottom); g.stroke();
     // The line and its fill, with gaps where elevation is missing.
     const path = new Path2D(), fill = new Path2D();

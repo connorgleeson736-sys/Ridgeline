@@ -1,6 +1,7 @@
 // Field tools, as the app's FieldUi: waypoints (placed with a tap on the map, kept in this
 // browser) and a ruler with distances and bearings. Both show in the bottom sheet.
-import { el, store, toast, distance, height as heightText, ago, confirmPopup } from './ui.js';
+import { el, store, toast, distance, height as heightText, ago, confirmPopup, download } from './ui.js';
+import * as gpx from '../core/gpx.js';
 import { data as worker } from './workers.js';
 import { meters, nearestOn } from '../core/geo.js';
 import { topo50, nztmText, latLonText } from './grid.js';
@@ -99,6 +100,21 @@ export function attach(ctx) {
   const { map, sheet } = ctx;
   const all = () => store.get('waypoints', []);
   const save = (list) => { if (!store.set('waypoints', list)) toast('This browser would not save the waypoint.'); render(); };
+  /** Waypoints from a GPX file, those already saved left out: how many went in, or null when
+   * this browser would not keep them. */
+  function add(list) {
+    const have = all(), same = (a, b) => (a.name || '') === (b.name || '') && meters(a.point, b.point) < 2;
+    const fresh = [];
+    for (const w of list) {
+      const kind = KINDS.findIndex((k) => (w.type || '').toLowerCase().includes(k.toLowerCase()));
+      const next = { id: Math.random().toString(36).slice(2, 12), name: (w.name || '').slice(0, 80), kind: kind < 0 ? KINDS.length - 1 : kind, note: (w.note || '').slice(0, 500), point: w.point, created: Date.now() };
+      if (![...have, ...fresh].some((x) => same(x, next))) fresh.push(next);
+    }
+    if (!fresh.length) return 0;
+    const kept = store.set('waypoints', [...fresh, ...have]);
+    render();
+    return kept ? fresh.length : null;
+  }
   let ruler = [];
   let measuring = false;
   /** While a new waypoint waits for its place: where a map tap puts it. */
@@ -313,11 +329,7 @@ export function attach(ctx) {
         el('span', { class: 'text' }, el('b', {}, w.name || KINDS[w.kind]), el('small', {}, `${KINDS[w.kind]}${w.created ? ` · ${ago(w.created)}` : ''}`)))));
   }
   function exportGpx() {
-    const x = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-    const body = all().map((w) => `  <wpt lat="${w.point[1].toFixed(6)}" lon="${w.point[0].toFixed(6)}"><name>${x(w.name || KINDS[w.kind])}</name>${w.note ? `<desc>${x(w.note)}</desc>` : ''}<type>${KINDS[w.kind]}</type></wpt>`).join('\n');
-    const gpx = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Razorback Maps" xmlns="http://www.topografix.com/GPX/1/1">\n${body}\n</gpx>\n`;
-    const a = el('a', { href: URL.createObjectURL(new Blob([gpx], { type: 'application/gpx+xml' })), download: 'waypoints.gpx' });
-    document.body.append(a); a.click(); a.remove();
+    download('waypoints.gpx', gpx.waypoints(all().map((w) => ({ point: w.point, name: w.name || KINDS[w.kind], note: w.note, type: KINDS[w.kind] }))), 'application/gpx+xml');
   }
 
   // The website's pictures (?promo): a saved waypoint's card, and a ruler laid out as if tapped.
@@ -325,5 +337,5 @@ export function attach(ctx) {
     show: (id) => { const w = all().find((x) => x.id === id); if (w) show(w, true); },
     ruler: (points) => { measure(points[0]); for (const p of points.slice(1)) tap({ lngLat: { lng: p[0], lat: p[1] } }); },
   };
-  return { tap, point, newWaypoint, addAt, placeOn, placeAnywhere, near, measure, list, render, promo, icon: menuIcon, get busy() { return !!onPlace || measuring; } };
+  return { tap, add, point, newWaypoint, addAt, placeOn, placeAnywhere, near, measure, list, render, promo, icon: menuIcon, get busy() { return !!onPlace || measuring; } };
 }

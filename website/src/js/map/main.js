@@ -252,7 +252,12 @@ async function main() {
   function marker(p) { const list = !p ? [] : typeof p[0] === 'number' ? [{ p }] : p; geo('marker', { type: 'FeatureCollection', features: list.map(({ p, colour }) => ({ type: 'Feature', properties: colour ? { colour } : {}, geometry: { type: 'Point', coordinates: p } })) }); }
   /** Frames a box beside the panel: worked out flat, then tilted (a pitched fit
    * around a half-screen sheet would zoom far out). */
+  let fitting = 0;
   function fitBox(b) {
+    // While the panel slides in, the map's centre moves with it, which would stop this move
+    // part way (a route opened on a phone was left half framed): framed once it is up.
+    clearTimeout(fitting);
+    if (sheet.motion) { fitting = setTimeout(() => fitBox(b), 60); return; }
     // What the panel's cover leaves to frame in (the map's own padding counts already).
     follow();
     const padding = extraPadding(), pitch = settings.threeD ? Math.min(map.getPitch() || 50, 55) : 0;
@@ -331,8 +336,19 @@ async function main() {
     const a = e.target.closest?.('#place-text a[data-map]');
     if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    history.pushState(null, '', a.getAttribute('href'));
-    openLinked(a.dataset.map.replace(/^\//, ''));
+    at = a.dataset.map.replace(/^\//, '');
+    history.pushState({ place: at }, '', a.getAttribute('href'));
+    openLinked(at);
+  });
+  // The browser's Back and Forward: the place that address is for, as it was opened.
+  const first = document.body.dataset.open ? `#${document.body.dataset.open}` : '';
+  let at = first;
+  addEventListener('popstate', (e) => {
+    const place = e.state?.place || first;
+    if (!place || place === at) return;
+    at = place;
+    if (place === first) sheet.extraPanel = null; // its page's text goes with it again
+    openLinked(place);
   });
   if (promo) window.bushlinePromo = {
     walk: (guid) => openWalk(ctx, guid), teAraroa: (slug = null) => openTeAraroa(ctx, slug), sheet, map,
@@ -445,7 +461,7 @@ async function main() {
       saveHandle = 0;
       const c = map.getCenter(), v = { center: [+c.lng.toFixed(5), +c.lat.toFixed(5)], zoom: +map.getZoom().toFixed(2), bearing: +map.getBearing().toFixed(1), pitch: +map.getPitch().toFixed(1) };
       store.set('view', v);
-      if (!/[#&]r=/.test(location.hash)) history.replaceState(null, '', `#${v.zoom}/${v.center[1]}/${v.center[0]}/${v.bearing}/${v.pitch}`);
+      if (!/[#&]r=/.test(location.hash)) history.replaceState(history.state, '', `#${v.zoom}/${v.center[1]}/${v.center[0]}/${v.bearing}/${v.pitch}`);
     }, { timeout: 1000 });
   });
   // ---- Coming back to the page ----
@@ -463,7 +479,7 @@ async function main() {
     contextLost = false;
     const c = map.getCenter(), v = { center: [+c.lng.toFixed(5), +c.lat.toFixed(5)], zoom: +map.getZoom().toFixed(2), bearing: +map.getBearing().toFixed(1), pitch: +map.getPitch().toFixed(1) };
     store.set('view', v);
-    if (!/[#&]r=/.test(location.hash)) history.replaceState(null, '', `#${v.zoom}/${v.center[1]}/${v.center[0]}/${v.bearing}/${v.pitch}`);
+    if (!/[#&]r=/.test(location.hash)) history.replaceState(history.state, '', `#${v.zoom}/${v.center[1]}/${v.center[0]}/${v.bearing}/${v.pitch}`);
     location.reload();
   };
   canvas.addEventListener('webglcontextrestored', reloadIfLost);
@@ -666,31 +682,56 @@ async function main() {
     map.easeTo({ pitch: on ? 58 : 0, duration: reducedMotion ? 0 : 600 });
     layersPanel.sync();
   }
-  let watching = null;
+  let watching = null, you = null;
+  const inNz = (p) => p[0] > 165 && p[0] < 179.5 && p[1] < -33 && p[1] > -48;
+  function stopLocating() {
+    navigator.geolocation.clearWatch(watching); watching = null; you = null;
+    locate.classList.remove('on'); locate.setAttribute('aria-label', 'Show my location'); geo('you', { type: 'FeatureCollection', features: [] });
+  }
   const locate = $('locate');
   locate.addEventListener('click', () => {
-    if (watching != null) { navigator.geolocation.clearWatch(watching); watching = null; locate.classList.remove('on'); locate.setAttribute('aria-label', 'Show my location'); geo('you', { type: 'FeatureCollection', features: [] }); return; }
+    if (watching != null) {
+      // Moved away from it: back to it. Already there (or not found yet): off.
+      if (you && inNz(you)) { const q = map.project(you), c = map.project(map.getCenter()); if (Math.hypot(q.x - c.x, q.y - c.y) > 60) { map.flyTo({ center: you, zoom: Math.max(map.getZoom(), 13), duration: reducedMotion ? 0 : 800 }); return; } }
+      stopLocating(); return;
+    }
     if (!navigator.geolocation) { toast('This browser can’t share its location.'); return; }
-    let first = true;
+    let first = true, told = false;
+    you = null;
     locate.classList.add('on');
     watching = navigator.geolocation.watchPosition((pos) => {
-      const p = [pos.coords.longitude, pos.coords.latitude];
+      const p = you = [pos.coords.longitude, pos.coords.latitude];
       geo('you', { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { accuracy: pos.coords.accuracy }, geometry: { type: 'Point', coordinates: p } }] });
-      locate.setAttribute('aria-label', `Stop showing my location · accuracy about ${Math.round(pos.coords.accuracy)} m`);
-      if (first) { first = false; if (p[0] > 165 && p[0] < 179.5 && p[1] < -33 && p[1] > -48) map.flyTo({ center: p, zoom: Math.max(map.getZoom(), 13), duration: reducedMotion ? 0 : 1500 }); else toast('You’re outside New Zealand.'); }
-    }, () => { toast('Couldn’t get your location. Check that location is allowed for this site.'); locate.click(); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 10000 });
+      locate.setAttribute('aria-label', `My location · accuracy about ${Math.round(pos.coords.accuracy)} m`);
+      if (first) { first = false; if (inNz(p)) map.flyTo({ center: p, zoom: Math.max(map.getZoom(), 13), duration: reducedMotion ? 0 : 1500 }); else toast('You’re outside New Zealand.'); }
+    }, (e) => {
+      if (e.code === 1) { toast('Location isn’t allowed for this site. Allow it in the browser’s site settings.', 5000); stopLocating(); return; }
+      // Slow to find (indoors, a laptop): it keeps looking.
+      if (first && !told) { told = true; toast('Still looking for your location. It is quicker outside, with location services on.', 5000); }
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 10000 });
   });
   const layersPanel = layers(map, $('layers-panel'), $('layers-button'), { setThreeD, overlays, labels, resize, closeDrawer });
   import('./compare.js').then((m) => m.mapButton(ctx));
 
   dark.addEventListener('change', () => { map.setSky(sky(dark.matches)); map.setPaintProperty('background', 'background-color', dark.matches ? '#16211d' : '#dfe7e1'); });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !cover.hidden) { closeDrawer(); return; }
+    // The flyover, over all of it, has its own keys.
+    if (document.body.matches('.fly-open, .fly-live-open')) return;
+    if (e.key === 'Escape') {
+      // One thing at a time, the nearest first: what is being typed in, then what is on top.
+      const box = e.target.closest?.('input, textarea, select');
+      if (box && !cover.contains(box) && box.type !== 'checkbox' && box.type !== 'range') box.blur();
+      else if (!cover.hidden) closeDrawer();
+      else if (!$('layers-panel').hidden) layersPanel.close();
+      else if (planner.drawing && sheet.current?.kind === 'route') planner.finish();
+      else if (side.isOpen && side.root.contains(document.activeElement)) side.back();
+      else sheet.close();
+      return;
+    }
     const typing = e.target.matches('input:not([type=checkbox]):not([type=range]), textarea, select');
     if (typing) return;
     if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); planner.undo(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && planner.drawing) { e.preventDefault(); planner.deleteSelected(); }
-    else if (e.key === 'Escape') { if (!cover.hidden) closeDrawer(); else if (!$('layers-panel').hidden) layersPanel.close(); else if (planner.drawing) planner.setDrawing(false); else sheet.close(); }
     else if (e.key === '/') { e.preventDefault(); openDrawer(); search.focus(); }
   });
 }

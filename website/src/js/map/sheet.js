@@ -28,7 +28,6 @@ export class Sheet {
     this.closeButton.addEventListener('click', (e) => { e.stopPropagation(); this.close(); });
     this.back.addEventListener('click', (e) => { e.stopPropagation(); this.pop(); });
     this.grip.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.toggle(); } });
-    root.addEventListener('keydown', (e) => { if (e.key === 'Escape') this.close(); });
     this.stack = [];
     this.token = 0;
     // A page's own text (a walk, hut or Te Araroa page: lib/seo-pages.mjs), kept last in

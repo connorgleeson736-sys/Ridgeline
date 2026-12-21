@@ -757,7 +757,9 @@ export function openHut(ctx, name, point, { push = false } = {}) {
         body.append(alertsBox(guidOf(page?.page), page?.page));
         const taHut = teAraroaHutLink(ctx, point);
         if (taHut) body.append(taHut);
-        body.append(el('div', { class: 'stats' }, statBox('Bunks', /^\d+/.exec(asset?.bunks || '')?.[0] || '–'), statBox('Bookings', page ? (page.bookable ? 'Required' : 'Not needed') : '–'), statBox('Category', asset?.category || '–')));
+        // What DOC does not say is left out, not dashed.
+        const facts = [['Bunks', /^\d+/.exec(asset?.bunks || '')?.[0]], ['Bookings', page && (page.bookable ? 'Required' : 'Not needed')], ['Category', asset?.category]].filter(([, v]) => v);
+        if (facts.length) body.append(el('div', { class: 'stats' }, ...facts.map(([k, v]) => statBox(k, v))));
         if (asset?.roadEnd) body.append(el('p', {}, el('b', {}, 'From the road end: '), asset.roadEnd));
         const facilities = page?.facilities?.length ? page.facilities : (asset?.facilities ? asset.facilities.split(/,\s*/) : []);
         if (facilities.length) body.append(el('h3', {}, 'Facilities'), el('ul', { class: 'plain' }, facilities.map((f) => el('li', {}, f))));

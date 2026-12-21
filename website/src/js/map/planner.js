@@ -3,12 +3,13 @@
 // anywhere else the route goes straight. Points lock onto huts, slide along the
 // tracks when dragged, and come off when pulled away. Routes are saved in this
 // browser and shared as links.
-import { el, icon, distance, height, store, toast, metresPerPixel, ago, ask, confirmPopup, showText, menu } from './ui.js';
+import { el, icon, distance, height, store, toast, metresPerPixel, ago, ask, confirmPopup, showText, menu, download } from './ui.js';
 import { Chart, stats } from './chart.js';
 import { chartEvents } from './details.js';
 import { compareButton } from './compare.js';
 import { meters, length, nearestOn, bounds } from '../core/geo.js';
 import { encodeRoute, decodeRoute } from '../core/share.js';
+import * as gpx from '../core/gpx.js';
 import { data as worker, search } from './workers.js';
 import { dataUrl } from './data-url.js';
 
@@ -16,7 +17,7 @@ import { dataUrl } from './data-url.js';
 // less with a mouse, which points precisely.
 const coarse = matchMedia('(pointer: coarse)').matches;
 const TAP_PX = coarse ? 22 : 14, HUT_PX = coarse ? 24 : 12;
-const MAX_ROUTES = 200;
+const MAX_ROUTES = 500; // the apps'
 const reachAt = (map, p) => Math.min(150, Math.max(10, TAP_PX * metresPerPixel(p[1], map.getZoom())));
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
@@ -44,18 +45,23 @@ export function attach(ctx) {
   let opened = [];
   let drawing = false, selected = -1;
   let history = [];
-  let queue = Promise.resolve(), pending = 0, pendingLine = null;
+  let queue = Promise.resolve(), pendingLine = null;
+  // Taps still being worked out (their track looked up), in order; Undo takes the last off.
+  let waiting = [];
   let profileTimer = 0, chart = null, statsBox = null, profileToken = 0;
 
   const saved = () => store.get('routes', []);
+  let full = false;
   const persist = () => {
     if (!route || route.legs.length < 2) return;
     const { points, waypoints } = flatten(route.legs);
     const list = saved().filter((r) => r.id !== route.id);
+    if (list.length >= MAX_ROUTES) { if (!full) toast(`This browser holds ${MAX_ROUTES} routes. Delete one to save this.`, 5000); full = true; return; }
+    full = false;
     const was = saved().find((r) => r.id === route.id);
     list.unshift({ id: route.id, name: route.name, points, waypoints, updated: Date.now(), opened: was?.opened || Date.now() });
     if (!opened.includes(route.id)) opened.push(route.id);
-    if (!store.set('routes', list.slice(0, MAX_ROUTES))) toast('This browser would not save the route. Share it as a link instead.');
+    if (!store.set('routes', list)) toast('This browser would not save the route. Share it as a link instead.');
     else if (!route.saved && !store.get('appNudged', false)) {
       // The first route saved in this browser: once, a pointer to taking it offline.
       store.set('appNudged', true);
@@ -86,7 +92,7 @@ export function attach(ctx) {
   function updateTools() {
     const tools = drawing && sheet.current?.kind === 'route' ? sheet.body.querySelectorAll('.route-tools .btn') : [];
     if (tools.length !== 4) return;
-    tools[1].disabled = !history.length;
+    tools[1].disabled = !history.length && !waiting.length;
     tools[2].disabled = !route || route.legs.length < 2;
     tools[3].disabled = selected < 0;
   }
@@ -117,15 +123,19 @@ export function attach(ctx) {
   function tap(lngLat) {
     let p = [lngLat.lng, lngLat.lat];
     if (!route) start();
-    pending++;
+    const mine = route, id = {};
+    // Undone, or the route closed or changed for another, while it waited.
+    const gone = () => route !== mine || !waiting.includes(id);
+    waiting.push(id);
+    updateTools();
     queue = queue.then(async () => {
+      if (gone()) return;
       const found = await hutAt(p);
+      if (gone()) return;
       const hut = found?.point || null;
       if (found) { p = hut; toast(`Locked onto ${found.name}`, 1600); }
-      snapshot();
-      const legs = route.legs;
-      if (!legs.length) { legs.push({ p, path: [] }); changed(); return; }
-      const from = legs[legs.length - 1].p;
+      if (!route.legs.length) { snapshot(); route.legs.push({ p, path: [] }); changed(); return; }
+      const from = route.legs[route.legs.length - 1].p;
       pendingLine = [from, p];
       render();
       let path = null;
@@ -133,6 +143,9 @@ export function attach(ctx) {
         path = await Promise.race([worker.call({ type: 'follow', from, to: p, reach: reachAt(map, p) }), new Promise((r) => setTimeout(() => r(null), 20000))]);
       } catch { path = null; }
       pendingLine = null;
+      if (gone()) return;
+      snapshot();
+      const legs = route.legs;
       if (path && path.length >= 2) {
         // Ends on the track beside the tap (or at the hut it locked onto).
         const end = hut && meters(path[path.length - 1], hut) < 60 ? hut : path[path.length - 1];
@@ -140,10 +153,13 @@ export function attach(ctx) {
       } else legs.push({ p, path: [p] });
       selected = -1;
       changed();
-    }).finally(() => { pending--; });
+    }).catch((e) => console.warn('That point could not be added', e)) // the next taps still count
+      .finally(() => { waiting = waiting.filter((x) => x !== id); pendingLine = null; render(); updateTools(); });
   }
 
   function undo() {
+    // The last tap, if it is still being worked out.
+    if (waiting.length) { waiting.pop(); pendingLine = null; render(); updateTools(); return; }
     if (!history.length) return;
     route.legs = JSON.parse(history.pop());
     selected = -1;
@@ -155,7 +171,23 @@ export function attach(ctx) {
     snapshot();
     if (i === 0) { legs.shift(); if (legs[0]) legs[0].path = []; }
     else if (i === legs.length - 1) legs.pop();
-    else { legs.splice(i, 1); legs[i].path = [legs[i].p]; }
+    else {
+      // The line stays as it is; then, unless it is as good as the way along the tracks between
+      // the points either side (the point only marked a place on it), it takes that way.
+      const [gone] = legs.splice(i, 1), leg = legs[i], before = legs[i - 1], mine = route;
+      const straight = gone.path.length <= 1 && leg.path.length <= 1;
+      const joined = straight ? [leg.p] : [...gone.path, ...leg.path];
+      leg.path = joined;
+      queue = queue.then(async () => {
+        const way = await Promise.race([worker.call({ type: 'follow', from: before.p, to: leg.p, reach: reachAt(map, leg.p) }), new Promise((r) => setTimeout(() => r(null), 20000))]).catch(() => null);
+        const k = route === mine ? route.legs.indexOf(leg) : -1;
+        // Moved on meanwhile: left alone.
+        if (k < 1 || route.legs[k - 1] !== before || leg.path !== joined || !(way?.length >= 2)) return;
+        if (!straight && length([before.p, ...joined]) <= length(way) * 1.02) return;
+        leg.path = [...way.slice(1, -1), leg.p];
+        changed();
+      }).catch(() => {});
+    }
     selected = -1;
     changed();
   }
@@ -287,8 +319,8 @@ export function attach(ctx) {
         const many = route.legs.length >= 2;
         const tools = drawing
           ? el('div', { class: 'route-tools' },
-            el('button', { class: 'btn primary', type: 'button', onclick: () => setDrawing(false) }, 'Done'),
-            el('button', { class: 'btn', type: 'button', onclick: undo, disabled: !history.length }, 'Undo'),
+            el('button', { class: 'btn primary', type: 'button', onclick: finish }, 'Done'),
+            el('button', { class: 'btn', type: 'button', onclick: undo, disabled: !history.length && !waiting.length }, 'Undo'),
             el('button', { class: 'btn', type: 'button', onclick: share, disabled: !many }, 'Share'),
             el('button', { class: 'btn danger', type: 'button', onclick: () => deletePoint(selected), disabled: selected < 0 }, 'Delete point'))
           : el('div', { class: 'route-tools' },
@@ -296,6 +328,7 @@ export function attach(ctx) {
             many ? compareButton(ctx, route.name || 'Route', () => flatten(route.legs).points, { chart: () => view, kind: 'Route' }) : null,
             ctx.field ? el('button', { class: 'btn', type: 'button', 'aria-label': 'Add waypoint', disabled: !many, onclick: () => { renderPanel({ size: 'compact' }); ctx.field.placeAnywhere(); } }, '+ Waypoint') : null,
             el('button', { class: 'btn', type: 'button', onclick: share, disabled: !many }, 'Share'),
+            el('button', { class: 'btn', type: 'button', 'aria-label': 'Export GPX', title: 'Export GPX', disabled: !many, onclick: () => exportGpx(route.name, flatten(route.legs).points) }, el('span', { class: 'wide-only' }, 'Export'), 'GPX'),
             el('button', { class: 'btn', type: 'button', disabled: !many, onclick: () => { if (route?.legs.length >= 2) import('./flyover.js').then((m) => m.openFlyover(ctx, { name: route.name || 'Route', line: flatten(route.legs).points })); } }, 'Flyover'));
         body.append(name, statsBox, el('div', { class: 'chart-wrap grow' }, canvas), tools);
         if (!drawing) body.append(el('div', { class: 'app-cta route-extra' }, el('p', {}, 'Take your routes offline with the Razorback Maps app.'), el('a', { class: 'btn', href: '/about/#app' }, 'Get the app')));
@@ -319,6 +352,13 @@ export function attach(ctx) {
     renderPanel({ size: on ? 'compact' : 'expanded' });
     ctx.note(on ? 'Tap to add points · near a track, the route follows it' : null);
   }
+  /** Done: once the points just tapped are in. */
+  async function finish() {
+    const mine = route;
+    if (waiting.length) { ctx.note('Adding the last point…'); await queue; }
+    if (drawing && route === mine) setDrawing(false);
+  }
+  function exportGpx(name, points) { download(gpx.fileName(name), gpx.route(name, points), 'application/gpx+xml'); }
   function share() {
     if (!route || route.legs.length < 2) return;
     const { points, waypoints } = flatten(route.legs);
@@ -339,7 +379,7 @@ export function attach(ctx) {
     clear();
     sheet.close();
   }
-  function clear() { if (route) opened = opened.filter((id) => id !== route.id); route = null; drawing = false; document.body.classList.remove('drawing'); pendingLine = null; ctx.note(null); render(); }
+  function clear() { if (route) opened = opened.filter((id) => id !== route.id); route = null; drawing = false; document.body.classList.remove('drawing'); pendingLine = null; waiting = []; ctx.note(null); render(); }
   function fit() {
     if (!route || route.legs.length < 2) return;
     // The routes open with it in view too (the app's).
@@ -456,6 +496,7 @@ export function attach(ctx) {
             opened.includes(r.id) ? { label: 'Close', action: () => { closeRoute(r.id); list(container); } } : { label: 'Open', action: () => open(r) },
             { label: 'Rename', action: () => rename(r) },
             { label: 'Share', action: () => shareRoute(r) },
+            { label: 'Export GPX', action: () => exportGpx(r.name, r.points) },
             { label: 'Delete', danger: true, action: () => remove(r) },
           ]);
         });
@@ -469,20 +510,37 @@ export function attach(ctx) {
       ctx.field?.list(),
     ].filter(Boolean));
   }
-  /** A GPX file's track (or route) as a saved route: its name, points and route points. */
+  /** A GPX file's track (or route) as a saved route, opened on the map, and its waypoints
+   * among the saved ones. */
   async function importGpx(fileObj) {
+    let doc;
     try {
-      const doc = new DOMParser().parseFromString(await fileObj.text(), 'application/xml');
-      const pick = (sel) => [...doc.getElementsByTagName(sel)].map((n) => [+n.getAttribute('lon'), +n.getAttribute('lat')]).filter(([x, y]) => isFinite(x) && isFinite(y));
-      let points = pick('trkpt'), waypoints = null;
-      if (points.length < 2) { points = pick('rtept'); waypoints = points.map((_, i) => i); }
-      if (points.length < 2) { toast('That GPX file has no track or route.'); return; }
-      if (points.length > 20000) points = points.filter((_, i) => i % Math.ceil(points.length / 20000) === 0);
-      const name = (doc.querySelector('trk > name, rte > name, metadata > name')?.textContent || fileObj.name.replace(/\.gpx$/i, '')).trim().slice(0, 80) || 'Imported route';
-      const r = { id: uid(), name, points, waypoints: waypoints || [0, points.length - 1], updated: Date.now() };
-      store.set('routes', [r, ...saved()].slice(0, MAX_ROUTES));
-      toast(`Imported “${name}”.`);
-    } catch { toast('That file could not be read as GPX.'); }
+      if (fileObj.size > 25e6) { toast('That GPX file is too big (25 MB at most).', 5000); return; }
+      doc = new DOMParser().parseFromString(await fileObj.text(), 'application/xml');
+    } catch { doc = null; }
+    if (!doc?.getElementsByTagName('gpx').length || doc.getElementsByTagName('parsererror').length) { toast('That file could not be read as GPX.', 5000); return; }
+    const all = (tag) => [...doc.getElementsByTagName(tag)];
+    const spot = (n) => gpx.place(n.getAttribute('lat'), n.getAttribute('lon'));
+    const inside = (n, tag) => [...n.children].find((c) => c.localName === tag)?.textContent.trim() || '';
+    let points = all('trkpt').map(spot).filter(Boolean), marks = null;
+    if (points.length < 2) { points = all('rtept').map(spot).filter(Boolean); if (points.length <= 200) marks = points.map((_, i) => i); }
+    const pins = all('wpt').map((n) => ({ point: spot(n), name: inside(n, 'name'), note: inside(n, 'desc') || inside(n, 'cmt'), type: inside(n, 'type') || inside(n, 'sym') })).filter((w) => w.point);
+    const added = pins.length ? ctx.field?.add(pins) : 0;
+    const also = added ? `${added} waypoint${added === 1 ? '' : 's'}` : '';
+    if (points.length < 2) {
+      if (also) toast(`Imported ${also}.`);
+      else toast(pins.length ? (added === 0 ? 'Those waypoints are already saved.' : 'This browser would not save the waypoints. Its storage may be full.') : all('trkpt').length + all('rtept').length + all('wpt').length > 1 ? 'That GPX file has nothing in New Zealand.' : 'That GPX file has no track or route.', 5000);
+      return;
+    }
+    points = gpx.thin(points, 20000);
+    const name = (['trk', 'rte', 'metadata'].map((t) => all(t)[0]).map((n) => n && inside(n, 'name')).find(Boolean) || fileObj.name.replace(/\.gpx$/i, '')).trim().slice(0, 80) || 'Imported route';
+    const r = { id: uid(), name, points, waypoints: marks || [0, points.length - 1], updated: Date.now(), opened: Date.now() };
+    const rows = saved(), room = rows.length < MAX_ROUTES;
+    const kept = room && store.set('routes', [r, ...rows]);
+    ctx.closeDrawer?.();
+    load(kept ? r : { ...r, id: null });
+    if (kept) toast(`Imported “${name}”${also ? ` and ${also}` : ''}.`);
+    else toast(room ? `“${name}” is open, but this browser would not save it: its storage may be full. Delete a route you no longer need, then import it again.` : `“${name}” is open but not saved: this browser holds ${MAX_ROUTES} routes. Delete one, then import it again.`, 8000);
   }
   function shareRoute(r) {
     const link = `${location.origin}/#${encodeRoute({ name: r.name, points: r.points, waypoints: r.waypoints })}`;
@@ -526,11 +584,11 @@ export function attach(ctx) {
     get active() { return !!route; },
     tap,
     lineTap: (lngLat) => (drawing && route && route.legs.length > 1 ? insertAt(lngLat) : false),
-    newRoute, list, fromLine, startAt, openLink, setDrawing, clear, otherAt, switchTo,
+    newRoute, list, fromLine, startAt, openLink, setDrawing, finish, clear, otherAt, switchTo,
     undo: () => drawing && undo(),
     deleteSelected: () => drawing && selected >= 0 && deletePoint(selected),
     close() { if (drawing) setDrawing(false); clear(); },
     /** ?promo: a GPX file's text imported and opened (the website's pictures). */
-    async promoGpx(text) { await importGpx(new File([text], 'route.gpx')); const r = saved()[0]; if (r) load(r); },
+    promoGpx: (text) => importGpx(new File([text], 'route.gpx')),
   };
 }

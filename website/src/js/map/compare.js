@@ -9,6 +9,7 @@ import { guidOf } from '../core/walks.js';
 import * as teAraroa from './te-araroa.js';
 import { walkLineOf } from './details.js';
 import { length } from '../core/geo.js';
+import * as axis from '../core/axis.js';
 
 const KEY = 'compare', MAX = 6, MIN_SECTION = 60;
 const COLOURS = ['rgb(192,97,47)', 'rgb(47,111,209)', 'rgb(46,154,91)', 'rgb(138,79,200)', 'rgb(196,62,120)', 'rgb(40,150,160)'];
@@ -84,7 +85,9 @@ function picked(c) {
 const profiles = new Map();
 function profileOf(it) {
   const key = it.points.length + ':' + it.points[0] + ':' + it.points[it.points.length - 1];
-  if (!profiles.has(key)) profiles.set(key, worker.call({ type: 'profile', points: it.points, max: 700 }).catch(() => null));
+  // One that failed (no signal for a moment) is not kept: asked for again the next time.
+  if (!profiles.has(key)) profiles.set(key, worker.call({ type: 'profile', points: it.points, max: 700 }).catch(() => null)
+    .then((s) => { if (s?.some((x) => x.h != null)) return s; profiles.delete(key); return null; }));
   return profiles.get(key);
 }
 /** The samples of an item's part, measured from A: with B before A, run in reverse. */
@@ -107,7 +110,6 @@ function part(samples, it) {
 }
 
 // ---- The chart: every profile on one scale ----
-const niceStep = (range, n) => { const raw = range / n, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; };
 const comma = (n) => (Math.round(n) || 0).toLocaleString('en-NZ');
 function hAt(s, d) {
   if (!s.length || d < s[0].d || d > s[s.length - 1].d) return null;
@@ -191,7 +193,7 @@ class CompareChart {
       this.cursor = d; this.draw();
     }, { passive: false });
     canvas.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { inspect(null); return; }
+      if (e.key === 'Escape') { if (this.cursor != null) { e.stopPropagation(); inspect(null); } return; }
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
       const step = (this.hi - this.lo) / 100;
@@ -235,13 +237,13 @@ class CompareChart {
     if (!isFinite(min)) { min = 0; max = 1; }
     const pad = Math.max(15, (max - min) * 0.06);
     const rh = b.bottom - b.top;
-    const step = niceStep(max - min + 2 * pad, 5);
+    const step = axis.step(max - min + 2 * pad, 5);
     const low = min - pad, high = max + pad;
     const X = (d) => b.left + ((d - lo) / (hi - lo)) * (b.right - b.left);
     const Y = (h) => b.bottom - ((h - low) / (high - low)) * rh;
     this.Y = Y;
     // Distance ticks.
-    const dStep = niceStep(hi - lo, Math.max(2, Math.min(6, Math.floor((b.right - b.left) / 70))));
+    const dStep = axis.step(hi - lo, Math.max(2, Math.min(6, Math.floor((b.right - b.left) / 70))));
     g.fillStyle = muted; g.font = font(10); g.textAlign = 'center';
     for (let d = Math.ceil(lo / dStep) * dStep; d <= hi + 1e-6; d += dStep) g.fillText(km ? (d / 1000).toLocaleString('en-NZ', { maximumFractionDigits: dStep >= 1000 ? 0 : dStep % 100 === 0 ? 1 : 2 }) : `${Math.round(d)}`, X(d), b.bottom + 16);
     g.lineWidth = 0.7; g.strokeStyle = line; g.setLineDash([3, 4]); g.textAlign = 'right'; g.fillStyle = muted; g.font = font(10);
@@ -345,6 +347,7 @@ export function openCompare(ctx) {
         rows.querySelector('.compare-row.open')?.commit?.(true);
         editing = id; render();
       };
+      let again = 0, tries = 0;
       const render = async () => {
         list = items();
         empty.hidden = list.length > 0;
@@ -366,11 +369,17 @@ export function openCompare(ctx) {
           rows.children[i]?.fill(samples.length ? { distance: samples[samples.length - 1].d, ...stats(samples) } : null, full[i]);
         });
         chart.set(series, { align });
+        // A line whose heights did not come: tried again, a little later each time.
+        clearTimeout(again);
+        if (full.every(Boolean)) tries = 0;
+        else if (tries < 5) again = setTimeout(() => { if (alive() && !editing) render(); }, 4000 * 2 ** tries++);
       };
+      const online = () => { tries = 0; if (alive() && !editing && !full.every(Boolean)) render(); };
+      addEventListener('online', online);
       listeners.add(render);
       listeners.add(finder.show);
       render();
-      return () => { listeners.delete(render); listeners.delete(finder.show); ctx.select(null); ctx.marker(null); ctx.range(null); };
+      return () => { clearTimeout(again); removeEventListener('online', online); listeners.delete(render); listeners.delete(finder.show); ctx.select(null); ctx.marker(null); ctx.range(null); };
     },
   }, { push: true });
 }
@@ -502,7 +511,7 @@ function searchBox(ctx) {
   input.addEventListener('focus', () => { away = false; show(); });
   input.addEventListener('input', () => { away = false; });
   input.addEventListener('blur', () => setTimeout(show, 0));
-  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { input.value = ''; hits = []; input.blur(); show(); } });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); input.value = ''; hits = []; input.blur(); show(); } });
   // The box's own × (a search field's clear): the results go with the text.
   input.addEventListener('search', () => { if (!input.value) { hits = []; show(); } });
   const api = { node, show, onTyping: () => {} };
