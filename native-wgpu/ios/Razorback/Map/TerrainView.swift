@@ -571,7 +571,7 @@ final class TerrainView: UIView {
     private var presentationFailures = 0, lastRecovery = 0.0
     /// The map as it was when the app was left, over the new renderer until that has the view's
     /// tiles again: returning to the app no longer shows the map loading from nothing.
-    private var heldFrame: UIView?, heldPose: Pose?
+    private var heldFrame: UIView?, heldPose: CameraPose?
     private func holdFrame() {
         dropFrame()
         guard let v = snapshotView(afterScreenUpdates: false) else { return }
