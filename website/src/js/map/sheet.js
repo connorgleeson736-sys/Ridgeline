@@ -96,6 +96,7 @@ export class Sheet {
   show(panel, { restored = false } = {}) {
     this.cleanup?.();
     this.cleanup = null;
+    if (this.current?.kind !== panel.kind || (this.current?.title || '') !== (panel.title || '')) this.low = 0;
     this.current = panel;
     const token = ++this.token;
     this.title.textContent = panel.title || '';
@@ -180,19 +181,23 @@ export class Sheet {
     const handles = ['e', 'w', 's', 'n', 'se', 'sw', 'ne', 'nw'].map((d) => el('div', { class: `resize resize-${d}`, 'data-dir': d, 'aria-hidden': 'true' }));
     root.append(...handles);
     let box = store.get('card', null);
+    // Dragged down past the window's foot: its size stays (this.low, its height) and the rest
+    // slides out of sight, down to its top bar and name. The next panel comes up whole.
+    const BAR = 72;
+    this.low = 0;
     const clamp = (b) => {
       const w = Math.min(Math.max(320, b.w), innerWidth - 24), h = b.h == null ? null : Math.min(Math.max(220, b.h), innerHeight - 24);
       // A card sized to its content (a waypoint's, the ruler's) is kept on screen by its own
       // height, not the height saved for the larger panels (which pinned it near the top).
       const tall = root.dataset.size === 'fit' ? Math.min(root.offsetHeight || 220, innerHeight - 24) : h ?? 220;
-      return { x: Math.min(Math.max(12, b.x), innerWidth - w - 12), y: Math.min(Math.max(12, b.y), innerHeight - tall - 12), w, h };
+      return { x: Math.min(Math.max(12, b.x), innerWidth - w - 12), y: Math.min(Math.max(12, b.y), this.low ? innerHeight - BAR : innerHeight - tall - 12), w, h };
     };
     const apply = () => {
       if (!wide.matches || !box) { for (const k of ['left', 'top', 'width', 'height', 'bottom', 'maxHeight']) root.style[k] = ''; return; }
       box = clamp(box);
       // A bar sized to its content (a waypoint, the ruler) keeps the card's place, not its height.
       const h = root.dataset.size === 'fit' ? null : box.h;
-      Object.assign(root.style, { left: `${box.x}px`, top: `${box.y}px`, bottom: 'auto', width: `${box.w}px`, height: h == null ? '' : `${h}px`, maxHeight: h == null ? `${innerHeight - box.y - 12}px` : '' });
+      Object.assign(root.style, { left: `${box.x}px`, top: `${box.y}px`, bottom: 'auto', width: `${box.w}px`, height: h == null ? '' : `${h}px`, maxHeight: h != null ? '' : this.low ? `${this.low}px` : `${innerHeight - box.y - 12}px` });
     };
     this.applyCard = apply;
     addEventListener('resize', apply);
@@ -220,6 +225,8 @@ export class Sheet {
         // Only a vertical resize fixes the height; widening alone keeps it fitting its content.
         box = { x, y, w, h: /[ns]/.test(d) ? h : box?.h ?? null };
       }
+      const tall = start.mode === 'move' ? r.h : box.h ?? r.h;
+      this.low = box.y + tall > innerHeight - 12 ? tall : 0;
       apply();
     };
     const up = () => { if (!start) return; start = null; document.body.classList.remove('card-moving', 'card-resizing'); store.set('card', box); };
@@ -229,12 +236,12 @@ export class Sheet {
     root.addEventListener('pointerup', up);
     root.addEventListener('pointercancel', up);
     // Double-click the top bar: back to the default place and size.
-    this.grip.addEventListener('dblclick', () => { if (!wide.matches) return; box = null; store.set('card', null); apply(); });
+    this.grip.addEventListener('dblclick', () => { if (!wide.matches) return; box = null; this.low = 0; store.set('card', null); apply(); });
     apply();
   }
   /** Drag the sheet between its stops by its grip or its title area (the app's
-   * drag zone); a tap goes up one. A swipe of 30 px goes to the next stop that way,
-   * however far it went; a longer drag settles at the nearest. */
+   * drag zone); a tap goes up one. A swipe of 30 px goes to the next stop that way;
+   * a longer drag settles at the nearest, so one drag reaches the foot of the screen. */
   dragging() {
     let start = null;
     const PEEK = 34;
@@ -260,8 +267,8 @@ export class Sheet {
       const nearest = h < (PEEK + compact) / 2 ? 0 : h < innerHeight * 0.32 ? 1 : h < innerHeight * 0.72 ? 2 : 3;
       const at = start.at < 0 ? nearest : start.at;
       if (Math.abs(moved) < 6) { if (e.type === 'pointerup') this.toggle(); }
-      else if (moved < -30 && nearest <= at) this.size(STOPS[Math.min(3, at + 1)]);
-      else if (moved > 30 && nearest >= at) this.size(STOPS[Math.max(0, at - 1)]);
+      else if (moved < -30) this.size(STOPS[Math.min(3, Math.max(at + 1, nearest))]);
+      else if (moved > 30) this.size(STOPS[Math.max(0, Math.min(at - 1, nearest))]);
       else this.size(STOPS[nearest]);
       start = null;
     };

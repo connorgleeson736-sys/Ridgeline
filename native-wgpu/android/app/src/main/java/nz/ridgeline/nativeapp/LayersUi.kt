@@ -213,7 +213,6 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         check(parent,"Downloaded maps only",loader.offlineOnly){loader.offlineOnly(it)}
         check(parent,"Power saving",terrain.powerSaving){terrain.powerSaving=it;loader.powerSaving=it}
         check(parent,"Save mobile data",loader.saveData){loader.saveData(it)}
-        note(parent,"On mobile data, loads only the map you stop on. Same detail.")
         slider(parent,"Automatic disk cache",1000,loader.automaticCacheMiB,{"$it MiB"}){loader.automaticCacheMiB(it)}
         subscriptionPlan()?.let{plan->
             legend(parent,"Subscription")
