@@ -1,0 +1,60 @@
+import Foundation
+import XCTest
+#if canImport(RazorbackCore)
+@testable import RazorbackCore
+#elseif !CORE_IN_TESTS
+@testable import Razorback
+#endif
+
+/// RecordingTest, ported: a recording's times and heights, its GPX, and round axis numbers.
+final class RecordingTests: XCTestCase {
+    private func at(_ i: Int) -> Coordinate { Coordinate(170.10 + Double(i) * 0.001, -43.70) } // about 80 m a step
+    private func fix(_ i: Int, _ seconds: Int64, height: Double? = 700, gap: Bool = false) -> TrackFix {
+        TrackFix(point: at(i), altitude: height, time: 1_700_000_000_000 + seconds * 1000, accuracy: 5, gap: gap)
+    }
+    private func log(_ fixes: [TrackFix], _ elapsed: Int64 = 600_000) -> TrackLog {
+        TrackLog(started: 1_700_000_000_000, elapsed: elapsed, fixes: fixes, mark: TrackLog.markOf(fixes.map { $0.point }))
+    }
+    func testMovingTimeLeavesOutRests() {
+        let l = log([fix(0, 0), fix(1, 60), fix(2, 120), fix(3, 1320), fix(4, 1380)], 1_380_000)
+        XCTAssertEqual(180_000, l.moving); XCTAssertEqual(4 * FieldGeo.meters(at(0), at(1)), l.distance, accuracy: 0.5)
+        XCTAssertEqual("1 h 01 min", TrackLog.time(3_660_000)); XCTAssertEqual("48 min", TrackLog.time(48 * 60_000))
+    }
+    func testThePauseIsNotWalked() {
+        let l = log([fix(0, 0), fix(1, 60), fix(5, 90, gap: true), fix(6, 150)])
+        XCTAssertEqual(120_000, l.moving); XCTAssertEqual(2 * FieldGeo.meters(at(0), at(1)), l.distance, accuracy: 0.5)
+    }
+    func testFileKeepsEverythingAndSkipsACutOffLine() throws {
+        let l = log([fix(0, 0), fix(1, 60, height: nil), fix(2, 120, gap: true)])
+        let back = try XCTUnwrap(TrackLog.decode(l.encode() + "170.1,-43."))
+        XCTAssertEqual(3, back.fixes.count); XCTAssertNil(back.fixes[1].altitude); XCTAssertTrue(back.fixes[2].gap)
+        XCTAssertEqual(l.fixes[2].time, back.fixes[2].time); XCTAssertEqual(l.elapsed, back.elapsed)
+        XCTAssertTrue(back.matches(l.fixes.map { $0.point })); XCTAssertFalse(back.matches([at(0), at(1)]))
+        XCTAssertNil(TrackLog.decode("170.1,-43.7,,1,5"))
+    }
+    func testGpxHasHeightsTimesAndASegmentAStretch() throws {
+        let l = log([fix(0, 0), fix(1, 60), fix(2, 120, gap: true), fix(3, 180)])
+        let text = String(decoding: l.gpx("A & B"), as: UTF8.self)
+        XCTAssertTrue(text.contains("<ele>700.0</ele><time>2023-11-14T22:13:20Z</time>"), text)
+        XCTAssertEqual(3, text.components(separatedBy: "<trkseg>").count); XCTAssertTrue(text.contains("A &amp; B"))
+        let back = try GpxCodec.decode(Data(text.utf8), "x.gpx")
+        XCTAssertEqual("A & B", back.name); XCTAssertEqual(l.fixes.map { $0.point }, back.points)
+    }
+    func testPaceReads() { XCTAssertEqual("12:30 /km", TrackLog.pace(1000 / 750.0)) }
+    func testAxisNumbersAreRound() {
+        XCTAssertEqual([0, 1000, 2000, 3000], Axis.ticks(0, 3940, 4)); XCTAssertEqual([2000, 2250, 2500], Axis.ticks(1900, 2510, 3).filter { $0 >= 2000 })
+        XCTAssertEqual("1.5", Axis.kilometres(1500, 500)); XCTAssertEqual("2", Axis.kilometres(2000, 1000)); XCTAssertEqual("0.25", Axis.kilometres(250, 250))
+        XCTAssertTrue(Axis.ticks(5, 5, 3).isEmpty)
+    }
+    func testDownloadsWaitOutWhatPasses() {
+        XCTAssertEqual(30, DownloadRetry.wait(status: 429, network: false, 0)); XCTAssertEqual(300, DownloadRetry.wait(status: 429, network: false, 9))
+        XCTAssertNil(DownloadRetry.wait(status: 404, network: false, 0)); XCTAssertNil(DownloadRetry.wait(status: 403, network: false, 0))
+        XCTAssertEqual(3, DownloadRetry.wait(status: 503, network: false, 0)); XCTAssertNil(DownloadRetry.wait(status: 503, network: false, 5))
+        XCTAssertEqual(60, DownloadRetry.wait(status: nil, network: true, 20)); XCTAssertNil(DownloadRetry.wait(status: nil, network: true, 65))
+        XCTAssertNil(DownloadRetry.wait(status: nil, network: false, 2))
+    }
+    func testRoughFixesDoNotMoveTheDot() {
+        XCTAssertFalse(LocationRules.better(5, 900, 1)); XCTAssertTrue(LocationRules.better(900, 5, 1)); XCTAssertTrue(LocationRules.better(5, 900, 20))
+        XCTAssertTrue(LocationRules.better(5, 12, 1)); XCTAssertFalse(LocationRules.better(5, 5, -1))
+    }
+}

@@ -15,7 +15,8 @@ final class MapSettings {
     struct State: Hashable {
         var base: Base = .LINZ
         var natural = true, names = true, peaks = true, roads = true, tracks = true, huts = true, contours = false
-        var borders = true, hillshade = false
+        /// Lines and labels where one imagery source meets another (off unless asked for).
+        var borders = false, hillshade = false
         var relief: Float = 1
         var sky: Int32 = CLEAR_SKY
         var threeD = true
@@ -74,7 +75,7 @@ final class MapSettings {
         let pitch = (camera?.object(forKey: "pitch") as? NSNumber)?.floatValue ?? 58
         var s = State(
             base: base("base"), natural: bool("natural", true), names: bool("names", true), peaks: bool("peaks", true), roads: bool("roads", true),
-            tracks: bool("tracks", true), huts: bool("huts", true), contours: bool("contours", false), borders: bool("borders", true),
+            tracks: bool("tracks", true), huts: bool("huts", true), contours: bool("contours", false), borders: bool("imageryBorders", false),
             hillshade: bool("hillshade", false), relief: relief.isFinite ? relief.coerceIn(1, 2) : 1,
             sky: storedSky == Int32(bitPattern: 0xffbdcbd0) && !bool("clearSkyDefault", false) ? CLEAR_SKY : storedSky,
             threeD: bool("threeD", pitch > 1), lastPhoto: base("lastPhoto") == .TOPO ? .LINZ : base("lastPhoto"),
@@ -102,7 +103,7 @@ final class MapSettings {
         prefs.set(after.base.rawValue, forKey: "base")
         for (k, v) in [("natural", after.natural), ("names", after.names), ("peaks", after.peaks), ("roads", after.roads), ("tracks", after.tracks),
                        ("huts", after.huts), ("contours", after.contours), ("hunting", after.hunting), ("teAraroa", after.teAraroa),
-                       ("borders", after.borders), ("hillshade", after.hillshade), ("threeD", after.threeD),
+                       ("imageryBorders", after.borders), ("hillshade", after.hillshade), ("threeD", after.threeD),
                        ("waypoints", after.waypoints)] { prefs.set(v, forKey: k) }
         prefs.removeObject(forKey: "slope"); prefs.removeObject(forKey: "avalanche")
         prefs.set(after.topoSwitch, forKey: "topoSwitch")

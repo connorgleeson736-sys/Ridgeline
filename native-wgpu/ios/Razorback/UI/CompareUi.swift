@@ -121,10 +121,6 @@ final class CompareChartView: UIView {
     func set(_ value: [Series]) { series = value; if zoomed && v1 > total { v0 = 0; v1 = 0 }; setNeedsDisplay() }
     private func distanceAt(_ px: CGFloat) -> Double { lo + Double(((px - left) / (right - left)).coerceIn(0, 1)) * (hi - lo) }
     private func base(_ s: Series) -> Double { align ? (s.samples.first { $0.height != nil }?.height ?? 0) : 0 }
-    private func step(_ range: Double, _ n: Int) -> Double {
-        let raw = range / Double(n), p = pow(10, floor(log10(max(1e-9, raw)))), f = raw / p
-        return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p
-    }
     private func heightAt(_ s: [NativeGeo.ProfilePoint], _ d: Double) -> Double? {
         guard let first = s.first, let last = s.last, d >= first.distance, d <= last.distance else { return nil }
         return NativeGeo.profileAt(s, d)?.height
@@ -148,7 +144,7 @@ final class CompareChartView: UIView {
         var low0 = Double.greatestFiniteMagnitude, high0 = -Double.greatestFiniteMagnitude
         for s in shown { let o = base(s); for p in s.samples { guard let h = p.height, p.distance >= lo, p.distance <= hi else { continue }; low0 = min(low0, h - o); high0 = max(high0, h - o) } }
         if low0 > high0 { low0 = 0; high0 = 1 }
-        let pad = max(15, (high0 - low0) * 0.06), low = low0 - pad, high = high0 + pad, hStep = step(high - low, 4)
+        let pad = max(15, (high0 - low0) * 0.06), low = low0 - pad, high = high0 + pad, hStep = Axis.step(high - low, 4)
         func x(_ d: Double) -> CGFloat { left + CGFloat((d - lo) / max(1e-6, hi - lo)) * (right - left) }
         func y(_ h: Double) -> CGFloat { bottom - CGFloat((h - low) / (high - low)) * (bottom - top) }
         // Grid and axes.
@@ -159,10 +155,10 @@ final class CompareChartView: UIView {
             put((align && h > 0.5 ? "+" : "") + CompareStore.comma(h), 10, NativeUi.muted, left - 6, yy, .right); h += hStep
         }
         c.restoreGState()
-        let dStep = step(hi - lo, max(2, min(5, Int((right - left) / 70))))
+        let dStep = Axis.step(hi - lo, max(2, min(5, Int((right - left) / 70))))
         var d = ceil(lo / dStep) * dStep
         while d <= hi + 1e-6 {
-            let label = km ? String(format: dStep >= 1000 ? "%.0f" : dStep.truncatingRemainder(dividingBy: 100) == 0 ? "%.1f" : "%.2f", d / 1000) : "\(Int(d.rounded()))"
+            let label = km ? Axis.kilometres(d, dStep) : "\(Int(d.rounded()))"
             put(label, 10, NativeUi.muted, x(d), bottom + 12, .center); d += dStep
         }
         NativeUi.rgb(167, 178, 168).setStroke(); c.setLineWidth(0.7)
@@ -467,13 +463,17 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         let work = DispatchWorkItem { [weak self] in self?.runSearch() }; searchWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
+    private var searching = false
     private func runSearch() {
         let q = query.trimmingCharacters(in: .whitespaces)
-        if q.isEmpty { hits = []; showHits(); return }
+        if q.isEmpty { hits = []; searching = false; showHits(); return }
+        // Until it answers: only when it takes a moment, so a quick search does not flicker.
+        searching = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in guard let self = self, self.showing, self.searching, self.query.trimmingCharacters(in: .whitespaces) == q else { return }; self.hits = []; self.showHits() }
         let pose = terrain.pose, near = Coordinate(pose.longitude, pose.latitude), routes = savedRoutes(), search = self.search
         searchQueue.async { [weak self] in
             let found = search(q, near, routes)
-            DispatchQueue.main.async { guard let self = self, self.showing, self.query.trimmingCharacters(in: .whitespaces) == q else { return }; self.hits = found; self.showHits() }
+            DispatchQueue.main.async { guard let self = self, self.showing, self.query.trimmingCharacters(in: .whitespaces) == q else { return }; self.searching = false; self.hits = found; self.showHits() }
         }
     }
     /// The results under the box: each with + Add (Adding… while its line is read, ✓ Added once in).
@@ -484,7 +484,7 @@ final class ComparePanel: NSObject, UITextFieldDelegate, UIGestureRecognizerDele
         results.isHidden = false; placeField(); results.superview?.bringSubviewToFront(results)
         results.layer.borderColor = NativeUi.line.resolvedColor(with: root.traitCollection).cgColor
         if hits.isEmpty {
-            let none = NativeUi.text("No walks, Te Araroa sections or saved routes match", 12.5, color: NativeUi.muted)
+            let none = NativeUi.text(searching ? "Searching…" : "No walks, Te Araroa sections or saved routes match", 12.5, color: NativeUi.muted)
             let wrap = UIView(); wrap.pin(none, top: 10, leading: 12, bottom: 10, trailing: 12); results.addArrangedSubview(wrap); return
         }
         let list = CompareStore.items()

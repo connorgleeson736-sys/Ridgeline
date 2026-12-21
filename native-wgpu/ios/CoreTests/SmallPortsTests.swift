@@ -14,14 +14,25 @@ final class GpxCodecTests: XCTestCase {
         let result = try GpxCodec.decode(try GpxCodec.encode(name, points), "ignored.gpx")
         XCTAssertEqual(name, result.name); XCTAssertEqual(points, result.points)
     }
-    func testRejectsSeparateSegmentsOversizeInvalidAndForeignCoordinates() {
+    func testRejectsOversizeInvalidAndForeignCoordinates() {
         func reject(_ body: String) { XCTAssertThrowsError(try GpxCodec.decode(Data(body.utf8), "route.gpx"), body) }
         reject("<gpx><trk><trkseg/><trkseg/></trk></gpx>"); reject("<gpx><rte/><rte/></gpx>")
         reject("<gpx><trkpt lat='-43'/><trkpt lon='170' lat='-43'/></gpx>")
         reject("<gpx><trkpt lon='NaN' lat='-43'/><trkpt lon='170' lat='-43'/></gpx>")
         reject("<gpx><trkpt lon='160' lat='-43'/><trkpt lon='170' lat='-43'/></gpx>")
         reject("<!DOCTYPE gpx [<!ENTITY e SYSTEM 'file:///nonexistent'>]><gpx>&e;</gpx>")
-        XCTAssertThrowsError(try GpxCodec.decode(Data(count: 2 * 1024 * 1024 + 1), "big.gpx"))
+        XCTAssertThrowsError(try GpxCodec.decode(Data(count: GpxCodec.MAX_BYTES + 1), "big.gpx"))
+    }
+    func testSegmentsAndTracksAreJoinedAndForeignPointsLeftOut() throws {
+        let xml = "<gpx><metadata><name>File</name></metadata><wpt lon='170' lat='-43'><name>Hut</name></wpt><trk><name>Day 1</name><trkseg><trkpt lon='0' lat='0'/><trkpt lon='170.1' lat='-43.6'/></trkseg><trkseg><trkpt lon='170.2' lat='-43.6'/></trkseg></trk><trk><name>Day 2</name><trkseg><trkpt lon='170.3' lat='-43.6'/></trkseg></trk></gpx>"
+        let r = try GpxCodec.decode(Data(xml.utf8), "x.gpx")
+        XCTAssertEqual("Day 1", r.name); XCTAssertEqual([170.1, 170.2, 170.3], r.points.map { $0.longitude })
+    }
+    func testALongTrackIsThinned() throws {
+        var xml = "<gpx><trk><trkseg>"
+        for i in 0..<20_000 { let t = Double(i); xml += "<trkpt lon='\(170.0 + t * 0.00001)' lat='\(-43.6 + 0.002 * sin(t / 40))'><ele>1</ele></trkpt>" }
+        let r = try GpxCodec.decode(Data((xml + "</trkseg></trk></gpx>").utf8), "Long.gpx")
+        XCTAssertEqual("Long", r.name); XCTAssertTrue((500...2000).contains(r.points.count), "\(r.points.count)")
     }
     func testRouteAndWaypointFallbackNamespaces() throws {
         for tag in ["rtept", "wpt"] {

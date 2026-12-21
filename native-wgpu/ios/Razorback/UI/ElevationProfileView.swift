@@ -102,8 +102,9 @@ final class ElevationProfileView: UIView {
         var hs = visible.filter { $0.distance >= lo && $0.distance <= hi }.compactMap { $0.height }
         if hs.isEmpty { hs = visible.compactMap { $0.height } }
         let mn = hs.min() ?? 0, mx = hs.max() ?? 1
-        let pad = max(15.0, (mx - mn) * 0.08)
-        low = floor((mn - pad) / 10) * 10; high = ceil((mx + pad) / 10) * 10
+        // Round heights (0, 500, 1,000), the graph starting and ending on one.
+        let pad = max(15.0, (mx - mn) * 0.08), hStep = Axis.step(mx - mn + 2 * pad, 3)
+        low = floor((mn - pad) / hStep) * hStep; high = ceil((mx + pad) / hStep) * hStep
         if high <= low { high = low + 30 }
         let line = UIBezierPath(), fill = UIBezierPath()
         var pen = false, lastX: CGFloat = 0
@@ -126,16 +127,16 @@ final class ElevationProfileView: UIView {
             draw(label(total >= 1000 ? "Distance (km)" : "Distance (m)", 10, NativeUi.muted), x: (left + right) / 2, baseline: bounds.height - 3, align: .center)
             if !measured { draw(label(message, 12, NativeUi.muted), x: bounds.width / 2, baseline: bounds.height / 2, align: .center); return }
             c.setLineWidth(0.7); c.setLineDash(phase: 0, lengths: [3, 4]); c.setStrokeColor(NativeUi.line.cgColor)
-            for i in 0...2 {
-                let h = low + (high - low) * Double(i) / 2, yy = y(h)
+            for h in Axis.ticks(low, high, max(1, Int(((high - low) / hStep).rounded()))) {
+                let yy = y(h)
                 c.move(to: CGPoint(x: left, y: yy)); c.addLine(to: CGPoint(x: right, y: yy)); c.strokePath()
                 draw(label(ElevationProfileView.grouped(Int(h.rounded())), 10, NativeUi.muted), x: left - 6, baseline: yy + 3.5, align: .right)
             }
             c.setLineDash(phase: 0, lengths: [])
             let span = hi - lo
-            for i in 0...2 {
-                let d = lo + span * Double(i) / 2
-                let text = total >= 1000 ? String(format: span >= 20000 ? "%.0f" : span >= 2000 ? "%.1f" : "%.2f", d / 1000) : String(Int(d.rounded()))
+            let dStep = Axis.step(span, max(2, min(5, Int((right - left) / 70))))
+            for d in span > 0 ? Axis.ticks(lo, hi, max(1, Int((span / dStep).rounded()))) : [] {
+                let text = total >= 1000 ? Axis.kilometres(d, dStep) : String(Int(d.rounded()))
                 draw(label(text, 10, NativeUi.muted), x: x(d), baseline: bottom + 16, align: .center)
             }
             c.setStrokeColor(NativeUi.rgb(167, 178, 168).cgColor)
@@ -219,7 +220,7 @@ final class ElevationProfileView: UIView {
             let grade = index.grade(p.distance)
             lines = [(p.height.map { ElevationProfileView.grouped(Int($0.rounded())) + " m" } ?? "Elevation unavailable", NativeUi.ink),
                      (ElevationProfileView.distance(p.distance) + " from start", NativeUi.muted),
-                     (grade.map { "Grade " + ($0 > 0 ? "+" : "") + String(format: "%.1f%%", $0) } ?? "Grade unavailable", NativeUi.muted)]
+                     (grade.map { "Grade " + { (n: Int) in (n > 0 ? "+" : n < 0 ? "−" : "") + "\(abs(n))%" }(Int($0.rounded())) } ?? "Grade unavailable", NativeUi.muted)]
         }
         let texts = lines.map { label($0.0, 11, $0.1) }
         let w = (texts.map { $0.size().width }.max() ?? 0) + 16, line: CGFloat = 15, h = CGFloat(lines.count) * line + 8

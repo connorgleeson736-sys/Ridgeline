@@ -52,6 +52,9 @@ extension TileLoader {
         /// Stored files joining this region without being written again.
         private var joined: [String] = []
         private let lock = NSLock()
+        private var unwritten = false
+        /// Files could not be written: the phone's storage is full.
+        var full: Bool { lock.lock(); defer { lock.unlock() }; return unwritten }
         init(_ region: String, _ store: OfflineStore) { self.region = region; self.store = store }
         /// From the download thread and its prefetch thread.
         func add(_ url: String, _ body: Data) {
@@ -70,11 +73,15 @@ extension TileLoader {
         }
         func flush() {
             lock.lock(); let out = rows, keys = joined; rows.removeAll(); joined.removeAll(); lock.unlock()
-            store.join(region, store.keysOf(keys)); store.keepAll(region, out)
+            store.join(region, store.keysOf(keys))
+            if !store.keepAll(region, out) { lock.lock(); unwritten = true; lock.unlock() }
             // Written: read from the store from now on.
             lock.lock(); for (url, _) in out { pending[url] = nil }; lock.unlock()
         }
     }
+    /// Map tiles that could not be had, tried twice.
+    struct MissingTiles: Error { let count: Int }
+    struct StorageFull: Error {}
     struct DownloadError: Error, CustomStringConvertible { let description: String }
     /// Files and size of a region download (typical tile sizes: an estimate).
     struct RegionEstimate { let images: Int; let files: Int; let mib: Double }
@@ -200,6 +207,8 @@ extension TileLoader {
         let state = downloadState
         state.start()
         downloadRegionId = resume
+        // Kept going, with its progress on the Lock Screen, when the phone is locked or the app left.
+        DownloadKeeper.begin(TileLoader.stripUnsaved(name))
         downloadQueue.async { [weak self] in
             guard let self = self else { return }
             let region = resume.map { self.offline.reopen($0) } ?? self.offline.begin(name, OfflineStore.Metadata(bounds: bounds, zoom: detail, basemap: base.rawValue, overlays: labels != nil ? overlays : includeTopo, cells: encoded,
@@ -210,7 +219,10 @@ extension TileLoader {
             let batch = RegionBatch(region, self.offline)
             Thread.current.threadDictionary[TileLoader.REGION] = batch
             var demDone = Set<TileId>()
-            func active() throws { if state.cancelled { throw DownloadError(description: "Download cancelled") } }
+            func active() throws {
+                if state.cancelled { throw DownloadError(description: "Download cancelled") }
+                if batch.full { throw StorageFull() }
+            }
             func get(_ url: String) throws -> Data {
                 try active()
                 let (data, status) = try self.fetch(URL(string: url)!)
@@ -223,13 +235,37 @@ extension TileLoader {
                 var pixels: [Float]?
                 do { pixels = try self.demPixelsOf(try get(self.linz("elevation", id, "png").absoluteString)) }
                 catch let e as HttpError where e.status == 404 && id.z > 0 { pixels = nil }
+                catch { demDone.remove(id); throw error }
                 if (pixels == nil || pixels!.contains { !$0.isFinite }) && id.z > 0 { try dem(TileId(id.z - 1, id.x / 2, id.y / 2)) }
             }
-            func say(_ text: String) { DispatchQueue.main.async { progress(text) } }
+            var stageText = ""
+            func say(_ text: String, _ note: String, _ fraction: Double?) { DispatchQueue.main.async { progress(text); DownloadKeeper.progress(note, fraction) } }
             // Each stage counts up in the bar: "Huts and pages · 3 / 12", "DOC tracks · 40 / 140", "Map · 1,240 / 5,600".
-            func stage(_ name: String, _ done: Int, _ total: Int) { say("\(name) · \(TileLoader.grouped(done)) / \(TileLoader.grouped(max(total, 1)))") }
+            func stage(_ name: String, _ done: Int, _ total: Int) {
+                stageText = "\(name) · \(TileLoader.grouped(done)) / \(TileLoader.grouped(max(total, 1)))"
+                let f = name == "Map" ? Double(done) / Double(max(total, 1)) : nil
+                say(stageText, f.map { "\(Int($0 * 100))%" } ?? name, f)
+            }
+            /// [work], tried again while its failure may pass (no signal, a busy server): the
+            /// download waits rather than ends. [again] runs before each new try.
+            func patient<T>(_ most: Int = 100, again: () -> Void = {}, _ work: () throws -> T) throws -> T {
+                var tries = 0
+                while true {
+                    do { return try work() } catch {
+                        try active()
+                        let status = (error as? HttpError)?.status
+                        guard tries < most, let wait = DownloadRetry.wait(status: status, network: (error as NSError).domain == NSURLErrorDomain, tries) else { throw error }
+                        tries += 1
+                        let why = status != nil ? "Map server busy, trying again" : "Waiting for a connection"
+                        if tries > 1 || wait > 4 { say(stageText.isEmpty ? why : "\(stageText) · \(why)", why, nil) }
+                        let until = Date().addingTimeInterval(wait)
+                        while Date() < until { try active(); Thread.sleep(forTimeInterval: 0.25) }
+                        again()
+                    }
+                }
+            }
             var savedPercent = -1
-            var status = "Ready"
+            var status = "Ready", full = false
             let prefetchQueue = DispatchQueue(label: "RazorbackRegionPrefetch", qos: .utility, attributes: .concurrent)
             let prefetching = DispatchGroup()
             do {
@@ -245,7 +281,7 @@ extension TileLoader {
                             if parts.count == 2 { stage("Huts and pages", parts[0], parts[1]) }
                             return nil
                         }
-                        do { return try get(url) } catch { if state.cancelled { stop = error }; return nil }
+                        do { return try patient(3) { try get(url) } } catch { if state.cancelled || error is StorageFull { stop = error }; return nil }
                     }
                     if let s = stop { throw s }
                 }
@@ -255,7 +291,7 @@ extension TileLoader {
                 // 30 x 40 km, so every walk touching them was saved before, up to 200, often most
                 // of them outside the area); their files are fetched eight walks at a time.
                 stage("DOC tracks", 0, 1)
-                func keep(_ url: String) throws -> Data? { do { return try get(url) } catch { if state.cancelled { throw error }; return nil } }
+                func keep(_ url: String) throws -> Data? { do { return try patient(3) { try get(url) } } catch { try active(); return nil } }
                 let infos = try keep(DocWalks.listUrl()).map { DocWalks.parseList(String(decoding: $0, as: UTF8.self)) } ?? [:]
                 var guids: [String] = [], seenGuid = Set<String>()
                 let dataTiles = DocWalks.dataTiles(bounds.west, bounds.south, bounds.east, bounds.north, painted)
@@ -294,7 +330,7 @@ extension TileLoader {
                         try active(); _ = try? get(self.linz("elevation", t, "png").absoluteString)
                     }
                 } }
-                var index = 0, waits = 0
+                var missed: [TileId] = [], inRow = 0
                 // Every file of this tile and the next is fetched at once (OfflinePrefetch.kt):
                 // imagery of each map, labels, NZ Topo and the elevation around it, each on its own
                 // thread within the same pace. The tile's own steps below then find them stored or
@@ -302,7 +338,7 @@ extension TileLoader {
                 // a tile). A tile's files are waited for before its steps; none is fetched twice.
                 var warmed: [Int: DispatchGroup] = [:]
                 var warmedDem = Set<TileId>()
-                func warm(_ i: Int) {
+                func warm(_ tiles: [TileId], _ i: Int) {
                     if warmed[i] != nil || i >= tiles.count || state.cancelled { return }
                     let t = tiles[i], group = DispatchGroup()
                     warmed[i] = group
@@ -326,36 +362,45 @@ extension TileLoader {
                         }
                     }
                 }
-                while index < tiles.count {
+                func forget() { prefetching.wait(); warmed.removeAll(); warmedDem.removeAll() }
+                func save(_ tiles: [TileId], _ index: Int) throws {
                     let id = tiles[index]
                     try active()
-                    warm(index); warm(index + 1)
+                    warm(tiles, index); warm(tiles, index + 1)
                     warmed[index]?.wait()
                     warmed[index - 1] = nil
-                    do {
-                        _ = try downloadImagery.loadRgba(id.z, id.x, id.y)
-                        for more in extras { _ = try more.loadRgba(id.z, id.x, id.y) }
-                        if overlays && id.z >= 7 && id.z <= 15 { do { _ = try get(self.vectorUrl(id.z, id.x, id.y)) } catch let e as HttpError where e.status == 404 {} }
-                        if topoRaster && id.z <= TOPO_MAX_ZOOM { do { _ = try get(topoUrl(id)) } catch let e as HttpError where e.status == 404 {} }
-                        let dz = min(id.z, 18), f = 1 << (id.z - dz), n = 1 << dz
-                        if base != .TOPO { for dy in -1...1 { for dx in -1...1 {
-                            try dem(TileId(dz, ((id.x / f + dx) % n + n) % n, (id.y / f + dy).coerceIn(0, n - 1)))
-                        } } }
-                        if index % 5 == 0 || index == tiles.count - 1 { stage("Map", index + 1, tiles.count) }
-                        // How far it got, kept with the region (a stopped or interrupted download shows it).
-                        let percent = (index + 1) * 100 / tiles.count
-                        if percent > savedPercent && percent < 100 { savedPercent = percent; self.offline.status(region, "Downloading · \(percent)%") }
-                        index += 1; waits = 0
-                    } catch let e as HttpError where e.status == 429 && waits < 6 {
-                        // The map server says too many requests: wait and retry this tile.
-                        let seconds = min(300, 30 << waits); waits += 1
-                        say("paused by the map server · resuming in \(seconds) s")
-                        let until = Date().addingTimeInterval(Double(seconds))
-                        while Date() < until { try active(); Thread.sleep(forTimeInterval: 0.5) }
-                    }
+                    _ = try downloadImagery.loadRgba(id.z, id.x, id.y)
+                    for more in extras { _ = try more.loadRgba(id.z, id.x, id.y) }
+                    if overlays && id.z >= 7 && id.z <= 15 { do { _ = try get(self.vectorUrl(id.z, id.x, id.y)) } catch let e as HttpError where e.status == 404 {} }
+                    if topoRaster && id.z <= TOPO_MAX_ZOOM { do { _ = try get(topoUrl(id)) } catch let e as HttpError where e.status == 404 {} }
+                    let dz = min(id.z, 18), f = 1 << (id.z - dz), n = 1 << dz
+                    if base != .TOPO { for dy in -1...1 { for dx in -1...1 {
+                        try dem(TileId(dz, ((id.x / f + dx) % n + n) % n, (id.y / f + dy).coerceIn(0, n - 1)))
+                    } } }
                 }
+                for index in tiles.indices {
+                    // One tile that cannot be had does not end the download: it is tried once more at
+                    // the end. A dozen in a row is the source itself gone.
+                    do { try patient(again: forget) { try save(tiles, index) }; inRow = 0 }
+                    catch { try active(); inRow += 1; if inRow >= 12 { throw error }; missed.append(tiles[index]) }
+                    if index % 5 == 0 || index == tiles.count - 1 { stage("Map", index + 1, tiles.count) }
+                    // How far it got, kept with the region (a stopped or interrupted download shows it).
+                    let percent = (index + 1) * 100 / tiles.count
+                    if percent > savedPercent && percent < 100 { savedPercent = percent; self.offline.status(region, "Downloading · \(percent)%") }
+                }
+                if !missed.isEmpty {
+                    forget()
+                    var lost = 0
+                    for i in missed.indices {
+                        // A tile the source does not have (404) is as complete as it will be.
+                        do { try patient(3, again: forget) { try save(missed, i) } } catch { try active(); if (error as? HttpError)?.status != 404 { lost += 1 } }
+                    }
+                    if lost > 0 { throw MissingTiles(count: lost) }
+                }
+                prefetching.wait(); batch.flush(); try active()
             } catch {
-                status = (state.cancelled ? "Partial · cancelled" : "Partial · source unavailable") + (savedPercent >= 0 ? " · \(savedPercent)%" : "")
+                full = batch.full && !state.cancelled
+                status = (state.cancelled ? "Partial · cancelled" : full ? "Partial · storage full" : (error as? MissingTiles).map { "Partial · \($0.count) tiles missing" } ?? "Partial · source unavailable") + (savedPercent >= 0 ? " · \(savedPercent)%" : "")
                 NSLog("Razorback: region download stopped: %@", "\(error)")
             }
             prefetching.wait()
@@ -374,10 +419,10 @@ extension TileLoader {
             // copy says what it is (Resume finishes it).
             else if status != "Ready", let old = replaces, old != region { self.offline.rename(region, TileLoader.stripUnsaved(name) + TileLoader.UNSAVED) }
             Thread.current.threadDictionary[TileLoader.REGION] = nil
-            let outcome = status == "Ready" ? "Ready" : state.cancelled ? "cancelled" : "failed"
+            let outcome = status == "Ready" ? "Ready" : state.cancelled ? "cancelled" : full ? "full" : "failed"
             state.finish()
             self.refreshSavedDetail()
-            DispatchQueue.main.async { self.lastDownloadOutcome = outcome; done() }
+            DispatchQueue.main.async { self.lastDownloadOutcome = outcome; DownloadKeeper.end(outcome == "Ready"); done() }
         }
     }
     static func grouped(_ n: Int) -> String {

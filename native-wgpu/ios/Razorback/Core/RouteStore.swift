@@ -45,8 +45,10 @@ enum RouteBlob {
 struct RouteSummary: Equatable { let id: String, name: String, pointCount: Int, lengthMeters: Double, updatedMillis: Int64 }
 /// [shape]: per point, true for a point along a followed track (no waypoint dot); empty for none.
 struct SavedRoute: Equatable { let summary: RouteSummary; let points: [Coordinate]; var shape: [Bool] = [] }
+/// Saved routes at most (each is up to 2,000 points, about 30 kB).
+let ROUTE_LIMIT = 500
 struct RouteLimitError: Error, LocalizedError, CustomStringConvertible {
-    var description: String { "50 route limit. Delete a route or export GPX to keep this route." }
+    var description: String { "You have \(ROUTE_LIMIT) saved routes, the most the app keeps. Delete one to save another." }
     var errorDescription: String? { description }
 }
 /// Saved routes (RouteDatabase on Android: SQLite; on iOS the app's RouteDatabase).
@@ -167,7 +169,7 @@ final class RouteController {
             } catch let e {
                 self.post {
                     if generation != self.epoch { return }
-                    if version == self.saveRevision { self.status = .error; self.error = e is RouteLimitError ? "\(e)" : "Not saved. Export GPX to keep this route." }
+                    if version == self.saveRevision { self.status = .error; self.error = e is RouteLimitError ? "\(e)" : "Not saved. The phone's storage may be full." }
                     if after != nil { self.busy = false }
                     self.emit(.save)
                 }
@@ -208,15 +210,30 @@ final class RouteController {
         if closed { return }
         io.async { [storage] in let route = (try? storage.load(key)) ?? nil; self.post { callback(route) } }
     }
-    func importRoute(_ route: GpxCodec.Imported) { navigate { self.reset(route.points, route.name, nil, false); self.dirty = true; self.emit(.opened); self.save(0) } }
-    /// A recorded track saved as a route: its points follow the line (no waypoint dots) except the ends.
-    /// Fixes outside New Zealand (a phone's first stale fix, say) are left out: a route holds
-    /// NZ points only. False (nothing saved) when fewer than two are left.
-    @discardableResult func importTrack(_ name: String, _ track: [Coordinate]) -> Bool {
+    private static let LINE_POINTS = 60
+    /// Points along a line, with waypoints at its ends only.
+    private static func lineShape(_ n: Int) -> [Bool] { (0..<n).map { $0 != 0 && $0 != n - 1 } }
+    /// A long file or track is a line with its ends as waypoints; a short one keeps every point.
+    func importRoute(_ route: GpxCodec.Imported) {
+        let shape = route.points.count > RouteController.LINE_POINTS ? RouteController.lineShape(route.points.count) : []
+        navigate { self.reset(route.points, route.name, nil, false, shape); self.dirty = true; self.emit(.opened); self.save(0) }
+    }
+    /// A recorded track as a saved route: drawn as a line (no dot at every fix), its ends as
+    /// waypoints. Fixes outside New Zealand (a phone's first stale fix, say) are left out.
+    /// Stored in its own row ([key]), whatever is open or being saved; [done] hears once it is in
+    /// the database (its line, nil) or could not be put there (nil, why), and only then may the
+    /// recording be let go.
+    func importTrack(_ key: String, _ title: String, _ track: [Coordinate], _ done: @escaping ([Coordinate]?, String?) -> Void) {
+        if closed { return }
         let points = DocTracks.simplify(track.filter { $0.inNewZealand() })
-        if points.count < 2 { return false }
-        navigate { self.reset(points, name, nil, false, points.indices.map { $0 != 0 && $0 != points.count - 1 }); self.dirty = true; self.emit(.opened); self.save(0) }
-        return true
+        if points.count < 2 { done(nil, track.count < 2 ? "Too short to save: no distance recorded yet." : "The recording has no points in New Zealand."); return }
+        io.async { [storage] in
+            do {
+                _ = try storage.save(key, title, points, now: currentMillis(), shape: RouteController.lineShape(points.count))
+                let rows = try storage.summaries()
+                self.post { self.records = rows; self.loaded = true; done(points, nil); self.emit(.list); self.open(key) }
+            } catch { self.post { done(nil, error is RouteLimitError ? "\(error)" : "The phone could not store it. Its storage may be full.") } }
+        }
     }
     func rename(_ key: String, _ value: String) throws {
         let title = value.ktrim
@@ -251,7 +268,7 @@ final class RouteController {
     }
     func combine(_ selection: [(String, Bool)]) {
         navigate {
-            if self.records.count >= 50 { self.error = "Delete or export an old route before combining (50 route limit)."; self.emit(.view); return }
+            if self.records.count >= ROUTE_LIMIT { self.error = RouteLimitError().description; self.emit(.view); return }
             self.busy = true; self.emit(.view)
             self.io.async { [storage = self.storage] in
                 do {

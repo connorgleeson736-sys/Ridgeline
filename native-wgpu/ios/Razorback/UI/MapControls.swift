@@ -31,8 +31,8 @@ enum MapControls {
         for y: CGFloat in [6, 12, 18] { c.move(to: CGPoint(x: b.minX + 4 * u, y: b.minY + y * u)); c.addLine(to: CGPoint(x: b.minX + 20 * u, y: b.minY + y * u)) }
         c.strokePath()
     }
-    /// Capacitor's locate icon: ring, centre dot and four ticks.
-    static func locateIcon(_ color: @escaping () -> UIColor) -> (CGContext, CGRect) -> Void {
+    /// Capacitor's locate icon: ring, centre dot and four ticks; [filled] while the map follows.
+    static func locateIcon(_ color: @escaping () -> UIColor, filled: @escaping () -> Bool = { false }) -> (CGContext, CGRect) -> Void {
         return { c, b in
             let u = b.width / 24, cx = b.midX, cy = b.midY
             c.setStrokeColor(color().cgColor); c.setFillColor(color().cgColor); c.setLineWidth(2 * u)
@@ -41,7 +41,8 @@ enum MapControls {
                 c.move(to: CGPoint(x: cx + CGFloat(dx) * 7 * u, y: cy + CGFloat(dy) * 7 * u)); c.addLine(to: CGPoint(x: cx + CGFloat(dx) * 11 * u, y: cy + CGFloat(dy) * 11 * u))
             }
             c.strokePath()
-            c.fillEllipse(in: CGRect(x: cx - 3 * u, y: cy - 3 * u, width: 6 * u, height: 6 * u))
+            let d: CGFloat = filled() ? 7 : 3
+            c.fillEllipse(in: CGRect(x: cx - d * u, y: cy - d * u, width: 2 * d * u, height: 2 * d * u))
         }
     }
     /// Two stacked map sheets (the Capacitor layers icon).

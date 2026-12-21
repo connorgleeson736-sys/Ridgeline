@@ -3,7 +3,8 @@ import Foundation
 import FoundationXML
 #endif
 
-/// Current Capacitor GPX semantics: 2MiB, one continuous track/route, 2..2000 NZ points. (GpxCodec.kt)
+/// GPX files (GpxCodec.kt): tracks (every segment and track, joined in order), else routes,
+/// else waypoints. A line of more than a route's 2,000 points is thinned to the points that shape it.
 enum GpxCodec {
     struct Imported: Equatable { let name: String; let points: [Coordinate] }
     struct Failure: Error, CustomStringConvertible, LocalizedError {
@@ -12,54 +13,67 @@ enum GpxCodec {
     }
     private static func require(_ ok: Bool, _ message: String) throws { if !ok { throw Failure(description: message) } }
 
-    /// The elements by local name (any namespace), in document order, with their
-    /// attributes, and each one's text (textContent).
+    static let MAX_BYTES = 25 * 1024 * 1024, MAX_POINTS = 250_000
+
+    /// Reads the file as it goes past.
     private final class Reader: NSObject, XMLParserDelegate {
-        struct Element { let name: String; let attributes: [String: String]; var text = "" }
-        var elements: [Element] = []
-        private var open: [Int] = []
-        func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
-            let local = elementName.split(separator: ":").last.map(String.init) ?? elementName
-            open.append(elements.count)
-            elements.append(Element(name: local, attributes: attributeDict))
+        var track: [Coordinate] = [], route: [Coordinate] = [], waypoints: [Coordinate] = []
+        var name: String?, problem: String?
+        private var nameRank = 0, rank = 0
+        private var path: [String] = [], text: String?
+        private func tag(_ name: String) -> String { name.contains(":") ? name.split(separator: ":").last.map(String.init) ?? name : name }
+        func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes a: [String: String] = [:]) {
+            let tag = self.tag(elementName), parent = path.last
+            path.append(tag)
+            let list: ReferenceWritableKeyPath<Reader, [Coordinate]>
+            switch tag {
+            case "trkpt": list = \.track
+            case "rtept": list = \.route
+            case "wpt": list = \.waypoints
+            case "name":
+                // The track's own name first, then the file's; never a waypoint's.
+                rank = parent == "trk" || parent == "rte" ? 2 : parent == "metadata" || parent == "gpx" ? 1 : 0
+                if rank > nameRank { text = "" }
+                return
+            default: return
+            }
+            guard let lon = a["lon"].flatMap({ GpxCodec.number($0.ktrim) }), let lat = a["lat"].flatMap({ GpxCodec.number($0.ktrim) }), let c = Coordinate.valid(lon, lat) else {
+                problem = "The GPX contains invalid coordinates."; parser.abortParsing(); return
+            }
+            if self[keyPath: list].count >= GpxCodec.MAX_POINTS { problem = "This GPX has more than 250,000 points."; parser.abortParsing(); return }
+            self[keyPath: list].append(c)
         }
-        func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) { _ = open.popLast() }
-        func parser(_ parser: XMLParser, foundCharacters string: String) { for i in open { elements[i].text += string } }
-        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) { let s = String(decoding: CDATABlock, as: UTF8.self); for i in open { elements[i].text += s } }
+        func parser(_ parser: XMLParser, foundCharacters string: String) { if let t = text, t.count < 500 { text = t + string } }
+        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) { if let t = text, t.count < 500 { text = t + String(decoding: CDATABlock, as: UTF8.self) } }
+        func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+            _ = path.popLast()
+            if tag(elementName) == "name", let t = text { let n = t.ktrim; if !n.isEmpty { name = n; nameRank = rank }; text = nil }
+        }
     }
 
     static func decode(_ bytes: Data, _ fileName: String) throws -> Imported {
-        try require(bytes.count <= 2 * 1024 * 1024, "Choose a GPX file smaller than 2 MB.")
+        try require(bytes.count <= MAX_BYTES, "Choose a GPX file smaller than 25 MB.")
         // GPX does not require DTDs/entities; block declarations before parsing,
         // including UTF16 input, and forbid external resolution.
-        let probe = String(bytes.filter { $0 != 0 }.map { Character(UnicodeScalar($0)) })
+        let probe = String(decoding: bytes.prefix(65536).filter { $0 != 0 }, as: UTF8.self)
         try require(!probe.contains("<!DOCTYPE") && !probe.contains("<!ENTITY"), "GPX document declarations are not supported.")
         let parser = XMLParser(data: bytes)
         parser.shouldProcessNamespaces = true
         parser.shouldResolveExternalEntities = false
         let reader = Reader()
         parser.delegate = reader
-        guard parser.parse() else { throw Failure(description: "This GPX file could not be read.") }
-        func find(_ tag: String) -> [Reader.Element] { reader.elements.filter { $0.name == tag } }
-        let segments = find("trkseg")
-        try require(segments.count <= 1, "Import one continuous track segment to avoid connecting separate routes.")
-        try require(segments.count > 0 || find("rte").count <= 1, "Import one route at a time.")
-        var elements = find("trkpt")
-        if elements.isEmpty { elements = find("rtept") }
-        if elements.isEmpty { elements = find("wpt") }
-        try require(elements.count >= 2, "The GPX needs at least two points.")
-        try require(elements.count <= 2000, "This prototype accepts up to 2,000 GPX points.")
-        var points: [Coordinate] = []
-        for e in elements {
-            guard let lon = e.attributes["lon"].flatMap({ javaParseDouble($0.ktrim) }), let lat = e.attributes["lat"].flatMap({ javaParseDouble($0.ktrim) }),
-                  let c = Coordinate.valid(lon, lat) else { throw Failure(description: "The GPX contains invalid coordinates.") }
-            points.append(c)
-        }
-        try require(points.allSatisfy { $0.inNewZealand() }, "Choose a route on New Zealand’s main islands.")
-        let first = find("name").first?.text ?? ""
-        let name = (first.isEmpty ? JRegex("\\.gpx$", ignoreCase: true).replace(fileName, "") : first).take(80)
-        return Imported(name: name, points: points)
+        let read = parser.parse()
+        if let p = reader.problem { throw Failure(description: p) }
+        try require(read, "This GPX file could not be read.")
+        let all = !reader.track.isEmpty ? reader.track : !reader.route.isEmpty ? reader.route : reader.waypoints
+        try require(all.count >= 2, "The GPX needs at least two points.")
+        let points = all.filter { $0.inNewZealand() }
+        try require(points.count >= 2, "Choose a route on New Zealand’s main islands.")
+        let name = (reader.name ?? JRegex("\\.gpx$", ignoreCase: true).replace(fileName, "")).take(80)
+        return Imported(name: name, points: DocTracks.simplify(points))
     }
+    /// A plain decimal, quickly; anything unusual by Java's rules.
+    private static func number(_ s: String) -> Double? { Double(s).flatMap { $0.isFinite ? $0 : nil } ?? javaParseDouble(s) }
     /// Java's Double.parseDouble for the forms GPX files use (no hex, no NaN/Infinity words other than Java's).
     static func javaParseDouble(_ s: String) -> Double? {
         var t = s
@@ -70,7 +84,7 @@ enum GpxCodec {
         guard JRegex("^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$").matches(t) else { return nil }
         return Double(t)
     }
-    private static func escape(_ value: String) -> String {
+    static func escape(_ value: String) -> String {
         var out = ""
         for c in value {
             switch c { case "<": out += "&lt;"; case ">": out += "&gt;"; case "&": out += "&amp;"; case "\"": out += "&quot;"; case "'": out += "&apos;"; default: out.append(c) }
@@ -81,7 +95,7 @@ enum GpxCodec {
         try require((2...2000).contains(points.count), "A route needs 2 to 2,000 points.")
         let title = escape(name.ktrim.ifEmpty("Mountain route"))
         var s = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"Razorback Maps\" xmlns=\"http://www.topografix.com/GPX/1/1\"><metadata><name>"
-        s += title + "</name><desc>User-drawn sketch. Unverified direct connections between waypoints.</desc></metadata><trk><name>" + title + "</name><trkseg>"
+        s += title + "</name><desc>Planned route.</desc></metadata><trk><name>" + title + "</name><trkseg>"
         for p in points { s += "<trkpt lat=\"\(JavaValue.doubleString(p.latitude))\" lon=\"\(JavaValue.doubleString(p.longitude))\"/>" }
         s += "</trkseg></trk></gpx>"
         return Data(s.utf8)

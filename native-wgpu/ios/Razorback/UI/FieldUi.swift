@@ -627,18 +627,22 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         let summary = "\(FieldGeo.distance(recorder.distance)) · \(FieldGeo.duration(recorder.elapsed())) · \(FieldGeo.height(recorder.ascent)) up"
         Popups.dialog("Save recording", message: summary, view: field, buttons: [
             Popups.Button("Discard", .danger) { [weak self] in
-                Popups.confirm("Discard this recording? It cannot be recovered.", "Discard", danger: true) { _ = self?.recorder.stop(); self?.hide() }
+                Popups.confirm("Discard this recording? It cannot be recovered.", "Discard", danger: true) { self?.recorder.discard(); self?.hide() }
             },
             Popups.Button("Keep recording"),
             Popups.Button("Save", .primary) { [weak self] in
                 guard let self = self else { return }
                 let typed = (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let name = typed.isEmpty ? self.recorder.defaultName() : typed
-                let points = self.recorder.stop().map { $0.point }
-                self.hide()
-                if points.count < 2 { Toast.show(self.terrain, "Too short to save: no distance recorded.") }
-                else if !self.planner.controller.importTrack(name, points) { Toast.show(self.terrain, "Not saved: the recording has no points in New Zealand.") }
-                else { Toast.show(self.terrain, "Saved to your routes", long: false) }
+                // The recording is kept (paused) until its route is stored: nothing is lost if that fails.
+                self.recorder.pause()
+                self.planner.controller.importTrack(self.recorder.routeId(), name, self.recorder.fixes.map { $0.point }) { [weak self] points, problem in
+                    guard let self = self else { return }
+                    if let points = points {
+                        self.recorder.saved(points); if self.mode == .record { self.hide() }
+                        Toast.show(self.terrain, "Saved to your routes", long: false)
+                    } else { Toast.show(self.terrain, "Not saved. \(problem ?? "") Your recording is paused, not lost.") }
+                }
             }])
         DispatchQueue.main.async { field.becomeFirstResponder(); field.selectAll(nil) }
     }
@@ -648,6 +652,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
             if tick == nil {
                 let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                     guard let self = self else { return }
+                    self.recorder.settle()
                     if self.mode == .record { self.fillRecording() }
                     self.updateRecordLabel()
                 }

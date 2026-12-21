@@ -7,10 +7,9 @@ import UIKit
 /// iOS shows the blue location indicator while it records).
 final class Recorder: NSObject, CLLocationManagerDelegate {
     static let shared = Recorder()
-    struct Fix { let point: Coordinate; let altitude: Double?; let time: Int64; let accuracy: Double }
     enum State: String { case IDLE, RECORDING, PAUSED }
     private(set) var state = State.IDLE
-    private(set) var fixes: [Fix] = []
+    private(set) var fixes: [TrackFix] = []
     /// When recording started, and time spent while paused (for the elapsed time).
     private(set) var started: Int64 = 0
     private var pausedAt: Int64 = 0, pausedTotal: Int64 = 0
@@ -22,6 +21,9 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
     /// Ascent counts a climb only once it passes this (GPS heights wander by metres).
     private static let CLIMB_STEP = 4.0
     private var climbBase: Double?
+    /// The next fix is the first after a pause.
+    private var gap = false
+    private var lastFixAt = 0.0
     private var listeners: [(Int, () -> Void)] = []
     private var nextListener = 0
     private let manager = CLLocationManager()
@@ -47,6 +49,9 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
     @discardableResult func listen(_ l: @escaping () -> Void) -> Int { nextListener += 1; listeners.append((nextListener, l)); return nextListener }
     func unlisten(_ id: Int) { listeners.removeAll { $0.0 == id } }
     private func changed() { let ls = listeners.map { $0.1 }; DispatchQueue.main.async { for l in ls { l() } } }
+    /// Nothing from the GPS for a while (it only reports movement): standing still, not still
+    /// going at the last speed.
+    func settle() { if speed > 0 && ProcessInfo.processInfo.systemUptime - lastFixAt > 8 { speed = 0 } }
     func elapsed(_ now: Int64 = Recorder.now()) -> Int64 { state == .IDLE ? 0 : (state == .PAUSED ? pausedAt : now) - started - pausedTotal }
 
     /// A recording the app was closed in the middle of: read back (still paused or recording).
@@ -58,11 +63,7 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
         pausedAt = (prefs.object(forKey: "pausedAt") as? NSNumber)?.int64Value ?? 0
         fixes = []; distance = 0; ascent = 0; descent = 0; climbBase = nil
         if let text = try? String(contentsOf: file, encoding: .utf8) {
-            for line in text.split(separator: "\n") {
-                let v = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-                guard v.count >= 5, let lon = Double(v[0]), let lat = Double(v[1]), let p = Coordinate.valid(lon, lat), let t = Int64(v[3]) else { continue }
-                add(Fix(point: p, altitude: Double(v[2]), time: t, accuracy: Double(v[4]) ?? 0), live: false)
-            }
+            for line in text.split(separator: "\n") { if let f = TrackFix.parse(String(line)) { add(f, live: false) } }
         }
         state = s
         if s == .RECORDING { startUpdates() }
@@ -89,17 +90,24 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
     func start() {
         if state != .IDLE { return }
         fixes = []; distance = 0; ascent = 0; descent = 0; speed = 0; climbBase = nil; accuracy = nil; altitude = nil
-        started = Recorder.now(); pausedTotal = 0; pausedAt = 0; state = .RECORDING
+        started = Recorder.now(); pausedTotal = 0; pausedAt = 0; gap = false; state = .RECORDING
         try? Data().write(to: file); save(); startUpdates(); changed()
     }
     func pause() { if state != .RECORDING { return }; state = .PAUSED; pausedAt = Recorder.now(); speed = 0; save(); stopUpdates(); changed() }
-    func resume() { if state != .PAUSED { return }; pausedTotal += Recorder.now() - pausedAt; state = .RECORDING; climbBase = nil; save(); startUpdates(); changed() }
-    /// Ends the recording: its points (or none), and the file is cleared.
-    func stop() -> [Fix] {
-        let out = fixes
+    func resume() { if state != .PAUSED { return }; pausedTotal += Recorder.now() - pausedAt; state = .RECORDING; climbBase = nil; gap = true; save(); startUpdates(); changed() }
+    /// The id its route is saved under: the same each time saving is tried, so a second try
+    /// never makes a second route.
+    func routeId() -> String { "recording-\(started)" }
+    /// Its route ([points]) is safely stored: the fixes, with their times and heights, are kept
+    /// beside it, and the recording ends.
+    func saved(_ points: [Coordinate]) {
+        TrackLog(started: started, elapsed: elapsed(), fixes: fixes, mark: TrackLog.markOf(points)).write(routeId())
+        discard()
+    }
+    /// Ends the recording and clears its file.
+    func discard() {
         state = .IDLE; fixes = []; distance = 0; ascent = 0; descent = 0; speed = 0
         try? FileManager.default.removeItem(at: file); save(); stopUpdates(); changed()
-        return out
     }
     private func startUpdates() {
         guard authorised() == true else { return }
@@ -114,14 +122,9 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) { for l in locations { location(l) } }
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
     /// A fix; poor ones (over 50 m) and jitter under the accuracy are left out.
-    /// Over a kilometre at more than 250 km/h: no one walked it.
-    static func jump(_ a: Fix, _ b: Fix) -> Bool {
-        let m = FieldGeo.meters(a.point, b.point); if m < 1000 { return false }
-        let s = Double(b.time - a.time) / 1000
-        return s <= 0 || m / s > 70
-    }
     private func location(_ l: CLLocation) {
         if state != .RECORDING { return }
+        lastFixAt = ProcessInfo.processInfo.systemUptime
         let acc = l.horizontalAccuracy >= 0 ? l.horizontalAccuracy : nil
         accuracy = acc
         let alt: Double? = l.verticalAccuracy >= 0 ? l.altitude : nil
@@ -130,25 +133,26 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
         // A cached fix from before the recording (where the phone last was): not part of it.
         if Int64(l.timestamp.timeIntervalSince1970 * 1000) < started - 60_000 { changed(); return }
         guard let p = Coordinate.valid(l.coordinate.longitude, l.coordinate.latitude) else { return }
-        let fix = Fix(point: p, altitude: alt, time: Int64(l.timestamp.timeIntervalSince1970 * 1000), accuracy: acc ?? 0)
+        let fix = TrackFix(point: p, altitude: alt, time: Int64(l.timestamp.timeIntervalSince1970 * 1000), accuracy: acc ?? 0, gap: gap && !fixes.isEmpty)
         let last = fixes.last
-        if let last = last, FieldGeo.meters(last.point, fix.point) < max(3, fix.accuracy * 0.5) { speed = max(0, l.speed); changed(); return }
-        add(fix, live: true)
+        if let last = last, !fix.gap, FieldGeo.meters(last.point, fix.point) < max(3, fix.accuracy * 0.5) { speed = max(0, l.speed); changed(); return }
+        gap = false; add(fix, live: true)
         if l.speed >= 0 { speed = l.speed }
-        else if let last = last, fix.time > last.time { speed = FieldGeo.meters(last.point, fix.point) / (Double(fix.time - last.time) / 1000) }
+        else if let last = last, !fix.gap, fix.time > last.time { speed = FieldGeo.meters(last.point, fix.point) / (Double(fix.time - last.time) / 1000) }
         else { speed = 0 }
-        let line = "\(p.longitude),\(p.latitude),\(alt.map { String($0) } ?? ""),\(fix.time),\(fix.accuracy)\n"
+        let line = fix.line + "\n"
         if let h = try? FileHandle(forWritingTo: file) { h.seekToEndOfFile(); h.write(Data(line.utf8)); h.closeFile() }
         else { try? Data(line.utf8).write(to: file) }
         changed()
     }
-    private func add(_ fix: Fix, live: Bool) {
-        if let last = fixes.last, Recorder.jump(last, fix) {
+    private func add(_ fix: TrackFix, live: Bool) {
+        if let last = fixes.last, TrackLog.jump(last, fix) {
             // An impossible move (a bad first fix, or the GPS finding itself again): not walked.
             // At the start, the fixes before it were the wrong place; later, a gap in the track.
             if fixes.count <= 2 { fixes = []; distance = 0; ascent = 0; descent = 0 }
             climbBase = nil
-        } else if let last = fixes.last { distance += FieldGeo.meters(last.point, fix.point) }
+        } else if fix.gap { climbBase = nil }
+        else if let last = fixes.last { distance += FieldGeo.meters(last.point, fix.point) }
         fixes.append(fix)
         if let h = fix.altitude {
             if let base = climbBase {

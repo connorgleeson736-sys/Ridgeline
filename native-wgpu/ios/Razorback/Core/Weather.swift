@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// A walk's weather, as on the website (src/js/map/weather.js) and the Android app
 /// (Weather.kt): MetService's watches and warnings where its line runs (red, first in its

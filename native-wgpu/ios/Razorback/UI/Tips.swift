@@ -28,7 +28,7 @@ enum Tips {
         let card = UIControl(); card.backgroundColor = NativeUi.ink; card.layer.cornerRadius = 12; card.elevate(12)
         let heading = NativeUi.text(title, 13.5, color: NativeUi.onInk, bold: true)
         let words = NativeUi.text(body, 13, color: NativeUi.onInk)
-        let ok = NativeUi.text("Got it", 13.5, color: NativeUi.rgb(240, 160, 112), bold: true); ok.textAlignment = .right
+        let ok = NativeUi.text("Got it", 13.5, color: NativeUi.tipLink, bold: true); ok.textAlignment = .right
         let stack = UIStackView(arrangedSubviews: [heading, words, ok]); stack.axis = .vertical; stack.isUserInteractionEnabled = false
         stack.setCustomSpacing(2, after: heading); stack.setCustomSpacing(8, after: words)
         card.pin(stack, top: 11, leading: 14, bottom: 11, trailing: 14)
@@ -43,6 +43,8 @@ enum Tips {
         card.alpha = 0; card.transform = CGAffineTransform(translationX: 0, y: 6)
         UIView.animate(withDuration: 0.22) { card.alpha = 1; card.transform = .identity }
     }
+    /// Puts [key]'s tip away if it is the one showing.
+    static func hide(_ key: String) { if showing != nil && showingKey == key { hide() } }
     static func hide() {
         guard let v = showing else { return }
         showing = nil

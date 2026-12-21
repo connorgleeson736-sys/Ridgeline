@@ -125,11 +125,12 @@ final class OfflineStore {
         return id
     }
     /// Downloaded files in one transaction (far fewer commits on slow storage).
-    func keepAll(_ region: String, _ rows: [(String, Data)]) {
-        if rows.isEmpty { return }
+    /// False when they could not be written (the phone's storage is full).
+    @discardableResult func keepAll(_ region: String, _ rows: [(String, Data)]) -> Bool {
+        if rows.isEmpty { return true }
         lock.lock(); defer { lock.unlock() }
-        guard exec("BEGIN IMMEDIATE") else { return }
-        guard let r = prepare("INSERT OR IGNORE INTO resources(key,body) VALUES(?,?)"), let m = prepare("INSERT OR IGNORE INTO membership(region,key) VALUES(?,?)") else { exec("ROLLBACK"); return }
+        guard exec("BEGIN IMMEDIATE") else { return false }
+        guard let r = prepare("INSERT OR IGNORE INTO resources(key,body) VALUES(?,?)"), let m = prepare("INSERT OR IGNORE INTO membership(region,key) VALUES(?,?)") else { exec("ROLLBACK"); return false }
         defer { sqlite3_finalize(r); sqlite3_finalize(m) }
         var ok = true
         for (url, body) in rows {
@@ -139,7 +140,8 @@ final class OfflineStore {
             sqlite3_reset(m); bind(m, 1, region); bind(m, 2, k)
             if sqlite3_step(r) != SQLITE_DONE || sqlite3_step(m) != SQLITE_DONE { ok = false; break }
         }
-        if ok && exec("COMMIT") { resourceState = 1 } else { exec("ROLLBACK") } // Published only once committed.
+        if ok && exec("COMMIT") { resourceState = 1; return true } // Published only once committed.
+        exec("ROLLBACK"); return false
     }
     func keep(_ region: String, _ url: String, _ body: Data) { keepAll(region, [(url, body)]) }
     /// Stored keys of [urls] (as [read] finds them).

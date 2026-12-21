@@ -78,7 +78,7 @@ final class RouteDatabase: RouteStorage {
             }
             if !existing {
                 let c = try prepare("SELECT COUNT(*) FROM routes"); defer { sqlite3_finalize(c) }
-                if sqlite3_step(c) == SQLITE_ROW && sqlite3_column_int(c, 0) >= 50 { throw RouteLimitError() }
+                if sqlite3_step(c) == SQLITE_ROW && sqlite3_column_int(c, 0) >= Int32(ROUTE_LIMIT) { throw RouteLimitError() }
             }
             let key = id ?? UUID().uuidString.lowercased()
             let length = NativeGeo.length(points)
@@ -112,7 +112,9 @@ final class RouteDatabase: RouteStorage {
         lock.lock(); defer { lock.unlock() }
         let s = try prepare("DELETE FROM routes WHERE id=?"); defer { sqlite3_finalize(s) }
         sqlite3_bind_text(s, 1, id, -1, RouteDatabase.TRANSIENT)
-        return sqlite3_step(s) == SQLITE_DONE && sqlite3_changes(db) == 1
+        guard sqlite3_step(s) == SQLITE_DONE && sqlite3_changes(db) == 1 else { return false }
+        try? FileManager.default.removeItem(at: TrackLog.file(id))
+        return true
     }
     func close() { lock.lock(); defer { lock.unlock() }; if db != nil { sqlite3_close(db); db = nil } }
     deinit { close() }

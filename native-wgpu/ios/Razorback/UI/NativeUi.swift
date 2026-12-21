@@ -28,6 +28,8 @@ enum NativeUi {
     static let onInk = dynamic(.white, rgb(22, 23, 26))
     /// Orange text links.
     static let link = dynamic(rgb(194, 51, 31), rgb(240, 103, 90))
+    /// A link on an ink card (tips): the card is pale in the dark theme.
+    static let tipLink = dynamic(rgb(240, 160, 112), rgb(178, 46, 28))
     /// Green text links (DOC alerts, resets).
     static let greenLink = dynamic(rgb(58, 110, 76), rgb(126, 196, 146))
     static let hint = dynamic(rgb(138, 143, 151), rgb(128, 134, 142))
@@ -35,13 +37,18 @@ enum NativeUi {
     /// The drag handle on bottom bars.
     static let grip = dynamic(rgb(141, 145, 152), rgb(110, 115, 123))
 
+    /// The phone's text size (Settings > Display > Text Size), up to a quarter larger: the sheets' rows
+    /// and buttons hold that; the accessibility sizes past it did not fit. Read once at launch.
+    static let textScale: CGFloat = min(1.25, max(1, UIFontMetrics(forTextStyle: .body).scaledValue(for: 100) / 100))
+
     /// Android's typeface, Roboto (bundled in Fonts/, SIL Open Font License), so text measures
     /// and looks as on Android; the system font only if a file is missing.
     static func font(_ size: CGFloat, bold: Bool = false) -> UIFont {
-        UIFont(name: bold ? "Roboto-Bold" : "Roboto-Regular", size: size) ?? .systemFont(ofSize: size, weight: bold ? .bold : .regular)
+        let s = size * textScale
+        return UIFont(name: bold ? "Roboto-Bold" : "Roboto-Regular", size: s) ?? .systemFont(ofSize: s, weight: bold ? .bold : .regular)
     }
     /// Android's Button text: medium weight (its textAppearanceButton), not regular.
-    static func buttonFont(_ size: CGFloat) -> UIFont { UIFont(name: "Roboto-Medium", size: size) ?? .systemFont(ofSize: size, weight: .medium) }
+    static func buttonFont(_ size: CGFloat) -> UIFont { let s = size * textScale; return UIFont(name: "Roboto-Medium", size: s) ?? .systemFont(ofSize: s, weight: .medium) }
     static func text(_ value: String, _ size: CGFloat = 13, color: UIColor = ink, bold: Bool = false) -> UILabel {
         let l = UILabel(); l.text = value; l.font = font(size, bold: bold); l.textColor = color; l.numberOfLines = 0
         return l

@@ -116,10 +116,9 @@ final class TerrainView: UIView {
         let (w, h) = pixelDimensions
         if abs(difference) > 0.001 { gestures.ease(zoom: pose.zoom, bearing: b - difference, Double(w) * 0.5, Double(h) * 0.5 * (1 - CameraMath.shift)) }
     }
-    /// The GPS position dot (nil hides it), applied on the next frame.
+    /// The renderer's own GPS dot, unused now that LocationView draws it (Follow me).
     private var gpsPoint: (Int, Coordinate?) = (0, nil)
     private var appliedGps = -1
-    func locationPoint(_ point: Coordinate?) { if gpsPoint.1 != point { gpsPoint = (gpsPoint.0 + 1, point); requestFrame() } }
     /// Centres the map on [point], at least [minimumZoom] in.
     func goTo(_ point: Coordinate, _ minimumZoom: Double = 4) {
         pose = pose.copy(longitude: point.longitude, latitude: point.latitude, zoom: max(pose.zoom, minimumZoom).coerceIn(4.0, gestures.maxZoom))
@@ -152,7 +151,7 @@ final class TerrainView: UIView {
         let h = Double(pixelDimensions.1)
         let f = h > 0 ? (Double(px) / h).coerceIn(0, 0.7) : 0
         if abs(f - CameraMath.shift) < 1e-4 { return }
-        CameraMath.shift = f; labelPose = nil; markerPose = nil; pinPose = nil; dotPose = nil; cameraChanged = true
+        CameraMath.shift = f; labelPose = nil; markerPose = nil; pinPose = nil; dotPose = nil; mePose = nil; cameraChanged = true
     }
     private var focusAnimation: CADisplayLink?
     private var focusFrom = CameraPose(), focusTo = CameraPose(), focusStart = 0.0
@@ -317,6 +316,25 @@ final class TerrainView: UIView {
         let n = Int(input.withUnsafeMutableBufferPointer { i in output.withUnsafeMutableBufferPointer { o in rl_project(handle, i.baseAddress, i.count, o.baseAddress, o.count) } })
         let r = ByteReader(output)
         onPins(points, (0..<(max(0, min(n, points.count)) * 3)).map { r.float(at: $0 * 4) })
+    }
+    /// Where the phone is, projected the same way (LocationView draws it): x, y (pixels) and
+    /// a visible flag, or empty when location is off.
+    private var mePoint: Coordinate?
+    private var mePose: CameraPose?
+    var onMe: ([Float]) -> Void = { _ in }
+    func me(_ point: Coordinate?) {
+        if point == mePoint { return }
+        mePoint = point; mePose = nil
+        if point == nil { onMe([]) } else { requestFrame() }
+    }
+    private func projectMe(_ pose: CameraPose) {
+        guard let m = mePoint, mePose != pose else { return }
+        mePose = pose
+        var w = ByteWriter(); w.double((m.longitude + 180) / 360); w.double(CameraMath.mercatorY(m.latitude))
+        var input = w.bytes, output = [UInt8](repeating: 0, count: 12)
+        let n = Int(input.withUnsafeMutableBufferPointer { i in output.withUnsafeMutableBufferPointer { o in rl_project(handle, i.baseAddress, i.count, o.baseAddress, o.count) } })
+        let r = ByteReader(output)
+        onMe((0..<(max(0, min(n, 1)) * 3)).map { r.float(at: $0 * 4) })
     }
     /// Press and hold on the map (pixels), when not drawing a route or painting.
     var onLongPress: ((Double, Double) -> Void)?
@@ -526,7 +544,22 @@ final class TerrainView: UIView {
         rl_texture_backend(0) // Automatic (the choice left Advanced)
         handle = rl_create(Unmanaged.passUnretained(metalLayer).toOpaque(), w, h)
         NSLog("Razorback: renderer %lld", handle)
-        if handle != 0 { start() } else { NSLog("Razorback: the renderer could not start") }
+        if handle != 0 { start(); watchLoading() }
+        else { NSLog("Razorback: the renderer could not start"); onStatus("The map could not start. Close the app and open it again.") }
+    }
+    private var watchingLoad = false
+    /// Nothing drawn after a while (no signal, and nothing stored here): says so, rather than
+    /// "Loading map…" for ever. It goes with the first tile, as that note does.
+    private func watchLoading() {
+        if loaded || watchingLoad { return }
+        watchingLoad = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            guard let self = self else { return }
+            self.watchingLoad = false
+            if self.loaded || self.handle == 0 { return }
+            if self.suspended { return }
+            self.onStatus("No connection yet. The map loads once there is signal; downloaded areas show without it.")
+        }
     }
     // ---- The app leaving and returning to the screen ----
     /// The app is not active: no frames (and so no GPU work) until it is again.
@@ -546,6 +579,7 @@ final class TerrainView: UIView {
         suspended = false
         // A frame still on the render queue: the renderer is rebuilt when it finishes.
         if rebuildWanted && !rendering { rebuild() }
+        if handle != 0 { watchLoading() }
         if handle == 0 { setNeedsLayout() }
         requestFrame()
     }
@@ -566,7 +600,7 @@ final class TerrainView: UIView {
         appliedLayers = nil; appliedPlacement = nil; curvePose = nil; labelPose = nil
         labelVisible = nil; labelVisiblePrevious = nil; labelVisibilityRevision = -1
         refusedLines = nil; lineRefusals = 0
-        submittedPose = nil; markerPose = nil; pinPose = nil; dotPose = nil; adaptiveAt = 0
+        submittedPose = nil; markerPose = nil; pinPose = nil; dotPose = nil; mePose = nil; adaptiveAt = 0
         resident.removeAll(); coverageIndex = (ResidentCoverage.Index([]), ResidentCoverage.Index([]))
         residencyGeneration += 1; residencyWanted = false
         focusCoverDirty = true; recenterPending = true
@@ -911,6 +945,9 @@ final class TerrainView: UIView {
             projectMarkers(rendered)
             projectPins(rendered)
             projectDots(rendered)
+            // Ground still loading under the dot lifts it: placed again with each new tile.
+            if result.geometryChanged { mePose = nil }
+            projectMe(rendered)
             // Refined terrain changes the pivot, not the physical eye.
             let shouldRecenter = result.ground.isFinite && result.groundZoom >= 0 && !job.gestureActive && (result.geometryChanged || recenterPending)
             // The detail focus: the ground under the view's centre, measured after frames.

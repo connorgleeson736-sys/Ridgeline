@@ -145,6 +145,9 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         statRow.axis = .horizontal; statRow.distribution = .fillEqually; statRow.spacing = 8; statRow.alignment = .top
         for s in stats { s.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true; statRow.addArrangedSubview(s) }
         sheet.content.addArrangedSubview(statRow)
+        timingRow.axis = .horizontal; timingRow.distribution = .fillEqually; timingRow.spacing = 8; timingRow.alignment = .top; timingRow.isHidden = true
+        for s in timing { s.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true; timingRow.addArrangedSubview(s) }
+        sheet.content.addArrangedSubview(timingRow)
         let chartWrap = UIView(); chartWrap.pin(chart, top: 4, leading: 0, bottom: 0, trailing: 0)
         chartWrap.setContentHuggingPriority(.defaultLow, for: .vertical); chart.heightAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
         sheet.content.addArrangedSubview(chartWrap)
@@ -176,7 +179,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         // The compact stop shows the stats and tools whole, whatever the text size.
         sheet.compactContent = { [weak self] in
             guard let self = self, self.statRow.bounds.height > 0, self.tools.bounds.height > 0 else { return 0 }
-            return self.statRow.bounds.height + 6 + self.tools.bounds.height + 10
+            return self.statRow.bounds.height + (self.timingRow.isHidden ? 0 : self.timingRow.bounds.height) + 6 + self.tools.bounds.height + 10
         }
         sheet.onClose = { [weak self] in self?.controller.unload(); self?.onRouteClosed() }
         sheet.onCover = { [weak self] in self?.onMapCover($0) }
@@ -192,11 +195,11 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         for b in rangeBadges { mapHost.addSubview(b) }
         terrain.onRangeMarkers = { [weak self] points, positions in
             guard let self = self else { return }
-            let scale = CGFloat(self.terrain.pixelScaleValue)
+            let scale = CGFloat(self.terrain.pixelScaleValue), origin = self.terrain.frame.origin
             for (i, badge) in self.rangeBadges.enumerated() {
                 let shown = i < points.count && i * 3 + 2 < positions.count && positions[i * 3 + 2] > 0
                 badge.isHidden = !shown
-                if shown { badge.center = CGPoint(x: CGFloat(positions[i * 3]) / scale, y: CGFloat(positions[i * 3 + 1]) / scale) }
+                if shown { badge.center = CGPoint(x: origin.x + CGFloat(positions[i * 3]) / scale, y: origin.y + CGFloat(positions[i * 3 + 1]) / scale) }
             }
         }
         // The chart draws its own readout; the map shows one cursor, or A and B.
@@ -261,6 +264,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         showSaveLabel()
         summary.text = state.error ?? (state.points.isEmpty ? "Tap the map to add points" : "")
         summary.isHidden = !(sheet.expanded() && state.drawing && !(summary.text ?? "").isEmpty)
+        if change == .opened || state.id != lastId { loadLog(state.id) } else if change != .preview { showLog() }
         if state.id != lastId { lastId = state.id; if let id = state.id { preferences.set(id, forKey: "active") } else { preferences.removeObject(forKey: "active") } }
         stats[0].value(PlannerUi.formatDistance(routeLength)); showWaypointButton()
         if let id = state.id { passive[id] = state.points }
@@ -283,6 +287,26 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             requestProfile(state.points, true, false)
         }
         if drawer != nil { renderDrawer() }
+    }
+    // ---- A recorded route: its times, under the stats ----
+    private let timing = ["Total time", "Moving time", "Avg speed", "Avg pace"].map { TrackSheet.StatLabel($0) }
+    private let timingRow = UIStackView()
+    private var log: TrackLog?
+    private func loadLog(_ id: String?) {
+        log = nil; showLog()
+        guard let id = id else { return }
+        files.async { [weak self] in
+            let read = TrackLog.read(id)
+            DispatchQueue.main.async { guard let self = self, !self.closed, self.controller.state.id == id else { return }; self.log = read; self.showLog() }
+        }
+    }
+    private func showLog() {
+        let l = log.flatMap { $0.matches(controller.state.points) ? $0 : nil }
+        if let l = l { for (s, v) in zip(timing, [TrackLog.time(l.elapsed), TrackLog.time(l.moving), l.speed.map { FieldGeo.speed($0) }, l.speed.map { TrackLog.pace($0) }]) { s.value(v) } }
+        if timingRow.isHidden != (l == nil) {
+            timingRow.isHidden = l == nil
+            if !sheet.expanded() { DispatchQueue.main.async { [weak self] in self?.sheet.content.layoutIfNeeded(); self?.sheet.refresh() } }
+        }
     }
     private func focusBounds() -> RouteProfile.Bounds? {
         RouteProfile.focusBounds(terrain.pose, Int(terrain.bounds.width.rounded()), Int(terrain.bounds.height.rounded()))
@@ -656,23 +680,29 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     private func runSearch() {
         let query = searchQuery
         guard let list = searchResults else { return }
-        if query.isBlank { list.arrangedSubviews.forEach { $0.removeFromSuperview() }; list.isHidden = true; routesContent.forEach { $0.isHidden = false }; applyTab(); return }
+        if query.isBlank { searchRun += 1; list.arrangedSubviews.forEach { $0.removeFromSuperview() }; list.isHidden = true; routesContent.forEach { $0.isHidden = false }; applyTab(); return }
         list.isHidden = false; routesContent.forEach { $0.isHidden = true }
         guard let engine = placeSearch else {
-            list.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            let w = UIView(); w.pin(NativeUi.text("Loading place names…", 13, color: NativeUi.muted), top: 10, leading: 0, bottom: 10, trailing: 0); list.addArrangedSubview(w)
-            loadSearch(); return
+            note(list, "Searching…"); loadSearch(); return
         }
         let near = Coordinate(terrain.pose.longitude, terrain.pose.latitude)
         let extra = extraResults(query, near)
+        // Until it answers: only when it takes a moment, so a quick search does not flicker.
+        searchRun += 1; let run = searchRun
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in guard let self = self, self.searchRun == run, self.searchResults === list else { return }; self.note(list, "Searching…") }
         files.async { [weak self] in
             let results = Array((extra + engine.search(query, near)).prefix(30))
-            DispatchQueue.main.async { guard let self = self, self.searchQuery == query, self.searchResults === list else { return }; self.showResults(list, results) }
+            DispatchQueue.main.async { guard let self = self, self.searchQuery == query, self.searchResults === list else { return }; self.searchRun += 1; self.showResults(list, results) }
         }
+    }
+    private var searchRun = 0
+    private func note(_ list: UIStackView, _ text: String) {
+        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let w = UIView(); w.pin(NativeUi.text(text, 13, color: NativeUi.muted), top: 10, leading: 0, bottom: 10, trailing: 0); list.addArrangedSubview(w)
     }
     private func showResults(_ list: UIStackView, _ results: [PlaceSearch.Result]) {
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if results.isEmpty { let w = UIView(); w.pin(NativeUi.text("No places, huts or tracks found.", 13, color: NativeUi.muted), top: 10, leading: 0, bottom: 10, trailing: 0); list.addArrangedSubview(w); return }
+        if results.isEmpty { note(list, "No places, huts or tracks found."); return }
         for result in results {
             let place = result.place
             let row = TapRow { [weak self] in
@@ -828,7 +858,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             guard let route = route, route.points.count >= 2 else { self.toast("This route could not be exported."); return }
             guard let host = self.root.window?.rootViewController else { return }
             do {
-                let url = try self.gpxFile(route.summary.name, route.points)
+                let url = try self.gpxFile(id, route.summary.name, route.points)
                 let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
                 picker.delegate = self; self.exporting = true
                 host.present(picker, animated: true)
@@ -853,11 +883,11 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         picker.delegate = self; exporting = false
         host.present(picker, animated: true)
     }
-    private func gpxFile(_ name: String, _ points: [Coordinate]) throws -> URL {
+    private func gpxFile(_ id: String?, _ name: String, _ points: [Coordinate]) throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("route-share", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent(GpxCodec.exportName(name))
-        try GpxCodec.encode(name, points).write(to: url, options: .atomic)
+        try TrackLog.gpxOf(id, name, points).write(to: url, options: .atomic)
         return url
     }
     private func exportGpx() {
@@ -865,7 +895,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         if state.points.count < 2 { toast("Add at least two waypoints first."); return }
         guard let host = root.window?.rootViewController else { return }
         do {
-            let url = try gpxFile(state.name, state.points)
+            let url = try gpxFile(state.id, state.name, state.points)
             let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
             picker.delegate = self; exporting = true
             host.present(picker, animated: true)
@@ -877,7 +907,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         if state.points.count < 2 { toast("Add at least two waypoints first."); return }
         guard let host = root.window?.rootViewController else { return }
         do {
-            let url = try gpxFile(state.name, state.points)
+            let url = try gpxFile(state.id, state.name, state.points)
             let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
             share.popoverPresentationController?.sourceView = g.view
             host.present(share, animated: true)

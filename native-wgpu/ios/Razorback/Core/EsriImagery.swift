@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Esri World Imagery with the ArcGIS Location Platform key (Info.plist's ESRIApiKey, from
 /// the build's ESRI_API_KEY), as Android's EsriImagery. The app keeps the public address

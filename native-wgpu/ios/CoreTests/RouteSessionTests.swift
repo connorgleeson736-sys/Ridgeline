@@ -98,6 +98,21 @@ final class RouteControllerTests: XCTestCase {
         f.controller.delete("old-0"); f.saved()
         XCTAssertEqual(50, try storage.summaries().count); XCTAssertEqual([a], try storage.load(key)!.points)
     }
+    func testARecordingIsSavedOnItsOwnAndReportsAFailure() throws {
+        let f = Fixture(); defer { f.close() }
+        f.controller.append(a); f.saved()
+        let open = f.controller.state.id
+        var answer: ([Coordinate]?, String?)?
+        f.storage.fail = true; f.controller.importTrack("rec", "Track", [a, b]) { answer = ($0, $1) }
+        f.until { answer != nil }; XCTAssertNil(answer!.0); XCTAssertNotNil(answer!.1); XCTAssertNil(try f.storage.load("rec")); XCTAssertEqual(open, f.controller.state.id)
+        answer = nil; f.controller.importTrack("rec", "Track", [Coordinate(150, -30), a, b]) { answer = ($0, $1) }
+        f.until { answer != nil }; XCTAssertEqual([a, b], answer!.0); XCTAssertNil(answer!.1); XCTAssertEqual([a, b], try f.storage.load("rec")!.points)
+        f.until { f.controller.state.id == "rec" }; XCTAssertEqual(2, try f.storage.summaries().count)
+        // Tried again under the same id: still one route.
+        answer = nil; f.controller.importTrack("rec", "Track", [a, b]) { answer = ($0, $1) }; f.until { answer != nil }; XCTAssertEqual(2, try f.storage.summaries().count)
+        answer = nil; f.controller.importTrack("rec2", "Track", [a]) { answer = ($0, $1) }; XCTAssertNil(answer!.0)
+        f.until { !f.controller.state.busy }
+    }
     func testSavedRouteStaysReadOnlyUntilEditAndAnUnmovedTapDoesNotSave() throws {
         let f = Fixture(); defer { f.close() }
         f.controller.append(a); f.controller.append(b); f.saved()

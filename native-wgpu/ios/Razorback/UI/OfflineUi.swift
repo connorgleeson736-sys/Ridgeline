@@ -58,6 +58,9 @@ final class OfflineUi: NSObject {
         if abs(overlap - barTyping) < 0.5 { return }
         let wasTyping = barTyping > 0; barTyping = overlap
         foot.constant = -12 - max(0, overlap - root.safeAreaInsets.bottom)
+        // The size and Download wait below while a name is typed (the keyboard cut them in half).
+        let typing = overlap > 0 && barScroll?.firstResponderView() != nil
+        for f in footers { f.button.superview?.superview?.isHidden = typing }
         if overlap > 0 && !wasTyping {
             barLimits = barLimits.filter { $0.isActive }
             NSLayoutConstraint.deactivate(barLimits); full.isActive = true
@@ -864,14 +867,14 @@ final class OfflineUi: NSObject {
             let done = complete && f.region == nil
             f.progress.isHidden = !(busy || done); f.info.isHidden = busy || done
             f.title.text = complete ? completeTitle : (downloadTitle.isBlank ? "Map" : downloadTitle)
-            f.count.text = busy ? withPercent(progressText) : complete ? "✓ Download complete" : ""
+            f.count.text = busy ? withPercent(progressText) : complete ? "✓ Downloaded" : ""
             if complete { f.bar.setProgress(1, animated: false) } else { showFraction(f.bar) }
             f.button.setTitle(busy ? "Stop" : f.label, for: .normal)
             f.button.accessibilityLabel = busy ? "Stop the download" : nil
             if busy { f.button.isEnabled = true; f.button.alpha = 1 }
             else if f.region != nil { f.button.isEnabled = !downloading; f.button.alpha = downloading ? 0.45 : 1 }
         }
-        if downloading, let ring = sidebarRing { ring.fraction = CGFloat(fraction(progressText) ?? 0) }
+        if downloading, let ring = sidebarRing { ring.fraction = CGFloat(mapFraction ?? 0) }
         showStatusChip()
     }
     /// The download's name, for the download bar and the status on the map.
@@ -918,12 +921,16 @@ final class OfflineUi: NSObject {
     /// The same bar on every page: it fills as files arrive, and waits empty while the huts,
     /// pages and DOC tracks come first.
     private func showFraction(_ bar: UIProgressView) {
-        bar.alpha = 1; bar.setProgress(Float(fraction(progressText) ?? 0), animated: fraction(progressText) != nil)
+        bar.alpha = 1; bar.setProgress(Float(mapFraction ?? 0), animated: mapFraction != nil)
     }
-    /// "1,234 / 5,678" with its percentage added.
+    /// The map's own part done (nil while the huts, pages and DOC tracks come first).
+    private var mapFraction: Double? { progressText.hasPrefix("Map") ? fraction(progressText) : nil }
+    /// One figure for how far it is: "42%" (the map), or the step before it ("DOC tracks"), and
+    /// what it is waiting for.
     private func withPercent(_ text: String) -> String {
         guard let f = fraction(text) else { return text }
-        return "\(text) (\(Int(f * 100))%)"
+        let parts = text.components(separatedBy: " · "), now = parts[0] == "Map" ? "\(Int(f * 100))%" : parts[0]
+        return ([now] + parts.dropFirst(2)).joined(separator: " · ")
     }
     /// Download status on the map, wherever you are, while the Offline maps panel (which shows
     /// its own download bar) is closed; tap it to open the panel.
@@ -1232,16 +1239,18 @@ final class OfflineUi: NSObject {
         }
     }
     /// Stopped, interrupted or failed part way (not the one downloading now).
-    /// Stopped, interrupted or failed part way (not the one downloading now).
     private func unfinished(_ region: OfflineStore.Region) -> Bool { region.status.hasPrefix("Partial") || region.status.hasPrefix("Downloading") && !downloading }
-    /// Why and where an unfinished download stopped: "Download failed at 62%".
     /// How far an unfinished download got (the store keeps "… · 41%").
     private func percentOf(_ region: OfflineStore.Region) -> Int? { region.status.range(of: "\\d+(?=%)", options: .regularExpression).flatMap { Int(region.status[$0]) } }
+    /// Why an unfinished download stopped (the bar under it says how far it got).
     private func stoppedNote(_ region: OfflineStore.Region) -> String {
-        let percent = region.status.range(of: "\\d+(?=%)", options: .regularExpression).map { String(region.status[$0]) }
-        let what = region.status.contains("cancelled") ? "Download stopped"
-            : region.status.contains("interrupted") || region.status.hasPrefix("Downloading") ? "Download interrupted" : "Download failed"
-        return percent.map { "\(what) at \($0)%" } ?? "\(what) part way"
+        let s = region.status
+        if s.contains("storage full") { return "Phone storage full" }
+        if s.contains("missing") {
+            let n = s.range(of: "\\d+(?= tiles missing)", options: .regularExpression).map { String(s[$0]) } ?? "Some"
+            return n == "1" ? "1 map tile missing" : "\(n) map tiles missing"
+        }
+        return s.contains("cancelled") ? "Download stopped" : s.contains("interrupted") || s.hasPrefix("Downloading") ? "Download interrupted" : "Download failed"
     }
     /// The sidebar row's ring for the download now running.
     private weak var sidebarRing: ProgressRing?
@@ -1274,7 +1283,7 @@ final class OfflineUi: NSObject {
         line.addArrangedSubview(details)
         let active = downloading && region.status.hasPrefix("Downloading")
         if active {
-            let ring = ProgressRing(); ring.fraction = CGFloat(fraction(progressText) ?? 0); ring.accessibilityLabel = "Downloading"
+            let ring = ProgressRing(); ring.fraction = CGFloat(mapFraction ?? 0); ring.accessibilityLabel = "Downloading"
             ring.widthAnchor.constraint(equalToConstant: 22).isActive = true; ring.heightAnchor.constraint(equalToConstant: 22).isActive = true
             sidebarRing = ring
             let holder = UIView(); holder.pin(ring, top: 0, leading: 0, bottom: 0, trailing: 7); line.addArrangedSubview(holder)
@@ -1344,7 +1353,8 @@ final class OfflineUi: NSObject {
         let status = (region.status.components(separatedBy: " ·").first ?? region.status).trimmingCharacters(in: .whitespaces)
         let stats = NativeUi.row(spacing: 0); stats.distribution = .fillEqually
         for (k, v) in [("Size", String(format: "%.0f MB", Double(region.bytes) / 1048576)), ("Area", "\(km(km2)) km²"),
-                       ("Best detail", "Zoom \(PaintedArea.DETAILS[counts.keys.max() ?? whole])"), ("Status", unfinished(region) ? (percentOf(region).map { "\($0)% done" } ?? "Partial") : status.isEmpty ? "Saved" : status)] {
+                       ("Best detail", PaintedArea.NAMES[counts.keys.max() ?? whole]), ("Status", unfinished(region) || activeRegion() == region.id ? "" : status.isEmpty ? "Saved" : status)] where !v.isEmpty {
+            // (How far a download has got is said once, beside its bar below.)
             let cell = NativeUi.column(spacing: 1)
             cell.addArrangedSubview(NativeUi.text(k, 11.5, color: NativeUi.muted))
             let value = NativeUi.text(v, 15, bold: true); value.numberOfLines = 1; value.adjustsFontSizeToFitWidth = true; value.minimumScaleFactor = 0.8
@@ -1404,7 +1414,8 @@ final class OfflineUi: NSObject {
             let dot = UIView(); dot.backgroundColor = OfflineUi.color(PaintedArea.COLORS[d]); dot.layer.cornerRadius = 5.5
             dot.widthAnchor.constraint(equalToConstant: 11).isActive = true; dot.heightAnchor.constraint(equalToConstant: 11).isActive = true
             let text = NSMutableAttributedString(string: PaintedArea.NAMES[d], attributes: [.font: UIFont.systemFont(ofSize: 12.5), .foregroundColor: NativeUi.ink])
-            text.append(NSAttributedString(string: " · \(max(1, Int((Double(counts[d]!) * 100 / Double(total)).rounded())))%", attributes: [.font: UIFont.systemFont(ofSize: 12.5), .foregroundColor: NativeUi.muted]))
+            // Its share of the area, where there is more than one (a lone "100%" read as the download's progress).
+            if counts.count > 1 { text.append(NSAttributedString(string: " · \(max(1, Int((Double(counts[d]!) * 100 / Double(total)).rounded())))% of area", attributes: [.font: UIFont.systemFont(ofSize: 12.5), .foregroundColor: NativeUi.muted])) }
             let label = UILabel(); label.attributedText = text
             line.addArrangedSubview(dot); line.addArrangedSubview(label)
             key.addArrangedSubview(line)
@@ -1414,7 +1425,7 @@ final class OfflineUi: NSObject {
         card.pin(key, top: 7, leading: 11, bottom: 7, trailing: 11)
         card.translatesAutoresizingMaskIntoConstraints = false
         root.insertSubview(card, belowSubview: panel)
-        NSLayoutConstraint.activate([card.leadingAnchor.constraint(equalTo: root.safeAreaLayoutGuide.leadingAnchor, constant: 12), card.bottomAnchor.constraint(equalTo: panel.topAnchor, constant: -12)])
+        NSLayoutConstraint.activate([card.leadingAnchor.constraint(equalTo: root.safeAreaLayoutGuide.leadingAnchor, constant: 12), card.bottomAnchor.constraint(equalTo: panel.topAnchor, constant: -40)])
         mapKey = card
         bar = panel; reopen = { [weak self] in self?.viewRegion(region, meta) }; showProgress()
         loader.coverageOverride = true
@@ -1529,7 +1540,7 @@ final class OfflineUi: NSObject {
         let base = MapSettings.Base(rawValue: meta.basemap) ?? .LINZ
         let cells = meta.cells.flatMap { PaintedArea.decode($0) }
         if meta.cells != nil && cells == nil { toast("This region can't be resumed."); return }
-        downloading = true; downloadTitle = region.name; progressText = "Resuming…"; currentReplaces = meta.replaces; showProgress()
+        downloading = true; downloadTitle = region.name; progressText = "Preparing…"; currentReplaces = meta.replaces; showProgress()
         // The region's own choices, not the panel's current ones.
         do {
             try loader.downloadRegion(region.name, meta.bounds, meta.zoom, base: base, includeTopo: meta.topo ?? meta.overlays, resume: region.id, painted: cells, replaces: meta.replaces,
@@ -1577,6 +1588,7 @@ final class OfflineUi: NSObject {
                 }
             } else { show(id) }
         }
+        if outcome == "full" { toast("The phone's storage is full. Free some space, then resume \(downloadTitle).") }
         if outcome == "Ready", let id = id {
             loader.regions { [weak self] rows in
                 guard let self = self, let m = rows.first(where: { $0.id == id })?.metadata else { return }
@@ -2393,11 +2405,13 @@ final class RegionFrameView: UIView {
     init() { super.init(frame: .zero); backgroundColor = .clear; isOpaque = false; contentMode = .redraw }
     required init?(coder: NSCoder) { fatalError() }
     private var usable: Double { max(60, Double(bounds.height - bottomInset)) }
+    /// Clear at the top: the status bar the map runs behind, and the buttons' row.
+    private var clear: Double { min(Double(safeAreaInsets.top) + 52, usable * 0.2) }
     func page(_ size: String, _ landscape: Bool) {
         let h = Double(bounds.height)
         guard h > 0 else { return }
-        let b = PageFrame.pageFrame(size, landscape, Double(bounds.width), usable)
-        box = [b[0], b[1] * usable / h, b[2], b[3] * usable / h]
+        let t = clear, u = usable - t, b = PageFrame.pageFrame(size, landscape, Double(bounds.width), u)
+        box = [b[0], (t + b[1] * u) / h, b[2], (t + b[3] * u) / h]
         let p = PageFrame.paper(size)
         aspect = landscape ? p.1 / p.0 : p.0 / p.1
         setNeedsDisplay(); onChange()
@@ -2406,11 +2420,11 @@ final class RegionFrameView: UIView {
     var isDragging: Bool { dragging >= 0 }
     /// The frame, its shape kept, as large as a page frame above the bar (centred there).
     func refit() {
-        let w = Double(bounds.width), h = Double(bounds.height), u = usable
+        let w = Double(bounds.width), h = Double(bounds.height), t = clear, u = usable - t
         let bw = (box[2] - box[0]) * w, bh = (box[3] - box[1]) * h
         guard w > 0, h > 0, bw > 0, bh > 0 else { return }
         let ratio = bw / bh, fw = min(w * 0.84, u * 0.84 * ratio), fh = fw / ratio
-        box = [0.5 - fw / w / 2, (u / 2 - fh / 2) / h, 0.5 + fw / w / 2, (u / 2 + fh / 2) / h]
+        box = [0.5 - fw / w / 2, (t + u / 2 - fh / 2) / h, 0.5 + fw / w / 2, (t + u / 2 + fh / 2) / h]
         setNeedsDisplay(); onChange()
     }
     /// The frame scaled about its centre by [factor].
@@ -2426,7 +2440,7 @@ final class RegionFrameView: UIView {
         let h = Double(bounds.height)
         if h <= 0 { return }
         let limit = min(0.94, usable / h)
-        if box[3] > limit { let shift = box[3] - limit; box[3] = limit; box[1] = max(0.06, box[1] - shift) }
+        if box[3] > limit { let shift = box[3] - limit; box[3] = limit; box[1] = max(clear / h, box[1] - shift) }
     }
     /// Corners in points: left, top, right, bottom.
     func corners() -> [CGFloat] {

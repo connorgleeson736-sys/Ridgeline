@@ -54,7 +54,10 @@ final class MapViewController: UIViewController {
         // its gesture bar; the controls at its foot keep above the indicator.
         root.pin(mapHost, top: 0, leading: 0, trailing: 0, guide: root.safeAreaLayoutGuide)
         mapHost.bottomAnchor.constraint(equalTo: root.bottomAnchor).isActive = true
-        mapHost.pin(terrain, top: 0, leading: 0, bottom: 0, trailing: 0)
+        mapHost.pin(terrain, leading: 0, bottom: 0, trailing: 0)
+        // Only the map runs up behind the status bar, under a soft fade of the app's background
+        // that keeps the clock readable; everything on it keeps to the safe area.
+        terrain.topAnchor.constraint(equalTo: root.topAnchor).isActive = true
         terrain.accessibilityIdentifier = "map"
         // An accessibility element of its own (it is no longer the screen's root view).
         terrain.isAccessibilityElement = true; terrain.accessibilityLabel = "Map"; terrain.accessibilityTraits = .allowsDirectInteraction
@@ -62,6 +65,11 @@ final class MapViewController: UIViewController {
         layersUi.coverageKey(terrain.loader.cacheCoverage)
         root.touchDown = { [weak self] p in self?.layersUi.touchDown(p) }
         location = LocationUi(terrain)
+        for v in [location.view, StatusFade()] as [UIView] {
+            mapHost.pin(v, leading: 0, trailing: 0); v.topAnchor.constraint(equalTo: root.topAnchor).isActive = true
+            if v is StatusFade { v.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 8).isActive = true }
+            else { v.bottomAnchor.constraint(equalTo: terrain.bottomAnchor).isActive = true }
+        }
 
         // Status notes at the top of the map.
         status.text = "Loading map…"; status.font = NativeUi.font(11); status.textColor = NativeUi.ink
@@ -281,7 +289,7 @@ final class MapViewController: UIViewController {
             self.perspective.set(after.threeD)
             self.field?.showWaypoints = after.waypoints
         }
-        terrain.onCamera = { [weak self] in self?.updateChrome(); self?.planner?.cameraChanged() }
+        terrain.onCamera = { [weak self] in self?.updateChrome(); self?.location.camera(); self?.planner?.cameraChanged() }
         updateChrome()
         setupPaywall(root)
         layersUi.subscriptionPlan = { [weak self] in self?.subscription?.plan() }
@@ -357,7 +365,11 @@ final class MapViewController: UIViewController {
         note.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(finishDrawing)))
         topNotes.addArrangedSubview(note)
         planner.onFollowing = { note.text = $0 ? "Finding the track…" : "Drawing route  ·  Done" }
-        planner.onDrawing = { note.isHidden = !$0 }
+        planner.onDrawing = { [weak planner] drawing in
+            note.isHidden = !drawing
+            // Its tip goes once it has been done, or the drawing is over.
+            if !drawing || planner?.controller.state.points.isEmpty == false { Tips.hide(Tips.route) }
+        }
         // Search: DOC walks (by their page's id) and huts open their summaries.
         planner.onPlace = { place in
             let at = Coordinate(place.longitude, place.latitude)
@@ -402,9 +414,10 @@ final class MapViewController: UIViewController {
         // by the whole cover (less the home strip put the scale under the bar's top edge).
         let lift = max(0, cover)
         for v in coverViews { v.transform = CGAffineTransform(translationX: 0, y: -lift) }
-        // The scale bar is hidden with a sheet at its full stop (over 70% of the map).
+        // Hidden with a sheet at its full stop (over 70% of the map), or over the keyboard: the
+        // "i" and credits were pushed up into the status bar.
         let hide = cover > view.bounds.height * 0.7
-        if (scale.alpha == 0) != hide { UIView.animate(withDuration: 0.15) { self.scale.alpha = hide ? 0 : 1 } }
+        if (scale.alpha == 0) != hide { UIView.animate(withDuration: 0.15) { for v in self.coverViews { v.alpha = hide ? 0 : 1 } } }
         // The map's covered height runs to the screen's foot: the route and track bars
         // measure from the safe area's, and the strip beneath was left out (the centre
         // of perspective sat that much low, framing behind the bar).
@@ -564,6 +577,18 @@ final class MapViewController: UIViewController {
     /// and a second swipe goes home. Swiping a low bar up no longer closed the app.
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .bottom }
     override var preferredStatusBarStyle: UIStatusBarStyle { .default }
+}
+
+/// The app's background fading out over the map behind the status bar.
+final class StatusFade: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    init() { super.init(frame: .zero); isUserInteractionEnabled = false; paint() }
+    required init?(coder: NSCoder) { fatalError() }
+    private func paint() {
+        let c = NativeUi.paper.resolvedColor(with: traitCollection)
+        (layer as? CAGradientLayer)?.colors = [0.85, 0.56, 0].map { c.withAlphaComponent($0).cgColor }
+    }
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) { super.traitCollectionDidChange(previous); paint() }
 }
 
 /// The screen's root: reports every touch-down first (the layers panel closes on a

@@ -111,7 +111,10 @@ final class TrackSheet: NSObject {
         var label: String
         init(_ label: String) { self.label = label; super.init(frame: .zero); numberOfLines = 2; textAlignment = .center; value(nil) }
         required init?(coder: NSCoder) { fatalError() }
+        /// Nothing known for it.
+        private(set) var empty = true
         func value(_ v: String?) {
+            empty = v == nil; if v != nil && isHidden { isHidden = false }
             let s = NSMutableAttributedString(string: label + "\n", attributes: [.font: NativeUi.font(13 * 0.8), .foregroundColor: NativeUi.muted])
             s.append(NSAttributedString(string: v ?? "—", attributes: [.font: NativeUi.font(13 * 1.25), .foregroundColor: NativeUi.ink]))
             attributedText = s
@@ -334,7 +337,7 @@ final class TrackSheet: NSObject {
         name.text = title; subtitle.text = ""; subtitle.isHidden = true; wholeSubtitle = ""; closedBadge.isHidden = true; subtitle.numberOfLines = 2
         photo.image = nil; photo.isHidden = true
         let labels = hut ? ["Bunks", "Elevation", "Bookings", "From road"] : ["Distance", "Ascent", "Descent", "Highest"]
-        for (i, s) in stats.enumerated() { s.label = labels[i]; s.value(nil) }
+        for (i, s) in stats.enumerated() { s.label = labels[i]; s.value(nil); s.isHidden = hut && i == 3 }
         chart.data([]); chart.markers = []; chart.message = ""; show(chart, !hut)
         trackTitle = title; show(walkTitle, false); clear(sections)
         show(intro, false); intro.text = ""; show(factsScroll, false); facts.arrangedSubviews.forEach { $0.removeFromSuperview() }; clear(huts); show(page, false); page.setTitle("DOC page", for: .normal)
@@ -580,6 +583,9 @@ final class TrackSheet: NSObject {
             self.stats[1].value(TrackSheet.metres(h))
         }
         var asset: DocTracks.HutAsset?, hutPage: DocTracks.HutPage?
+        // What DOC does not say (many huts have no walk time from the road) is left out, not dashed.
+        var answers = 0
+        let answered = { [weak self] in answers += 1; if answers == 2 { for s in self?.stats ?? [] where s.empty { s.isHidden = true } } }
         func describeHut() {
             // The map names some huts only "Hut" or "Bivouac": DOC's name instead.
             if hutName == "Hut" || hutName == "Bivouac", let n = hutPage?.name ?? asset?.name, !n.isBlank { name.text = n }
@@ -600,11 +606,13 @@ final class TrackSheet: NSObject {
         }
         fetch(DocTracks.hutAssetsUrl(at.longitude, at.latitude), { DocTracks.matchHut(DocTracks.parseHutAssets(TrackSheet.text($0)), hutName, at, { $0.name }, { $0.point }) }) { [weak self] found in
             guard let self = self, id == self.request else { return }
-            asset = found; describeHut()
+            asset = found; describeHut(); answered()
         }
         fetch(DocTracks.hutPagesNearUrl(at.longitude, at.latitude), { DocTracks.matchHut(DocTracks.parseHutPages(TrackSheet.text($0)), hutName, at, { $0.name }, { $0.point }) }) { [weak self] found in
-            guard let self = self, id == self.request, let found = found else { return }
-            hutPage = found; describeHut()
+            guard let self = self, id == self.request else { return }
+            if let found = found { hutPage = found; describeHut() }
+            answered()
+            guard let found = found else { return }
             if found.page.hasPrefix("https://") { self.link = found.page; self.show(self.page, true); self.page.action = { [weak self] in self?.open(self?.link ?? "") }; self.pageText(id, found.page, lead: true) }
             self.thumbnail(id, found.thumbnail)
         }
