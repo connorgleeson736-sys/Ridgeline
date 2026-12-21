@@ -1,0 +1,27 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Razorback Maps ad</title>
+<script type="importmap">{"imports":{"three":"/nm/three/build/three.module.js","three/addons/":"/nm/three/examples/jsm/"}}</script>
+<style>
+@font-face{font-family:Inter;src:url(/fonts/inter.woff2);font-weight:100 900}
+@font-face{font-family:Archivo;src:url(/fonts/archivo.woff2);font-weight:100 900;font-stretch:62% 125%}
+@font-face{font-family:Barlow;src:url(/fonts/barlow800.woff2);font-weight:800}
+@font-face{font-family:Barlow;src:url(/fonts/barlow600.woff2);font-weight:600}
+@font-face{font-family:Fraunces;src:url(/fonts/fraunces.woff2);font-weight:100 900}
+*{box-sizing:border-box;margin:0}html,body{background:#14161a}
+#stage{position:relative;width:720px;height:1280px;overflow:hidden;background:#14161a;color:#fff;font-family:Inter;-webkit-font-smoothing:antialiased}
+#stage>*{position:absolute}#gl{left:0;top:0;width:720px;height:1280px}
+.words{left:0;width:720px;padding:0 48px;line-height:1.02}.words .ln{display:block;white-space:nowrap}.words .w{display:inline-block;overflow:hidden;padding:.08em .06em .16em;margin:-.08em -.06em -.16em;vertical-align:top}.words i{display:inline-block;font-style:normal;will-change:transform}
+.phone{left:0;top:0;background:#0b0c0e;box-shadow:0 0 0 1.5px #4a4e55,0 0 0 4px #17191c,0 50px 90px rgb(0 0 0/.55),0 14px 30px rgb(0 0 0/.4);padding:var(--b);transform-origin:50% 50%}
+.phone .scr{position:relative;width:100%;height:100%;overflow:hidden;background:#fafafa}.phone .scr>img{display:block;width:100%;height:100%;object-fit:cover}
+.isle{position:absolute;left:50%;top:calc(var(--b)*2.1);width:27%;height:3.6%;margin-left:-13.5%;border-radius:99px;background:#000}.punch{position:absolute;left:50%;top:calc(var(--b)*1.75);width:4%;aspect-ratio:1;margin-left:-2%;border-radius:50%;background:#000}
+.end{left:0;width:720px;height:1280px;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 56px 30px}
+.end .icon{width:176px;height:176px;border-radius:40px;box-shadow:0 24px 60px rgb(0 0 0/.4)}.end .name{font:750 62px/1 Inter;letter-spacing:-.035em;margin-top:34px;white-space:nowrap}
+.end .tag{font:500 33px/1.22 Inter;letter-spacing:-.015em;margin-top:18px;opacity:.92}.end .try{font:650 30px/1 Inter;background:#e03e2d;color:#fff;border-radius:99px;padding:20px 34px;margin-top:52px;letter-spacing:-.01em}
+.end .stores{display:flex;gap:16px;margin-top:26px;align-items:center}.end .stores img{height:62px}.end .fine{position:absolute;bottom:34px;left:60px;right:60px;font:450 15.5px/1.4 Inter;color:rgb(255 255 255/.66)}.end.light{color:#14161a}.end.light .fine{color:#50555d}
+.vig{inset:0;background:radial-gradient(120% 80% at 50% 45%,transparent 55%,rgb(0 0 0/.42)),linear-gradient(rgb(6 14 34/.5),rgb(6 14 34/.3) 20%,transparent 42%);pointer-events:none}
+.pin{left:0;top:0;transform-origin:0 0}
+</style></head><body><div id="stage"><canvas id="gl"></canvas></div>
+<script type="module">
+const film=new URLSearchParams(location.search).get('film');
+try{const m=await import(`./films/${film}.js`);await document.fonts.ready;await Promise.all([...'Inter:500,Inter:750,Archivo:800,Barlow:800,Barlow:600,Fraunces:700'.split(',')].map(f=>{const[a,b]=f.split(':');return document.fonts.load(`${b} 40px ${a}`)}));await m.ready;window.film={seconds:m.seconds,seek:m.seek};}
+catch(e){window.filmError=String(e.stack||e);console.error(e)}
+</script></body></html>
