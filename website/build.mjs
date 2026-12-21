@@ -25,12 +25,12 @@ export const SITE = {
   legalName: process.env.SITE_LEGAL_NAME || 'Razorback Maps',
   domain: process.env.SITE_URL || 'https://razorbackmaps.co.nz',
   email: process.env.SITE_EMAIL || 'support@razorbackmaps.co.nz',
-  // Google Play listing and the closed test's opt-in page, once they exist.
-  playUrl: process.env.PLAY_URL || '',
-  // The App Store listing and its numeric id, once the iOS app is live. With a store's link set,
-  // the About page shows its badge; with the id, Safari on iPhone shows the app banner.
-  appStoreUrl: process.env.APP_STORE_URL || '',
-  appStoreId: process.env.APP_STORE_ID || '',
+  // The live store listings: the About page shows a badge for each, and with the App Store id
+  // Safari on iPhone shows the app banner.
+  playUrl: process.env.PLAY_URL || 'https://play.google.com/store/apps/details?id=nz.co.razorbackmaps',
+  appStoreUrl: process.env.APP_STORE_URL || 'https://apps.apple.com/nz/app/razorback-maps/id6846300937',
+  appStoreId: process.env.APP_STORE_ID || '6846300937',
+  // The closed test's opt-in page.
   betaUrl: process.env.BETA_URL || '',
   updated: '22 December 2026',
 };
