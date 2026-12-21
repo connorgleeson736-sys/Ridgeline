@@ -73,3 +73,21 @@ internal class TrackLog(val started:Long,val elapsed:Long,val fixes:List<TrackFi
             route?.let{read(context,it)}?.takeIf{it.matches(points)&&it.fixes.size>=2}?.gpx(name.trim().ifEmpty{"Mountain route"})?:GpxCodec.encode(name,points)
     }
 }
+
+/** The recording's line for drawing, kept as it grows: what is behind is thinned once, a
+ * stretch at a time, so a long day costs no more to draw than a short one. The saved route
+ * keeps every fix. */
+internal class RecordedLine{
+    private var settled:List<Coordinate> = emptyList();private var upTo=0;private var first=0L
+    fun of(fixes:List<TrackFix>):List<Coordinate>{
+        val start=fixes.firstOrNull()?.time?:0L
+        if(fixes.size<upTo||start!=first){settled=emptyList();upTo=0;first=start}
+        while(fixes.size-upTo>STRETCH+LIVE){
+            // Each stretch ends on the next one's first point, which that one adds.
+            settled=settled+DocTracks.thin(fixes.subList(upTo,upTo+STRETCH+1).map{it.point},1.0).dropLast(1);upTo+=STRETCH
+            if(settled.size>MOST)settled=DocTracks.simplify(settled,MOST/2)
+        }
+        return settled+fixes.subList(upTo,fixes.size).map{it.point}
+    }
+    private companion object{const val STRETCH=200;const val LIVE=50;const val MOST=1600}
+}

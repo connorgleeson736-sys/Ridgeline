@@ -71,6 +71,11 @@ final class ScreenshotTests: XCTestCase {
         app.buttons["Advanced"].tap()
         sleep(1)
         keep("06-layers-advanced", app)
+        // Further down: Power saving and Save mobile data.
+        let from = map.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.62))
+        from.press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.2)))
+        sleep(1)
+        keep("06b-layers-saving", app)
         map.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
         sleep(2)
         keep("07-layers-closed", app)

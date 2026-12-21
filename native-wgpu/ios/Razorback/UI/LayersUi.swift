@@ -274,6 +274,8 @@ final class LayersUi {
         check(parent, "Show stored map detail", loader.cacheCoverage) { [weak self] in loader.cacheCoverage($0); self?.coverageKey($0) }
         check(parent, "Downloaded maps only", loader.offlineOnly) { loader.offlineOnly($0) }
         check(parent, "Power saving", terrain.powerSaving) { [weak self] in self?.terrain.powerSaving = $0 }
+        check(parent, "Save mobile data", loader.saveData) { loader.saveData($0) }
+        parent.addArrangedSubview(NativeUi.text("On mobile data, loads only the map you stop on. Same detail.", 12.5, color: NativeUi.muted))
         slider(parent, "Automatic disk cache", 1000, loader.automaticCacheMiB, release: true, { "\($0) MiB" }) { loader.automaticCacheMiB($0) }
         if let plan = subscriptionPlan() {
             legend(parent, "Subscription")

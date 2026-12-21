@@ -286,16 +286,17 @@ internal object DocTracks {
     fun simplify(line:List<Coordinate>,max:Int=2000):List<Coordinate>{
         if(line.size<=max)return line
         var tolerance=1.0
-        while(true){
-            val keep=BooleanArray(line.size);keep[0]=true;keep[line.size-1]=true
-            val stack=ArrayDeque<Pair<Int,Int>>();stack.add(0 to line.size-1)
-            while(stack.isNotEmpty()){val (a,b)=stack.removeLast();var far=-1;var farD=tolerance
-                for(i in a+1 until b){val d=segment(line[i],line[a],line[b]).first;if(d>farD){farD=d;far=i}}
-                if(far>=0){keep[far]=true;stack.add(a to far);stack.add(far to b)}}
-            val out=line.filterIndexed{i,_->keep[i]}
-            if(out.size<=max)return out
-            tolerance*=1.5
-        }
+        while(true){val out=thin(line,tolerance);if(out.size<=max)return out;tolerance*=1.5}
+    }
+    /** [line] without the points within [tolerance] metres of the line between those kept. */
+    fun thin(line:List<Coordinate>,tolerance:Double):List<Coordinate>{
+        if(line.size<3)return line
+        val keep=BooleanArray(line.size);keep[0]=true;keep[line.size-1]=true
+        val stack=ArrayDeque<Pair<Int,Int>>();stack.add(0 to line.size-1)
+        while(stack.isNotEmpty()){val (a,b)=stack.removeLast();var far=-1;var farD=tolerance
+            for(i in a+1 until b){val d=segment(line[i],line[a],line[b]).first;if(d>farD){farD=d;far=i}}
+            if(far>=0){keep[far]=true;stack.add(a to far);stack.add(far to b)}}
+        return line.filterIndexed{i,_->keep[i]}
     }
     fun length(line:List<Coordinate>)=(1 until line.size).sumOf{meters(line[it-1],line[it])}
     fun distanceTo(path:List<Coordinate>,p:Coordinate)=(1 until path.size).minOfOrNull{segment(p,path[it-1],path[it]).first}?:path.firstOrNull()?.let{meters(it,p)}?:Double.MAX_VALUE

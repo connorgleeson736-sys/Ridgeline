@@ -9,6 +9,8 @@ final class PaywallUi: UIView {
     var onRetry: () -> Void = {}
     /// On screen and not fading out.
     var showing: Bool { superview != nil && !hiding }
+    /// Covers the map, or has just begun to leave it.
+    var onCover: (Bool) -> Void = { _ in }
     private var hiding = false
 
     static let overlap: CGFloat = 96
@@ -124,6 +126,7 @@ final class PaywallUi: UIView {
 
     func show(in root: UIView) {
         if showing { return }
+        defer { onCover(true) }
         // Shown again during the hide's fade: the fade stops, and its completion leaves the view.
         hiding = false; layer.removeAllAnimations(); alpha = 1
         if superview != nil { root.bringSubviewToFront(self); return }
@@ -133,7 +136,7 @@ final class PaywallUi: UIView {
     }
     func hide() {
         guard showing else { return }
-        hiding = true
+        hiding = true; onCover(false)
         UIView.animate(withDuration: 0.2, animations: { self.alpha = 0 }) { _ in
             guard self.hiding else { return }
             self.hiding = false; self.removeFromSuperview(); self.alpha = 1

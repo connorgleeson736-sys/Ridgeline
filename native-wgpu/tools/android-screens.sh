@@ -100,7 +100,7 @@ if [[ " ${SCREENS:-} " == *" lines "* ]]; then
 fi
 if want first; then
 # The layers panel; Advanced; a tap outside closes it.
-tapon eq "Map layers" && { sleep 2; shot 05-layers; tapon eq "Advanced" && { sleep 1; shot 06-layers-advanced; }; adb shell input tap $(at 20 50); sleep 2; shot 07-layers-closed; }
+tapon eq "Map layers" && { sleep 2; shot 05-layers; tapon eq "Advanced" && { sleep 1; shot 06-layers-advanced; adb shell input swipe $(at 70 62) $(at 70 20) 500; sleep 1; shot 06b-layers-saving; }; adb shell input tap $(at 20 50); sleep 2; shot 07-layers-closed; }
 adb shell input tap $(at 50 45); sleep 10; shot 08-map-tap
 # The routes menu: search, then the Offline maps tab and its Create new.
 tapon ends "open planner" && { sleep 2; shot 09-routes-menu; }

@@ -59,6 +59,11 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     // ---- Recording ----
     private var tick: Timer?
     private var recordingLineAt = 0.0
+    private var recordedLine = RecordedLine()
+    /// The fixes on the map now. Nothing is drawn while the app is out of sight (another app in
+    /// front, the screen off); its return catches up.
+    private var recordingDrawn = -1
+    private var inSight: Bool { UIApplication.shared.applicationState != .background }
     private var recorderListener = 0
 
     init(_ root: UIView, _ mapHost: UIView, _ terrain: TerrainView, _ planner: PlannerUi) {
@@ -110,6 +115,9 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         planner.interceptTap = { [weak self] x, y in self?.tapped(x, y) ?? false }
         waypoints.onChange = { [weak self] in self?.rebuildPins(); self?.onWaypoints() }
         recorderListener = recorder.listen { [weak self] in self?.recordingChanged() }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.main.async { self?.recordingLineAt = 0; self?.recordingChanged() }
+        }
         recorder.onPermission = { [weak self] ok in
             guard let self = self else { return }
             if ok { self.begin() } else { Toast.show(self.terrain, "Recording needs location. Allow it for Razorback Maps in Settings.") }
@@ -647,12 +655,14 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         DispatchQueue.main.async { field.becomeFirstResponder(); field.selectAll(nil) }
     }
     private func recordingChanged() {
+        if !inSight { return }
         redrawButtons()
         if recorder.state != .IDLE {
             if tick == nil {
                 let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                     guard let self = self else { return }
                     self.recorder.settle()
+                    if !self.inSight { return }
                     if self.mode == .record { self.fillRecording() }
                     self.updateRecordLabel()
                 }
@@ -661,7 +671,8 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         } else { tick?.invalidate(); tick = nil }
         if mode == .record { fillRecording() }
         let now = CACurrentMediaTime()
-        if now - recordingLineAt >= 2 || recorder.state == .IDLE { recordingLineAt = now; overlays(); rebuildPins() }
+        let count = recorder.state == .IDLE ? 0 : recorder.fixes.count
+        if count != recordingDrawn && (now - recordingLineAt >= 2 || count == 0) { recordingLineAt = now; recordingDrawn = count; overlays(); rebuildPins() }
     }
     private func updateRecordLabel() {
         let shown = recorder.state != .IDLE
@@ -785,7 +796,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     // ---- Lines and pins on the map ----
     private func overlays() {
         var paths: [([Coordinate], Int32, Int32)] = []
-        if recorder.state != .IDLE && recorder.fixes.count >= 2 { paths.append((DocTracks.simplify(recorder.fixes.map { $0.point }), FieldUi.RECORD_LINE, -1)) }
+        if recorder.state != .IDLE && recorder.fixes.count >= 2 { paths.append((recordedLine.of(recorder.fixes), FieldUi.RECORD_LINE, -1)) }
         if ruler.count >= 2 { paths.append((ruler, FieldUi.RULER_LINE, -1)) }
         planner.overlayPaths(paths)
     }

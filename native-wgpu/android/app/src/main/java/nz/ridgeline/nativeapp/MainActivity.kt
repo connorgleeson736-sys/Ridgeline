@@ -176,6 +176,8 @@ class MainActivity:Activity(){
         planner.onRouteSheet={comparePanel?.hide(false);trackSheet.hide();val offline=offlineUi.detour();if(::field.isInitialized)field.hide()
             if(offline!=null)planner.sheet.backTo(again=offline)}
         loader.powerSaving=terrain.powerSaving
+        loader.onMeteredDownload={mb,answer->Popups.dialog(this,"Use mobile data?","This download is about $mb MB.",cancelable=false,buttons=listOf(
+            Popups.Button("Download now"){answer(DataSaver.Choice.NOW)},Popups.Button("Wait for Wi-Fi",Popups.Kind.PRIMARY){answer(DataSaver.Choice.WIFI)}))}
         trackSheet.onLine={line,part->planner.highlightTrack(line,part)}
         // Not while Compare is up: the route Compare was opened over stays put away under it.
         trackSheet.onClosed={if(comparePanel?.showing!=true&&!compareOpening)planner.returnToRoute();planner.relayout()}
@@ -442,7 +444,7 @@ class MainActivity:Activity(){
     override fun onResume(){super.onResume();resumed=true;pressTip()
         if(themeChanged&&idle()){themeChanged=false;if(dark(resources.configuration)!=NativeUi.dark){restartForTheme();return}}
         DownloadKeeper.inFront=true;if(::location.isInitialized)location.resume()
-        if(paywall?.showing!=true)mapActive(true);if(::mapLayers.isInitialized)mapLayers.setActive(true);if(::planner.isInitialized)planner.resume()
+        if(paywall?.showing!=true)mapActive(true);if(::mapLayers.isInitialized)mapLayers.setActive(true);if(::planner.isInitialized)planner.resume();if(::field.isInitialized)field.resume()
         // A subscription that ended (or started on another phone) is found on each return to the app.
         subscription?.refresh()
         // Offline downloads' weather, brought up to date while there is signal.
@@ -457,7 +459,7 @@ class MainActivity:Activity(){
         if(::location.isInitialized&&grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})location.permission(request)
         if(::field.isInitialized){if(grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})field.permission(request)else field.permissionDenied(request)}}
     override fun onActivityResult(request:Int,result:Int,data:android.content.Intent?){super.onActivityResult(request,result,data);if(::field.isInitialized)field.result(request,result,data);if(::planner.isInitialized)planner.result(request,result,data);if(::offlineUi.isInitialized)offlineUi.result(request,result,data)}
-    override fun onPause(){resumed=false;capture?.stop();if(::mapLayers.isInitialized)mapLayers.setActive(false);DownloadKeeper.inFront=false;if(::location.isInitialized)location.pause();if(::planner.isInitialized)planner.pause();if(::terrain.isInitialized)terrain.setActive(false);if(::loader.isInitialized)loader.setActive(false);super.onPause()}
+    override fun onPause(){resumed=false;capture?.stop();if(::mapLayers.isInitialized)mapLayers.setActive(false);DownloadKeeper.inFront=false;if(::location.isInitialized)location.pause();if(::planner.isInitialized)planner.pause();if(::field.isInitialized)field.pause();if(::terrain.isInitialized)terrain.setActive(false);if(::loader.isInitialized)loader.setActive(false);super.onPause()}
     override fun onTrimMemory(level:Int){
         super.onTrimMemory(level)
         if(level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW||level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL||level>=android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND){

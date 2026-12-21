@@ -192,6 +192,12 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     // ---- Recording ----
     private val tick=object:Runnable{override fun run(){Recorder.settle();if(mode==Mode.RECORD)fillRecording();updateRecordButton();if(Recorder.state!=Recorder.State.IDLE)main.postDelayed(this,1000)}}
     private var recordingLineAt=0L
+    private val recordedLine=RecordedLine()
+    /** The fixes on the map now, and whether the app is in front (behind another app or with the
+     * screen off nothing is drawn; [resume] catches up). */
+    private var recordingDrawn=-1;private var front=true
+    fun resume(){if(front)return;front=true;recordingLineAt=0;recordingChanged()}
+    fun pause(){front=false;main.removeCallbacks(tick)}
     private val recorderChanged:()->Unit={recordingChanged()}
 
     init{
@@ -601,10 +607,11 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     }
     private fun recordingChanged(){
         updateRecordButton()
-        main.removeCallbacks(tick);if(Recorder.state!=Recorder.State.IDLE)main.post(tick)
+        main.removeCallbacks(tick);if(!front)return;if(Recorder.state!=Recorder.State.IDLE)main.post(tick)
         if(mode==Mode.RECORD)fillRecording()
         val now=android.os.SystemClock.uptimeMillis()
-        if(now-recordingLineAt>=2000||Recorder.state==Recorder.State.IDLE){recordingLineAt=now;overlays();rebuildPins()}
+        val count=if(Recorder.state==Recorder.State.IDLE)0 else Recorder.fixes.size
+        if(count!=recordingDrawn&&(now-recordingLineAt>=2000||count==0)){recordingLineAt=now;recordingDrawn=count;overlays();rebuildPins()}
     }
     private fun updateRecordButton(){
         val state=Recorder.state
@@ -620,7 +627,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     // ---- Lines and pins on the map ----
     private fun overlays(){
         val paths=ArrayList<Triple<List<Coordinate>,Int,Int>>()
-        if(Recorder.state!=Recorder.State.IDLE&&Recorder.fixes.size>=2)paths.add(Triple(DocTracks.simplify(Recorder.fixes.map{it.point}),RECORD_LINE,-1))
+        if(Recorder.state!=Recorder.State.IDLE&&Recorder.fixes.size>=2)paths.add(Triple(recordedLine.of(Recorder.fixes),RECORD_LINE,-1))
         if(ruler.size>=2)paths.add(Triple(ruler.toList(),RULER_LINE,-1))
         planner.overlayPaths(paths)
     }

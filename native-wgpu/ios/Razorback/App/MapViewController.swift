@@ -78,6 +78,11 @@ final class MapViewController: UIViewController {
         // The top notes (status, then "Drawing route"): a column, so a hidden one takes no space (Android's GONE).
         topNotes.axis = .vertical; topNotes.alignment = .center; topNotes.spacing = 4
         mapHost.pin(topNotes, top: 62, centerX: true); topNotes.addArrangedSubview(status)
+        terrain.loader.onMeteredDownload = { mb, answer in
+            let shown = Popups.dialog("Use mobile data?", message: "This download is about \(mb) MB.", buttons: [
+                Popups.Button("Download now") { answer(.now) }, Popups.Button("Wait for Wi-Fi", .primary) { answer(.wifi) }], cancelable: false)
+            if shown == nil { answer(.wifi) }
+        }
         terrain.onStatus = { [weak self] message in self?.status.text = message; self?.status.isHidden = message.isEmpty }
 
         // Credits: the "i" toggles them.
@@ -299,13 +304,13 @@ final class MapViewController: UIViewController {
     private var subscription: Subscription?
     /// The whole app is a subscription when the build turns the paywall on (Info.plist's
     /// RazorbackPaywall, from the RAZORBACK_PAYWALL build setting): the paywall over the map
-    /// until the App Store confirms one, or one confirmed in the last 7 days (out of signal).
+    /// until the App Store confirms one, or one confirmed in the last 30 days (out of signal).
     /// Other builds show it, with sample prices, only for screenshots ("-paywall preview").
     private func setupPaywall(_ root: UIView) {
         let on = (Bundle.main.object(forInfoDictionaryKey: "RazorbackPaywall") as? String).map { ["YES", "1", "true"].contains($0) } ?? false
         if !on {
             if UserDefaults.standard.string(forKey: "paywall") == "preview" {
-                let p = PaywallUi(); paywall = p; p.setPlans(SubscriptionPlans.sample())
+                let p = PaywallUi(); paywall = p; p.onCover = { [weak self] in self?.terrain.covered = $0 }; p.setPlans(SubscriptionPlans.sample())
                 // The buttons say what they would do (the UI test taps each one).
                 p.onBuy = { [weak p] plan in p?.setNote("Preview: \(plan.name) purchase") }
                 p.onRestore = { [weak p] in p?.setNote("Preview: restore") }
@@ -317,6 +322,7 @@ final class MapViewController: UIViewController {
         func showPaywall() {
             let p = paywall ?? {
                 let p = PaywallUi(); paywall = p
+                p.onCover = { [weak self] in self?.terrain.covered = $0 }
                 p.onBuy = { [weak s] plan in Task { await s?.buy(plan) } }
                 p.onRestore = { [weak s] in Task { await s?.refresh(restore: true) } }
                 p.onRetry = { [weak s] in Task { await s?.loadPlans() } }

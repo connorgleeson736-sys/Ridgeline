@@ -205,6 +205,12 @@ extension TileLoader {
             }, linz: { [unowned self] z, x, y in self.linz("aerial", TileId(z, x, y), "webp").absoluteString }, settings: { s }, overviewBase: overviewBase, density: density)
         }
         let state = downloadState
+        // Mobile data: a large download asks first, and may wait for Wi-Fi (also when Wi-Fi drops part way).
+        let answer = MeteredAnswer(lastChoice.flatMap { Date().timeIntervalSince($0.at) < 60 ? $0.choice : nil })
+        let whole = estimate(tiles, base, includeTopo).mib * Double(1 + extras.count)
+        // Resuming: about what is still to come, from how far it got ("Partial · 41%").
+        let before = resume.flatMap { id in offline.regions().first { $0.id == id }?.status }
+        let had = before.flatMap { s in s.range(of: "\\d+(?=%)", options: .regularExpression).flatMap { Double(s[$0]) } } ?? 0
         state.start()
         downloadRegionId = resume
         // Kept going, with its progress on the Lock Screen, when the phone is locked or the app left.
@@ -246,6 +252,14 @@ extension TileLoader {
                 let f = name == "Map" ? Double(done) / Double(max(total, 1)) : nil
                 say(stageText, f.map { "\(Int($0 * 100))%" } ?? name, f)
             }
+            func gate(_ left: Double) throws {
+                if !DataSaver.holds(metered: self.metered, choice: answer.choice, leftMib: left) { return }
+                if answer.ask() {
+                    DispatchQueue.main.async { if let ask = self.onMeteredDownload { ask(Int(left.rounded())) { answer.choice = $0 } } else { answer.choice = .wifi } }
+                }
+                say(stageText.isEmpty ? "Waiting for Wi-Fi" : "\(stageText) · Waiting for Wi-Fi", "Waiting for Wi-Fi", nil)
+                while DataSaver.holds(metered: self.metered, choice: answer.choice, leftMib: left) { try active(); Thread.sleep(forTimeInterval: 0.3) }
+            }
             /// [work], tried again while its failure may pass (no signal, a busy server): the
             /// download waits rather than ends. [again] runs before each new try.
             func patient<T>(_ most: Int = 100, again: () -> Void = {}, _ work: () throws -> T) throws -> T {
@@ -269,6 +283,7 @@ extension TileLoader {
             let prefetchQueue = DispatchQueue(label: "RazorbackRegionPrefetch", qos: .utility, attributes: .concurrent)
             let prefetching = DispatchGroup()
             do {
+                if resume == nil { try gate(whole) }
                 // The walker's extras first (small): usable offline even if the map stops part way.
                 if let extra = extra {
                     stage("Huts and pages", 0, 1)
@@ -379,6 +394,7 @@ extension TileLoader {
                     } } }
                 }
                 for index in tiles.indices {
+                    try gate(whole * min(1 - had / 100, Double(tiles.count - index) / Double(tiles.count)))
                     // One tile that cannot be had does not end the download: it is tried once more at
                     // the end. A dozen in a row is the source itself gone.
                     do { try patient(again: forget) { try save(tiles, index) }; inRow = 0 }
@@ -422,7 +438,7 @@ extension TileLoader {
             let outcome = status == "Ready" ? "Ready" : state.cancelled ? "cancelled" : full ? "full" : "failed"
             state.finish()
             self.refreshSavedDetail()
-            DispatchQueue.main.async { self.lastDownloadOutcome = outcome; DownloadKeeper.end(outcome == "Ready"); done() }
+            DispatchQueue.main.async { self.lastChoice = answer.choice.map { (Date(), $0) }; self.lastDownloadOutcome = outcome; DownloadKeeper.end(outcome == "Ready"); done() }
         }
     }
     static func grouped(_ n: Int) -> String {
@@ -501,6 +517,18 @@ extension TileLoader {
 }
 
 /// A region download's cancel flag and request pacing (shared by its thread and the UI).
+/// The answer to a download's "Use mobile data?" (given on the main thread, read by the download).
+final class MeteredAnswer {
+    private let lock = NSLock()
+    private var value: DataSaver.Choice?, asked = false
+    init(_ value: DataSaver.Choice?) { self.value = value }
+    var choice: DataSaver.Choice? {
+        get { lock.lock(); defer { lock.unlock() }; return value }
+        set { lock.lock(); value = newValue; lock.unlock() }
+    }
+    /// True the first time only, while there is no answer.
+    func ask() -> Bool { lock.lock(); defer { lock.unlock() }; if asked || value != nil { return false }; asked = true; return true }
+}
 final class DownloadState {
     private let lock = NSLock()
     private var stopped = false

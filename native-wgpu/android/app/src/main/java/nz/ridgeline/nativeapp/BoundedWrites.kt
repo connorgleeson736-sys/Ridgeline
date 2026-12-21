@@ -11,17 +11,22 @@ internal class BoundedWrites(name:String,private val byteLimit:Long):AutoCloseab
     private var pending=0L;private var closed=false;private var draining=false
     private var written=0L;private var dropped=0L
     private val thread=Thread({
-        runCatching{android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)}
         while(true){
+            // Tile loading takes this lock too: held at background priority, the writer could be
+            // set aside with it and everyone waited. Only the writing itself runs in the background.
+            priority(android.os.Process.THREAD_PRIORITY_DEFAULT)
             val next=synchronized(lock){
                 while(queue.isEmpty()&&!closed&&!draining)lock.wait()
                 if(closed||queue.isEmpty())return@Thread
                 queue.removeFirst()
             }
+            priority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             try{next.work()}catch(_:Exception){}
+            priority(android.os.Process.THREAD_PRIORITY_DEFAULT)
             synchronized(lock){pending-=next.bytes;written++}
         }
     },name).apply{isDaemon=true;start()}
+    private fun priority(value:Int){runCatching{android.os.Process.setThreadPriority(value)}}
     val isShutdown get()=synchronized(lock){closed||draining}
     /** False if refused (closed, or larger than the whole budget). */
     fun submit(bytes:Long,work:()->Unit):Boolean=synchronized(lock){

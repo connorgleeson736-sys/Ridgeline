@@ -88,7 +88,7 @@ final class TerrainView: UIView {
     /// Dark mode on or off (the phone, or Layers > Advanced > Theme): the sky follows.
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
-        if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { styleApplied = false; requestFrame() }
+        if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { styleApplied = false; if !suspended { dropFrame() }; requestFrame() }
     }
     /// Settings changed (MainActivity's mapSettings.onChange): the renderer's style,
     /// what it must load again, the 2D/3D camera and the overlays.
@@ -533,6 +533,7 @@ final class TerrainView: UIView {
     }
     override func layoutSubviews() {
         super.layoutSubviews()
+        if let v = heldFrame, v.frame.size != bounds.size { dropFrame() }
         let (w, h) = pixelSize
         metalLayer.drawableSize = CGSize(width: CGFloat(w), height: CGFloat(h))
         if handle == 0 && w > 1 && h > 1 && !suspended { createRenderer(w, h) }
@@ -557,7 +558,7 @@ final class TerrainView: UIView {
             guard let self = self else { return }
             self.watchingLoad = false
             if self.loaded || self.handle == 0 { return }
-            if self.suspended { return }
+            if self.suspended || self.covered { return }
             self.onStatus("No connection yet. The map loads once there is signal; downloaded areas show without it.")
         }
     }
@@ -568,8 +569,23 @@ final class TerrainView: UIView {
     private var rebuildWanted = false
     /// Frames in a row that could not be shown, and when the renderer was last recreated.
     private var presentationFailures = 0, lastRecovery = 0.0
+    /// The map as it was when the app was left, over the new renderer until that has the view's
+    /// tiles again: returning to the app no longer shows the map loading from nothing.
+    private var heldFrame: UIView?, heldPose: Pose?
+    private func holdFrame() {
+        dropFrame()
+        guard let v = snapshotView(afterScreenUpdates: false) else { return }
+        v.isUserInteractionEnabled = false; v.isAccessibilityElement = false; v.frame = bounds
+        addSubview(v); heldFrame = v; heldPose = pose
+    }
+    private func dropFrame() { heldFrame?.removeFromSuperview(); heldFrame = nil; heldPose = nil }
+    /// Something covers the whole map (the subscription screen): nothing is drawn or loaded under it.
+    var covered = false {
+        didSet { if oldValue == covered { return }; if covered { link?.isPaused = true } else { cameraChanged = true; requestFrame() } }
+    }
     private func suspend(background: Bool) {
         savePose()
+        if background && loaded && !rebuildWanted { holdFrame() }
         suspended = true
         if background { rebuildWanted = true }
         link?.isPaused = true
@@ -577,6 +593,8 @@ final class TerrainView: UIView {
     private func resume() {
         guard suspended else { return }
         suspended = false
+        // At most three seconds, should a tile of the view be slow to come.
+        if let v = heldFrame { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in if self?.heldFrame === v { self?.dropFrame() } } }
         // A frame still on the render queue: the renderer is rebuilt when it finishes.
         if rebuildWanted && !rendering { rebuild() }
         if handle != 0 { watchLoading() }
@@ -625,7 +643,7 @@ final class TerrainView: UIView {
         }, box)
         // While the map sleeps, a look once a second: planning, idle preparation, coverage.
         heartbeat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self = self, !self.suspended, let link = self.link, link.isPaused else { return }
+            guard let self = self, !self.suspended, !self.covered, let link = self.link, link.isPaused else { return }
             self.idleFrames = TerrainView.IDLE_FRAMES - 1; link.isPaused = false
         }
         // Room above the loader's limits (96 images, 48 terrain tiles) for the view's
@@ -763,7 +781,7 @@ final class TerrainView: UIView {
     private var adaptiveAt = 0.0
     func requestFrame() {
         drawPending = true; idleFrames = 0
-        if suspended { return }
+        if suspended || covered { return }
         if let link = link, link.isPaused { link.isPaused = false }
     }
     // ---- Detail focus and recentring (TerrainView.kt surfaceFocus, recenter) ----
@@ -826,7 +844,9 @@ final class TerrainView: UIView {
     private var residencyGeneration = 0
     @objc private func frame(_ link: CADisplayLink) {
         guard handle != 0 else { return }
-        if suspended { link.isPaused = true; return }
+        if suspended || covered { link.isPaused = true; return }
+        // The map moved, or has all it needs: the held picture goes.
+        if heldFrame != nil && !rebuildWanted && (gestures.active || heldPose != pose || loader.settled(resident) && !rendering && submittedPose == pose) { dropFrame() }
         let started = CACurrentMediaTime()
         let animating = gestures.step()
         // Replan when the camera moved (leading edge, then at most every 50 ms: PlanCadence), and now and then.

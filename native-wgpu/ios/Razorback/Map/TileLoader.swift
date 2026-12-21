@@ -2,6 +2,7 @@ import Foundation
 import ImageIO
 import CoreGraphics
 import QuartzCore
+import Network
 
 /// Loads the map's tiles (TileLoader.kt, first stage): plans the view's terrain and
 /// imagery with the renderer, downloads LINZ elevation and aerial imagery (HTTP cache
@@ -126,6 +127,8 @@ final class TileLoader {
     /// The freshness of the sources a tile is built from, collected on its thread.
     final class Provenance { var until = Int64.max }
     static let PROVENANCE = "RazorbackProvenance"
+    /// The imagery job a thread is working for, so its requests stop with it.
+    static let JOB = "RazorbackJob"
     static func millis() -> Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded()) }
     /// A source read on this thread stays fresh until [until] (epoch ms).
     func note(_ until: Int64) {
@@ -168,6 +171,33 @@ final class TileLoader {
     func prepareAhead(_ value: Bool) { prepareAhead = value; preferences.set(value, forKey: "prepareAhead"); clearWarm() }
     /// Power saving: no idle work.
     var powerSaving = false { didSet { if powerSaving { clearWarm() } } }
+    // ---- Saving mobile data (DataSaver) ----
+    private let network = NWPathMonitor()
+    /// On mobile data or a phone's hotspot. Read from download and tile threads.
+    private(set) var metered = false
+    private var lowData = false
+    /// Map layers' "Save mobile data" (on by itself with the phone's Low Data Mode).
+    private(set) var saveData = (UserDefaults(suiteName: "tile-loader") ?? .standard).bool(forKey: "saveData")
+    func saveData(_ value: Bool) { saveData = value; preferences.set(value, forKey: "saveData"); readNetwork() }
+    /// Saving now: nothing loaded ahead, new detail waits for the map to stop where something
+    /// already covers the ground, and tiles kept on the phone are not checked for newer ones.
+    private(set) var dataSaving = false
+    private var moving = false
+    private func readNetwork() {
+        let now = DataSaver.saving(on: saveData, system: lowData, metered: metered)
+        if now != dataSaving { dataSaving = now; if now { clearWarm() }; onReady() }
+    }
+    private func watchNetwork() {
+        network.pathUpdateHandler = { [weak self] path in
+            guard let self = self else { return }
+            self.metered = path.isExpensive; self.lowData = path.isConstrained; self.readNetwork()
+        }
+        network.start(queue: .main)
+    }
+    /// Asks whether a download of about this many MB may use mobile data (main thread).
+    var onMeteredDownload: ((Int, @escaping (DataSaver.Choice) -> Void) -> Void)?
+    /// The last download's answer and when it ended: its next part does not ask again.
+    var lastChoice: (at: Date, choice: DataSaver.Choice)?
     /// The idle batch's tiles, and the view (wanted tiles) it was made for.
     private var warm = Set<Source>(), warmFor: Set<Source>?, lastWanted = Set<Source>()
     /// Whether [source] was loaded ahead (not for the view itself).
@@ -194,7 +224,7 @@ final class TileLoader {
         overviewBase = defaults?.optString("overviewUrl") ?? ""
         let config = URLSessionConfiguration.default
         // Layers > Advanced: the automatic disk cache's size (MiB; applies after a restart).
-        let cacheMiB = (UserDefaults(suiteName: "tile-loader")?.object(forKey: "automaticCacheMiB") as? Int ?? 100).coerceIn(0, 1000)
+        let cacheMiB = (UserDefaults(suiteName: "tile-loader")?.object(forKey: "automaticCacheMiB") as? Int ?? AutomaticCacheBudget.DEFAULT_MIB).coerceIn(0, 1000)
         let preparedBytes = min(128 << 20, (cacheMiB << 20) / 8)
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         preparedTerrain = PreparedCache(directory: caches.appendingPathComponent("native-terrain-v1"), limit: preparedBytes / 2,
@@ -222,6 +252,7 @@ final class TileLoader {
         work.maxConcurrentOperationCount = limits.stationary + limits.background
         _ = imagery // Created here, once: planning (main thread) and workers both read it.
         refreshSavedDetail()
+        watchNetwork()
     }
     func linz(_ kind: String, _ id: TileId, _ ext: String) -> URL {
         URL(string: "https://basemaps.linz.govt.nz/v1/tiles/\(kind)/WebMercatorQuad/\(id.z)/\(id.x)/\(id.y).\(ext)?" + (kind == "elevation" ? "pipeline=terrain-rgb&" : "") + "api=\(key)")!
@@ -315,7 +346,13 @@ final class TileLoader {
     /// Starts the wanted tiles not resident or loading; cancels the rest.
     // ---- Download jobs, RAM cache, prediction (TileTransport, DownloadLimits, TileLoader.predict) ----
     /// The camera is moving (fewer concurrent downloads, the rest for the view once still).
+    /// Everything the view last asked for is loaded or cannot be had now ([held]: on the GPU).
+    func settled(_ held: Set<Source>) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !lastWanted.isEmpty && lastWanted.allSatisfy { held.contains($0) || failures[$0] != nil }
+    }
     func movement(_ moving: Bool) {
+        self.moving = moving
         let n = (moving ? limits.moving : limits.stationary) + limits.background
         if work.maxConcurrentOperationCount != n { work.maxConcurrentOperationCount = n }
     }
@@ -350,7 +387,7 @@ final class TileLoader {
     func predict(_ prior: CameraPose?, _ pose: CameraPose, _ width: Int, _ height: Int, gestureStarted: Bool) {
         let now = CACurrentMediaTime()
         if gestureStarted { predictionCount = 0 }
-        guard let prior = prior, !offlineOnly, !powerSaving, now - predictionAt >= 0.25, imagery.ready else { return }
+        guard let prior = prior, !offlineOnly, !powerSaving, !dataSaving, now - predictionAt >= 0.25, imagery.ready else { return }
         lock.lock(); let busy = jobs.keys.filter { !warm.contains($0) && !predicted.contains($0) }.count; lock.unlock()
         if busy > 3 { return }
         predictionTimes.removeAll { now - $0 > 60 }
@@ -424,6 +461,8 @@ final class TileLoader {
             // resident tiles never stand in for a wanted coarser one.
             // A stand-in is drawn sharp: the coarse backdrop under it does not count.
             if !(!source.geometry && settings.base == .TOPO) && covered(source, fallbacks.contains(source) && standIns[source] == nil) { continue }
+            // Saving mobile data: passing over ground already covered fetches nothing finer.
+            if dataSaving && moving && covered(source, true) { continue }
             if let retry = failures[source], retry > now { continue }
             schedule(source, rank < 8 ? .veryHigh : rank < 64 ? .high : .normal)
         }
@@ -464,7 +503,7 @@ final class TileLoader {
     /// [room]: how many more tiles of a kind the renderer holds without dropping any
     /// (Android's checkPreparationRoom): idle work never displaces what the view shows.
     func prepareIdle(_ pose: CameraPose, _ width: Int, _ height: Int, room: (Bool) -> Int, resident: (Source) -> Bool) {
-        if !(parentPreload || prepareAhead) || powerSaving || offlineOnly { return }
+        if !(parentPreload || prepareAhead) || powerSaving || dataSaving || offlineOnly { return }
         lock.lock()
         let wanted = lastWanted
         let busy = wanted.isEmpty || warmFor == wanted || !ready.isEmpty || jobs.keys.contains { !warm.contains($0) }
@@ -504,6 +543,9 @@ final class TileLoader {
     private func load(_ source: Source, _ op: Operation) {
         lock.lock(); let generation = generations[source.geometry]!; let low = imagery.topoLow50; lock.unlock()
         do {
+            // Imagery only: elevation is shared between the tiles asking for it.
+            if !source.geometry { Thread.current.threadDictionary[TileLoader.JOB] = op }
+            defer { if !source.geometry { Thread.current.threadDictionary[TileLoader.JOB] = nil } }
             let bytes = source.geometry ? try geometry(source.id, op) : try image(source.id)
             lock.lock()
             if generations[source.geometry]! != generation || topoCoarse(source) && low != imagery.topoLow50 {
@@ -514,7 +556,7 @@ final class TileLoader {
                 return
             }
             ramTiles.put(source, bytes)
-            jobs[source] = nil; failures[source] = nil; attempts[source] = nil
+            if jobs[source] === op { jobs[source] = nil }; failures[source] = nil; attempts[source] = nil
             // A prediction waits in the RAM cache until the view wants it.
             let prediction = predicted.remove(source) != nil
             if !op.isCancelled && !prediction { ready.append(Ready(source: source, bytes: bytes)) }
@@ -528,8 +570,9 @@ final class TileLoader {
             // transient failures keep trying, others wait a minute.
             let status: Int? = (error as? HttpError).map { $0.status } ?? (error is URLError ? nil : 0)
             lock.lock()
+            // Dropped by the view (its place in [jobs] may be a newer request's by now).
+            if error is Cancelled || !source.geometry && op.isCancelled { if jobs[source] === op { jobs[source] = nil }; lock.unlock(); return }
             jobs[source] = nil; warm.remove(source); predicted.remove(source)
-            if error is Cancelled { lock.unlock(); return }
             let attempt = (attempts[source] ?? 0) + 1; attempts[source] = attempt
             let wait = TileRetryPolicy.shouldRetry(attempt, status: status) ? Double(TileRetryPolicy.delayMillis(attempt)) / 1000 : 60
             failures[source] = Date().addingTimeInterval(wait)
@@ -608,6 +651,11 @@ final class TileLoader {
         if let stored = offline.read(text) { region?.join(text); note(TileLoader.millis() + 7 * 86_400_000); return (stored, 200) }
         var request = EsriImagery.request(url)
         if offlineOnly && region == nil { request.cachePolicy = .returnCacheDataDontLoad }
+        else if dataSaving && region == nil && DataSaver.tile(text) { request.cachePolicy = .returnCacheDataElseLoad }
+        // An imagery tile no longer wanted gives its place up at once, not when its request
+        // times out (20 s on a weak signal, with tiles already on the phone waiting behind it).
+        let job = Thread.current.threadDictionary[TileLoader.JOB] as? Operation
+        if job?.isCancelled == true { throw Cancelled() }
         let hadCached = session.configuration.urlCache?.cachedResponse(for: request) != nil
         // A region download keeps under the map server's request limit (its network requests:
         // a file already in the HTTP cache does not count, as Android's networkStarts).
@@ -626,7 +674,9 @@ final class TileLoader {
         }
         if region != nil { task.priority = URLSessionTask.lowPriority }
         task.resume()
-        done.wait()
+        if let job = job {
+            while done.wait(timeout: .now() + 0.05) == .timedOut { if job.isCancelled { task.cancel(); done.wait(); throw Cancelled() } }
+        } else { done.wait() }
         httpMetrics.record(status: failure == nil ? result?.1 : nil, bytes: result?.0.count ?? 0, millis: Int64((CACurrentMediaTime() - fetchStarted) * 1000), fromCache: hadCached)
         if let f = failure { throw f }
         guard let r = result else { throw HttpError(status: 0) }
@@ -654,8 +704,8 @@ final class TileLoader {
         NSLog("Razorback: HTTP %d from %@%@ (%@): %@", status, url.host ?? "?", url.path, type, text)
     }
     /// The automatic disk cache's size in MiB (saved regions are separate and kept).
-    /// Layers > Advanced: the automatic disk cache, 100 MiB unless changed.
-    var automaticCacheMiB: Int { (preferences.object(forKey: "automaticCacheMiB") as? Int ?? 100).coerceIn(0, 1000) }
+    /// Layers > Advanced: the automatic disk cache, AutomaticCacheBudget.DEFAULT_MIB unless changed.
+    var automaticCacheMiB: Int { (preferences.object(forKey: "automaticCacheMiB") as? Int ?? AutomaticCacheBudget.DEFAULT_MIB).coerceIn(0, 1000) }
     func automaticCacheMiB(_ value: Int) { preferences.set(value.coerceIn(0, 1000), forKey: "automaticCacheMiB") }
     /// What the loader is doing now (Layers > Advanced > Loading diagnostics).
     func loadingDiagnostics() -> String {
@@ -918,10 +968,16 @@ final class TileLoader {
     /// Tiles blended from several sources (along the gap atlas's boundaries, and past
     /// zoom 18) are kept prepared; single-source tiles decode faster than a file reads.
     private func image(_ id: TileId) throws -> Data {
-        guard imagery.composed(id.z, id.x, id.y) else { return Data(try imagery.loadRgba(id.z, id.x, id.y)) }
+        // Stopped part way: a source that fell back to another must not be kept as the tile.
+        func whole() throws -> Data {
+            let rgba = Data(try imagery.loadRgba(id.z, id.x, id.y))
+            if (Thread.current.threadDictionary[TileLoader.JOB] as? Operation)?.isCancelled == true { throw Cancelled() }
+            return rgba
+        }
+        guard imagery.composed(id.z, id.x, id.y) else { return try whole() }
         let variant = settings.natural ? "natural" : "raw"
         if let stored = preparedImages.get(id, variant, now: TileLoader.millis(), acceptExpired: offlineOnly) { return stored }
-        let (rgba, until) = try collecting { Data(try imagery.loadRgba(id.z, id.x, id.y)) }
+        let (rgba, until) = try collecting { try whole() }
         if variant == (settings.natural ? "natural" : "raw") && settings.base == .LINZ { keepPrepared(preparedImages, id, rgba, variant, until) }
         return rgba
     }

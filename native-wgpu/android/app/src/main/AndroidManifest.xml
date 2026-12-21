@@ -10,7 +10,7 @@
  <!-- Offline downloads keep going with the phone locked: a user-initiated job from Android 14, a foreground service before. -->
  <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS"/>
  <uses-permission android:name="android.permission.WAKE_LOCK"/>
- <application android:label="${ridgelineAppLabel}" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:theme="@style/RidgelineTheme" android:allowBackup="false" android:usesCleartextTraffic="false">
+ <application android:label="${ridgelineAppLabel}" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:theme="@style/RidgelineTheme" android:allowBackup="true" android:fullBackupContent="@xml/backup_rules" android:dataExtractionRules="@xml/data_extraction_rules" android:usesCleartextTraffic="false">
   <provider android:name=".RouteShareProvider" android:authorities="${applicationId}.routes" android:exported="false" android:grantUriPermissions="true"/>
   <service android:name=".RecordingService" android:exported="false" android:foregroundServiceType="location"/>
   <service android:name=".DownloadJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>

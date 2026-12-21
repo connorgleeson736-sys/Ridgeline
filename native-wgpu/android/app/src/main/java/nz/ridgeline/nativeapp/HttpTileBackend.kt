@@ -12,6 +12,8 @@ internal class HttpTileBackend(private val client:OkHttpClient,
      * a fresh connection; the first answer wins. Healthy LINZ/Esri responses
      * start well within this, so it only acts on stalled connections. */
     private val hedgeDelayMillis:Long=2500,
+    /** Saving mobile data: a map tile past its date is used from the phone, not asked for again. */
+    private val staleTiles:()->Boolean={false},
     private val offlineRead:(String)->ByteArray?):TileBackend {
     private val publisher=HttpCachePublisher(client.cache,threadFactory=cacheThreadFactory)
     private val stored=java.util.concurrent.ConcurrentHashMap<ResourceKey,Boolean>()
@@ -19,7 +21,7 @@ internal class HttpTileBackend(private val client:OkHttpClient,
         offlineRead(key.url)?.let{return TileBody(it,200,Long.MAX_VALUE)}
         publisher.lookup(key)?.let{return it}
         escapeRead(key)?.let{return it}
-        val policy=if(key.offline)CacheControl.FORCE_CACHE else CacheControl.Builder().onlyIfCached().build()
+        val policy=if(key.offline)CacheControl.FORCE_CACHE else CacheControl.Builder().onlyIfCached().apply{if(DataSaver.tile(key.url)&&staleTiles())maxStale(DataSaver.STALE_DAYS,java.util.concurrent.TimeUnit.DAYS)}.build()
         val request=EsriImagery.request(key.url).header("User-Agent","Ridgeline-Native/0.1.0").cacheControl(policy).build()
         client.newCall(request).execute().use{response->
             if(response.code==504){

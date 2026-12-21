@@ -90,7 +90,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         runCatching{scheduler.execute{viewRevision++;preparedRevision=-1;clearWarm();cameraChanged()}}
     }
     /** Layers > Advanced: the automatic disk cache, 100 MiB unless changed. */
-    val automaticCacheMiB get()=preferences.getInt("automaticCacheMiB",100).coerceIn(0,1000)
+    val automaticCacheMiB get()=preferences.getInt("automaticCacheMiB",AutomaticCacheBudget.DEFAULT_MIB).coerceIn(0,1000)
     fun automaticCacheMiB(value:Int){preferences.edit().putInt("automaticCacheMiB",value.coerceIn(0,1000)).apply()}
     val automaticCacheBytes=AutomaticCacheBudget.bytes(automaticCacheMiB,context.cacheDir.usableSpace)
     private val preparedBytes=minOf(128L*1024*1024,automaticCacheBytes/8)
@@ -293,7 +293,25 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     /** Power saving (Map layers): no idle preparation or coarser preloading. */
     @Volatile var powerSaving=false
         set(value){field=value;clearWarm();cameraChanged()}
-    private val idleWork get()=!powerSaving&&(prepareAhead||parentPreload)
+    private val idleWork get()=!powerSaving&&!dataSaving&&(prepareAhead||parentPreload)
+    /** On mobile data or a phone's hotspot. */
+    @Volatile var metered=false;private set
+    /** Map layers' "Save mobile data" (on by itself with the phone's own Data Saver). */
+    @Volatile var saveData=preferences.getBoolean("saveData",false);private set
+    fun saveData(value:Boolean){saveData=value;preferences.edit().putBoolean("saveData",value).apply();readNetwork()}
+    /** Saving now: nothing loaded ahead, new detail waits for the map to stop where something
+     * already covers the ground, and tiles kept on the phone are not checked for newer ones. */
+    @Volatile var dataSaving=false;private set
+    private fun readNetwork(caps:android.net.NetworkCapabilities?=null){
+        metered=runCatching{if(caps!=null)!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)else connectivity?.isActiveNetworkMetered==true}.getOrDefault(false)
+        val system=runCatching{connectivity?.restrictBackgroundStatus==android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED}.getOrDefault(false)
+        val now=DataSaver.saving(saveData,system,metered)
+        if(now!=dataSaving){dataSaving=now;if(!dead){clearWarm();cameraChanged()}}
+    }
+    /** Asks whether a download of about this many MB may use mobile data (main thread). */
+    internal var onMeteredDownload:((Int,(DataSaver.Choice)->Unit)->Unit)?=null
+    /** The last download's answer and when it ended: its next part does not ask again. */
+    private var lastChoice:Pair<Long,DataSaver.Choice>?=null
     private var previousPose:CameraPose?=null
     private var previousFocus:SurfaceFocus?=null
     private var viewRevision=0L
@@ -310,7 +328,9 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     // DEM halo work cannot occupy every imagery worker. Four bounded requests,
     // shared DEM futures, and no per-halo executor multiplication.
     private val geometryWorkers = ThreadPoolExecutor(2,2,0,TimeUnit.MILLISECONDS,PriorityBlockingQueue<Runnable>())
-    private val imageWorkers = ThreadPoolExecutor(2,2,0,TimeUnit.MILLISECONDS,PriorityBlockingQueue<Runnable>())
+    // A third image decoder where there are cores to spare for it (the drawing keeps its own).
+    private val imageThreads=if(Runtime.getRuntime().availableProcessors()>=8&&!am.isLowRamDevice)3 else 2
+    private val imageWorkers = ThreadPoolExecutor(imageThreads,imageThreads,0,TimeUnit.MILLISECONDS,PriorityBlockingQueue<Runnable>())
     private val localImages=SharedLocalReads()
     private fun workers(source:Source)=if(source.geometry)geometryWorkers else imageWorkers
     private data class Failure(val attempts:Int,val retryAt:Long)
@@ -393,6 +413,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
             val changed=synchronized(networkLock){val old=defaultNetwork;defaultNetwork=network;old!=null&&old!=network}
             if(changed&&!dead){backend.networkChanged();if(!offlineOnly)backend.warm(WARM_ORIGINS)}
         }
+        override fun onCapabilitiesChanged(network:android.net.Network,caps:android.net.NetworkCapabilities){if(!dead)readNetwork(caps)}
     }
     fun progressiveTerrain(enabled:Boolean){mapSettings.progressiveTerrain(enabled);if(!enabled)for(task in interiorOwners.values.toList())if(interiorOwners.remove(task.source,task))view.clearInterior(task.source.id.gpu(),task.stageToken)}
     private inner class Task(val source:Source,@Volatile var priority:Int,@Volatile var speculative:Boolean=false):Runnable,Comparable<Task>{
@@ -602,6 +623,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                     synchronized(ready){ready.put(source,data)?.let{readyBytes-=it.capacity()};readyBytes+=data.capacity();trimReady()}
                     upload(source,data);continue // Explicit planes never queue behind DEM decoders.
                 }
+                // Saving mobile data: passing over ground already covered fetches nothing finer.
+                if(dataSaving&&view.gestureInProgress&&view.hasResidentCoverage(source.id.gpu(),source.geometry))continue
                 val failure=failures[source];if(failure!=null&&android.os.SystemClock.elapsedRealtime()<failure.retryAt)continue
                 schedule(source,priority,false)
             }
@@ -627,7 +650,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         }
     }
     private fun predict(prior:CameraPose?,key:DemandPlanKey){
-        val now=System.currentTimeMillis();if(prior==null||offlineOnly||now-predictionAt<250)return
+        val now=System.currentTimeMillis();if(prior==null||offlineOnly||dataSaving||now-predictionAt<250)return
         if(jobs.values.count{!it.speculative}>3||!view.canPrepareAhead&& !view.gestureInProgress){cancelPredictions();return}
         while(predictionRecent.isNotEmpty()&&now-predictionRecent.first>60000)predictionRecent.removeFirst()
         if(predictionRecent.size>=60||predictionCount>=24)return
@@ -677,7 +700,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         escapeRead={escaped.get(it)},
         escapeWrite={resource,body->if(escapedBytes>0&&!escapedWrites.isShutdown)escapedWrites.submit(body.bytes.size.toLong()){escaped.put(resource,body)}},
         cacheThreadFactory=ThreadFactory{work->Thread({android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);work.run()},"RidgelineHttpCache")},
-        metrics=httpMetrics,offlineRead=offline::read)}
+        metrics=httpMetrics,staleTiles={dataSaving},offlineRead=offline::read)}
     private val transport by lazy{TileTransport(backend,ramBudget.encoded,initialLimits=downloadLimits){key->if(client.cache!=null&&!key.offline)storedTiles.add(key.url)}}
     /** Imagery tiles in the disk cache (see StoredTileIndex); loaded off the UI thread. */
     private val storedTiles=StoredTileIndex(File(context.cacheDir,"native-stored-tiles-v1.bin"))
@@ -1095,6 +1118,16 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 if((pixels==null||pixels.any{!it.isFinite()})&&id.z>0)dem(id.parent())
             }
             var savedPercent=-1;var stageText="";var fullStorage=false
+            // Mobile data: a large download asks first, and may wait for Wi-Fi (also when Wi-Fi drops part way).
+            val choice=java.util.concurrent.atomic.AtomicReference(lastChoice?.takeIf{android.os.SystemClock.elapsedRealtime()-it.first<60_000}?.second);var asked=false
+            val whole=estimateIds(tiles,base,includeTopo).mib*(1+extras.size)
+            fun gate(left:Double){
+                if(!DataSaver.holds(metered,choice.get(),left))return
+                flushBatch(region)
+                if(choice.get()==null&&!asked){asked=true;view.post{if(!dead)onMeteredDownload?.invoke(left.roundToInt()){choice.set(it)}?:choice.set(DataSaver.Choice.WIFI)}}
+                view.post{if(!dead){progress(if(stageText.isEmpty())"Waiting for Wi-Fi" else "$stageText · Waiting for Wi-Fi");DownloadKeeper.progress(context,"Waiting for Wi-Fi",null)}}
+                while(DataSaver.holds(metered,choice.get(),left)){checkActive();Thread.sleep(300)}
+            }
             /** [work], tried again while its failure may pass (no signal, a busy server): the
              * download waits rather than ends. */
             fun <T> patient(most:Int=100,work:()->T):T{
@@ -1114,6 +1147,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 // Each stage counts up in the bar: "Huts and pages · 3 / 12", "DOC tracks · 40 / 140", "Map · 1,240 / 5,600".
                 fun stage(name:String,done:Int,total:Int){val text=String.format(java.util.Locale.ROOT,"%s · %,d / %,d",name,done,maxOf(total,1));stageText=text
                     view.post{if(!dead){progress(text);val f=if(name=="Map")done.toDouble()/maxOf(total,1) else null;DownloadKeeper.progress(context,if(f!=null)"${(f*100).toInt()}%" else name,f)}}}
+                if(resume==null)gate(whole)
                 if(extra!=null){stage("Huts and pages",0,1)
                     // The walker's extras report each step by asking for STEP (no fetch): "step:3/12".
                     extra{url->checkActive()
@@ -1193,6 +1227,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                     }
                     // One tile that cannot be had does not end the download: it is tried once more at
                     // the end. A dozen in a row is the source itself gone, or the phone full.
+                    gate(whole*(tiles.size-index)/tiles.size)
                     try{patient{save(index,tiles)};inRow=0}
                     catch(e:Exception){checkActive();if(DownloadRetry.storageFull(e)||++inRow>=12)throw e;missed+=id}
                     say(index);index++
@@ -1214,7 +1249,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 // An edit that did not finish: the region it was to replace stays as it was; this
                 // copy says what it is (Resume finishes it).
                 if(replaces!=null&&replaces!=region)runCatching{offline.rename(region,name.removeSuffix(UNSAVED)+UNSAVED)}}
-            finally{regionBatch.remove();regionJoin.remove();regionSources.remove();prefetch.close();if(regionPrefetch===prefetch)regionPrefetch=null;regionContext.remove();refreshSavedDetail()
+            finally{lastChoice=choice.get()?.let{android.os.SystemClock.elapsedRealtime() to it};regionBatch.remove();regionJoin.remove();regionSources.remove();prefetch.close();if(regionPrefetch===prefetch)regionPrefetch=null;regionContext.remove();refreshSavedDetail()
                 val app=context.applicationContext;val how=when(lastDownloadOutcome){"Ready"->"Saved for offline use";"full"->"Stopped: the phone's storage is full";"cancelled"->null;else->"Stopped${if(savedPercent>=0)" at $savedPercent%" else ""}. Open Razorback to resume."}
                 android.os.Handler(android.os.Looper.getMainLooper()).post{DownloadKeeper.end(app,how);if(!dead)done()}}
         }
@@ -1314,7 +1349,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         transport.memoryPressure();clearWarm()
         synchronized(decoded){while(decoded.size>minOf(16,demLimit))decoded.remove(decoded.keys.first())}
     }
-    fun setActive(value:Boolean){active=value;if(value)cameraChanged()else{transport.batchDemand{for(task in jobs.values)task.cancel();clearWarm()}}}
+    fun setActive(value:Boolean){active=value;if(value){readNetwork();cameraChanged()}else{transport.batchDemand{for(task in jobs.values)task.cancel();clearWarm()}}}
     fun close() {
         runCatching{connectivity?.unregisterNetworkCallback(networkCallback)}
         escapedWrites.drain()
@@ -1328,6 +1363,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         Thread({downloadJobs.awaitTermination(60,TimeUnit.SECONDS);offlineQueries.awaitTermination(5,TimeUnit.SECONDS);profileJobs.awaitTermination(60,TimeUnit.SECONDS);trackJobs.awaitTermination(60,TimeUnit.SECONDS);geometryWorkers.awaitTermination(60,TimeUnit.SECONDS);imageWorkers.awaitTermination(60,TimeUnit.SECONDS);attachmentJobs.awaitTermination(60,TimeUnit.SECONDS);localImages.awaitClosed();transport.awaitClosed();runCatching{overviews.close()};runCatching{offline.close()};runCatching{client.cache?.close()}},"ridgeline-offline-close").start()
     }
     init{
+        readNetwork()
         runCatching{connectivity?.registerDefaultNetworkCallback(networkCallback)}
         refreshSavedDetail()
         // DNS, TCP and TLS for both providers overlap start-up instead of

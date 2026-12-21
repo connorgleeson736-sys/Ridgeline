@@ -15,6 +15,17 @@ final class RecordingTests: XCTestCase {
     private func log(_ fixes: [TrackFix], _ elapsed: Int64 = 600_000) -> TrackLog {
         TrackLog(started: 1_700_000_000_000, elapsed: elapsed, fixes: fixes, mark: TrackLog.markOf(fixes.map { $0.point }))
     }
+    func testTheDrawnLineStaysShortAndTrue() {
+        let fixes = (0..<5000).map { i in TrackFix(point: Coordinate(170.1 + Double(i) * 0.00005, -43.7 + sin(Double(i) / 40) * 0.0005), altitude: nil, time: Int64(1000 + i), accuracy: 5, gap: false) }
+        var line = RecordedLine(), drawn: [Coordinate] = []
+        for n in stride(from: 1, through: fixes.count, by: 7) { drawn = line.of(Array(fixes[0..<n])) }
+        drawn = line.of(fixes)
+        XCTAssertLessThan(drawn.count, 1900)
+        XCTAssertEqual(fixes.first!.point, drawn.first); XCTAssertEqual(fixes.last!.point, drawn.last)
+        func length(_ l: [Coordinate]) -> Double { zip(l, l.dropFirst()).reduce(0) { $0 + FieldGeo.meters($1.0, $1.1) } }
+        XCTAssertEqual(length(fixes.map { $0.point }), length(drawn), accuracy: length(drawn) * 0.02)
+        XCTAssertEqual([at(0), at(1)], line.of([fix(0, 0), fix(1, 60)])) // a new recording starts again
+    }
     func testMovingTimeLeavesOutRests() {
         let l = log([fix(0, 0), fix(1, 60), fix(2, 120), fix(3, 1320), fix(4, 1380)], 1_380_000)
         XCTAssertEqual(180_000, l.moving); XCTAssertEqual(4 * FieldGeo.meters(at(0), at(1)), l.distance, accuracy: 0.5)

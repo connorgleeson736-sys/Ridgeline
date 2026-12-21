@@ -93,3 +93,21 @@ final class TrackLog {
         return try GpxCodec.encode(name, points)
     }
 }
+
+/// The recording's line for drawing, kept as it grows (RecordedLine in TrackLog.kt): what is
+/// behind is thinned once, a stretch at a time, so a long day costs no more to draw than a
+/// short one. The saved route keeps every fix.
+struct RecordedLine {
+    private var settled: [Coordinate] = [], upTo = 0, first: Int64 = 0
+    private static let STRETCH = 200, LIVE = 50, MOST = 1600
+    mutating func of(_ fixes: [TrackFix]) -> [Coordinate] {
+        let start = fixes.first?.time ?? 0
+        if fixes.count < upTo || start != first { settled = []; upTo = 0; first = start }
+        while fixes.count - upTo > RecordedLine.STRETCH + RecordedLine.LIVE {
+            // Each stretch ends on the next one's first point, which that one adds.
+            settled += DocTracks.thin(fixes[upTo...(upTo + RecordedLine.STRETCH)].map { $0.point }, 1).dropLast(); upTo += RecordedLine.STRETCH
+            if settled.count > RecordedLine.MOST { settled = DocTracks.simplify(settled, RecordedLine.MOST / 2) }
+        }
+        return settled + fixes[upTo...].map { $0.point }
+    }
+}

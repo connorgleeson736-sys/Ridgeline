@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Android's own backup keeps: saved routes, waypoints and map choices. Not offline maps
+     (too large), and not the subscription (Google Play knows it). -->
+<!-- Recordings' times and GPS heights go phone to phone only: Google's backup stops altogether
+     past 25 MB an app, and the routes matter more. -->
+<data-extraction-rules>
+  <cloud-backup>
+    <include domain="database" path="routes-v1.sqlite"/>
+    <include domain="database" path="routes-v1.sqlite-wal"/>
+    <include domain="sharedpref" path="waypoints.xml"/>
+    <include domain="sharedpref" path="map-layers.xml"/>
+    <include domain="sharedpref" path="planner.xml"/>
+  </cloud-backup>
+  <device-transfer>
+    <include domain="database" path="routes-v1.sqlite"/>
+    <include domain="database" path="routes-v1.sqlite-wal"/>
+    <include domain="sharedpref" path="waypoints.xml"/>
+    <include domain="sharedpref" path="map-layers.xml"/>
+    <include domain="sharedpref" path="planner.xml"/>
+    <include domain="file" path="tracks/"/>
+  </device-transfer>
+</data-extraction-rules>

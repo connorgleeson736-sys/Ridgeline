@@ -60,6 +60,8 @@ struct RamCacheBudget: Equatable {
 /// One total disposable disk allowance, at most an eighth of the free space (at least
 /// 4 MiB); saved regions are separate. (AutomaticCacheBudget.kt)
 enum AutomaticCacheBudget {
+    /// Unless changed in Map layers; never more than an eighth of the free space.
+    static let DEFAULT_MIB = 300
     static func bytes(_ mib: Int, _ freeBytes: Int64) -> Int64 {
         min(Int64(mib.coerceIn(0, 1000)) * 1_048_576, max(4_194_304, max(0, freeBytes) / 8))
     }

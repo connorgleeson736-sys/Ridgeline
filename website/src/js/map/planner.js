@@ -48,6 +48,7 @@ export function attach(ctx) {
   let queue = Promise.resolve(), pendingLine = null;
   // Taps still being worked out (their track looked up), in order; Undo takes the last off.
   let waiting = [];
+  let drag = null; // the route point being dragged
   let profileTimer = 0, chart = null, statsBox = null, profileToken = 0;
 
   const saved = () => store.get('routes', []);
@@ -82,8 +83,9 @@ export function attach(ctx) {
     if (legs.length >= 2) lines.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: points } });
     if (pendingLine) lines.push({ type: 'Feature', properties: { pending: true }, geometry: { type: 'LineString', coordinates: pendingLine } });
     map.getSource('route')?.setData({ type: 'FeatureCollection', features: lines });
-    const rows = saved();
-    map.getSource('routes-open')?.setData({ type: 'FeatureCollection', features: opened.filter((id) => id !== route?.id).map((id) => rows.find((r) => r.id === id)).filter((r) => r?.points?.length >= 2)
+    // Not while a point is dragged: the other routes stay as they are, and reading every saved one back at each move is slow.
+    const rows = drag ? null : saved();
+    if (rows) map.getSource('routes-open')?.setData({ type: 'FeatureCollection', features: opened.filter((id) => id !== route?.id).map((id) => rows.find((r) => r.id === id)).filter((r) => r?.points?.length >= 2)
       .map((r) => ({ type: 'Feature', properties: { id: r.id }, geometry: { type: 'LineString', coordinates: r.points } })) });
     const show = drawing || legs.length < 2;
     map.getSource('waypoints')?.setData({ type: 'FeatureCollection', features: legs.map((l, i) => ({ type: 'Feature', id: i, properties: { i, end: i === 0 || i === legs.length - 1, selected: i === selected }, geometry: { type: 'Point', coordinates: l.p } })).filter((f) => show || f.properties.end) });
@@ -215,7 +217,6 @@ export function attach(ctx) {
   }
 
   // ---- Dragging a point: slides along the tracks, comes off when pulled away ----
-  let drag = null;
   function dragStart(e, i) {
     if (!drawing) return;
     e.preventDefault();

@@ -426,18 +426,19 @@ enum DocTracks {
     static func simplify(_ line: [Coordinate], _ maxPoints: Int = 2000) -> [Coordinate] {
         if line.count <= maxPoints { return line }
         var tolerance = 1.0
-        while true {
-            var keep = [Bool](repeating: false, count: line.count); keep[0] = true; keep[line.count - 1] = true
-            var stack = [(0, line.count - 1)]
-            while let (a, b) = stack.popLast() {
-                var far = -1, farD = tolerance
-                if b > a + 1 { for i in (a + 1)..<b { let d = segment(line[i], line[a], line[b]).0; if d > farD { farD = d; far = i } } }
-                if far >= 0 { keep[far] = true; stack.append((a, far)); stack.append((far, b)) }
-            }
-            let out = line.enumerated().filter { keep[$0.offset] }.map { $0.element }
-            if out.count <= maxPoints { return out }
-            tolerance *= 1.5
+        while true { let out = thin(line, tolerance); if out.count <= maxPoints { return out }; tolerance *= 1.5 }
+    }
+    /// [line] without the points within [tolerance] metres of the line between those kept.
+    static func thin(_ line: [Coordinate], _ tolerance: Double) -> [Coordinate] {
+        if line.count < 3 { return line }
+        var keep = [Bool](repeating: false, count: line.count); keep[0] = true; keep[line.count - 1] = true
+        var stack = [(0, line.count - 1)]
+        while let (a, b) = stack.popLast() {
+            var far = -1, farD = tolerance
+            if b > a + 1 { for i in (a + 1)..<b { let d = segment(line[i], line[a], line[b]).0; if d > farD { farD = d; far = i } } }
+            if far >= 0 { keep[far] = true; stack.append((a, far)); stack.append((far, b)) }
         }
+        return line.enumerated().filter { keep[$0.offset] }.map { $0.element }
     }
     static func length(_ line: [Coordinate]) -> Double {
         var s = 0.0

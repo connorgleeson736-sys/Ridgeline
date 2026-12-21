@@ -17,8 +17,9 @@ const SEEN = 4000; // tile addresses remembered as already asked for
 const fill = (t, z, x, y) => t.replace('{z}', z).replace('{x}', x).replace('{y}', y);
 
 export function prefetch(map) {
-  const save = navigator.connection?.saveData;
-  if (save) return;
+  // The browser's data saver, or a phone on mobile data (where the browser says so): nothing ahead.
+  const net = navigator.connection;
+  const saving = () => !!net && (net.saveData || net.type === 'cellular' || /2g|3g/.test(net.effectiveType || ''));
   const seen = new Set();
   let queue = [], active = 0, timer = 0, last = null;
 
@@ -49,6 +50,7 @@ export function prefetch(map) {
   async function look() {
     timer = 0;
     if (document.hidden) return;
+    if (saving()) { queue = []; return; }
     const [hx, hy] = heading();
     const natural = !/[?&]raw/.test(map.getSource('aerial')?.tiles?.[0] || '');
     const ahead = [], around = [];

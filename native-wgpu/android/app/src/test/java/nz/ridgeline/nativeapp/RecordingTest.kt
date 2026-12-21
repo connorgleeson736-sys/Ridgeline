@@ -8,6 +8,15 @@ class RecordingTest{
     private fun at(i:Int)=Coordinate(170.10+i*.001,-43.70) // about 80 m a step
     private fun fix(i:Int,seconds:Long,height:Double?=700.0+i,gap:Boolean=false)=TrackFix(at(i),height,1_700_000_000_000+seconds*1000,5f,gap)
     private fun log(fixes:List<TrackFix>,elapsed:Long=600_000)=TrackLog(1_700_000_000_000,elapsed,fixes,TrackLog.markOf(fixes.map{it.point}))
+    @Test fun theDrawnLineStaysShortAndTrue(){
+        val fixes=(0 until 5000).map{TrackFix(Coordinate(170.1+it*.00005,-43.7+Math.sin(it/40.0)*.0005),null,1000L+it,5f,false)}
+        val line=RecordedLine();for(n in 1..fixes.size step 7)line.of(fixes.subList(0,n))
+        val drawn=line.of(fixes)
+        assertTrue(drawn.size<1900);assertEquals(fixes.first().point,drawn.first());assertEquals(fixes.last().point,drawn.last())
+        fun length(l:List<Coordinate>)=l.zipWithNext{a,b->FieldGeo.meters(a,b)}.sum()
+        assertEquals(length(fixes.map{it.point}),length(drawn),length(drawn)*.02)
+        assertEquals(listOf(at(0),at(1)),line.of(listOf(fix(0,0),fix(1,60)))) // a new recording starts again
+    }
     @Test fun movingTimeLeavesOutRests(){
         // 60 s a step (1.3 m/s), then a 20-minute rest over one step, then on.
         val l=log(listOf(fix(0,0),fix(1,60),fix(2,120),fix(3,1320),fix(4,1380)),1_380_000)
