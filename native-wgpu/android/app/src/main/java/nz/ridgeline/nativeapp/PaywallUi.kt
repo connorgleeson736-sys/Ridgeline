@@ -88,7 +88,10 @@ internal class PaywallUi(private val activity:Activity,private val root:FrameLay
         // The content overlaps the map's faded foot.
         column.addView(content,LinearLayout.LayoutParams(-1,-2).apply{topMargin=-dp(OVERLAP)})
         val scroll=ScrollView(activity).apply{isFillViewport=true;isVerticalScrollBarEnabled=false;overScrollMode=View.OVER_SCROLL_NEVER;addView(column,FrameLayout.LayoutParams(-1,-2))}
-        view=FrameLayout(activity).apply{setBackgroundColor(paper);isClickable=true;isFocusable=true;addView(scroll,FrameLayout.LayoutParams(-1,-1))}
+        view=FrameLayout(activity).apply{setBackgroundColor(paper);isClickable=true;isFocusable=true;addView(scroll,FrameLayout.LayoutParams(-1,-1))
+            // The picture runs up behind the status bar, as the map does.
+            if(android.os.Build.VERSION.SDK_INT>=30)setOnApplyWindowInsetsListener{v,insets->val top=insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()).top
+                (v.layoutParams as? FrameLayout.LayoutParams)?.let{if(it.topMargin!=-top){it.topMargin=-top;v.layoutParams=it}};insets}}
         // The map fills what the content leaves (at least a third of the screen): the content sits at the foot.
         val fit=View.OnLayoutChangeListener{_,_,_,_,_,_,_,_,_->scroll.post{
             val want=maxOf(dp(220),scroll.height-content.height+dp(OVERLAP))

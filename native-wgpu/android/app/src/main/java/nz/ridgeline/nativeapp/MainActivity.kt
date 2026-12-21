@@ -40,8 +40,9 @@ class MainActivity:Activity(){
      * dark on the light theme and light on the dark one (white on white was unreadable). */
     private fun systemBars(){
         val light=!NativeUi.dark
-        @Suppress("DEPRECATION") run{window.statusBarColor=NativeUi.paper;window.navigationBarColor=NativeUi.paper}
+        @Suppress("DEPRECATION") run{window.statusBarColor=if(android.os.Build.VERSION.SDK_INT>=30)android.graphics.Color.TRANSPARENT else NativeUi.paper;window.navigationBarColor=NativeUi.paper}
         if(android.os.Build.VERSION.SDK_INT>=30){
+            window.setDecorFitsSystemWindows(false)
             val mask=android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
             window.insetsController?.setSystemBarsAppearance(if(light)mask else 0,mask)
         }else @Suppress("DEPRECATION") run{window.decorView.systemUiVisibility=if(light)View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0}
@@ -49,7 +50,18 @@ class MainActivity:Activity(){
     /** The app follows the phone's dark mode, also when it changes while open. */
     override fun onConfigurationChanged(config:android.content.res.Configuration){
         super.onConfigurationChanged(config)
-        if(dark(config)!=NativeUi.dark){if(resumed)restartForTheme()else themeChanged=true}
+        // Not while the app is being used (the phone's own evening switch closed it mid-route): on
+        // the next return to it with nothing open.
+        themeChanged=dark(config)!=NativeUi.dark
+    }
+    /** Nothing open or under way that starting again would close. */
+    private fun idle()=!busy()&&!planner.controller.state.drawing&&!trackSheet.visible&&!offlineUi.showing&&!field.open&&comparePanel?.showing!=true
+    private fun busy()=DownloadKeeper.running||Recorder.state!=Recorder.State.IDLE
+    /** Layers > Theme: now, or once a download or recording that a restart would stop is over. */
+    internal fun chooseTheme(){
+        if(dark(resources.configuration)==NativeUi.dark)return
+        if(busy()){themeChanged=true;Popups.toast(this,"The theme changes once the ${if(DownloadKeeper.running)"download" else "recording"} is finished and the app is opened again.",true)}
+        else restartForTheme()
     }
     private var resumed=false
     private var themeChanged=false
@@ -70,7 +82,19 @@ class MainActivity:Activity(){
         val mapHost=FrameLayout(this)
         root.addView(mapHost,FrameLayout.LayoutParams(-1,-1));tipsHost=mapHost
         mapHost.addView(terrain,FrameLayout.LayoutParams(-1,-1))
-        root.setOnApplyWindowInsetsListener{view,insets->if(android.os.Build.VERSION.SDK_INT>=30){val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars());view.setPadding(bars.left,bars.top,bars.right,bars.bottom)}else{view.setPadding(insets.systemWindowInsetLeft,insets.systemWindowInsetTop,insets.systemWindowInsetRight,insets.systemWindowInsetBottom)};insets}
+        // Everything keeps clear of the system's bars; the map alone runs on up behind the status
+        // bar, under a soft fade of the app's background that keeps the clock readable.
+        root.clipToPadding=false;root.clipChildren=false;mapHost.clipChildren=false
+        val fade=View(this).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf((NativeUi.paper and 0xffffff) or (0xD8 shl 24),(NativeUi.paper and 0xffffff) or (0x90 shl 24),NativeUi.paper and 0xffffff))}
+        mapHost.addView(fade,FrameLayout.LayoutParams(-1,0,Gravity.TOP))
+        fun behindBar(top:Int){
+            if(terrain.topExtra==top)return
+            terrain.topExtra=top
+            terrain.layoutParams=FrameLayout.LayoutParams(-1,-1).apply{topMargin=-top}
+            fade.layoutParams=FrameLayout.LayoutParams(-1,top+dp(8),Gravity.TOP).apply{topMargin=-top}
+        }
+        root.setOnApplyWindowInsetsListener{view,insets->if(android.os.Build.VERSION.SDK_INT>=30){val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout());view.setPadding(bars.left,bars.top,bars.right,bars.bottom);behindBar(bars.top)}else{view.setPadding(insets.systemWindowInsetLeft,insets.systemWindowInsetTop,insets.systemWindowInsetRight,insets.systemWindowInsetBottom)};insets}
         val status=TextView(this).apply{
             text="Loading map…"
             textSize=11f
@@ -248,7 +272,7 @@ class MainActivity:Activity(){
         layersUi=LayersUi(this,root,terrain,loader,offlineUi){planner.newRoute()}
         layersUi.subscriptionPlan={subscription?.plan()}
         layersUi.coverageKey(loader.cacheCoverage)
-        location=LocationUi(this,mapHost,terrain,false)
+        location=LocationUi(this,terrain);mapHost.addView(location.view,1,FrameLayout.LayoutParams(-1,-1))
         // Press and hold for grid references, waypoints, the ruler and track recording (one bar).
         field=FieldUi(this,root,mapHost,terrain,loader,planner)
         field.showWaypoints=loader.mapSettings.state.waypoints
@@ -284,7 +308,9 @@ class MainActivity:Activity(){
         planner.trackWay={from,to,reach,done->mapLayers.followTracks(from,to,reach,done)}
         planner.trackGraph={points,around,done->mapLayers.trackGraph(points,around,done)}
         planner.onFollowing={busy->drawingNote.text=if(busy)"Finding the track…" else "Drawing route  ·  Done"}
-        planner.onDrawing={drawingNote.visibility=if(it)View.VISIBLE else View.GONE}
+        planner.onDrawing={drawing->drawingNote.visibility=if(drawing)View.VISIBLE else View.GONE
+            // Its tip goes once it has been done, or the drawing is over.
+            if(!drawing||planner.controller.state.points.isNotEmpty())Tips.hide(Tips.ROUTE)}
         // Capacitor layout: kea launcher and locate (top left), 2D/3D switch,
         // compass and layers (top right). No zoom buttons: pinch and double-tap zoom.
         val launcher=MapControls.logo(this){layersUi.dismiss();planner.showRoutes()}
@@ -400,21 +426,22 @@ class MainActivity:Activity(){
             scale.postDelayed(settleScale,300)
         }
         updateChrome()
-        terrain.onCamera={updateChrome();loader.cameraChanged();mapLayers.refresh();planner.cameraChanged()}
+        terrain.onCamera={updateChrome();location.camera();loader.cameraChanged();mapLayers.refresh();planner.cameraChanged()}
         loader.mapSettings.onChange={before,after->perspective.set(after.threeD);field.showWaypoints=after.waypoints;terrain.maxZoom=if(after.base==MapSettings.Base.TOPO)16.0 else 19.0;if(before.threeD!=after.threeD)terrain.dimension(after.threeD);loader.changeMapStyle(before,after);mapLayers.refresh()}
         loader.externalDiagnostics={mapLayers.snapshot()}
         if(!loader.mapSettings.state.threeD)terrain.dimension(false)
         if(loader.mapSettings.state.base==MapSettings.Base.TOPO)terrain.maxZoom=16.0
         terrain.configure(loader.mapSettings.state)
         setupPaywall(root)
-        if(android.os.Build.VERSION.SDK_INT>=33)onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(paywall?.showing==true){finish();return@registerOnBackInvokedCallback};if(!layersUi.dismiss()&&!(comparePanel?.back()==true)&&!field.back()&&!trackSheet.back()&&!offlineUi.back()&&!planner.back())finish()}
+        if(android.os.Build.VERSION.SDK_INT>=33)onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(paywall?.showing==true){finish();return@registerOnBackInvokedCallback};if(!layersUi.dismiss()&&!(comparePanel?.back()==true)&&!field.back()&&!trackSheet.back()&&!offlineUi.back()&&!planner.back())leave()}
     }
     override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
         if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN&&::layersUi.isInitialized)layersUi.touchDown(event.rawX,event.rawY)
         return super.dispatchTouchEvent(event)
     }
     override fun onResume(){super.onResume();resumed=true;pressTip()
-        if(themeChanged){themeChanged=false;if(dark(resources.configuration)!=NativeUi.dark){restartForTheme();return}}
+        if(themeChanged&&idle()){themeChanged=false;if(dark(resources.configuration)!=NativeUi.dark){restartForTheme();return}}
+        DownloadKeeper.inFront=true;if(::location.isInitialized)location.resume()
         if(paywall?.showing!=true)mapActive(true);if(::mapLayers.isInitialized)mapLayers.setActive(true);if(::planner.isInitialized)planner.resume()
         // A subscription that ended (or started on another phone) is found on each return to the app.
         subscription?.refresh()
@@ -423,12 +450,14 @@ class MainActivity:Activity(){
     @Deprecated("Legacy Android back dispatch")
     // API 33+ uses the OnBackInvokedDispatcher registered in onCreate above.
     @android.annotation.SuppressLint("GestureBackNavigation")
-    override fun onBackPressed(){if(paywall?.showing==true){finish();return};if((!::layersUi.isInitialized||!layersUi.dismiss())&&comparePanel?.back()!=true&&(!::field.isInitialized||!field.back())&&(!::trackSheet.isInitialized||!trackSheet.back())&&(!::offlineUi.isInitialized||!offlineUi.back())&&(!::planner.isInitialized||!planner.back()))super.onBackPressed()}
+    override fun onBackPressed(){if(paywall?.showing==true){finish();return};if((!::layersUi.isInitialized||!layersUi.dismiss())&&comparePanel?.back()!=true&&(!::field.isInitialized||!field.back())&&(!::trackSheet.isInitialized||!trackSheet.back())&&(!::offlineUi.isInitialized||!offlineUi.back())&&(!::planner.isInitialized||!planner.back()))leave()}
+    /** Back with nothing left to close: the app goes to the background as it is. */
+    private fun leave(){if(DownloadKeeper.running)moveTaskToBack(true)else finish()}
     override fun onRequestPermissionsResult(request:Int,permissions:Array<out String>,grants:IntArray){super.onRequestPermissionsResult(request,permissions,grants)
         if(::location.isInitialized&&grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})location.permission(request)
         if(::field.isInitialized){if(grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})field.permission(request)else field.permissionDenied(request)}}
     override fun onActivityResult(request:Int,result:Int,data:android.content.Intent?){super.onActivityResult(request,result,data);if(::field.isInitialized)field.result(request,result,data);if(::planner.isInitialized)planner.result(request,result,data);if(::offlineUi.isInitialized)offlineUi.result(request,result,data)}
-    override fun onPause(){resumed=false;capture?.stop();if(::mapLayers.isInitialized)mapLayers.setActive(false);if(::location.isInitialized)location.stop();if(::planner.isInitialized)planner.pause();if(::terrain.isInitialized)terrain.setActive(false);if(::loader.isInitialized)loader.setActive(false);super.onPause()}
+    override fun onPause(){resumed=false;capture?.stop();if(::mapLayers.isInitialized)mapLayers.setActive(false);DownloadKeeper.inFront=false;if(::location.isInitialized)location.pause();if(::planner.isInitialized)planner.pause();if(::terrain.isInitialized)terrain.setActive(false);if(::loader.isInitialized)loader.setActive(false);super.onPause()}
     override fun onTrimMemory(level:Int){
         super.onTrimMemory(level)
         if(level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW||level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL||level>=android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND){

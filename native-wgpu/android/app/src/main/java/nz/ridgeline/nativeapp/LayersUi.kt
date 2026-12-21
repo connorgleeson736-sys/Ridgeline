@@ -44,7 +44,7 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         panel.addView(tabs);panel.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,dp(1)))
         // As tall as its content, scrolling only when that is taller than the screen allows.
         val most=activity.resources.displayMetrics.heightPixels-dp(52+16+80)
-        val content=NativeUi.column(activity);panel.addView(object:ScrollView(activity){override fun onMeasure(w:Int,h:Int){super.onMeasure(w,MeasureSpec.makeMeasureSpec(most,MeasureSpec.AT_MOST))}}.apply{addView(content)},LinearLayout.LayoutParams(-1,-2))
+        val content=NativeUi.column(activity);panel.addView(object:ScrollView(activity){override fun onMeasure(w:Int,h:Int){super.onMeasure(w,MeasureSpec.makeMeasureSpec(most,MeasureSpec.AT_MOST))}}.apply{scrollBarStyle=View.SCROLLBARS_OUTSIDE_OVERLAY;content.setPadding(0,0,dp(6),0);addView(content)},LinearLayout.LayoutParams(-1,-2))
         if(advanced)advanced(content)else basic(content)
         cover.addView(panel,FrameLayout.LayoutParams(minOf(dp(296),activity.resources.displayMetrics.widthPixels-dp(82)),-2,Gravity.TOP or Gravity.END).apply{topMargin=dp(52);bottomMargin=dp(16);marginEnd=dp(10)})
         // The holder does not intercept touches; only the panel is clickable.
@@ -199,7 +199,7 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         // pulled it below the other two.
         parent.addView(LinearLayout(activity).apply{isBaselineAligned=false
             for((i,label)in listOf("Automatic","Light","Dark").withIndex())addView(NativeUi.button(activity,label,i==theme){
-                if(display.getInt("theme",0)!=i){display.edit().putInt("theme",i).commit();dismiss();(activity as? MainActivity)?.restartForTheme()?:activity.recreate()}
+                if(display.getInt("theme",0)!=i){display.edit().putInt("theme",i).commit();dismiss();(activity as? MainActivity)?.chooseTheme()?:activity.recreate()}
             }.apply{minimumHeight=0;minHeight=0;maxLines=1;contentDescription="Theme: $label"},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})
         })
         legend(parent,"Map detail")

@@ -234,7 +234,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val f=frame?:return null;if(frameCover==null||f.isDragging)return null
         val c=f.corners();val s=terrain.pixelScale;if(c[2]<=c[0])return null
         val w=(terrain.width/s).roundToInt();val h=(terrain.height/s).roundToInt()
-        val a=CameraMath.anchor(terrain.cameraPose,w,h,1.0,(c[0]+c[2])*.5/s,(c[1]+c[3])*.5/s,0.0)?:return null
+        val a=CameraMath.anchor(terrain.cameraPose,w,h,1.0,(c[0]+c[2])*.5/s,((c[1]+c[3])*.5+terrain.topExtra)/s,0.0)?:return null
         return a to (c[2]-c[0])/s
     }
     /** The bar moved: the frame fills the map above it again and the map zooms with it, so
@@ -253,7 +253,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         f.scale(2.0.pow(zoom-pose.zoom)*before/((c0[2]-c0[0])/s))
         val c=f.corners();val w=(terrain.width/s).roundToInt();val h=(terrain.height/s).roundToInt()
         val next=pose.copy(zoom=zoom)
-        terrain.place(CameraMath.anchored(next,anchor,w,h,1.0,(c[0]+c[2])*.5/s,(c[1]+c[3])*.5/s)?:next)
+        terrain.place(CameraMath.anchored(next,anchor,w,h,1.0,(c[0]+c[2])*.5/s,((c[1]+c[3])*.5+terrain.topExtra)/s)?:next)
         refreshTopoInfo()
     }
     /** Opens the offline bar. */
@@ -507,7 +507,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val counts=cells?.values?.groupingBy{it}?.eachCount()?:mapOf(whole to 1)
         val km2=if(cells!=null){val side=40075.017*cos(Math.toRadians((b.south+b.north)/2))/PaintedArea.GRID;cells.size*side*side}else extentKm(b).let{it.first*it.second}
         val stats=LinearLayout(activity).apply{setPadding(0,dp(8),0,dp(8))}
-        for((k,v) in listOf("Size" to String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0),"Area" to "${km(km2)} km²","Best detail" to "Zoom ${PaintedArea.DETAILS[counts.keys.max()]}","Status" to if(unfinished(region))(percentOf(region)?.let{"$it% done"}?:"Partial") else region.status.substringBefore(" ·").ifBlank{"Saved"})){
+        for((k,v) in listOf("Size" to String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0),"Area" to "${km(km2)} km²","Best detail" to PaintedArea.NAMES[counts.keys.max()],"Status" to if(unfinished(region)||activeRegion()==region.id)"" else region.status.substringBefore(" ·").ifBlank{"Saved"})){
+            // How far a download has got is said once, beside its bar below.
+            if(v.isEmpty())continue
             val cell=NativeUi.column(activity)
             cell.addView(NativeUi.text(activity,k,11.5f).apply{setTextColor(NativeUi.muted)})
             cell.addView(NativeUi.text(activity,v,15f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
@@ -543,12 +545,13 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             val line=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(2),0,dp(2))}
             line.addView(View(activity).apply{background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(PaintedArea.COLORS[d])}},LinearLayout.LayoutParams(dp(11),dp(11)).apply{marginEnd=dp(7)})
             line.addView(NativeUi.text(activity,PaintedArea.NAMES[d],12.5f))
-            line.addView(NativeUi.text(activity," · ${(counts[d]!!*100.0/total).roundToInt().coerceAtLeast(1)}%",12.5f).apply{setTextColor(NativeUi.muted)})
+            // Its share of the area, where there is more than one (a lone "100%" read as the download's progress).
+            if(counts.size>1)line.addView(NativeUi.text(activity," · ${(counts[d]!!*100.0/total).roundToInt().coerceAtLeast(1)}% of area",12.5f).apply{setTextColor(NativeUi.muted)})
             key.addView(line)
         }
         val keyParams=FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply{marginStart=dp(12)}
         root.addView(key,keyParams);mapKey=key
-        panel.addOnLayoutChangeListener{_,_,top,_,bottom,_,_,_,_->val m=bottom-top+dp(12)-panel.translationY.toInt();if(keyParams.bottomMargin!=m){keyParams.bottomMargin=m;key.layoutParams=keyParams}}
+        panel.addOnLayoutChangeListener{_,_,top,_,bottom,_,_,_,_->val m=bottom-top+dp(40)-panel.translationY.toInt();if(keyParams.bottomMargin!=m){keyParams.bottomMargin=m;key.layoutParams=keyParams}}
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;reopen={viewRegion(region,meta)};showProgress()
         loader.coverageOverride=true
         terrain.coverage(null,null)
@@ -636,14 +639,15 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** Stopped, interrupted or failed part way (not the one downloading now). */
     private fun unfinished(region:OfflineStore.Region)=region.status.startsWith("Partial")||region.status.startsWith("Downloading")&&!downloading
-    /** Why and where an unfinished download stopped: "Download failed at 62%". */
     /** How far an unfinished download got (the store keeps "… · 41%"). */
     private fun percentOf(region:OfflineStore.Region)=Regex("(\\d+)%").find(region.status)?.groupValues?.get(1)?.toIntOrNull()
-    private fun stoppedNote(region:OfflineStore.Region):String{
-        val percent=Regex("(\\d+)%").find(region.status)?.groupValues?.get(1)
-        val what=when{region.status.contains("cancelled")->"Download stopped";region.status.contains("interrupted")||region.status.startsWith("Downloading")->"Download interrupted";else->"Download failed"}
-        return if(percent!=null)"$what at $percent%" else "$what part way"
-    }
+    /** Why an unfinished download stopped (the bar under it says how far it got). */
+    private fun stoppedNote(region:OfflineStore.Region):String=when{
+        region.status.contains("storage full")->"Phone storage full"
+        region.status.contains("missing")->Regex("(\\d+) tiles missing").find(region.status)?.let{val n=it.groupValues[1];if(n=="1")"1 map tile missing" else "$n map tiles missing"}?:"Some tiles missing"
+        region.status.contains("cancelled")->"Download stopped"
+        region.status.contains("interrupted")||region.status.startsWith("Downloading")->"Download interrupted"
+        else->"Download failed"}
     /** The sidebar row's ring for the download now running. */
     private var sidebarRing:ProgressRing?=null
     private fun link(text:String,action:()->Unit)=TextView(activity).apply{this.text=text;textSize=13f;setTextColor(NativeUi.link);gravity=Gravity.CENTER_VERTICAL;setPadding(0,0,dp(14),0);isClickable=true;isFocusable=true;background=NativeUi.pressable(activity,null);setOnClickListener{action()}}
@@ -664,7 +668,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         row.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(10)})
         val active=downloading&&region.status.startsWith("Downloading")
         when{
-            active->row.addView(ProgressRing(activity).apply{fraction=(fraction(progressText)?:0.0).toFloat();contentDescription="Downloading";sidebarRing=this},LinearLayout.LayoutParams(dp(22),dp(22)).apply{marginEnd=dp(7)})
+            active->row.addView(ProgressRing(activity).apply{fraction=mapFraction();contentDescription="Downloading";sidebarRing=this},LinearLayout.LayoutParams(dp(22),dp(22)).apply{marginEnd=dp(7)})
             unfinished(region)->row.addView(TextView(activity).apply{text="⚠";textSize=15f;gravity=Gravity.CENTER;setTextColor(NativeUi.orange);isClickable=true;contentDescription="Unfinished. More for ${region.name}"
                 setOnClickListener{regionMenu(this,region,close)}},LinearLayout.LayoutParams(dp(36),dp(36)))
             else->row.addView(TextView(activity).apply{text="⋯";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="More for ${region.name}"
@@ -721,7 +725,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val base=runCatching{MapSettings.Base.valueOf(meta.basemap)}.getOrDefault(MapSettings.Base.LINZ)
         val cells=meta.cells?.let{PaintedArea.decode(it)}
         if(meta.cells!=null&&cells==null){Popups.toast(activity,"This region can't be resumed.",true);return}
-        downloading=true;downloadTitle=region.name;progressText="Resuming…";currentReplaces=meta.replaces;showProgress()
+        downloading=true;downloadTitle=region.name;progressText="Preparing…";currentReplaces=meta.replaces;showProgress()
         // The region's own choices, not the panel's current ones.
         val also=meta.also.mapNotNull{runCatching{MapSettings.Base.valueOf(it)}.getOrNull()}
         runCatching{loader.downloadRegion(region.name,meta.bounds,meta.zoom,base,meta.topo?:meta.overlays,resume=region.id,painted=cells,also=also,labels=if(meta.topo!=null)meta.overlays else null,replaces=meta.replaces,progress={progressText=it;showProgress()}){downloadDone()}}
@@ -754,6 +758,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             if(discard&&id!=null)loader.removeRegion(id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)};show(original);Popups.toast(activity,"Changes discarded",false)}
             else show(id)
         }
+        if(outcome=="full")Popups.toast(activity,"The phone's storage is full. Free some space, then resume $downloadTitle.",true)
         if(outcome=="Ready"&&id!=null)loader.regions{rows->rows.firstOrNull{it.id==id&&it.metadata!=null}?.let{Weather.saveRegion(activity,loader,id,it.metadata!!){refreshRegions()}}}
         if(outcome=="Ready"){completeTitle=downloadTitle.ifBlank{"Map"};completeUntil=android.os.SystemClock.uptimeMillis()+4000
             Popups.toast(activity,"$completeTitle downloaded",false);root.postDelayed({showProgress()},4100)
@@ -839,20 +844,29 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** The saved region being downloaded now (null when none, or not yet begun). */
     private fun activeRegion()=if(downloading)loader.downloadRegionId else null
     private val footers=ArrayList<Footer>()
+    /** Asked once: without it Android hides the download's progress when the app is not in front. */
+    private fun askNotify(){
+        if(android.os.Build.VERSION.SDK_INT<33||activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED)return
+        val asked=activity.getSharedPreferences("offline",0);if(asked.getBoolean("notifyAsked",false))return
+        asked.edit().putBoolean("notifyAsked",true).apply();activity.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),4310)
+    }
+    /** An offline page is open over the map. */
+    val showing get()=bar!=null
     private fun showProgress(){
+        if(downloading)askNotify()
         val complete=!downloading&&android.os.SystemClock.uptimeMillis()<completeUntil
         // While a saved region is edited its footer keeps its size and Save changes (which stops
         // the running download first); a region's page shows the bar only for its own download.
         // Editing the region that is downloading: the Paint page shows its download, as just after Download.
         for(f in footers){val busy=downloading&&(if(editing==null)f.region==null||f.region==activeRegion() else f.region==null&&editing?.id==activeRegion())
             f.progress.visibility=if(busy||complete&&f.region==null)View.VISIBLE else View.GONE;f.info.visibility=if(busy||complete&&f.region==null)View.GONE else View.VISIBLE
-            f.title.text=if(complete)completeTitle else downloadTitle.ifBlank{"Map"};f.count.text=if(busy)withPercent(progressText) else if(complete)"✓ Download complete" else ""
+            f.title.text=if(complete)completeTitle else downloadTitle.ifBlank{"Map"};f.count.text=if(busy)withPercent(progressText) else if(complete)"✓ Downloaded" else ""
             if(complete){f.bar.isIndeterminate=false;f.bar.progress=1000}else showFraction(f.bar)
             f.button.text=if(busy)"Stop" else f.label;f.button.contentDescription=if(busy)"Stop the download" else null
             if(busy){f.button.isEnabled=true;f.button.alpha=1f}
             else if(f.region!=null){val ok=!downloading;f.button.isEnabled=ok;f.button.alpha=if(ok)1f else .45f}
         }
-        sidebarRing?.let{r->if(downloading)r.fraction=(fraction(progressText)?:0.0).toFloat()};showStatusChip()}
+        sidebarRing?.let{r->if(downloading)r.fraction=mapFraction()};showStatusChip()}
     /** A footer: [info] (the size) with the download bar beside it in its place, then [extra]
      * buttons and [download] (Stop while a download runs). */
     private fun footer(info:View,download:TextView,vararg extra:Pair<View,Int>,region:String?=null):LinearLayout{
@@ -864,7 +878,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         progress.addView(title);progress.addView(bar,LinearLayout.LayoutParams(-1,dp(6)).apply{topMargin=dp(5);bottomMargin=dp(4)});progress.addView(count)
         slot.addView(progress,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER_VERTICAL))
         footers+=Footer(info,progress,title,bar,count,download,download.text,region)
-        return LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
+        return LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;tag="footer"
             addView(slot,LinearLayout.LayoutParams(0,-2,1f))
             for((v,w)in extra)addView(v,LinearLayout.LayoutParams(dp(w),dp(46)).apply{marginStart=dp(8)})
             addView(download,LinearLayout.LayoutParams(dp(if(extra.isEmpty())124 else 104),dp(46)).apply{marginStart=dp(if(extra.isEmpty())10 else 8)})}
@@ -880,14 +894,16 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** The same bar on every page: it fills as files arrive, and waits empty (not animated) while
      * the huts, pages and DOC tracks come first. */
-    private fun showFraction(bar:ProgressBar){val f=fraction(progressText);bar.isIndeterminate=false;bar.progress=((f?:0.0)*1000).toInt()}
+    private fun showFraction(bar:ProgressBar){val f=if(progressText.startsWith("Map"))fraction(progressText) else null;bar.isIndeterminate=false;bar.progress=((f?:0.0)*1000).toInt()}
+    private fun mapFraction()=(if(progressText.startsWith("Map"))fraction(progressText)?:0.0 else 0.0).toFloat()
     /** The download's name, for the status on the map. */
     private var downloadTitle=""
-    /** "1,234 / 5,678" with its percentage added. */
+    /** One figure for how far it is: "42%" (the map), or the step before it ("DOC tracks"), and
+     * what it is waiting for. */
     private fun withPercent(text:String):String{
-        val m=Regex("([\\d,]+) / ([\\d,]+)").find(text)?:return text
-        val done=m.groupValues[1].replace(",","").toDoubleOrNull()?:return text;val total=m.groupValues[2].replace(",","").toDoubleOrNull()?:return text
-        return if(total>0)"$text (${(done*100/total).toInt().coerceIn(0,100)}%)" else text
+        val parts=text.split(" · ");val f=fraction(text)?:return text
+        val now=if(parts[0]=="Map")"${(f*100).toInt()}%" else parts[0]
+        return if(parts.size>2)"$now · ${parts.drop(2).joinToString(" · ")}" else now
     }
     /** The running download's own page (the offline pages when it has not begun yet). */
     private fun openActive(){
@@ -1012,6 +1028,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             if(android.os.Build.VERSION.SDK_INT>=30){val ime=insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom
                 val lift=max(0,ime-bars)
                 if(lift!=typing){typing=lift;v.setPadding(0,0,0,dp(12)+lift)
+                    // The size and Download wait below while a name is typed (they were cut in half by the keyboard).
+                    content.findViewWithTag<View>("footer")?.visibility=if(lift>0)View.GONE else View.VISIBLE
                     if(lift>0&&lowered){lowered=false;SheetMotion.stripHeader(stripViews(),false);v.translationY=0f}
                     scroll.requestLayout()
                     if(lift>0)v.post{val f=v.findFocus();if(f!=null&&f!==v){val r=android.graphics.Rect();f.getDrawingRect(r);scroll.offsetDescendantRectToMyCoords(f,r);val over=r.bottom+dp(16)-scroll.height;if(over>0)scroll.smoothScrollTo(0,scroll.scrollY+over) else if(r.top<0)scroll.smoothScrollTo(0,scroll.scrollY+r.top)}}}}
@@ -1187,7 +1205,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         controls.addView(LinearLayout(activity).apply{
             for((i,v)in listOf(undo,erase,clear,route).withIndex())addView(v.apply{minimumHeight=0;minHeight=0;textSize=13f;setPadding(0,0,0,0)},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})},
             LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
-        val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))};paintName=name
+        val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setTextColor(NativeUi.ink);setHintTextColor(NativeUi.muted);setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))};paintName=name
         controls.addView(name,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
         // The size and Download, at the bottom.
         val line=NativeUi.text(activity,"",12.5f).apply{maxLines=3};info=line
@@ -1234,8 +1252,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             TerrainView.PAINT_START->{if(paintHintView!=null)hidePaintHint.run()
                 if(lineMode){lineMode=false;showBrush();Popups.toast(activity,(if(erasing)"Erasing" else "Painting ${PaintedArea.NAMES[brush]}")+" over the line",false)}
                 if(strokeActive){area.end();strokeActive=false};stroke++;area.begin();strokeActive=true;pending=0;closing=null;lastGround=null
-                strokeStart=android.os.SystemClock.uptimeMillis();strokeTravel=0f;lastX=x;lastY=y;pick(x,y);cursor?.show(x,y,brushDp*activity.resources.displayMetrics.density)}
-            TerrainView.PAINT_MOVE->{strokeTravel+=hypot(x-lastX,y-lastY);lastX=x;lastY=y;cursor?.show(x,y,brushDp*activity.resources.displayMetrics.density)
+                strokeStart=android.os.SystemClock.uptimeMillis();strokeTravel=0f;lastX=x;lastY=y;pick(x,y);cursor?.show(x,y-terrain.topExtra,brushDp*activity.resources.displayMetrics.density)}
+            TerrainView.PAINT_MOVE->{strokeTravel+=hypot(x-lastX,y-lastY);lastX=x;lastY=y;cursor?.show(x,y-terrain.topExtra,brushDp*activity.resources.displayMetrics.density)
                 if(hypot(x-lastPickX,y-lastPickY)>=dp(6))pick(x,y)}
             TerrainView.PAINT_END->{cursor?.hide();pick(x,y);finishStroke(true)}
             TerrainView.PAINT_CANCEL->{cursor?.hide();finishStroke(true)}
@@ -1424,7 +1442,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(state.threeD)loader.mapSettings.change{it.copy(threeD=false)}
         if(!returning)terrain.northUp()
         terrain.coverage(null,null)
-        val overlay=RegionFrame(activity);frame=overlay
+        val overlay=RegionFrame(activity).apply{above=terrain.topExtra.toFloat()};frame=overlay
         addOverMap(overlay)
         // A settings list: one row per choice, its value on the right; a tap picks.
         val list=NativeUi.column(activity)
@@ -1563,7 +1581,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun frameCorners():List<DoubleArray>?{
         val view=frame?:return null;val c=view.corners();val scale=terrain.pixelScale
         val pose=terrain.cameraPose;val w=(terrain.width/scale).roundToInt();val h=(terrain.height/scale).roundToInt()
-        fun at(x:Float,y:Float)=CameraMath.anchor(pose,w,h,1.0,x/scale,y/scale,0.0)?.let{doubleArrayOf(it.mx,it.my)}
+        fun at(x:Float,y:Float)=CameraMath.anchor(pose,w,h,1.0,x/scale,(y+terrain.topExtra)/scale,0.0)?.let{doubleArrayOf(it.mx,it.my)}
         return listOf(at(c[0],c[1])?:return null,at(c[2],c[1])?:return null,at(c[2],c[3])?:return null,at(c[0],c[3])?:return null)
     }
     /** The north-up box around the frame, clamped to New Zealand. */

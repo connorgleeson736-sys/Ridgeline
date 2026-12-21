@@ -83,6 +83,8 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private val content=NativeUi.column(activity).apply{setPadding(dp(16),0,dp(16),dp(12));clipChildren=false;clipToPadding=false}
     private enum class Mode{NONE,POINT,WAYPOINT,EDIT,MEASURE,RECORD}
     private var mode=Mode.NONE
+    /** One of its bars is open. */
+    val open get()=mode!=Mode.NONE
     /** After a waypoint added while recording, the recording bar comes back. */
     private var returnToRecording=false
 
@@ -188,7 +190,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private val ruler=ArrayList<Coordinate>()
     private var rulerHeights:Pair<Double,Double>?=null
     // ---- Recording ----
-    private val tick=object:Runnable{override fun run(){if(mode==Mode.RECORD)fillRecording();updateRecordButton();if(Recorder.state!=Recorder.State.IDLE)main.postDelayed(this,1000)}}
+    private val tick=object:Runnable{override fun run(){Recorder.settle();if(mode==Mode.RECORD)fillRecording();updateRecordButton();if(Recorder.state!=Recorder.State.IDLE)main.postDelayed(this,1000)}}
     private var recordingLineAt=0L
     private val recorderChanged:()->Unit={recordingChanged()}
 
@@ -583,15 +585,17 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
             background=NativeUi.background(activity,NativeUi.surface,10);setPadding(dp(12),dp(10),dp(12),dp(10));selectAll()}
         val summary="${FieldGeo.distance(Recorder.distance)} · ${FieldGeo.duration(Recorder.elapsed())} · ${FieldGeo.height(Recorder.ascent)} up"
         val h=Popups.dialog(activity,"Save recording",summary,view=field,buttons=listOf(
-            Popups.Button("Discard",Popups.Kind.DANGER){Popups.confirm(activity,"Discard this recording? It cannot be recovered.","Discard",danger=true){Recorder.stop(activity);hide()}},
+            Popups.Button("Discard",Popups.Kind.DANGER){Popups.confirm(activity,"Discard this recording? It cannot be recovered.","Discard",danger=true){Recorder.discard(activity);hide()}},
             Popups.Button("Keep recording"),
             Popups.Button("Save",Popups.Kind.PRIMARY){
                 val name=field.text.toString().trim().ifEmpty{Recorder.defaultName()}
-                val points=Recorder.stop(activity).map{it.point}
-                hide()
-                if(points.size<2)Popups.toast(activity,"Too short to save: no distance recorded.",true)
-                else if(!planner.controller.importTrack(name,points))Popups.toast(activity,"Not saved: the recording has no points in New Zealand.",true)
-                else Popups.toast(activity,"Saved to your routes")
+                // The recording is only paused until its route is in the database: whatever goes
+                // wrong (storage full, too many routes), it is still here to save again.
+                Recorder.pause(activity)
+                planner.controller.importTrack(Recorder.routeId(),name,Recorder.fixes.map{it.point}){points,problem->
+                    if(points!=null){Recorder.saved(activity,points);if(mode==Mode.RECORD)hide();Popups.toast(activity,"Saved to your routes")}
+                    else Popups.toast(activity,"Not saved. $problem Your recording is paused, not lost.",true)
+                }
             }))
         Popups.keyboard(activity,h,field)
     }

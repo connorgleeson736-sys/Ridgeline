@@ -19,5 +19,8 @@ internal class OfflinePrefetch(private val transport:TileTransport):AutoCloseabl
         }
         return leases.getValue(index)
     }
+    /** Lets go of every request, so the next [advance] asks again: a lease keeps the answer it
+     * got, a failure included, and a retry through it could only fail the same way. */
+    @Synchronized fun reset(){for(lease in leases.values)lease.release(true);leases.clear()}
     @Synchronized override fun close(){if(closed)return;closed=true;for(lease in leases.values)lease.release(true);leases.clear()}
 }

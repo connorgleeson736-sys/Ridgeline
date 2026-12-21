@@ -163,6 +163,15 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     private var dotInput:ByteBuffer?=null;private var dotOutput:ByteBuffer?=null
     internal var onDots:(List<Coordinate>,FloatArray)->Unit={_,_->}
     fun dots(points:List<Coordinate>){if(points==dotPoints)return;dotPoints=points;requestFrame()}
+    /** Where the phone is, projected the same way ([LocationView] draws it). */
+    @Volatile private var mePoint:List<Coordinate> = emptyList()
+    private var appliedMe:List<Coordinate>?=null;private var mePose:CameraPose?=null;private var meSize=0L;private var meShift=0.0
+    private val meInput=ByteBuffer.allocateDirect(16).order(ByteOrder.LITTLE_ENDIAN);private val meOutput=ByteBuffer.allocateDirect(12).order(ByteOrder.LITTLE_ENDIAN)
+    internal var onMe:(FloatArray)->Unit={}
+    fun me(point:Coordinate?){val next=listOfNotNull(point);if(next==mePoint)return;mePoint=next;requestFrame()}
+    /** How far the map runs above the rest of the screen's views, behind the status bar
+     * (pixels): what the renderer places is this much lower than in their coordinates. */
+    @Volatile var topExtra=0
     /** Press and hold the map (not while drawing a route or painting): x, y in pixels. */
     var onLongPress:((Double,Double)->Unit)?=null
     @Volatile private var labelPlacement:Pair<NativeLabelAtlas,ByteBuffer>?=null
@@ -609,6 +618,16 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
                 }
                 appliedPins=pinsNow;pinPose=pose;pinSize=size;pinShift=CameraMath.shift
                 post{if(pinPoints===pinsNow)onPins(pinsNow,positions)}
+            }
+            val meNow=mePoint
+            if(meNow!==appliedMe||meNow.isNotEmpty()&&(mePose!=pose||meSize!=size||meShift!=CameraMath.shift||geometryChanged)){
+                val positions=if(meNow.isEmpty())FloatArray(0)else{
+                    meInput.clear();for(m in meNow)meInput.putDouble((m.longitude+180)/360).putDouble(CameraMath.mercatorY(m.latitude))
+                    meInput.rewind();meOutput.clear()
+                    val n=NativeBridge.project(handle,meInput,meOutput);meOutput.rewind();FloatArray(n*3){meOutput.float}
+                }
+                appliedMe=meNow;mePose=pose;meSize=size;meShift=CameraMath.shift
+                post{if(mePoint===meNow)onMe(positions)}
             }
             val dotsNow=dotPoints
             if(dotsNow!==appliedDots||dotsNow.isNotEmpty()&&(dotPose!=pose||dotSize!=size||dotShift!=CameraMath.shift||geometryChanged)){

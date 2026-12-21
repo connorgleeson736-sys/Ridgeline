@@ -37,7 +37,7 @@ internal class Subscription(
     private var details:ProductDetails?=null
     private var closed=false
 
-    private val stored get()=Entitlement.Stored(prefs.getBoolean("active",false),prefs.getLong("confirmedAt",0))
+    private val stored get()=Entitlement.Stored(prefs.getBoolean("active",false),prefs.getLong("confirmedAt",0),prefs.getLong("paidUntil",0))
     /** Opens without asking Google Play (a subscription confirmed in the last 7 days). */
     fun trusted()=Entitlement.trusted(stored,System.currentTimeMillis())
 
@@ -85,7 +85,7 @@ internal class Subscription(
                     handle(purchases)
                     val active=Entitlement.active(purchases.map{it.products to it.purchaseState})
                     if(!active&&justBought()){onAccess(true);return@ui}
-                    remember(active)
+                    remember(active,purchases)
                     if(restore&&!active)onNote(if(purchases.any{it.purchaseState==Purchase.PurchaseState.PENDING})PENDING else "No subscription found for the Google account on this phone.")
                     onAccess(active)
                 }else unanswered(restore)
@@ -100,9 +100,12 @@ internal class Subscription(
         onAccess(open)
     }
 
-    private fun remember(active:Boolean){
+    private fun remember(active:Boolean,purchases:List<Purchase>){
         val edit=prefs.edit().putBoolean("active",active)
         if(active)edit.putLong("confirmedAt",System.currentTimeMillis())else edit.remove("basePlan")
+        val bought=purchases.filter{it.purchaseState==Purchase.PurchaseState.PURCHASED&&SubscriptionPlans.PRODUCT in it.products}.maxOfOrNull{it.purchaseTime}
+        val yearly=(buying?:prefs.getString("basePlan",null))==SubscriptionPlans.YEARLY
+        if(active&&bought!=null)edit.putLong("paidUntil",Entitlement.paidUntil(bought,System.currentTimeMillis(),yearly))else if(!active)edit.remove("paidUntil")
         edit.apply()
     }
 
@@ -139,7 +142,7 @@ internal class Subscription(
         when(result.responseCode){
             BillingResponseCode.OK->{
                 val list=purchases.orEmpty();handle(list)
-                if(Entitlement.active(list.map{it.products to it.purchaseState})){purchasedAt=System.currentTimeMillis();remember(true);buying?.let{prefs.edit().putString("basePlan",it).apply()};onNote(null);onAccess(true)}
+                if(Entitlement.active(list.map{it.products to it.purchaseState})){purchasedAt=System.currentTimeMillis();remember(true,list);buying?.let{prefs.edit().putString("basePlan",it).apply()};onNote(null);onAccess(true)}
                 else if(list.any{it.purchaseState==Purchase.PurchaseState.PENDING})onNote(PENDING)
             }
             BillingResponseCode.USER_CANCELED->{}

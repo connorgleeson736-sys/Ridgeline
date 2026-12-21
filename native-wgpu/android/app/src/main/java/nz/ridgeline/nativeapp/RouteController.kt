@@ -32,6 +32,7 @@ class RouteController(
                      val records:List<RouteSummary>,val opened:Set<String>,val revision:Long,
                      /** Per point: true along a followed track (no waypoint dot). */
                      val shape:List<Boolean> = emptyList())
+    private companion object{const val LINE_POINTS=60}
     private val editor=RouteEditor()
     private var loaded=false;private var busy=false;private var name="Untitled route";private var id:String?=null
     private var drawing=false;private var status=SaveState.IDLE;private var error:String?=null
@@ -92,7 +93,7 @@ class RouteController(
                 }
             }catch(e:Exception){post{
                 if(generation!=epoch)return@post
-                if(version==saveRevision){status=SaveState.ERROR;error=if(e is RouteLimitException)e.message else "Not saved. Export GPX to keep this route."}
+                if(version==saveRevision){status=SaveState.ERROR;error=if(e is RouteLimitException)e.message else "Not saved. The phone's storage may be full."}
                 if(after!=null)busy=false
                 emit(Change.SAVE)
             }}
@@ -116,16 +117,24 @@ class RouteController(
     fun closeAll(){navigate{reset(emptyList(),name,null,false);opened.clear();emit(Change.GEOMETRY)}}
     /** Load passive routes only when requested, preserving the metadata-only list path. */
     fun loadOther(key:String,callback:(SavedRoute?)->Unit){if(closed)return;io.execute{val route=runCatching{storage.load(key)}.getOrNull();post{callback(route)}}}
-    fun import(route:GpxCodec.Imported){navigate{reset(route.points,route.name,null,false);dirty=true;emit(Change.OPENED);save(0)}}
-    /** A recorded track as a saved route: drawn as a line (no dot at every fix), its ends as waypoints. */
-    /** Fixes outside New Zealand (a phone's first stale fix, say) are left out: a route holds
-     * NZ points only. False (nothing saved) when fewer than two are left. */
-    fun importTrack(name:String,track:List<Coordinate>):Boolean{
+    /** A long file or track is a line with its ends as waypoints; a short one keeps every point. */
+    fun import(route:GpxCodec.Imported){navigate{reset(route.points,route.name,null,false,if(route.points.size>LINE_POINTS)lineShape(route.points.size) else emptyList());dirty=true;emit(Change.OPENED);save(0)}}
+    /** A recorded track as a saved route: drawn as a line (no dot at every fix), its ends as
+     * waypoints. Fixes outside New Zealand (a phone's first stale fix, say) are left out.
+     * Stored in its own row ([key]), whatever is open or being saved; [done] hears once it is
+     * in the database (its line, null) or could not be put there (null, why), and only then may
+     * the recording be let go. */
+    fun importTrack(key:String,title:String,track:List<Coordinate>,done:(List<Coordinate>?,String?)->Unit){
+        if(closed)return
         val points=DocTracks.simplify(track.filter{it.inNewZealand()})
-        if(points.size<2)return false
-        navigate{reset(points,name,null,false,List(points.size){it!=0&&it!=points.lastIndex});dirty=true;emit(Change.OPENED);save(0)}
-        return true
+        if(points.size<2){done(null,if(track.size<2)"Too short to save: no distance recorded yet." else "The recording has no points in New Zealand.");return}
+        io.execute{try{
+            storage.save(key,title,points,shape=lineShape(points.size));val rows=storage.summaries()
+            post{records=rows;loaded=true;done(points,null);emit(Change.LIST);open(key)}
+        }catch(e:Exception){post{done(null,if(e is RouteLimitException)e.message else "The phone could not store it. Its storage may be full.")}}}
     }
+    /** Points along a line, with waypoints at its ends only. */
+    private fun lineShape(size:Int)=List(size){it!=0&&it!=size-1}
     fun rename(key:String,value:String) {
         val title=value.trim();require(title.isNotEmpty()&&title.length<=80){"Use a route name of 1–80 characters."}
         if(!editable())return
@@ -145,7 +154,7 @@ class RouteController(
         if(key==id)navigate(action)else action()
     }
     fun combine(selection:List<Pair<String,Boolean>>) {navigate{
-        if(records.size>=50){error="Delete or export an old route before combining (50 route limit).";emit(Change.VIEW);return@navigate}
+        if(records.size>=ROUTE_LIMIT){error=RouteLimitException().message;emit(Change.VIEW);return@navigate}
         busy=true;emit(Change.VIEW)
         io.execute{try{
             val points=NativeGeo.combine(selection.map{(key,reverse)->(storage.load(key)?:error("Missing route")).points to reverse})

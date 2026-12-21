@@ -131,7 +131,8 @@ class ElevationProfileView(context:Context):View(context){
         val last=(samples.indexOfLast{it.distance<=hi}+1).coerceAtMost(samples.size-1)
         val visible=if(samples.isEmpty()||last<first)samples else samples.subList(first,last+1)
         val hs=visible.filter{it.distance in lo..hi}.mapNotNull{it.height}.ifEmpty{visible.mapNotNull{it.height}};val min=hs.minOrNull()?:0.0;val max=hs.maxOrNull()?:1.0
-        val pad=max(15.0,(max-min)*.08);low=floor((min-pad)/10)*10;high=ceil((max+pad)/10)*10
+        val pad=max(15.0,(max-min)*.08);val hStep=Axis.step(max-min+2*pad,3)
+        low=floor((min-pad)/hStep)*hStep;high=ceil((max+pad)/hStep)*hStep
         if(high<=low)high=low+30
         path.reset();fill.reset();var pen=false;var lastX=0f
         // Draw at most four samples per chart column; analysis uses every sample.
@@ -151,11 +152,12 @@ class ElevationProfileView(context:Context):View(context){
         if(!measured){text.textSize=12*scaled;canvas.drawText(message,width/2f,height/2f,text);return}
         paint.style=Paint.Style.STROKE;paint.strokeWidth=density*.7f;paint.pathEffect=DashPathEffect(floatArrayOf(3*density,4*density),0f)
         text.textAlign=Paint.Align.RIGHT
-        for(i in 0..2){val h=low+(high-low)*i/2;val yy=y(h);paint.color=NativeUi.line;canvas.drawLine(left,yy,right,yy,paint);canvas.drawText(String.format(java.util.Locale.ROOT,"%,d",h.roundToInt()),left-6*density,yy+3.5f*density,text)}
+        for(h in Axis.ticks(low,high,((high-low)/hStep).roundToInt().coerceAtLeast(1))){val yy=y(h);paint.color=NativeUi.line;canvas.drawLine(left,yy,right,yy,paint);canvas.drawText(String.format(java.util.Locale.ROOT,"%,d",h.roundToInt()),left-6*density,yy+3.5f*density,text)}
         paint.pathEffect=null
         text.textAlign=Paint.Align.CENTER
         val span=hi-lo
-        for(i in 0..2){val d=lo+span*i/2;val label=if(total>=1000)String.format(java.util.Locale.ROOT,when{span>=20000->"%.0f";span>=2000->"%.1f";else->"%.2f"},d/1000)else"${d.roundToInt()}";canvas.drawText(label,x(d),bottom+16*density,text)}
+        val dStep=Axis.step(span,max(2,min(5,((right-left)/(70*density)).toInt())))
+        for(d in Axis.ticks(lo,hi,(span/dStep).roundToInt().coerceAtLeast(1)))canvas.drawText(if(total>=1000)Axis.kilometres(d,dStep) else "${d.roundToInt()}",x(d),bottom+16*density,text)
         paint.color=Color.rgb(167,178,168);canvas.drawLine(left,bottom,right,bottom,paint);canvas.drawLine(left,top,left,bottom,paint)
         canvas.save();canvas.clipRect(left,0f,right,bottom)
         paint.style=Paint.Style.FILL;paint.color=0x1F587d62;for((a,b) in bands)canvas.drawRect(x(a),top,x(b),bottom,paint)
@@ -232,7 +234,7 @@ class ElevationProfileView(context:Context):View(context){
         }else{if(p==null)return;val grade=index.grade(p.distance)
             listOf((p.height?.let{String.format(java.util.Locale.ROOT,"%,d m",it.roundToInt())}?:"Elevation unavailable") to NativeUi.ink,
                 distance(p.distance)+" from start" to NativeUi.muted,
-                (if(grade==null)"Grade unavailable" else "Grade "+(if(grade>0)"+" else "")+String.format(java.util.Locale.ROOT,"%.1f%%",grade)) to NativeUi.muted)}
+                (if(grade==null)"Grade unavailable" else "Grade "+(if(grade>=.5)"+" else if(grade<=-.5)"−" else "")+"${abs(grade).roundToInt()}%") to NativeUi.muted)}
         text.textSize=11*scaled;text.textAlign=Paint.Align.LEFT
         val w=lines.maxOf{text.measureText(it.first)}+16*density;val line=15*density;val h=lines.size*line+8*density
         // Beside the bar being moved, never over it: outside the section if it fits, else inside, else the roomier side.

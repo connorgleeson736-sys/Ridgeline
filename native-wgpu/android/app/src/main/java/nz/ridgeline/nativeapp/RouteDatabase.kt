@@ -39,11 +39,13 @@ object RouteBlob {
 data class RouteSummary(val id:String,val name:String,val pointCount:Int,val lengthMeters:Double,val updatedMillis:Long)
 /** [shape]: per point, true for a point along a followed track (no waypoint dot); empty for none. */
 data class SavedRoute(val summary:RouteSummary,val points:List<Coordinate>,val shape:List<Boolean> = emptyList())
-class RouteLimitException:IllegalStateException("50 route limit. Delete a route or export GPX to keep this route.")
+class RouteLimitException:IllegalStateException("You have ${ROUTE_LIMIT} saved routes, the most the app keeps. Delete one to save another.")
+/** Saved routes at most (each is up to 2,000 points, about 30 kB). */
+const val ROUTE_LIMIT=500
 
 /** Call from the controller's I/O executor. Separate application-private database.
  * WAL transactions change only one route; summaries never decode unused points. */
-class RouteDatabase(context:Context,name:String="routes-v1.sqlite"):SQLiteOpenHelper(context.applicationContext,name,null,1),RouteStorage {
+class RouteDatabase(private val context:Context,name:String="routes-v1.sqlite"):SQLiteOpenHelper(context.applicationContext,name,null,1),RouteStorage {
     init {setWriteAheadLoggingEnabled(true)}
     override fun onConfigure(db:SQLiteDatabase){db.execSQL("PRAGMA synchronous=FULL")}
     override fun onCreate(db:SQLiteDatabase) {
@@ -70,7 +72,7 @@ class RouteDatabase(context:Context,name:String="routes-v1.sqlite"):SQLiteOpenHe
         val db=writableDatabase;db.beginTransaction()
         try {
             val existing=id?.let { key -> db.query("routes",arrayOf("id"),"id=?",arrayOf(key),null,null,null).use{it.moveToFirst()} }==true
-            if(!existing)db.rawQuery("SELECT COUNT(*) FROM routes",null).use {c->c.moveToFirst();if(c.getInt(0)>=50)throw RouteLimitException()}
+            if(!existing)db.rawQuery("SELECT COUNT(*) FROM routes",null).use {c->c.moveToFirst();if(c.getInt(0)>=ROUTE_LIMIT)throw RouteLimitException()}
             val key=id?:UUID.randomUUID().toString()
             val length=NativeGeo.length(points)
             val values=ContentValues().apply{put("id",key);put("name",title);put("coords",data);put("point_count",points.size);put("length_m",length);put("updated",now)}
@@ -80,7 +82,7 @@ class RouteDatabase(context:Context,name:String="routes-v1.sqlite"):SQLiteOpenHe
         }finally {db.endTransaction()}
     }
     @Synchronized override fun touch(id:String,now:Long):Boolean = writableDatabase.update("routes",ContentValues().apply{put("updated",now)},"id=?",arrayOf(id))==1
-    @Synchronized override fun delete(id:String):Boolean = writableDatabase.delete("routes","id=?",arrayOf(id))==1
+    @Synchronized override fun delete(id:String):Boolean = (writableDatabase.delete("routes","id=?",arrayOf(id))==1).also{if(it)runCatching{TrackLog.file(context,id).delete()}}
     @Synchronized override fun rename(id:String,name:String,now:Long):Boolean {
         val title=name.trim();require(title.isNotEmpty()&&title.length<=80){"Use a route name of 1–80 characters."}
         return writableDatabase.update("routes",ContentValues().apply{put("name",title);put("updated",now)},"id=?",arrayOf(id))==1

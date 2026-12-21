@@ -44,7 +44,7 @@ want(){ [ -z "${SCREENS:-}" ] || [[ " $SCREENS " == *" $1 "* ]]; }
 
 adb logcat -c
 adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity"
-for t in 2 5 10 20; do sleep 2; adb shell pidof "$PKG" >/dev/null && echo "running after ~${t}s" || { echo "::error::the app is not running"; break; }; done
+for t in 2 5 10 20; do sleep 2; adb shell pidof "$PKG" >/dev/null && echo "running after ~${t}s" || { echo "::error::the app is not running"; echo "The app is not running after launch" >> "$OUT/../failed.txt"; break; }; done
 sleep 20; shot 01-map-20s
 want first && { sleep 25; shot 02-map-45s; }
 # "[screens: video]" only (never by default): a screen recording for Google Play's
@@ -253,7 +253,7 @@ if tapon eq "Record a GPS track"; then sleep 3
   sleep 2; shot 38c2-recording-walked
   if tapon eq "Waypoint"; then sleep 2; tapon eq "Save" && sleep 2; shot 38d-after-waypoint; fi
   { tapon eq "Stop & save" || adb shell input tap $(at 81 96); } && { sleep 2; shot 39-recording-save; tapon eq "Save" && { sleep 6; shot 39b-recording-saved; }; }
-  adb shell pidof "$PKG" >/dev/null && echo "running after saving a recording" || echo "::error::the app closed after saving a recording"
+  adb shell pidof "$PKG" >/dev/null && echo "running after saving a recording" || { echo "::error::the app closed after saving a recording"; echo "The app closed after saving a recording" >> "$OUT/../failed.txt"; }
   adb logcat -d -b crash > "$OUT/../crash-record.txt" 2>/dev/null || true
   adb shell pidof "$PKG" >/dev/null || { adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 20; }
   # A second recording, discarded.

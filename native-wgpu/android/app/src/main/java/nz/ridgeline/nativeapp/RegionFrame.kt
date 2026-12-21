@@ -38,10 +38,14 @@ internal class RegionFrame(context:Context):View(context){
     private val handle=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.WHITE}
     private val handleRing=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;color=NativeUi.ink;strokeWidth=2f*dp}
     private var dragging=-1
+    /** The map behind the status bar, above this view: shaded with the rest. */
+    var above=0f
+    /** Kept clear at the top: the 2D/3D switch and compass, which a corner handle would cover. */
+    private val top get()=min(52*dp,usable*.2f)
     private val usable get()=max(60f,height-bottomInset.toFloat())
     fun page(size:String,landscape:Boolean){
-        val b=pageFrame(size,landscape,width.toDouble(),usable.toDouble())
-        box=doubleArrayOf(b[0],b[1]*usable/height,b[2],b[3]*usable/height)
+        val room=(usable-top).toDouble();val b=pageFrame(size,landscape,width.toDouble(),room)
+        box=doubleArrayOf(b[0],(b[1]*room+top)/height,b[2],(b[3]*room+top)/height)
         val (w,h)=(PAPER[size]?:PAPER.getValue("A4")).let{if(landscape)it.second to it.first else it}
         aspect=w/h;invalidate();onChange()
     }
@@ -49,11 +53,11 @@ internal class RegionFrame(context:Context):View(context){
     val isDragging get()=dragging>=0
     /** The frame, its shape kept, as large as a page frame above the bar (centred there). */
     fun refit(){
-        val w=width.toDouble();val h=height.toDouble();val u=usable.toDouble()
+        val w=width.toDouble();val h=height.toDouble();val t=top.toDouble();val u=usable-t
         val bw=(box[2]-box[0])*w;val bh=(box[3]-box[1])*h
         if(w<=0||h<=0||bw<=0||bh<=0)return
         val ratio=bw/bh;val fw=min(w*.84,u*.84*ratio);val fh=fw/ratio
-        box=doubleArrayOf(.5-fw/w/2,(u/2-fh/2)/h,.5+fw/w/2,(u/2+fh/2)/h);invalidate();onChange()
+        box=doubleArrayOf(.5-fw/w/2,(t+u/2-fh/2)/h,.5+fw/w/2,(t+u/2+fh/2)/h);invalidate();onChange()
     }
     /** The frame scaled about its centre by [factor]. */
     fun scale(factor:Double){
@@ -70,7 +74,7 @@ internal class RegionFrame(context:Context):View(context){
         box=doubleArrayOf(cx-fw/w/2,cy-fh/h/2,cx+fw/w/2,cy+fh/h/2)}
     override fun onDraw(canvas:Canvas){
         val c=corners()
-        canvas.drawRect(0f,0f,width.toFloat(),c[1],shade);canvas.drawRect(0f,c[3],width.toFloat(),height.toFloat(),shade)
+        canvas.drawRect(0f,-above,width.toFloat(),c[1],shade);canvas.drawRect(0f,c[3],width.toFloat(),height.toFloat(),shade)
         canvas.drawRect(0f,c[1],c[0],c[3],shade);canvas.drawRect(c[2],c[1],width.toFloat(),c[3],shade)
         canvas.drawRect(c[0],c[1],c[2],c[3],halo);canvas.drawRect(c[0],c[1],c[2],c[3],outline)
         for((x,y)in listOf(c[0] to c[3],c[2] to c[3],c[2] to c[1],c[0] to c[1])){canvas.drawCircle(x,y,9*dp,handle);canvas.drawCircle(x,y,9*dp,handleRing)}

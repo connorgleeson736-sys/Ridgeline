@@ -23,10 +23,9 @@ import kotlin.math.max
 /** GPS track recording: the fixes, time, distance, ascent and speed. Kept on disk as it
  * goes (a fix a line), so a recording survives the app or phone closing it. One at a time. */
 internal object Recorder {
-    class Fix(val point:Coordinate,val altitude:Double?,val time:Long,val accuracy:Float)
     enum class State{IDLE,RECORDING,PAUSED}
     var state=State.IDLE;private set
-    val fixes=ArrayList<Fix>()
+    val fixes=ArrayList<TrackFix>()
     /** When recording started, and time spent while paused (for the elapsed time). */
     var started=0L;private set
     private var pausedAt=0L;private var pausedTotal=0L
@@ -39,18 +38,18 @@ internal object Recorder {
     var altitude:Double?=null;private set
     /** Ascent counts a climb only once it passes this (GPS heights wander by metres). */
     private const val CLIMB_STEP=4.0
-    /** Over a kilometre at more than 250 km/h: no one walked it. */
-    fun jump(a:Fix,b:Fix):Boolean{
-        val m=FieldGeo.meters(a.point,b.point);if(m<1000)return false
-        val s=(b.time-a.time)/1000.0
-        return s<=0||m/s>70
-    }
     private var climbBase:Double?=null
+    /** The next fix is the first after a pause. */
+    private var gap=false
+    private var lastFixAt=0L
     private val listeners=ArrayList<()->Unit>()
     private val main=Handler(Looper.getMainLooper())
     fun listen(l:()->Unit){listeners.add(l)}
     fun unlisten(l:()->Unit){listeners.remove(l)}
     private fun changed(){main.post{for(l in listeners.toList())l()}}
+    /** Nothing from the GPS for a while (it only reports movement): standing still, not still
+     * going at the last speed. */
+    fun settle(){if(speed>0&&android.os.SystemClock.elapsedRealtime()-lastFixAt>8_000)speed=0.0}
     fun elapsed(now:Long=System.currentTimeMillis())=if(state==State.IDLE)0L else (if(state==State.PAUSED)pausedAt else now)-started-pausedTotal
 
     private fun file(c:Context)=java.io.File(c.filesDir,"recording.csv")
@@ -61,7 +60,7 @@ internal object Recorder {
         val p=prefs(c);val s=p.getString("state","IDLE");if(s=="IDLE")return
         started=p.getLong("started",0);pausedTotal=p.getLong("pausedTotal",0);pausedAt=p.getLong("pausedAt",0)
         fixes.clear();distance=0.0;ascent=0.0;descent=0.0;climbBase=null
-        runCatching{file(c).forEachLine{line->val v=line.split(',');if(v.size>=5)add(Fix(Coordinate(v[0].toDouble(),v[1].toDouble()),v[2].toDoubleOrNull(),v[3].toLong(),v[4].toFloat()),false)}}
+        runCatching{file(c).forEachLine{line->TrackFix.parse(line)?.let{add(it,false)}}}
         state=if(s=="PAUSED")State.PAUSED else State.RECORDING
         changed()
     }
@@ -69,44 +68,56 @@ internal object Recorder {
     fun start(c:Context){
         if(state!=State.IDLE)return
         fixes.clear();distance=0.0;ascent=0.0;descent=0.0;speed=0.0;climbBase=null;accuracy=null;altitude=null
-        started=System.currentTimeMillis();pausedTotal=0;pausedAt=0;state=State.RECORDING
+        started=System.currentTimeMillis();pausedTotal=0;pausedAt=0;gap=false;state=State.RECORDING
         runCatching{file(c).writeText("")};save(c);changed()
         RecordingService.start(c)
     }
     fun pause(c:Context){if(state!=State.RECORDING)return;state=State.PAUSED;pausedAt=System.currentTimeMillis();speed=0.0;save(c);changed();RecordingService.refresh(c)}
-    fun resume(c:Context){if(state!=State.PAUSED)return;pausedTotal+=System.currentTimeMillis()-pausedAt;state=State.RECORDING;climbBase=null;save(c);changed();RecordingService.start(c)}
-    /** Ends the recording: its points (or none), and the file is cleared. The service stops
+    fun resume(c:Context){if(state!=State.PAUSED)return;pausedTotal+=System.currentTimeMillis()-pausedAt;state=State.RECORDING;climbBase=null;gap=true;save(c);changed();RecordingService.start(c)}
+    /** The id its route is saved under: the same each time saving is tried, so a second try
+     * never makes a second route. */
+    fun routeId()=java.util.UUID.nameUUIDFromBytes("recording-$started".toByteArray()).toString()
+    /** Its route ([points]) is safely stored: the fixes, with their times and heights, are kept
+     * beside it, and the recording ends. */
+    fun saved(c:Context,points:List<Coordinate>){
+        val log=TrackLog(started,elapsed(),fixes.toList(),TrackLog.markOf(points));val to=TrackLog.file(c,routeId())
+        runCatching{to.parentFile?.mkdirs();val part=java.io.File(to.path+".part");part.writeText(log.encode());check(part.renameTo(to))}
+        discard(c)
+    }
+    /** Ends the recording and clears its file. The service stops
      * itself when it hears (never stopService: a start still on its way would then find it
      * gone before startForeground, and Android closes the app for that). */
-    fun stop(c:Context):List<Fix>{
-        val out=fixes.toList();state=State.IDLE;fixes.clear();distance=0.0;ascent=0.0;descent=0.0;speed=0.0
-        runCatching{file(c).delete()};save(c);changed();return out
+    fun discard(c:Context){
+        state=State.IDLE;fixes.clear();distance=0.0;ascent=0.0;descent=0.0;speed=0.0
+        runCatching{file(c).delete()};save(c);changed()
     }
     /** A fix from the service; poor ones (over 50 m) and jitter under the accuracy are left out. */
     fun location(c:Context,l:Location){
         if(state!=State.RECORDING)return
+        lastFixAt=android.os.SystemClock.elapsedRealtime()
         accuracy=if(l.hasAccuracy())l.accuracy else null
         val alt=if(Build.VERSION.SDK_INT>=34&&l.hasMslAltitude())l.mslAltitudeMeters else if(l.hasAltitude())l.altitude else null
         altitude=alt
         if(l.hasAccuracy()&&l.accuracy>50){changed();return}
         // A cached fix from before the recording (where the phone last was): not part of it.
         if(l.time<started-60_000){changed();return}
-        val fix=Fix(Coordinate(l.longitude,l.latitude),alt,l.time,if(l.hasAccuracy())l.accuracy else 0f)
+        val fix=TrackFix(Coordinate(l.longitude,l.latitude),alt,l.time,if(l.hasAccuracy())l.accuracy else 0f,gap&&fixes.isNotEmpty())
         val last=fixes.lastOrNull()
-        if(last!=null&&FieldGeo.meters(last.point,fix.point)<max(3f,fix.accuracy*.5f)){speed=if(l.hasSpeed())l.speed.toDouble() else 0.0;changed();return}
-        add(fix,true)
-        speed=if(l.hasSpeed())l.speed.toDouble() else if(last!=null&&fix.time>last.time)FieldGeo.meters(last.point,fix.point)/((fix.time-last.time)/1000.0) else 0.0
-        runCatching{file(c).appendText("${fix.point.longitude},${fix.point.latitude},${fix.altitude?:""},${fix.time},${fix.accuracy}\n")}
+        if(last!=null&&!fix.gap&&FieldGeo.meters(last.point,fix.point)<max(3f,fix.accuracy*.5f)){speed=if(l.hasSpeed())l.speed.toDouble() else 0.0;changed();return}
+        gap=false;add(fix,true)
+        speed=if(l.hasSpeed())l.speed.toDouble() else if(last!=null&&!fix.gap&&fix.time>last.time)FieldGeo.meters(last.point,fix.point)/((fix.time-last.time)/1000.0) else 0.0
+        runCatching{file(c).appendText(fix.line()+"\n")}
         changed()
     }
-    private fun add(fix:Fix,live:Boolean){
+    private fun add(fix:TrackFix,live:Boolean){
         val last=fixes.lastOrNull()
-        if(last!=null&&jump(last,fix)){
+        if(last!=null&&TrackLog.jump(last,fix)){
             // An impossible move (a bad first fix, or the GPS finding itself again): not walked.
             // At the start, the fixes before it were the wrong place; later, a gap in the track.
             if(fixes.size<=2){fixes.clear();distance=0.0;ascent=0.0;descent=0.0}
             climbBase=null
-        }else if(last!=null)distance+=FieldGeo.meters(last.point,fix.point)
+        }else if(fix.gap)climbBase=null
+        else if(last!=null)distance+=FieldGeo.meters(last.point,fix.point)
         fixes.add(fix)
         val h=fix.altitude
         if(h!=null){val base=climbBase

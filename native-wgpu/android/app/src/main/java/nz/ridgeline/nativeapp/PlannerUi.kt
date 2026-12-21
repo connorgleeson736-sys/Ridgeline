@@ -23,6 +23,14 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private var lastPaths=emptyList<Triple<List<Coordinate>,Int,Int>>()
     /** Lines drawn with the routes (the ruler, a recording): see [overlayPaths]. */
     private var extraPaths=emptyList<Triple<List<Coordinate>,Int,Int>>()
+    // Everything syncRoutes() draws is declared up here: the init block below already calls it, and
+    // a property declared further down is still null then (the app closed at launch for that).
+    /** A tapped DOC track drawn over the map while its summary is open. */
+    private var trackLine:List<Coordinate>?=null
+    private var trackPart:List<Coordinate>?=null
+    private val trackColor=Color.rgb(255,201,74)
+    private val trackDim=Color.argb(150,255,214,120)
+    private var compareLines=emptyList<List<Coordinate>>()
     fun overlayPaths(paths:List<Triple<List<Coordinate>,Int,Int>>){if(paths==extraPaths)return;extraPaths=paths;syncRoutes()}
     /** First refusal of a map tap while no route is drawn (the ruler takes them). */
     var interceptTap:((Double,Double)->Boolean)?=null
@@ -36,7 +44,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private var profileDetail=false
     private var profileFocus=""
     private val settle=Runnable{cameraSettled()}
-    private var export:Pair<String,List<Coordinate>>?=null
+    private var export:Triple<String?,String,List<Coordinate>>?=null
     private var restoring=false
     private var restoreId:String?=null
     private var closed=false
@@ -92,6 +100,19 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         }
     }
     private fun metres(value:Double)=String.format(java.util.Locale.ROOT,"%,d m",value.roundToInt())
+    // ---- A recorded route: its times, under the stats ----
+    private val timing=listOf("Total time","Moving time","Avg speed","Avg pace").map{StatView(activity)}
+    private val timingRow=LinearLayout(activity).apply{visibility=View.GONE}
+    private var log:TrackLog?=null
+    private fun loadLog(id:String?){
+        log=null;showLog();if(id==null)return
+        files.execute{val read=TrackLog.read(activity,id);main.post{if(!closed&&controller.state.id==id){log=read;showLog()}}}
+    }
+    private fun showLog(){
+        val l=log?.takeIf{it.matches(controller.state.points)};val v=if(l==null)View.GONE else View.VISIBLE
+        if(l!=null)for((view,pair) in timing.zip(listOf("Total time" to TrackLog.time(l.elapsed),"Moving time" to TrackLog.time(l.moving),"Avg speed" to (l.speed?.let(FieldGeo::speed)?:"—"),"Avg pace" to (l.speed?.let(TrackLog::pace)?:"—"))))show(view,"${pair.first}\n${pair.second}")
+        if(timingRow.visibility!=v){timingRow.visibility=v;if(!sheet.expanded())main.post{sheet.refresh()}}
+    }
     private var drawer:View?=null
     fun drawerOpen()=drawer!=null
     private var drawerList:LinearLayout?=null
@@ -147,13 +168,16 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun loadSearch(){if(placeSearch==null)files.execute{if(placeSearch==null)placeSearch=PlaceSearch.get(activity.assets);main.post{if(searchQuery.isNotBlank())runSearch()}}}
     private fun runSearch(){
         val query=searchQuery;val list=searchResults?:return
-        if(query.isBlank()){list.removeAllViews();list.visibility=View.GONE;for(v in routesContent)v.visibility=View.VISIBLE;applyTab();return}
+        if(query.isBlank()){main.removeCallbacks(searchingNote);list.removeAllViews();list.visibility=View.GONE;for(v in routesContent)v.visibility=View.VISIBLE;applyTab();return}
         list.visibility=View.VISIBLE;for(v in routesContent)v.visibility=View.GONE
         val engine=placeSearch
-        if(engine==null){list.removeAllViews();list.addView(NativeUi.text(activity,"Loading place names…",13f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(10),0,dp(10))});loadSearch();return}
+        if(engine==null){list.removeAllViews();list.addView(NativeUi.text(activity,"Searching…",13f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(10),0,dp(10))});loadSearch();return}
         val near=terrain.cameraPose.let{Coordinate(it.longitude,it.latitude)}
-        files.execute{val results=(runCatching{extraResults(query,near)}.getOrDefault(emptyList())+engine.search(query,near)).take(30);main.post{if(searchQuery==query&&searchResults===list)showResults(list,results)}}
+        // Until it answers (only when it takes a moment, so a quick search does not flicker).
+        main.removeCallbacks(searchingNote);main.postDelayed(searchingNote,200)
+        files.execute{val results=(runCatching{extraResults(query,near)}.getOrDefault(emptyList())+engine.search(query,near)).take(30);main.post{if(searchQuery==query&&searchResults===list){main.removeCallbacks(searchingNote);showResults(list,results)}}}
     }
+    private val searchingNote=Runnable{val list=searchResults;if(searchQuery.isNotBlank()&&list!=null){list.removeAllViews();list.addView(NativeUi.text(activity,"Searching…",13f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(10),0,dp(10))})}}
     private fun showResults(list:LinearLayout,results:List<PlaceSearch.Result>){
         list.removeAllViews()
         if(results.isEmpty()){list.addView(NativeUi.text(activity,"No places, huts or tracks found.",13f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(10),0,dp(10))});return}
@@ -231,6 +255,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         // Stats size to their text (two lines, larger phone fonts too) and line up by their tops.
         val statRow=LinearLayout(activity)
         panel.addView(statRow.apply{isBaselineAligned=false;for((i,v) in stats.withIndex())addView(v.apply{gravity=Gravity.CENTER;minHeight=dp(40);maxLines=2},LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(8)})})
+        panel.addView(timingRow.apply{isBaselineAligned=false;for((i,v) in timing.withIndex())addView(v.apply{gravity=Gravity.CENTER;minHeight=dp(40);maxLines=2},LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(8)})})
         panel.addView(chart,LinearLayout.LayoutParams(-1,0,1f).apply{topMargin=dp(4)})
         val export=button("Export GPX"){exportGpx()}.apply{setOnLongClickListener{shareGpx();true};contentDescription="Export GPX. Long press to share."}
         delete.setTextColor(android.content.res.ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(Color.argb(110,186,99,53),Color.rgb(186,99,53))))
@@ -253,9 +278,9 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             sheet.peekView={tools}
         }
         // The compact stop shows the stats and tools whole, however tall the phone's font makes them.
-        sheet.compactContent={if(statRow.height>0&&tools.height>0)statRow.height+dp(6)+tools.height+dp(10)else 0}
+        sheet.compactContent={if(statRow.height>0&&tools.height>0)statRow.height+(if(timingRow.visibility==View.VISIBLE)timingRow.height else 0)+dp(6)+tools.height+dp(10)else 0}
         val resize=View.OnLayoutChangeListener{_,_,top,_,bottom,_,oldTop,_,oldBottom->if(bottom-top!=oldBottom-oldTop&&!sheet.expanded())main.post{sheet.refresh()}}
-        statRow.addOnLayoutChangeListener(resize);tools.addOnLayoutChangeListener(resize)
+        statRow.addOnLayoutChangeListener(resize);timingRow.addOnLayoutChangeListener(resize);tools.addOnLayoutChangeListener(resize)
         sheet.onClose={controller.unload();onRouteClosed()}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
         sheet.onSnap={expanded->showSaveLabel();chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded&&chart.rangeEnds()==null)chart.clearInspection();showWaypointButton()}
@@ -264,7 +289,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             for((i,badge) in rangeBadges.withIndex()){
                 val visible=i<points.size&&i*3+2<positions.size&&positions[i*3+2]>0f
                 badge.visibility=if(visible)View.VISIBLE else View.GONE
-                if(visible){badge.translationX=positions[i*3]-dp(11);badge.translationY=positions[i*3+1]-dp(11)}
+                if(visible){badge.translationX=positions[i*3]-dp(11);badge.translationY=positions[i*3+1]-dp(11)-terrain.topExtra}
             }
         }
         // The chart draws its own readout; the map shows one cursor, or A and B
@@ -310,6 +335,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             if(change!=RouteController.Change.PREVIEW&&state.points!==summaryPoints){summaryPoints=state.points;routeLength=NativeGeo.length(state.points)}
             showSaveLabel()
             show(summary,state.error?:if(state.points.isEmpty())"Tap the map to add points" else "");(if(sheet.expanded()&&state.drawing&&summary.text.isNotEmpty())View.VISIBLE else View.GONE).let{if(summary.visibility!=it)summary.visibility=it}
+            if(change==RouteController.Change.OPENED||state.id!=lastId)loadLog(state.id) else if(change==RouteController.Change.GEOMETRY)showLog()
             if(state.id!=lastId){lastId=state.id;preferences.edit().apply{if(state.id==null)remove("active")else putString("active",state.id)}.apply()}
             show(stats[0],"Distance\n${formatDistance(routeLength)}");showWaypointButton()
             if(state.id!=null)passive[state.id]=state.points
@@ -479,23 +505,18 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         paths.addAll(extraPaths)
         if(paths!=lastPaths||state.shape!=lastShape){lastPaths=paths;lastShape=state.shape;terrain.routes(paths,state.shape)}
     }
-    /** A tapped DOC track drawn over the map while its summary is open. */
-    private var trackLine:List<Coordinate>?=null
-    private val trackColor=Color.rgb(255,201,74)
-    private var trackPart:List<Coordinate>?=null
-    private val trackDim=Color.argb(150,255,214,120)
     /** [points] highlighted; [part] (a section of it) brighter, the rest dimmed. */
     fun highlightTrack(points:List<Coordinate>?,part:List<Coordinate>?=null){
         val p=part?.takeIf{it.size>=2};if(trackLine==points&&trackPart==p)return
         trackLine=points?.takeIf{it.size>=2};trackPart=p;syncRoutes()}
-    private var compareLines=emptyList<List<Coordinate>>()
     /** Every compared line highlighted (empty: none), while Compare is up. */
     fun highlightCompare(lines:List<List<Coordinate>>){val l=lines.filter{it.size>=2};if(l==compareLines)return;compareLines=l;syncRoutes()}
     /** Sizes the map for the route sheet again (after the track sheet closes). */
     fun relayout()=sheet.refresh()
     fun showRoutes(){
         if(drawer!=null){dismissDrawer();return}
-        val overlay=FrameLayout(activity);overlay.addView(View(activity).apply{setBackgroundColor(Color.argb(40,16,40,35));setOnClickListener{dismissDrawer()}},FrameLayout.LayoutParams(-1,-1))
+        val overlay=FrameLayout(activity);overlay.addView(View(activity).apply{setBackgroundColor(Color.argb(40,16,40,35));setOnClickListener{dismissDrawer()}},FrameLayout.LayoutParams(-1,-1).apply{topMargin=-terrain.topExtra})
+        overlay.clipChildren=false
         // Compact floating card, as Capacitor's mobile sidebar.
         val sidebar=NativeUi.column(activity).apply{setPadding(dp(14),dp(4),dp(14),dp(10));background=NativeUi.background(activity,NativeUi.paper,14,true);elevation=dp(12).toFloat();isClickable=true;clipToOutline=true}
         // Capacitor "Saved routes" sidebar.
@@ -651,7 +672,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         if(controller.state.id==id){exportGpx();return}
         controller.loadOther(id){route->
             if(route==null||route.points.size<2){toast("This route could not be exported.");return@loadOther}
-            export=route.summary.name to route.points.toList()
+            export=Triple(id,route.summary.name,route.points.toList())
             activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/gpx+xml";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,GpxCodec.exportName(route.summary.name))},4102)
         }
     }
@@ -660,18 +681,18 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     fun importGpx(){activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/gpx+xml","application/xml","text/xml","application/octet-stream"))},4101)}
     private fun shareGpx(){
         val state=controller.state;if(state.points.size<2){toast("Add at least two waypoints first.");return}
-        val name=state.name;val points=state.points.toList()
+        val id=state.id;val name=state.name;val points=state.points.toList()
         files.execute{try{
             val folder=java.io.File(activity.cacheDir,"route-share").apply{mkdirs()}
             folder.listFiles()?.filter{it.name.matches(Regex("[a-f0-9-]{36}\\.gpx"))}?.sortedByDescending{it.lastModified()}?.drop(19)?.forEach{it.delete()}
-            val file=java.io.File(folder,java.util.UUID.randomUUID().toString()+".gpx");file.writeBytes(GpxCodec.encode(name,points))
+            val file=java.io.File(folder,java.util.UUID.randomUUID().toString()+".gpx");file.writeBytes(TrackLog.gpxOf(activity,id,name,points))
             val uri=android.net.Uri.Builder().scheme("content").authority(activity.packageName+".routes").appendPath("gpx").appendPath(file.name).appendQueryParameter("name",GpxCodec.exportName(name)).build()
             main.post{if(!closed)runCatching{activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="application/gpx+xml";putExtra(Intent.EXTRA_STREAM,uri);clipData=android.content.ClipData.newRawUri("GPX route",uri);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"Share GPX"))}.onFailure{toast("No app is available to share GPX. Use Export GPX to save it.")}}
         }catch(_:Exception){main.post{if(!closed)toast("GPX could not be prepared for sharing.")}}}
     }
     private fun exportGpx(){
         val state=controller.state;if(state.points.size<2){toast("Add at least two waypoints first.");return}
-        export=state.name to state.points.toList()
+        export=Triple(state.id,state.name,state.points.toList())
         activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/gpx+xml";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,GpxCodec.exportName(state.name))},4102)
     }
     fun result(request:Int,result:Int,data:Intent?){
@@ -682,7 +703,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
                 val name=activity.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else"route.gpx"}?:"route.gpx"
                 val route=activity.contentResolver.openInputStream(uri)?.use{GpxCodec.decode(it,name)}?:error("GPX could not be opened")
                 main.post{if(!closed)controller.import(route)}
-            }else if(snapshot!=null){activity.contentResolver.openOutputStream(uri,"wt")?.use{it.write(GpxCodec.encode(snapshot.first,snapshot.second))}?:error("GPX could not be saved");main.post{toast("GPX saved")}}
+            }else if(snapshot!=null){activity.contentResolver.openOutputStream(uri,"wt")?.use{it.write(TrackLog.gpxOf(activity,snapshot.first,snapshot.second,snapshot.third))}?:error("GPX could not be saved");main.post{toast("GPX saved")}}
         }catch(e:Exception){main.post{if(!closed)toast(e.message?:"File operation failed")}}}
     }
     /** Closes the route bar (the route stays saved; the routes drawer opens it again). */

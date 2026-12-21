@@ -100,7 +100,7 @@ internal class CompareChartView(context:Context):View(context){
     init{isFocusable=true;contentDescription="Elevation profiles on one scale. Touch to read each height at the same distance; pinch to zoom, double-tap to show all."}
     fun set(value:List<Series>){series=value;if(zoomed&&v1>total){v0=0.0;v1=0.0};invalidate()}
     private fun base(s:Series)=if(align)s.samples.firstOrNull{it.height!=null}?.height?:0.0 else 0.0
-    private fun step(range:Double,n:Int):Double{val raw=range/n;val p=10.0.pow(floor(log10(max(1e-9,raw))));val f=raw/p;return (if(f<=1)1.0 else if(f<=2)2.0 else if(f<=2.5)2.5 else if(f<=5)5.0 else 10.0)*p}
+    private fun step(range:Double,n:Int)=Axis.step(range,n)
     private fun comma(v:Double)=String.format(java.util.Locale.ROOT,"%,d",v.roundToInt().let{if(it==0)0 else it})
     private fun heightAt(s:List<NativeGeo.ProfilePoint>,d:Double):Double?{if(s.isEmpty()||d<s.first().distance||d>s.last().distance)return null;return NativeGeo.profileAt(s,d)?.height}
     override fun onDraw(canvas:Canvas){
@@ -126,7 +126,7 @@ internal class CompareChartView(context:Context):View(context){
         val dStep=step(hi-lo,max(2,min(5,((right-left)/(70*density)).toInt())))
         text.textAlign=Paint.Align.CENTER
         var d=ceil(lo/dStep)*dStep
-        while(d<=hi+1e-6){canvas.drawText(if(km)String.format(java.util.Locale.ROOT,if(dStep>=1000)"%.0f" else if(dStep%100==0.0)"%.1f" else "%.2f",d/1000)else"${d.roundToInt()}",x(d),bottom+16*density,text);d+=dStep}
+        while(d<=hi+1e-6){canvas.drawText(if(km)Axis.kilometres(d,dStep)else"${d.roundToInt()}",x(d),bottom+16*density,text);d+=dStep}
         paint.color=Color.rgb(167,178,168);canvas.drawLine(left,bottom,right,bottom,paint);canvas.drawLine(left,top,left,bottom,paint)
         canvas.save();canvas.clipRect(left,top-2*density,right+2*density,bottom)
         for(s in shown){val o=base(s);val path=Path();val fill=Path();var pen=false;var lastX=0f
@@ -285,11 +285,14 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,priva
     /** The keyboard's height over the bar while typing (the bar is raised and its content kept above it). */
     private var typing=0
     private fun hideKeyboard(){(activity.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(field.windowToken,0);field.clearFocus()}
+    /** A search is under way (no "no match" until it has answered). */
+    private var searching=false
     private fun runSearch(){
         val q=query.trim()
-        if(q.isEmpty()){hits=emptyList();showHits();return}
+        if(q.isEmpty()){searching=false;hits=emptyList();showHits();return}
         val near=terrain.cameraPose.let{Coordinate(it.longitude,it.latitude)};val routes=savedRoutes()
-        searchJobs.execute{val found=runCatching{search(q,near,routes)}.getOrDefault(emptyList());main.post{if(query.trim()==q&&showing){hits=found;showHits()}}}
+        searching=true;if(hits.isEmpty())showHits()
+        searchJobs.execute{val found=runCatching{search(q,near,routes)}.getOrDefault(emptyList());main.post{if(query.trim()==q&&showing){searching=false;hits=found;showHits()}}}
     }
     /** The results under the box: each with + Add (Adding… while its line is read, ✓ Added once in). */
     private fun showHits(){
@@ -297,7 +300,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,priva
         // Shown while the box is in use, or while one is being added.
         if(query.isBlank()||(away&&adding.isEmpty())){results.visibility=View.GONE;placeField();return}
         results.visibility=View.VISIBLE;placeField()
-        if(hits.isEmpty()){results.addView(NativeUi.text(activity,"No walks, Te Araroa sections or saved routes match",12.5f).apply{setTextColor(NativeUi.muted);setPadding(dp(12),dp(10),dp(12),dp(10))});return}
+        if(hits.isEmpty()){results.addView(NativeUi.text(activity,if(searching)"Searching…" else "No walks, Te Araroa sections or saved routes match",12.5f).apply{setTextColor(NativeUi.muted);setPadding(dp(12),dp(10),dp(12),dp(10))});return}
         val list=CompareStore.items(activity)
         val card=results
         for((k,h) in hits.take(fits()).withIndex()){
@@ -422,7 +425,7 @@ internal class ComparePanel(private val activity:Activity,root:FrameLayout,priva
         for((i,v) in dotViews.withIndex()){
             val shown=i<dotColours.size&&i*3+2<positions.size&&positions[i*3+2]>0f
             v.visibility=if(shown)View.VISIBLE else View.GONE
-            if(shown){v.background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(dotColours[i]);setStroke(dp(2),Color.WHITE)};v.translationX=positions[i*3]-dp(7);v.translationY=positions[i*3+1]-dp(7)}
+            if(shown){v.background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(dotColours[i]);setStroke(dp(2),Color.WHITE)};v.translationX=positions[i*3]-dp(7);v.translationY=positions[i*3+1]-dp(7)-terrain.topExtra}
         }
     }
     private fun profile(it:CompareStore.Item){

@@ -87,3 +87,15 @@ jobs:
           name: android-screens
           path: shots
           if-no-files-found: warn
+      # A crash fails the check (the screenshots above are kept either way): Java and native
+      # crashes of the app itself, and the script finding it gone.
+      - name: The app must not have crashed
+        if: always()
+        run: |
+          bad=0
+          if [ ! -f shots/crash.txt ]; then echo "::error::the screens did not run"; exit 1; fi
+          if grep -hE "Process: nz\.co\.razorbackmaps|>>> nz\.co\.razorbackmaps" shots/crash*.txt; then
+            echo "::error::the app crashed"; grep -hE -A25 "FATAL EXCEPTION|\*\*\* \*\*\*" shots/crash*.txt | head -120; bad=1
+          fi
+          if [ -s shots/failed.txt ]; then echo "::error::$(head -1 shots/failed.txt)"; cat shots/failed.txt; bad=1; fi
+          exit $bad

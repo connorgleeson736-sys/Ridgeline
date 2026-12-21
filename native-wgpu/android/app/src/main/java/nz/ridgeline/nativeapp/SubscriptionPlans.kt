@@ -135,8 +135,18 @@ internal object SubscriptionPlans {
  * only found (and the paywall shown) once Google Play can be asked. */
 internal object Entitlement {
     const val OFFLINE_MILLIS=7L*86_400_000L
-    data class Stored(val active:Boolean,val confirmedAt:Long)
-    fun trusted(s:Stored,now:Long)=s.active&&now>=s.confirmedAt-86_400_000L&&now-s.confirmedAt<=OFFLINE_MILLIS
+    /** [paidUntil]: the end of the time paid for when Google Play last confirmed it (0: not known). */
+    data class Stored(val active:Boolean,val confirmedAt:Long,val paidUntil:Long=0)
+    fun trusted(s:Stored,now:Long)=s.active&&now>=s.confirmedAt-86_400_000L&&(now-s.confirmedAt<=OFFLINE_MILLIS||now<=s.paidUntil)
+    /** The end of the billing period [confirmedAt] fell in, for a plan bought at [purchasedAt]:
+     * paid for, so the app stays open out of signal until then (a long trip, a yearly plan). A
+     * plan not known (bought on another phone) counts as monthly. */
+    fun paidUntil(purchasedAt:Long,confirmedAt:Long,yearly:Boolean):Long{
+        if(purchasedAt<=0||purchasedAt>confirmedAt)return 0
+        val c=java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));var n=0
+        while(n<2400){n++;c.timeInMillis=purchasedAt;c.add(if(yearly)java.util.Calendar.YEAR else java.util.Calendar.MONTH,n);if(c.timeInMillis>confirmedAt)return c.timeInMillis}
+        return 0
+    }
     /** Google Play's purchases (products, state 1 = purchased): one of ours, paid for. */
     fun active(purchases:List<Pair<List<String>,Int>>)=purchases.any{(products,state)->state==1&&SubscriptionPlans.PRODUCT in products}
 }

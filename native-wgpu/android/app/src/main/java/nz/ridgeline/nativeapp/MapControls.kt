@@ -48,13 +48,15 @@ internal object MapControls {
     class LocateIcon(private val context:Context):Drawable(){
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE}
         var color=NativeUi.ink;set(value){field=value;invalidateSelf()}
+        /** The map is following: the ring is filled. */
+        var filled=false;set(value){field=value;invalidateSelf()}
         override fun getIntrinsicWidth()=dp(context,24);override fun getIntrinsicHeight()=dp(context,24)
         override fun draw(canvas:Canvas){
             val b=bounds;val cx=b.exactCenterX();val cy=b.exactCenterY();val u=b.width()/24f
-            paint.color=color;paint.strokeWidth=2*u;paint.style=Paint.Style.STROKE
+            paint.color=color;paint.strokeWidth=2*u;paint.style=if(filled)Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
             canvas.drawCircle(cx,cy,7*u,paint)
             for((dx,dy) in listOf(0f to -1f,0f to 1f,-1f to 0f,1f to 0f))canvas.drawLine(cx+dx*7*u,cy+dy*7*u,cx+dx*11*u,cy+dy*11*u,paint)
-            paint.style=Paint.Style.FILL;canvas.drawCircle(cx,cy,3*u,paint)
+            paint.style=Paint.Style.FILL;if(filled)paint.color=android.graphics.Color.WHITE;canvas.drawCircle(cx,cy,3*u,paint)
         }
         override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:ColorFilter?){}
         @Deprecated("Drawable API") override fun getOpacity()=PixelFormat.TRANSLUCENT

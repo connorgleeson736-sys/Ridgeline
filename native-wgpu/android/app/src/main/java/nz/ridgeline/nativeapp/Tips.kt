@@ -47,8 +47,9 @@ internal object Tips {
         host.addView(view,params);showing=view
         view.animate().alpha(1f).translationY(0f).setDuration(220).start()
     }
-    fun hide(){
-        val v=showing?:return;showing=null
+    /** Puts away tip [key] (any, when null). */
+    fun hide(key:String?=null){
+        val v=showing?:return;if(key!=null&&v.tag!=key)return;showing=null
         v.animate().alpha(0f).setDuration(160).withEndAction{(v.parent as? android.view.ViewGroup)?.removeView(v)}.start()
     }
 }

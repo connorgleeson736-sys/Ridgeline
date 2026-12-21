@@ -58,6 +58,19 @@ class RouteControllerTest {
    f.controller.delete("old-0");f.saved();assertEquals(50,storage.summaries().size);assertEquals(listOf(a),storage.load(key)!!.points)
   }
  }
+ /** A recording is only let go once its route is in the database, whatever else is going on. */
+ @Test fun aRecordingIsSavedOnItsOwnAndReportsAFailure(){Fixture().use{f->
+  f.controller.append(a);f.saved();val open=f.controller.state.id
+  var answer:Pair<List<Coordinate>?,String?>?=null
+  f.storage.fail.set(true);f.controller.importTrack("rec","Track",listOf(a,b)){p,e->answer=p to e}
+  f.until{answer!=null};assertNull(answer!!.first);assertNotNull(answer!!.second);assertNull(f.storage.load("rec"));assertEquals(open,f.controller.state.id)
+  answer=null;f.controller.importTrack("rec","Track",listOf(Coordinate(150.0,-30.0),a,b)){p,e->answer=p to e}
+  f.until{answer!=null};assertEquals(listOf(a,b),answer!!.first);assertNull(answer!!.second);assertEquals(listOf(a,b),f.storage.load("rec")!!.points)
+  f.until{f.controller.state.id=="rec"};assertEquals(2,f.storage.summaries().size)
+  // Tried again under the same id: still one route.
+  answer=null;f.controller.importTrack("rec","Track",listOf(a,b)){p,e->answer=p to e};f.until{answer!=null};assertEquals(2,f.storage.summaries().size)
+  answer=null;f.controller.importTrack("rec2","Track",listOf(a)){p,e->answer=p to e};assertNull(answer!!.first)
+ }}
  @Test fun savedRouteStaysReadOnlyUntilEditAndAnUnmovedTapDoesNotSave(){Fixture().use{f->
   f.controller.append(a);f.controller.append(b);f.saved();val original=f.controller.state.points;val writes=f.storage.calls.get()
   f.controller.drawing(false)

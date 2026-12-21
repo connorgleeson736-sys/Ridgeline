@@ -178,8 +178,11 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     private val fine=TextView(activity).apply{textSize=11.5f;setTextColor(NativeUi.muted);setLineSpacing(0f,1.1f);visibility=View.GONE}
     /** One stat: small muted label, larger value (as the route sheet). */
     private inner class Stat(var label:String):TextView(activity){
+        /** Nothing known for it. */
+        var empty=true;private set
         init{textSize=13f;setTextColor(NativeUi.ink);gravity=Gravity.CENTER;value(null)}
         fun value(v:String?){
+            empty=v==null;if(v!=null&&visibility!=View.VISIBLE)visibility=View.VISIBLE
             val s=android.text.SpannableString("$label\n${v?:"—"}")
             s.setSpan(android.text.style.RelativeSizeSpan(.8f),0,label.length,0);s.setSpan(android.text.style.ForegroundColorSpan(NativeUi.muted),0,label.length,0)
             s.setSpan(android.text.style.RelativeSizeSpan(1.25f),label.length+1,s.length,0);text=s
@@ -309,7 +312,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         name.text=title;subtitle.text="";subtitle.visibility=View.GONE;wholeSubtitle="";closedBadge.visibility=View.GONE;subtitle.maxLines=2
         photo.setImageDrawable(null);photo.visibility=View.GONE
         val labels=if(hut)listOf("Bunks","Elevation","Bookings","From road")else listOf("Distance","Ascent","Descent","Highest")
-        for((i,s) in stats.withIndex()){s.label=labels[i];s.value(null)}
+        for((i,s) in stats.withIndex()){s.label=labels[i];s.value(null);s.visibility=if(hut&&i==3)View.GONE else View.VISIBLE}
         chart.data(emptyList());chart.markers=emptyList();chart.message="";chart.visibility=if(hut)View.GONE else View.VISIBLE
         trackTitle=title;walkTitle.visibility=View.GONE;sections.removeAllViews();sections.visibility=View.GONE
         intro.visibility=View.GONE;intro.text="";factsScroll.visibility=View.GONE;facts.removeAllViews();huts.removeAllViews();huts.visibility=View.GONE;page.visibility=View.GONE;page.text="DOC page"
@@ -668,6 +671,9 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         loader.trackProfile(listOf(at,Coordinate(at.longitude+.00002,at.latitude))){values,_->
             if(id==request)values.firstOrNull()?.height?.let{stats[1].value(metres(it))}}
         var asset:DocTracks.HutAsset?=null;var hutPage:DocTracks.HutPage?=null
+        // What DOC does not say (many huts have no walk time from the road) is left out, not dashed.
+        var answers=0
+        fun answered(){if(++answers==2)for(s in stats)if(s.empty)s.visibility=View.GONE}
         fun describeHut(){
             // The map names some huts only "Hut" or "Bivouac": DOC's name instead.
             if(hutName=="Hut"||hutName=="Bivouac")(hutPage?.name?:asset?.name)?.takeIf{it.isNotBlank()}?.let{name.text=it}
@@ -683,9 +689,9 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
             factsScroll.visibility=if(facts.childCount>0)View.VISIBLE else View.GONE
         }
         fetch(DocTracks.hutAssetsUrl(at.longitude,at.latitude),{DocTracks.matchHut(DocTracks.parseHutAssets(text(it)),hutName,at,{a->a.name},{a->a.point})}){found->
-            if(id!=request)return@fetch;asset=found;describeHut()}
+            if(id!=request)return@fetch;asset=found;describeHut();answered()}
         fetch(DocTracks.hutPagesNearUrl(at.longitude,at.latitude),{DocTracks.matchHut(DocTracks.parseHutPages(text(it)),hutName,at,{p->p.name},{p->p.point})}){found->
-            if(id!=request||found==null)return@fetch;hutPage=found;describeHut()
+            if(id!=request)return@fetch;if(found!=null){hutPage=found;describeHut()};answered();if(found==null)return@fetch
             if(found.page.startsWith("https://")){link=found.page;page.visibility=View.VISIBLE;page.setOnClickListener{open(link)};pageText(id,found.page,true)}
             thumbnail(id,found.thumbnail)
         }
