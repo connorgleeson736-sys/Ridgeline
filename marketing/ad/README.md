@@ -1,6 +1,6 @@
 # Razorback Maps ad
 
-Five storylines for a video ad, as code: four under 35 seconds, and One flight at 57. Every frame is drawn from its time alone, so any frame can be made again.
+Five storylines for a video ad, as code: four under 35 seconds, and One flight at 64. Every frame is drawn from its time alone, so any frame can be made again.
 
 | Film | Storyline |
 |---|---|
@@ -39,12 +39,13 @@ The photographs and their colours are the website's, not raw LINZ:
 ## Checks for One flight
 
 - `tools/uicheck.cjs` lays the panels beside real captures of the app.
-- `tools/smooth.cjs` measures how evenly the camera moves, and says where each tap lands on the screen (the panel covers everything below 680).
+- `tools/smooth.cjs` measures how evenly the camera turns, travels and slides its aim, and says where each tap lands on the screen (the panel covers everything below 680).
+- The ground is drawn in blocks, and those outside the picture are left out, so more ground costs little (`mesh` in `engine.js`).
 - `SCALE=1.5` with 60 fps is the full HD file. Three pages at a time need about 15 GB; four run out.
 
 ## Rules the films keep
 
-- Every screen inside a phone is a real capture of the app. The panels in `flight` are rebuilt from the app's source, with the figures the website gives for that route: 17.8 km, 3,117 m up. The Compare page's lines, heights and section figures are the website's own readings (French Ridge Hut 8.64 km, Liverpool Hut 7.13 km; the climbs alone 2.99 km and 1.48 km). The painted area is in Maximum detail, and its 16 km², 59 MB and 1,815 files are worked out from the painted squares by the app's own rules (`PaintedArea.tilesOf`, `TileLoader.estimateTiles`). The drawing tools sit along the bottom, as on the website; both apps lift them to the top while drawing.
+- Every screen inside a phone is a real capture of the app. The panels in `flight` are rebuilt from the app's source, with the figures the website gives for that route: 17.8 km, 3,120 m up. The Compare page's lines, heights and section figures are the website's own readings (French Ridge Hut 8.64 km, Liverpool Hut 7.13 km; the climbs alone 2.99 km and 1.48 km). The painted area is in Maximum detail, and its 19 km², 66 MB and 2,040 files are worked out from the painted squares by the app's own rules (`PaintedArea.tilesOf`, `TileLoader.estimateTiles`). The drawing tools sit along the bottom, as on the website; both apps lift them to the top while drawing.
 - Figures are the app's own: Mt Aspiring 17.29 km, 2,841 m; Gillespie Pass Circuit 2,181 m, pass 1,609 m; Siberia Hut 7 km on from the pass.
 - NZ Topo is 2D in the app, so the topo sheet gives way to photography as the land rises, and in `flight` the land lies flat before the map has fully arrived.
 - Lines lie on the drawn ground itself (`R.mesh`), not above it.

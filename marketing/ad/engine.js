@@ -127,18 +127,19 @@ vec3 look(float m,vec3 n,float sh,float ndl){
  return uInkCol*(.55+1.9*ndl)+uInkCol*.25;}
 void main(){
  if(uFarHole>0.&&abs(vW.x-uHole.x)<uFarHole&&abs(vW.z-uHole.y)<uFarHole)discard;
+ float x=uDir.x>8.?length(vW.xz-uAt):dot(vW.xz-uAt,uDir);float m=uMix>=0.?uMix:1.-smoothstep(uWipe-uSoft,uWipe+uSoft,x+(fbm(vW.xz*1.3)-.5)*uSoft*1.6);
+ vec3 v=vW-cameraPosition;float D=length(v);vec3 o;
+ if(uPlain>.5){o=grade(photo());if(m>0.)o=mix(o,texture2D(uTop,vUv).rgb,m);o=mix(o,vec3(.863,.918,.965),min(uFog*100.,.6)*smoothstep(14.,75.,D));}else{ // the photographs as they are, in clear air: only the horizon pales
  vec3 n=texture2D(uNrm,vUv).xyz*2.-1.;n=normalize(vec3(n.x*max(uRise,.02),n.y,n.z*max(uRise,.02)));vec3 s=normalize(uSun);float ndl=max(dot(n,s),0.);
  float sh=uShadow>.5&&uRise>.05?shade(vW,n):smoothstep(-.02,.12,s.y);
- float x=uDir.x>8.?length(vW.xz-uAt):dot(vW.xz-uAt,uDir);float m=uMix>=0.?uMix:1.-smoothstep(uWipe-uSoft,uWipe+uSoft,x+(fbm(vW.xz*1.3)-.5)*uSoft*1.6);
  vec3 c=m<=0.?look(uA,n,sh,ndl):m>=1.?look(uB,n,sh,ndl):mix(look(uA,n,sh,ndl),look(uB,n,sh,ndl),m);
  float ink=mix(step(1.5,uA),step(1.5,uB),m);
  float con=max(line(vHt,100.,1.15),line(vHt,20.,.55)*.42)*uContour;c=mix(c,uConCol*(ink>.5?1.:.9),clamp(con,0.,1.)*(ink>.5?.95:.7));
  c+=uEdgeCol*uEdge*exp(-pow((x-uWipe)/(uSoft*.5+.03),2.));
  if(uPaintK>0.&&uPaintFlat<.5){float q=texture2D(uPaint,vUv).r;c=mix(c,uPaintCol*(.35+.8*(uAmb+uSunCol*ndl*.6)),q*uPaintK);}
- vec3 v=vW-cameraPosition;float D=length(v);vec3 d=v/D;float f=1.-exp(-D*uFog*(1.+uMist*4.*exp(-max(vW.y-uMistTop*.3,0.)*3.)));
- vec3 o=tone(mix(c,haze(d),clamp(f,0.,1.)*(1.-ink*.9)));
- if(uPlain>.5)o=mix(mix(grade(photo()),texture2D(uTop,vUv).rgb,m),vec3(.863,.918,.965),min(uFog*100.,.6)*smoothstep(14.,75.,D)); // clear air: only the horizon pales
- if(ink>0.){vec3 k=pow(clamp(mix(uInkCol*0.+c,uInkCol*.6,clamp(D*.012,0.,1.)),0.,1.),vec3(1./2.2));o=mix(o,k,ink);}
+ vec3 d=v/D;float f=1.-exp(-D*uFog*(1.+uMist*4.*exp(-max(vW.y-uMistTop*.3,0.)*3.)));
+ o=tone(mix(c,haze(d),clamp(f,0.,1.)*(1.-ink*.9)));
+ if(ink>0.){vec3 k=pow(clamp(mix(uInkCol*0.+c,uInkCol*.6,clamp(D*.012,0.,1.)),0.,1.),vec3(1./2.2));o=mix(o,k,ink);}}
  if(uPaintFlat>.5&&uPaintK>0.){vec2 q=vW.xz/uPaintKm+.5;if(max(abs(q.x-.5),abs(q.y-.5))<.5)o=mix(o,uPaintCol,texture2D(uPaint,q).r*uPaintK);}
  if(uReveal<1.)o=mix(vec3(.0784,.0863,.102),o,uReveal);
  float eg=uFeather>0.?smoothstep(uKm*.5,uKm*.5*(1.-uFeather),max(abs(vW.x-uOff.x),abs(vW.z-uOff.y))+(fbm(vW.xz*.6)-.5)*uKm*.06*uFeather):1.;gl_FragColor=vec4(o,uFade*eg);}`;
@@ -178,15 +179,25 @@ export async function region(name, { topo = false, seg = 520, cells = 128 } = {}
     ...shared, uRise: { value: 1 }, uShadow: { value: 1 }, uA: { value: 0 }, uB: { value: 0 }, uWipe: { value: 0 }, uSoft: { value: 0.3 }, uContour: { value: 0 }, uEdge: { value: 0 }, uDir: { value: new THREE.Vector2(9, 0) }, uAt: { value: new THREE.Vector2() },
     uConCol: { value: new THREE.Color(1, 0.62, 0.3) }, uEdgeCol: { value: new THREE.Color(2.2, 1.0, 0.4) }, uInkCol: { value: new THREE.Color(0.012, 0.014, 0.019) }, uPaint: { value: R.paintTex }, uPaintK: { value: 0 }, uPaintCol: { value: new THREE.Color(1.0, 0.72, 0.1) }, uSat: { value: 0.92 }, uReveal: { value: 1 }, uFade: { value: 1 }, uFeather: { value: 0 }, uMix: { value: -1 }, uPaintFlat: { value: 0 }, uPlain: { value: 0 }, uPaintKm: { value: meta.km }, uTopShade: { value: 1 }, uHd: { value: null }, uHdBox: { value: new THREE.Vector3() }, uHd2: { value: null }, uHdBox2: { value: new THREE.Vector3() }, uHd3: { value: null }, uHdBox3: { value: new THREE.Vector3() }, uOff: { value: new THREE.Vector2() }, uHole: { value: new THREE.Vector2(ox, oz) },
   };
+  // Each ground is drawn in blocks, so what the camera cannot see costs nothing; the pixels are the same.
   const mesh = (a, n, km, img, sg, extra) => {
-    const m = new THREE.Mesh(grid(sg), new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { ...R.u, uDem: { value: demTex(a, n) }, uNrm: { value: normals(a, n, km) }, uAer: { value: tex(img) }, uTop: { value: top ? tex(top) : null }, uKm: { value: km }, uDrop: { value: 0 }, uFarHole: { value: 0 }, ...extra } }));
-    m.frustumCulled = false; R.group.add(m); return m;
+    const mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { ...R.u, uDem: { value: demTex(a, n) }, uNrm: { value: normals(a, n, km) }, uAer: { value: tex(img) }, uTop: { value: top ? tex(top) : null }, uKm: { value: km }, uDrop: { value: 0 }, uFarHole: { value: 0 }, ...extra } }), whole = grid(sg), m = new THREE.Object3D(), B = 16, off = mat.uniforms.uOff.value; m.material = mat; R.group.add(m);
+    const cut = Array.from({ length: B + 1 }, (_, i) => Math.round((i * sg) / B)), idx = whole.index.array, sorted = new Uint32Array(idx.length), shared = new THREE.BufferAttribute(sorted, 1); let at = 0;
+    for (let v = 0; v < B; v++) for (let u = 0; u < B; u++) {
+      const g = new THREE.BufferGeometry(), from = at, side = (i) => (i / sg - 0.5) * km; for (let j = cut[v]; j < cut[v + 1]; j++) { const s = (j * sg + cut[u]) * 6, e = (j * sg + cut[u + 1]) * 6; sorted.set(idx.subarray(s, e), at); at += e - s; }
+      let hi = 0; const px = (i) => clamp(Math.round((i / sg) * n), 0, n - 1); for (let j = px(cut[v]) - 2; j <= px(cut[v + 1]) + 2; j++) for (let i = px(cut[u]) - 2; i <= px(cut[u + 1]) + 2; i++) hi = Math.max(hi, a[clamp(j, 0, n - 1) * n + clamp(i, 0, n - 1)] / 1000);
+      const x0 = side(cut[u]) + off.x, x1 = side(cut[u + 1]) + off.x, z0 = side(cut[v]) + off.y, z1 = side(cut[v + 1]) + off.y, y0 = -0.1, y1 = hi + 0.1;
+      g.setAttribute('uv', whole.attributes.uv); g.setAttribute('position', whole.attributes.position); g.setIndex(shared); g.setDrawRange(from, at - from); g.boundingSphere = new THREE.Sphere(new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2);
+      const p = new THREE.Mesh(g, mat); p.box = [x0, x1, z0, z1]; m.add(p);
+    }
+    return m;
   };
   R.near = mesh(near, ND, meta.km, aer, seg, { uOff: { value: new THREE.Vector2(ox, oz) } }); R.far = mesh(far, FD, meta.far, faer, FD > 512 ? 700 : 260, { uDrop: { value: 0.05 }, uFarHole: { value: meta.km / 2 - 0.12 }, ...(ftop ? { uTop: { value: tex(ftop) } } : {}) }); const hole = meta.km / 2 - 0.12;
+  const under = R.far.children.filter(({ box: b }) => b[0] > ox - hole && b[1] < ox + hole && b[2] > oz - hole && b[3] < oz + hole), holed = (on) => under.forEach((p) => { p.visible = !on; }); holed(true); // far blocks wholly under the near ground
   /** A finer photograph over part of the near ground; [slot] '2' lies under the first, '3' under that. */
   R.detail = async (name, slot = '') => { const d = await (await fetch(`/geo/${name}.json`)).json(), [x, z] = R.xz(d.lon, d.lat); R.near.material.uniforms[`uHd${slot}`].value = tex(await image(`/geo/${name}_aer.jpg`)); R.near.material.uniforms[`uHdBox${slot}`].value = new THREE.Vector3(x, z, (d.km / 2) * Math.cos((meta.lat * Math.PI) / 180) / Math.cos((d.lat * Math.PI) / 180)); };
   /** Lets the near ground melt into the far, and both into what lies under them, once the land is flat. */
-  R.melt = (on, alpha) => { for (const [m, o] of [[R.far, -3], [R.near, -2]]) { m.material.transparent = on; m.renderOrder = on ? o : 0; } R.far.material.uniforms.uFarHole.value = on ? 0 : hole; R.u.uFeather.value = on ? 0.45 : 0; R.u.uFade.value = alpha; };
+  R.melt = (on, alpha) => { for (const [m, o] of [[R.far, -3], [R.near, -2]]) { m.material.transparent = on; m.children.forEach((p) => { p.renderOrder = on ? o : 0; }); } holed(!on); R.far.material.uniforms.uFarHole.value = on ? 0 : hole; R.u.uFeather.value = on ? 0.45 : 0; R.u.uFade.value = alpha; };
   scene.add(R.group); return R;
 }
 
