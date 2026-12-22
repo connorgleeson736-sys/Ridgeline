@@ -27,7 +27,7 @@ export const SCENES = {
   // The Routeburn Track lit, looking north-east past Lake Mackenzie (a feature graphic's background).
   'rb-feature2': { size: [1024, 500], view: '12/-44.77/168.17/56/64', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.5, -44.770, 168.172, 56, 64], hideSheet: true },
   // The website's hero (about page): the same, without the map's labels (the words go over it).
-  'rb-hero': { size: [1024, 500], view: '12/-44.77/168.17/56/64', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.5, -44.770, 168.172, 56, 64], hideSheet: true, settings: { names: false, peaks: false, huts: false, roads: false } },
+  'rb-hero': { size: [1024, 500], view: '12/-44.77/168.17/56/64', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.5, -44.770, 168.172, 56, 64], noLabels: true, hideSheet: true, settings: { names: false, peaks: false, huts: false, roads: false } },
   // App Store (iOS 27): the product page header (21:9, 3840 × 1646 at 3×) and the search
   // results asset (3:2, 3840 × 2560 at 3×): the Routeburn view without labels.
   'as-header': { size: [1280, 549], view: '12/-44.77/168.17/56/64', open: ['walk', '69bc21c3-4b8b-4fb2-ac98-2ac21d38cc25'], camera: [12.85, -44.764, 168.177, 56, 64], hideSheet: true, settings: { names: false, peaks: false, huts: false, roads: false, tracks: false } },
@@ -436,6 +436,7 @@ for (const [name, scene] of Object.entries(SCENES)) {
     if (scene.sheet) await page.evaluate((s) => window.bushlinePromo.sheet.size(s), scene.sheet);
     if (scene.after) { await page.waitForTimeout(1000); await page.evaluate((v) => window.bushlinePromo.view(v), scene.after); }
     // [camera]: the exact camera (no room left for the sheet), as on a phone's screenshot.
+    if (scene.noLabels) await page.evaluate(() => { const m = window.bushlineMap; for (const l of m.getStyle().layers) if (l.type === 'symbol') m.setLayoutProperty(l.id, 'visibility', 'none'); });
     if (scene.camera) await page.evaluate(([zoom, lat, lng, bearing, pitch]) => window.bushlineMap.jumpTo({ zoom, center: [lng, lat], bearing, pitch, padding: { top: 0, bottom: 0, left: 0, right: 0 } }), scene.camera);
     await ready(page);
   }
