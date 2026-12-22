@@ -4,13 +4,13 @@ Five storylines for a video ad, as code: four under 35 seconds, and One flight a
 
 | Film | Storyline |
 |---|---|
-| `films/flight.js` | One flight: one camera move from the whole country down to Mt Aspiring, up the route and through Bevan Col, round Colin Todd Hut, over two huts compared section by section, and out to the whole country again, with the app's own panels, the offline page, and its own song |
+| `films/flight.js` | One flight: one camera move from the whole country down to Mt Aspiring, up the route and through Bevan Col, round Colin Todd Hut, over two huts compared section by section, and out to the whole country again, with the app's own panels and the offline page. No soundtrack |
 | `films/line.js` | One line: a single orange line becomes the route, the climb, the phone and every DOC track |
 | `films/bars.js` | No bars. No worries.: the signal bars are windows onto the walk, and go dark one by one |
 | `films/unfold.js` | The map stands up: a paper Topo50 sheet rises into the real Aoraki |
 | `films/kea.js` | Kea steal everything: the kea from the app icon takes the view, the route and the signal |
 
-`engine.js` is the shared 3D ground, camera, light, lines, phones and end card. It is the ad's own renderer, not the app's. `ui.js` rebuilds the app's bottom sheets from its Android source, in the app's units. `sound.py` makes the soundtracks from scratch; `song.py` and `voice.py` make the song for One flight.
+`engine.js` is the shared 3D ground, camera, light, lines, phones and end card. It is the ad's own renderer, not the app's. `ui.js` rebuilds the app's bottom sheets from its Android source, in the app's units. `sound.py` makes the other films' soundtracks from scratch.
 
 ## Making a film
 
@@ -24,19 +24,8 @@ Map data and app screens are not in the repository. Put them in a data folder (`
    - The website's own tracks, peaks and route: `node tools/site.cjs <captures>`, then `python3 tools/site.py <captures> <data>/geo`.
    - The two huts compared: `node tools/compare.cjs <data>/geo` plans both on the live website, opens its Compare, chooses the climb on each, and keeps every reading.
    - Fonts: Roboto (from `native-wgpu/ios/Razorback/Fonts/`) and Open Sans 400 and 700, as `roboto-*.ttf` and `opensans-*.woff2`.
-   - Song: `python song.py <samples> flight.wav`. See below.
 5. Sound: `python3 sound.py <out>`.
 6. Film: `node render.mjs film bars bars.mp4 24 1 bars.wav`. Stills: `node render.mjs still bars out.jpg 1,5,9`.
-
-## Song
-
-"Where the Signal Don't Go" is written for the ad: 174 bpm, E minor, with the drop as the camera passes through Bevan Col. Its samples folder holds:
-
-- `piano/`: Salamander Grand Piano, one loudness layer (A0 to C8, `*v10.ogg`), Alexander Holm.
-- `violins/`, `cellos/`: VSCO 2 Community Edition, `susVib` and `susvib` (CC0).
-- `kokoro.onnx`, `af_heart.bin`, `tok.json`: Kokoro-82M (Apache 2.0). It speaks each word; WORLD (`voice.py`) puts the word on its note.
-
-Drums, bass and synths are made in the script. Python needs numpy, scipy, soundfile, pyworld, onnxruntime, pedalboard and pyloudnorm.
 
 ## Checks for One flight
 

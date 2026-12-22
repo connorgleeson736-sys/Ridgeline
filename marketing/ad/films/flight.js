@@ -1,4 +1,4 @@
-// "One flight": a single unbroken camera move over Mt Aspiring, cut to its own song (song.py).
+// "One flight": a single unbroken camera move over Mt Aspiring. No soundtrack.
 // The panels are the app's (ui.js); the route, tracks, huts and peaks are the website's (tools/site.py).
 import * as A from '../engine.js'; import * as U from '../ui.js';
 const { P, el, show, lerp, clamp, W, H } = A;
