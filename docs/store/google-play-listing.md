@@ -48,7 +48,9 @@ PRIVATE BY DESIGN
 • Your phone's own backup can bring your routes and waypoints back on a new phone
 
 FREE FOR 7 DAYS
-Try everything free for 7 days, then subscribe for NZ$39.99 a year or NZ$6.99 a month. Cancel anytime in Google Play. You can also explore the map free in your browser at razorbackmaps.co.nz.
+Explore the map free in your browser at razorbackmaps.co.nz.
+
+Try everything free for 7 days, then subscribe for NZ$39.99 a year or NZ$6.99 a month. Cancel anytime in Google Play.
 
 Razorback Maps is independent and is not affiliated with or endorsed by the Department of Conservation, LINZ, MetService, the NZ Avalanche Advisory or Te Araroa Trust.
 
