@@ -5,7 +5,7 @@ import { el, clamp } from './engine.js';
 
 const paper = '#fafafa', ink = 'rgb(34,37,42)', muted = 'rgb(98,103,111)', line = 'rgb(216,219,224)', chip = 'rgb(236,238,241)', grip = 'rgb(141,145,152)', red = 'rgb(224,62,45)', link = 'rgb(194,51,31)', clay = 'rgb(186,99,53)';
 export const DETAIL = ['#e0503a', '#ef8a2b', '#e8c22e', '#3fae5a'];
-const NAMES = ['Overview', 'Standard', 'Detailed', 'Maximum'], KIND = ['#2e7d46', '#2478d6', '#d8342b', '#8a49b8', '#e8831f'];
+export const NAMES = ['Overview', 'Standard', 'Detailed', 'Maximum'], KIND = ['#2e7d46', '#2478d6', '#d8342b', '#8a49b8', '#e8831f'];
 /** Android text: its own line height, with the font's padding above and below. */
 const T = (s, size, o = '') => `<div class="t" style="font-size:${size}px;${o}">${s}</div>`;
 const B = 'font-weight:700;', M = 'font-weight:500;', mute = `color:${muted};`;
@@ -97,13 +97,13 @@ const undoIcon = `<svg width="18" height="18" viewBox="0 0 20 20" style="margin-
 /** The Offline maps page, Paint tab. */
 export function paint({ z = 2, w = 360, name, detail = 2 }) {
   const n = make(z, w, `${handle(12)}${cross(0)}<div style="height:28px"></div><div style="padding:0 16px 12px"><div style="display:flex;padding:3px;border-radius:11px;background:${chip}">${['Paint', 'Region', 'Te Araroa'].map((s, i) => `<div style="flex:1 1 0;height:34px;display:grid;place-items:center;border-radius:8px;font-size:13px;${i ? '' : `background:${ink};color:#fff;font-weight:700`}">${s}</div>`).join('')}</div>
-   <div style="padding:5px 0 5px 2px;margin-top:4px">${T('BRUSH DETAIL', 11.5, `${B}${mute}letter-spacing:.03em`)}</div><div class="row" style="gap:6px">${NAMES.map((s, i) => `<div style="flex:1 1 0;border-radius:11px;background:#fff;box-shadow:inset 0 0 0 ${i === detail ? `2px ${ink}` : `1px ${line}`};padding:9px 2px 8px;display:flex;flex-direction:column;align-items:center"><div style="width:16px;height:16px;border-radius:50%;background:${DETAIL[i]}"></div><div style="margin-top:4px">${T(s, 11.5, i === detail ? B : '')}</div></div>`).join('')}</div>
+   <div style="padding:5px 0 5px 2px;margin-top:4px">${T('BRUSH DETAIL', 11.5, `${B}${mute}letter-spacing:.03em`)}</div><div class="row" style="gap:6px">${NAMES.map((s, i) => `<div data-d style="flex:1 1 0;border-radius:11px;background:#fff;box-shadow:inset 0 0 0 ${i === detail ? `2px ${ink}` : `1px ${line}`};padding:9px 2px 8px;display:flex;flex-direction:column;align-items:center"><div style="width:16px;height:16px;border-radius:50%;background:${DETAIL[i]}"></div><div style="margin-top:4px">${T(s, 11.5, i === detail ? B : '')}</div></div>`).join('')}</div>
    <div class="row" style="gap:6px;margin-top:6px"><div data-undo class="btn" style="font-size:13px;height:40px">${undoIcon}Undo</div>${btn('Erase', 13, 'height:40px')}${btn('Clear', 13, 'height:40px')}${btn('Route…', 13, 'height:40px')}</div>
    <div style="margin-top:2px;padding:11px 4px 10px;position:relative">${T(name, 14)}<div class="abs" style="left:4px;right:4px;bottom:8px;height:1.4px;background:rgb(0,128,119)"></div></div>
    <div style="margin-top:2px;height:46px;display:flex;align-items:center"><div style="flex:1 1 0;position:relative;height:46px;display:flex;align-items:center"><div data-info style="font-size:12.5px;line-height:1.172"></div><div data-prog style="position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center">${T(name, 13, B)}<div style="margin:5px 0 4px;height:3px;background:${chip};position:relative;top:0"><div data-bar style="height:3px;background:${red};width:0"></div></div><div data-count></div></div></div>${btn('Save draft', 13, 'flex:none;width:96px;height:46px;margin-left:8px')}<div data-go class="btn on" style="flex:none;width:104px;height:46px;margin-left:8px;font-size:14px;font-weight:700">Download</div></div></div>`);
-  const q = (s) => n.querySelector(s);
-  /** painted: something is chosen; size: [MB, files] once a stroke has ended; done: 0 to 1 while it downloads. */
-  n.set = ({ painted, size, done }) => { q('[data-undo]').style.opacity = painted ? 1 : 0.45; const busy = done !== undefined; q('[data-info]').style.display = busy ? 'none' : 'block'; q('[data-prog]').style.display = busy ? 'flex' : 'none'; q('[data-go]').textContent = busy ? 'Stop' : 'Download'; q('[data-go]').style.opacity = busy || size ? 1 : 0.45;
+  const q = (s) => n.querySelector(s), cards = [...n.querySelectorAll('[data-d]')];
+  /** painted: something is chosen; size: [MB, files] once a stroke has ended; done: 0 to 1 while it downloads; pick: the brush's detail; press: how far the Download button is down. */
+  n.set = ({ painted, size, done, pick = detail, press = 0 }) => { cards.forEach((c, i) => { c.style.boxShadow = `inset 0 0 0 ${i === pick ? `2px ${ink}` : `1px ${line}`}`; c.querySelector('.t').style.fontWeight = i === pick ? 700 : 400; }); { const g = q('[data-go]'), r = press * 130; g.style.transform = `scale(${1 - 0.06 * press})`; g.style.backgroundImage = press > 0 ? `radial-gradient(circle at 50% 50%,rgb(255 255 255/.34) ${r}%,transparent ${r + 2}%)` : 'none'; } q('[data-undo]').style.opacity = painted ? 1 : 0.45; const busy = done !== undefined; q('[data-info]').style.display = busy ? 'none' : 'block'; q('[data-prog]').style.display = busy ? 'flex' : 'none'; q('[data-go]').textContent = busy ? 'Stop' : 'Download'; q('[data-go]').style.opacity = busy || size ? 1 : 0.45;
     if (busy) { q('[data-bar]').style.width = `${done * 100}%`; q('[data-count]').innerHTML = T(done <= 0 ? 'Preparing…' : `${Math.floor(done * 100)}%`, 11.5, mute); } else q('[data-info]').innerHTML = size ? `<b style="font-size:14.75px">About ${size[0]} MB</b>${info}<br>${size[1]} files` : `<span style="${mute}">Hold, then drag to paint</span>${info}`; };
   return n;
 }
@@ -129,3 +129,4 @@ export function compare({ z = 2, w = 360, h = 318, names }) {
   };
   return n;
 }
+export { muted };
