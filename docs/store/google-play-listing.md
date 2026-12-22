@@ -1,7 +1,7 @@
 # Google Play store listing (draft)
 
 ## App name (30 max)
-Razorback Maps
+Razorback Maps: NZ Topo in 3D
 
 ## Short description (80 max)
 3D topo maps of NZ for tramping: DOC tracks, huts, routes and offline maps

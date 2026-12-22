@@ -2,14 +2,15 @@
 # (Apple reviews an app's first subscriptions only with an app version; version 1.0 went in
 # without them, so they could not be bought). Nothing is submitted unless the app version,
 # the subscription group and both subscriptions are all in the one submission.
-#   stage:  makes the version, attaches the build and puts all of it in a draft submission
+#   prepare: makes the version with its build, name, subtitle and What's New; tries a draft
+#           submission of all of it, then takes them out again so the listing can be edited
 #   submit: the same, then submits it
 name: App Store submit
 on:
   workflow_dispatch:
     inputs:
       build: {description: 'Build number (the TestFlight run number)', required: true}
-      mode: {description: 'stage or submit', default: stage}
+      mode: {description: 'prepare or submit', default: prepare}
       release: {description: 'AFTER_APPROVAL or MANUAL', default: AFTER_APPROVAL}
   # First use, before this file is on the default branch: does nothing.
   push:
@@ -74,6 +75,14 @@ jobs:
               sets = rows(f"/v1/appStoreVersionLocalizations/{l['id']}/appScreenshotSets")
               print("  ", l["attributes"]["locale"], "description:", len(l["attributes"].get("description") or ""), "screenshots:", [(s["attributes"]["screenshotDisplayType"], len(rows(f"/v1/appScreenshotSets/{s['id']}/appScreenshots"))) for s in sets])
 
+          # The app's name and subtitle (the store's; the name under the icon is the app's own).
+          L = json.load(open("docs/store/app-store/listing.json"))
+          for inf in rows(f"/v1/apps/{app}/appInfos"):
+              if inf["attributes"].get("appStoreState") not in OPEN: continue
+              for l in rows(f"/v1/appInfos/{inf['id']}/appInfoLocalizations"):
+                  j = call("PATCH", f"/v1/appInfoLocalizations/{l['id']}", {"data": {"type": "appInfoLocalizations", "id": l["id"], "attributes": {"name": L["name"], "subtitle": L["subtitle"]}}}, need=False)
+                  if j: print("  ", l["attributes"]["locale"], j["data"]["attributes"]["name"], "|", j["data"]["attributes"]["subtitle"])
+
           # The subscription group's and both subscriptions' draft versions.
           def draft(kind, parent, rel, i):
               vs = rows(f"/v1/{parent}/{i}/versions?limit=20")
@@ -102,8 +111,11 @@ jobs:
           for k, t, i in sorted(want - have, key=lambda w: w[0]): make("reviewSubmissionItems", need=False, reviewSubmission=("reviewSubmissions", rid), **{k: (t, i)})
           have = held()
           print("in the submission:", sorted(k for k, _, _ in have))
+          if os.environ["MODE"] != "submit":
+              for i in rows(f"/v1/reviewSubmissions/{rid}/items?limit=50"): call("DELETE", f"/v1/reviewSubmissionItems/{i['id']}", need=False)
+              print("left in the draft:", len(rows(f"/v1/reviewSubmissions/{rid}/items?limit=50")))
           if have != want: sys.exit(f"Not submitted. Missing: {sorted(k for k, _, _ in want - have)}; extra: {sorted(k for k, _, _ in have - want)}")
-          if os.environ["MODE"] != "submit": print("Staged, not submitted."); sys.exit(0)
+          if os.environ["MODE"] != "submit": print("All of it can go in one submission. Prepared, not submitted."); sys.exit(0)
           call("PATCH", f"/v1/reviewSubmissions/{rid}", {"data": {"type": "reviewSubmissions", "id": rid, "attributes": {"submitted": True}}})
           print("submission:", call("GET", f"/v1/reviewSubmissions/{rid}")["data"]["attributes"])
           for i, p in subs: print(p, call("GET", f"/v1/subscriptions/{i}")["data"]["attributes"].get("state"))
