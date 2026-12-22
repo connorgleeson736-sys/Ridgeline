@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       model: {description: 'Simulator model, e.g. iPhone 17 Pro Max (store screenshots)', default: 'iPhone 17 Pro'}
-      ui_tests: {description: 'UI tests to run, e.g. RazorbackUITests/ScreenshotTests/testPaywall', default: 'RazorbackUITests'}
+      ui_tests: {description: 'UI tests to run (several with spaces between), e.g. RazorbackUITests/ScreenshotTests/testPaywall', default: 'RazorbackUITests'}
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
@@ -200,7 +200,7 @@ jobs:
             limit 240 xcrun simctl bootstatus "$DEVICE" -b || echo "boot did not finish"
             rm -rf "$RUNNER_TEMP/UI.xcresult"
             xcodebuild test-without-building -project Razorback.xcodeproj -scheme Razorback \
-              -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:"${UI_TESTS:-RazorbackUITests}" \
+              -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" $(printf -- '-only-testing:%s ' ${UI_TESTS:-RazorbackUITests}) \
               -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
               -resultBundlePath "$RUNNER_TEMP/UI.xcresult" > "$RUNNER_TEMP/ui.log" 2>&1 &
             local pid=$!
