@@ -2055,7 +2055,6 @@ final class OfflineUi: NSObject {
     private var pageNames: [String] { PageFrame.PAPER.map { $0.0 } + [OfflineUi.CUSTOM] }
     private func openTopo(_ pane: UIStackView) {
         pane.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let state = loader.settings
         loader.mapSettings.flat(true)
         if !returning { terrain.northUp() }
         terrain.coverage(nil, nil)
