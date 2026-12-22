@@ -1,4 +1,4 @@
-# The four films' own soundtracks, made from scratch (no samples, nothing to license): python3 sound.py <out dir> [film]
+# The films' own soundtracks, made from scratch (no samples, nothing to license): python3 sound.py <out dir> [film]
 import sys,numpy as np,wave
 SR=44100; rng=np.random.default_rng(7)
 def T(d): return np.arange(int(d*SR))/SR
@@ -130,6 +130,26 @@ def keaf(M,D=28.):
     M.add(21.2,wind(3.6),.5); M.add(21.6,pad([43,50,55],3.2,420,.6,1.),.8,0,.5); [M.add(22.1+k*.72,pluck(74,1.2,.3),.5,0,.7) for k in range(3)]
     M.add(24.1,whoosh(1.3),.55); [M.add(24.4+k*.2,flap(),.6,-.3+k*.1) for k in range(5)]
     M.add(25.38,boom(2.6),.75,0,.35); [M.add(25.4+k*.05,piano(m,2.6),.62,0,.5) for k,m in enumerate([43,55,62,67,71,79])]; M.add(26.3,kea(),.16,.4,.8)
+def flight(M,D=34.):
+    # One long breath in: warm chords that gather a pulse on the way up, open at the summit, and let go over the whole country.
+    b=60/104; pr=[[50,57,61,66,69],[47,54,62,66,71],[43,50,59,62,69],[45,52,61,64,69]]
+    M.add(0,wind(6),.4); M.add(0,pad([50,57,62],4.6,520,1.4,1.4),.8,0,.5); [M.add(.5+k*.7,piano(m,3),.6,(-1)**k*.3,.6) for k,m in enumerate([66,69,73,74])]
+    t=3.7; i=0
+    while t<31:
+        c=pr[i%4]; hi=t>20; M.add(t,pad(c,b*4+1.3,650+i*130,.7,1.2),.75,0,.42); M.add(t,bass(c[0]-12,b*3.7),.26 if t<9.5 else .4,0,.05)
+        for j in range(8):
+            if t>7.5: M.add(t+j*b/2,pluck(c[1+(j*3+i)%4]+12,.6,.7),.22+.012*i,.5*np.sin(j*2.4+i),.4)
+            else: M.add(t+j*b/2,piano(c[1+j%4],1.2),.2,.4*np.sin(j*2.4),.45)
+        if t>9.5:
+            for j in range(4): M.add(t+j*b,kick(),.62,0,.04); M.add(t+(j+.5)*b,hat(),.14,.3)
+        if t>13: [M.add(t+b*j,clap(),.2,0,.3) for j in(1,3)]
+        t+=b*4; i+=1
+    for k,x in enumerate((4.75,5.6,6.45,7.3)): M.add(x,pluck([74,78,81,86][k],.8),.7,-.3+k*.2,.4); M.add(x,tick(),.4)
+    for x in(3.6,9.8,13.,16.8,20.3): M.add(x-.2,whoosh(1.2),.45,.2)
+    for x,m in((13.75,69),(17.15,74),(21.15,81)): M.add(x,pluck(m,1.1),.75,0,.4); M.add(x,tom(50),.35)
+    M.add(20.9,boom(2.6),.6,0,.35); M.add(25.35,whoosh(.8),.55,-.3); M.add(27.1,whoosh(.8,False),.5,.3)
+    M.add(27.6,riser(2.1),.42); M.add(27.7,whoosh(3.2,False),.6); [M.add(29.0+k*.11,pluck(74+[0,4,7,11,12,16][k%6]+(12 if k>8 else 0),.7,.6),.24,np.sin(k*1.9)*.7,.5) for k in range(18)]
+    M.add(31.15,boom(3.2),.85,0,.4); [M.add(31.2+k*.05,piano(m,3),.62,0,.6) for k,m in enumerate([50,57,62,66,69,74])]; M.add(31.1,pad([50,57,62,66],3.,1500,.3,1.),.7,0,.5)
 if __name__=='__main__':
-    for n,f,d in(('line',line,28.),('bars',bars,27.5),('unfold',unfold,28.5),('kea',keaf,28.)):
+    for n,f,d in(('line',line,28.),('bars',bars,27.5),('unfold',unfold,28.5),('kea',keaf,28.),('flight',flight,34.)):
         if len(sys.argv)<3 or n in sys.argv[2:]: M=Mix(d); f(M); M.save(f'{sys.argv[1]}/{n}.wav')
