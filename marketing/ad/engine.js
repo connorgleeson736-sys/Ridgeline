@@ -51,15 +51,15 @@ export function phone(src, { w = 330, ratio = 860 / 1864, android = false } = {}
   return n;
 }
 /** The closing card, the same in every film. */
-export function endCard({ tag, dark = true, y = 0, price = true }) {
+export function endCard({ tag, dark = true, y = 0, price = true, web = '' }) {
   const n = el(`<div class="end ${dark ? 'dark' : 'light'}" style="top:${y}px"><div class="scrim" style="top:${-y}px"></div><img class="icon" src="/shots/icon.png"><div class="name">Razorback Maps</div><div class="tag">${tag}</div>
-    ${price ? '<div class="try">Free for 7 days</div>' : ''}<div class="stores"><img src="/shots/app-store.svg"><img src="/shots/google-play.png"></div>
+    ${price ? '<div class="try">Free for 7 days</div>' : ''}<div class="stores"><img src="/shots/app-store.svg"><img src="/shots/google-play.png"></div>${web ? `<div class="web"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9.2"/><ellipse cx="12" cy="12" rx="4.1" ry="9.2"/><path d="M3.4 9h17.2M3.4 15h17.2"/></svg><span><i>On the web at</i>${web}</span></div>` : ''}
     <div class="fine">${price ? 'Subscription after the free trial. ' : ''}Imagery and maps: LINZ, DOC (CC BY 4.0), Esri World Imagery and contributors.</div></div>`);
   const q = (s) => n.querySelector(s), pop = (e, t, a, d = 24) => { const k = P(t, a, a + 0.6, 'expo'); show(e, k); e.style.transform = `translateY(${(1 - k) * d}px)`; };
   n.at = (t, a, { icon = true } = {}) => {
     show(n, t >= a ? 1 : 0); if (t < a) return; show(q('.scrim'), P(t, a, a + 0.7));
     const k = P(t, a, a + 0.55, 'back'); if (icon) { show(q('.icon'), clamp(k * 1.5)); q('.icon').style.transform = `scale(${0.6 + 0.4 * k})`; } else show(q('.icon'), 0);
-    pop(q('.name'), t, a + 0.18); pop(q('.tag'), t, a + 0.34); if (price) pop(q('.try'), t, a + 0.62); pop(q('.stores'), t, a + (price ? 0.76 : 0.6)); pop(q('.fine'), t, a + 1.0, 8);
+    pop(q('.name'), t, a + 0.18); pop(q('.tag'), t, a + 0.34); if (price) pop(q('.try'), t, a + 0.62); pop(q('.stores'), t, a + (price ? 0.76 : 0.6)); if (web) pop(q('.web'), t, a + 0.78); pop(q('.fine'), t, a + 1.0, 8);
   };
   return n;
 }
@@ -113,7 +113,7 @@ precision highp float; uniform sampler2D uDem;uniform float uKm,uRise,uDrop;unif
 void main(){vUv=uv;float h=texture2D(uDem,uv).r/1000.;vHt=h*1000.;vec3 p=vec3((uv.x-.5)*uKm+uOff.x,h*uRise-uDrop,(uv.y-.5)*uKm+uOff.y);vW=p;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`;
 // Three looks (0 aerial, 1 NZ Topo, 2 ink with contours), mixed from A to B by a front that crosses the land.
 const FRAG = `${COMMON}${GRADE}
-uniform sampler2D uDem,uAer,uTop,uNrm,uPaint;uniform float uKm,uRise,uShadow,uA,uB,uWipe,uSoft,uContour,uEdge,uFarHole,uPaintK,uSat,uReveal,uFade,uFeather,uMix,uTopShade,uPaintFlat,uPaintKm,uPlain;uniform sampler2D uHd,uHd2,uHd3;uniform vec3 uHdBox,uHdBox2,uHdBox3;uniform vec2 uDir,uAt,uOff,uHole;uniform vec3 uConCol,uEdgeCol,uInkCol,uPaintCol;
+uniform sampler2D uDem,uAer,uTop,uNrm,uPaint;uniform float uKm,uRise,uShadow,uA,uB,uWipe,uSoft,uContour,uEdge,uFarHole,uPaintK,uSat,uReveal,uFade,uFeather,uMix,uTopShade,uPaintFlat,uPaintKm,uPlain;uniform sampler2D uHd,uHd2,uHd3;uniform vec3 uHdBox,uHdBox2,uHdBox3;uniform vec2 uDir,uAt,uOff,uHole;uniform vec3 uConCol,uEdgeCol,uInkCol,uPaintCol,uPaintCol2;
 varying vec2 vUv;varying vec3 vW;varying float vHt;
 float dem(vec2 p){return texture2D(uDem,(p-uOff)/uKm+.5).r*.001*uRise;}
 float shade(vec3 p,vec3 n){vec3 s=normalize(uSun);if(s.y<=0.)return 0.;float k=1.,d=.09;p+=n*.02+vec3(0,.02,0);for(int i=0;i<17;i++){vec3 q=p+s*d;if(abs(q.x)>uKm*.5||abs(q.z)>uKm*.5||q.y>4.)break;k=min(k,(q.y-dem(q.xz))*7./d+.0);if(k<0.)return 0.;d*=1.33;}return smoothstep(0.,1.,k);}
@@ -140,7 +140,7 @@ void main(){
  vec3 d=v/D;float f=1.-exp(-D*uFog*(1.+uMist*4.*exp(-max(vW.y-uMistTop*.3,0.)*3.)));
  o=tone(mix(c,haze(d),clamp(f,0.,1.)*(1.-ink*.9)));
  if(ink>0.){vec3 k=pow(clamp(mix(uInkCol*0.+c,uInkCol*.6,clamp(D*.012,0.,1.)),0.,1.),vec3(1./2.2));o=mix(o,k,ink);}}
- if(uPaintFlat>.5&&uPaintK>0.){vec2 q=vW.xz/uPaintKm+.5;if(max(abs(q.x-.5),abs(q.y-.5))<.5)o=mix(o,uPaintCol,texture2D(uPaint,q).r*uPaintK);}
+ if(uPaintFlat>.5&&uPaintK>0.){vec2 q=vW.xz/uPaintKm+.5;if(max(abs(q.x-.5),abs(q.y-.5))<.5){vec2 p=texture2D(uPaint,q).rg;o=mix(o,mix(uPaintCol,uPaintCol2,step(p.r,p.g-.5)),max(p.r,p.g)*uPaintK);}}
  if(uReveal<1.)o=mix(vec3(.0784,.0863,.102),o,uReveal);
  float eg=uFeather>0.?smoothstep(uKm*.5,uKm*.5*(1.-uFeather),max(abs(vW.x-uOff.x),abs(vW.z-uOff.y))+(fbm(vW.xz*.6)-.5)*uKm*.06*uFeather):1.;gl_FragColor=vec4(o,uFade*eg);}`;
 
@@ -177,7 +177,7 @@ export async function region(name, { topo = false, seg = 520, cells = 128 } = {}
   R.paint = document.createElement('canvas'); R.paint.width = R.paint.height = cells; R.paintTex = new THREE.CanvasTexture(R.paint); R.paintTex.flipY = false; R.paintTex.minFilter = R.paintTex.magFilter = THREE.NearestFilter;
   R.u = {
     ...shared, uRise: { value: 1 }, uShadow: { value: 1 }, uA: { value: 0 }, uB: { value: 0 }, uWipe: { value: 0 }, uSoft: { value: 0.3 }, uContour: { value: 0 }, uEdge: { value: 0 }, uDir: { value: new THREE.Vector2(9, 0) }, uAt: { value: new THREE.Vector2() },
-    uConCol: { value: new THREE.Color(1, 0.62, 0.3) }, uEdgeCol: { value: new THREE.Color(2.2, 1.0, 0.4) }, uInkCol: { value: new THREE.Color(0.012, 0.014, 0.019) }, uPaint: { value: R.paintTex }, uPaintK: { value: 0 }, uPaintCol: { value: new THREE.Color(1.0, 0.72, 0.1) }, uSat: { value: 0.92 }, uReveal: { value: 1 }, uFade: { value: 1 }, uFeather: { value: 0 }, uMix: { value: -1 }, uPaintFlat: { value: 0 }, uPlain: { value: 0 }, uPaintKm: { value: meta.km }, uTopShade: { value: 1 }, uHd: { value: null }, uHdBox: { value: new THREE.Vector3() }, uHd2: { value: null }, uHdBox2: { value: new THREE.Vector3() }, uHd3: { value: null }, uHdBox3: { value: new THREE.Vector3() }, uOff: { value: new THREE.Vector2() }, uHole: { value: new THREE.Vector2(ox, oz) },
+    uConCol: { value: new THREE.Color(1, 0.62, 0.3) }, uEdgeCol: { value: new THREE.Color(2.2, 1.0, 0.4) }, uInkCol: { value: new THREE.Color(0.012, 0.014, 0.019) }, uPaint: { value: R.paintTex }, uPaintK: { value: 0 }, uPaintCol: { value: new THREE.Color(1.0, 0.72, 0.1) }, uPaintCol2: { value: new THREE.Color(1.0, 0.72, 0.1) }, uSat: { value: 0.92 }, uReveal: { value: 1 }, uFade: { value: 1 }, uFeather: { value: 0 }, uMix: { value: -1 }, uPaintFlat: { value: 0 }, uPlain: { value: 0 }, uPaintKm: { value: meta.km }, uTopShade: { value: 1 }, uHd: { value: null }, uHdBox: { value: new THREE.Vector3() }, uHd2: { value: null }, uHdBox2: { value: new THREE.Vector3() }, uHd3: { value: null }, uHdBox3: { value: new THREE.Vector3() }, uOff: { value: new THREE.Vector2() }, uHole: { value: new THREE.Vector2(ox, oz) },
   };
   // Each ground is drawn in blocks, so what the camera cannot see costs nothing; the pixels are the same.
   const mesh = (a, n, km, img, sg, extra) => {

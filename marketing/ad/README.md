@@ -1,6 +1,6 @@
 # Razorback Maps ad
 
-Five storylines for a video ad, as code: four under 35 seconds, and One flight at 64. Every frame is drawn from its time alone, so any frame can be made again.
+Five storylines for a video ad, as code: four under 35 seconds, and One flight at 78. Every frame is drawn from its time alone, so any frame can be made again.
 
 | Film | Storyline |
 |---|---|
@@ -10,7 +10,7 @@ Five storylines for a video ad, as code: four under 35 seconds, and One flight a
 | `films/unfold.js` | The map stands up: a paper Topo50 sheet rises into the real Aoraki |
 | `films/kea.js` | Kea steal everything: the kea from the app icon takes the view, the route and the signal |
 
-`engine.js` is the shared 3D ground, camera, light, lines, phones and end card. It is the ad's own renderer, not the app's. `ui.js` rebuilds the app's bottom sheets from its Android source, in the app's units. `sound.py` makes the other films' soundtracks from scratch.
+`engine.js` is the shared 3D ground, camera, light, lines, phones and end card. It is the ad's own renderer, not the app's. `ui.js` rebuilds the app's bottom sheets from its Android source, in the app's units. `strokes.js` is how a finger paints: six ways to brush along a route (`?film=flight&brush=loose`, the film's own, or `weave`, `scrub`, `loops`, `upback`, `short`), at a hand's uneven speed. `sound.py` makes the other films' soundtracks from scratch.
 
 ## Making a film
 
@@ -45,7 +45,7 @@ The photographs and their colours are the website's, not raw LINZ:
 
 ## Rules the films keep
 
-- Every screen inside a phone is a real capture of the app. The panels in `flight` are rebuilt from the app's source, with the figures the website gives for that route: 17.8 km, 3,120 m up. The Compare page's lines, heights and section figures are the website's own readings (French Ridge Hut 8.64 km, Liverpool Hut 7.13 km; the climbs alone 2.99 km and 1.48 km). The painted area is in Maximum detail, and its 19 km², 66 MB and 2,040 files are worked out from the painted squares by the app's own rules (`PaintedArea.tilesOf`, `TileLoader.estimateTiles`). The drawing tools sit along the bottom, as on the website; both apps lift them to the top while drawing.
+- Every screen inside a phone is a real capture of the app. The panels in `flight` are rebuilt from the app's source, with the figures the website gives for that route: 17.8 km, 3,120 m up. The Compare page's lines, heights and section figures are the website's own readings (French Ridge Hut 8.64 km, Liverpool Hut 7.13 km; the climbs alone 2.99 km and 1.48 km). The painted area covers the whole route, in Detailed as far as the marked track goes and Maximum above it; its area, size, files and shares are worked out from the painted squares by the app's own rules (`PaintedArea.tilesOf`, `TileLoader.estimateTiles`). The drawing tools sit along the bottom, as on the website; both apps lift them to the top while drawing.
 - Figures are the app's own: Mt Aspiring 17.29 km, 2,841 m; Gillespie Pass Circuit 2,181 m, pass 1,609 m; Siberia Hut 7 km on from the pass.
 - NZ Topo is 2D in the app, so the topo sheet gives way to photography as the land rises, and in `flight` the land lies flat before the map has fully arrived.
 - Lines lie on the drawn ground itself (`R.mesh`), not above it.
