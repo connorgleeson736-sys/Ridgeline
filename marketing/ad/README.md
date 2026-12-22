@@ -1,10 +1,10 @@
 # Razorback Maps ad
 
-Five storylines for a video ad, as code: four under 35 seconds, and One flight at 49. Every frame is drawn from its time alone, so any frame can be made again.
+Five storylines for a video ad, as code: four under 35 seconds, and One flight at 55. Every frame is drawn from its time alone, so any frame can be made again.
 
 | Film | Storyline |
 |---|---|
-| `films/flight.js` | One flight: one camera move from the whole country down to Mt Aspiring, up the route and through Bevan Col, round Colin Todd Hut, up the ridge and out to the whole country again, with the app's own panels, the offline page, and its own song |
+| `films/flight.js` | One flight: one camera move from the whole country down to Mt Aspiring, up the route and through Bevan Col, round Colin Todd Hut, over two huts compared section by section, and out to the whole country again, with the app's own panels, the offline page, and its own song |
 | `films/line.js` | One line: a single orange line becomes the route, the climb, the phone and every DOC track |
 | `films/bars.js` | No bars. No worries.: the signal bars are windows onto the walk, and go dark one by one |
 | `films/unfold.js` | The map stands up: a paper Topo50 sheet rises into the real Aoraki |
@@ -22,6 +22,7 @@ Map data and app screens are not in the repository. Put them in a data folder (`
 4. For `flight` only:
    - Ground: step 1 with `{"n":"flight","lon":168.7,"lat":-44.42,"km":20,"far":110,"dz":14,"nd":2048,"az":16,"ez":16,"as":8192,"fz":13,"fs":8192,"fdz":12,"fd":2048,"topo":1,"tz":15,"ftz":12}`, then `gap.py <data>/geo flight`. A finer patch, `flight-hd` (168.709, -44.381, 7 km, zoom 17, 8192 px), is made the same way as `aspiring-hd` in `tools/patch.py`, which also fetches the huts and the pull-back photographs.
    - The website's own tracks, peaks and route: `node tools/site.cjs <captures>`, then `python3 tools/site.py <captures> <data>/geo`.
+   - The two huts compared: `node tools/compare.cjs <data>/geo` plans both on the live website, opens its Compare, chooses the climb on each, and keeps every reading.
    - Fonts: Roboto (from `native-wgpu/ios/Razorback/Fonts/`) and Open Sans 400 and 700, as `roboto-*.ttf` and `opensans-*.woff2`.
    - Song: `python song.py <samples> flight.wav`. See below.
 5. Sound: `python3 sound.py <out>`.
@@ -45,7 +46,7 @@ Drums, bass and synths are made in the script. Python needs numpy, scipy, soundf
 
 ## Rules the films keep
 
-- Every screen inside a phone is a real capture of the app. The panels in `flight` are rebuilt from the app's source, with the figures the website gives for that route: 18.0 km, 3,084 m up. The painted area is 20 km², to match the real download its size comes from. The drawing tools sit along the bottom, as on the website; both apps lift them to the top while drawing.
+- Every screen inside a phone is a real capture of the app. The panels in `flight` are rebuilt from the app's source, with the figures the website gives for that route: 18.0 km, 3,084 m up. The Compare page's lines, heights and section figures are the website's own readings (French Ridge Hut 8.64 km, Liverpool Hut 7.13 km; the climbs alone 2.99 km and 1.48 km). The painted area is 20 km², to match the real download its size comes from. The drawing tools sit along the bottom, as on the website; both apps lift them to the top while drawing.
 - Figures are the app's own: Mt Aspiring 17.29 km, 2,841 m; Gillespie Pass Circuit 2,181 m, pass 1,609 m; Siberia Hut 7 km on from the pass.
 - NZ Topo is 2D in the app, so the topo sheet gives way to photography as the land rises, and in `flight` the land lies flat before the map has fully arrived.
 - Lines lie on the drawn ground itself (`R.mesh`), not above it.

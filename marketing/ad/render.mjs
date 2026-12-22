@@ -1,5 +1,5 @@
 // node render.mjs still <film> <out.jpg> t1,t2,…      a contact strip's frames
-// QUERY=light=plain adds to the page's address (flight in even daylight); SCALE=1.5 makes 1080 x 1920; CRF sets quality.
+// QUERY=light=plain adds to the page's address (flight in even daylight); SCALE=1.5 makes 1080 x 1920; CRF sets quality; FROM and TO, in seconds, render part of a film.
 // node render.mjs film <film> <out.mp4> [fps] [workers] [sound.wav]
 import { createRequire } from 'node:module'; import { spawn, execFileSync } from 'node:child_process'; import { mkdirSync, rmSync } from 'node:fs'; import { serve } from './serve.mjs';
 const { chromium } = createRequire('/')('playwright'); const DATA = process.env.AD_DATA, NM = process.env.AD_NM;
@@ -15,7 +15,7 @@ if (mode === 'still') {
   const { b, p } = await open(), ts = a3.split(',').map(Number), { writeFileSync } = await import('node:fs'); let k = 0; const t0 = Date.now();
   for (const t of ts) writeFileSync(out.replace('.jpg', `-${String(k++).padStart(2, '0')}.jpg`), await shot(p, t)); console.log(film, ts.length, 'stills', ((Date.now() - t0) / ts.length | 0), 'ms each'); await b.close();
 } else {
-  const fps = +(a3 || 30), n = +(a4 || 4), first = await open(), secs = await first.p.evaluate('window.film.seconds'), N0 = Math.round(+(process.env.FROM || 0) * fps), N = Math.round(secs * fps), dir = `${out}.parts`; rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  const fps = +(a3 || 30), n = +(a4 || 4), first = await open(), secs = await first.p.evaluate('window.film.seconds'), N0 = Math.round(+(process.env.FROM || 0) * fps), N = Math.round(+(process.env.TO || secs) * fps), dir = `${out}.parts`; rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
   await Promise.all(Array.from({ length: n }, async (_, w) => {
     const { b, p } = w ? await open() : first, i0 = N0 + Math.round(((N - N0) * w) / n), i1 = N0 + Math.round(((N - N0) * (w + 1)) / n);
     const f = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-c:v', 'libx264', '-preset', 'medium', '-crf', process.env.CRF || '17', '-pix_fmt', 'yuv420p', '-g', String(fps), `${dir}/${w}.mp4`], { stdio: ['pipe', 'inherit', 'inherit'] });

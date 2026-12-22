@@ -5,7 +5,7 @@ from scipy.signal import resample_poly, butter, sosfilt, fftconvolve
 from pedalboard import Pedalboard, Compressor, HighpassFilter, LowpassFilter, HighShelfFilter, LowShelfFilter, PeakFilter, Reverb, Delay, Chorus, Limiter, Distortion, Gain
 from voice import Singer, SR
 D, OUT = sys.argv[1], sys.argv[2]; STEMS = sys.argv[3] if len(sys.argv) > 3 else None
-BPM = 174; U = 60 / BPM / 4; BAR = 16 * U; SECS = 49.24; N = int(SECS * SR); rng = np.random.default_rng(7); T = np.arange(N) / SR
+BPM = 174; U = 60 / BPM / 4; BAR = 16 * U; CMP = 4 * BAR; SECS = 49.24 + CMP; N = int(SECS * SR); rng = np.random.default_rng(7); T = np.arange(N) / SR
 hz = lambda m: 440 * 2 ** ((m - 69) / 12); at = lambda bar, u=0: (bar - 1) * BAR + u * U   # bars count from 1
 def add(bus, y, t, g=1.0, pan=0.0):
     i = int(round(t * SR)); y = np.atleast_2d(y); y = np.vstack([y, y]) if y.shape[0] == 1 else y
@@ -36,7 +36,7 @@ class Sampler:
         x = s.c[k]; q = 2 ** ((m - k) / 12); n = min(int((d + rel) * SR), int((x.shape[1] - 2) / q)); i = np.arange(n) * q; j = i.astype(int); w = i - j; y = x[:, j] * (1 - w) + x[:, j + 1] * w; r = min(int(rel * SR), n); y[:, -r:] *= np.linspace(1, 0, r) ** 1.5; return y
 grand = Sampler(f'{D}/piano/*.ogg', r'^([A-G]#?)(\d)v'); violins = Sampler(f'{D}/violins/*_v2.wav', r'_([A-G]#?)(\d)_v'); cellos = Sampler(f'{D}/cellos/*_v3_1.wav', r'_([A-G]#?)(\d)_v')
 # ---- Harmony: E minor, C, G, D ----
-ROOT = [40, 36, 43, 38]; CH = [[52, 59, 62, 66, 67], [48, 55, 59, 64, 67], [55, 59, 62, 66, 71], [50, 57, 62, 64, 66]]; TOP = [71, 67, 74, 66]; chord = lambda b: (b - 1 if b < 19 else b + 1) % 4   # the first drop is ten bars, not twelve: the tune starts again at bar 19
+ROOT = [40, 36, 43, 38]; CH = [[52, 59, 62, 66, 67], [48, 55, 59, 64, 67], [55, 59, 62, 66, 71], [50, 57, 62, 64, 66]]; TOP = [71, 67, 74, 66]; chord = lambda b: (b - 1 if b < 19 else b + 1) % 4   # the first drop is fourteen bars: the tune starts again at bar 19
 # ---- Piano: a rolling figure with a tune on top ----
 piano = bus(); FIG = [0, 2, 1, 3, 2, 4, 3, 1]
 TUNE = {1: [(0, 71), (6, 74), (12, 76)], 2: [(0, 79), (6, 78), (12, 74)], 3: [(0, 74), (6, 71), (12, 74)], 0: [(0, 78), (6, 76), (12, 74)]}
@@ -128,7 +128,7 @@ def swell(t, d=1.4, g=1.0): y = crash(d)[:, ::-1]; add(sfx, y, t - y.shape[1] / 
 def bell(t, m, g=.1, d=.5): n = int(d * 3 * SR); s = np.arange(n) / SR; add(sfx, sum(a * np.sin(2 * np.pi * hz(m) * k * s) * np.exp(-s / (d / k ** .7)) for k, a in ((1, 1), (2, .5), (3.01, .22), (5.02, .1))) * env(n, .002, .05), t, g, rng.uniform(-.3, .3))
 def tick(t, g=.12): n = int(.05 * SR); s = np.arange(n) / SR; add(sfx, (np.sin(2 * np.pi * 1900 * s) * .6 + filt(rng.standard_normal(n), 3000, 'high') * .5) * np.exp(-s / .006), t, g)
 # ================= The arrangement =================
-wind = np.vstack([filt(rng.standard_normal(N), [180, 900], 'band') for _ in (0, 1)]) * (1 + .5 * np.sin(2 * np.pi * .21 * T)) * curve([[0, .9], [3, .6], [5.6, 0], [29.84, 0], [31.24, .55], [37.24, .5], [38.54, 0], [46.64, 0], [47.24, .3], [49.24, 0]]); sfx += wind * .10
+wind = np.vstack([filt(rng.standard_normal(N), [180, 900], 'band') for _ in (0, 1)]) * (1 + .5 * np.sin(2 * np.pi * .21 * T)) * curve([[0, .9], [3, .6], [5.6, 0]] + [[a + CMP, b] for a, b in ((29.84, 0), (31.24, .55), (37.24, .5), (38.54, 0), (46.64, 0), (47.24, .3), (49.24, 0))]); sfx += wind * .10
 # 1-4: the hook, alone with the piano
 sing(HOOK, 1, .9); [play(b, .95, tune=b > 2) for b in range(1, 5)]; [bow(b, .5, hi=b > 2) for b in (3, 4)]
 # 5-8: the verse
@@ -145,50 +145,51 @@ for b, st in ((9, 4), (10, 4), (11, 2), (12, 1)):
     for u in ((0, 4, 8, 12) if b < 12 else (0, 4, 8)): k_(b, u, .5)
 for i, u in enumerate((48, 50, 52, 53, 54, 55, 56, 57, 58, 59)): y, p = UP(71 + (12 if i > 5 else 0), 1.1); add(chop, y, at(9, u) - p, .2 + .02 * i)
 riser(at(9), at(13) - U * 3); swell(at(13) - U * 2, .8, .8)
-# 13-22: over the col, and round Colin Todd Hut
+# 13-26: over the col, round Colin Todd Hut, and two huts compared (CMP: four bars)
 def drop(b0, bars, g=1.0, ride=False):
     hit(at(b0), g)
     for b in range(b0, b0 + bars): beat(b, g, fill=(b - b0) % 8 == 7, ride=ride); bass(b, ROLL[(b - b0) % 2], g); pad(b, .95 * g); stab(b, .9 * g); bow(b, .8 * g)
-drop(13, 10); sing(HOOK, 13, 1.05, harmony=.5); riff(17); swell(at(17), .9, .5); swell(at(19), 1.0, .6); hit(at(19), .55); sing(LIFT, 19, 1.05, harmony=.9, octave=.7); riff(19, .4, -12); riff(21, .4, -12)
-# 23-28: out of signal: the band goes behind a door
-for b in range(23, 29): play(b, .95, half=b < 25); bow(b, .7, hi=b > 24)
-for b in range(25, 29):
+drop(13, 14); sing(HOOK, 13, 1.05, harmony=.5); riff(17); swell(at(17), .9, .5); swell(at(19), 1.0, .6); hit(at(19), .55); sing(LIFT, 19, 1.05, harmony=.9, octave=.7); riff(19, .4, -12); riff(21, .4, -12); swell(at(23), .9, .55); hit(at(23), .5); riff(23, .95); riff(25, .8); riff(23, .35, -12); sing(HOOK[:3], 25, .95, harmony=.8, octave=.5)
+# 27-32: out of signal: the band goes behind a door
+for b in range(27, 33): play(b, .95, half=b < 29); bow(b, .7, hi=b > 28)
+for b in range(29, 33):
     for u in (0, 10): k_(b, u, .5)
     for u in range(0, 16, 2): add(drums, hat(.018), at(b, u), .08)
 def speak(ph, t, g=1.0): y = resample_poly(V.say(ph, .95), 2, 1); add(talk, y / np.abs(y).max(), t, .5 * g)
-speak('nˈO bˈɑɹz.', at(25, 2)); speak('nˈO wˈɜɹiz.', at(26, 6))
-riser(at(27), at(29) - U * 2, .9); [s_(b, u, .1 + .025 * ((b - 27) * 16 + u)) for b in (27, 28) for u in np.arange(0, 16 if b < 28 else 13, 2 if b < 28 else 1)]; swell(at(29) - U, .8, .8)
-for i in range(4): bell(at(28, 0) + i * U * 1.5, (76, 79, 83, 88)[i], .10)       # downloaded
-# 29-34: the whole country, then the name
-drop(29, 5, 1.0, ride=True); sing(LIFT, 29, 1.1, harmony=1.0, octave=.9); riff(29, .35, -12); riff(31, .35, -12); pad(34, .9); beat(33, 1, fill=False); riff(33, .8)
-beat(34, .9, fill=True); bass(34, ROLL[1]); stab(34, .9); bow(34, .8); swell(at(35), 1.0, .7)
-hit(at(35), .8); [add(piano, grand.note(m, 2.3, .6), at(35) + i * .012, .3) for i, m in enumerate((28, 40, 52, 59, 64, 67, 71, 78, 83))]; [add(strings, violins.note(m, 1.7, .9) * .8, at(35), .3, p) for m, p in ((76, -.3), (83, .3))]; add(strings, cellos.note(52, 1.7, .9), at(35), .4)
+speak('nˈO bˈɑɹz.', at(29, 2)); speak('nˈO wˈɜɹiz.', at(30, 6))
+riser(at(31), at(33) - U * 2, .9); [s_(b, u, .1 + .025 * ((b - 31) * 16 + u)) for b in (31, 32) for u in np.arange(0, 16 if b < 32 else 13, 2 if b < 32 else 1)]; swell(at(33) - U, .8, .8)
+for i in range(4): bell(at(32, 0) + i * U * 1.5, (76, 79, 83, 88)[i], .10)       # downloaded
+# 33-38: the whole country, then the name
+drop(33, 5, 1.0, ride=True); sing(LIFT, 33, 1.1, harmony=1.0, octave=.9); riff(33, .35, -12); riff(35, .35, -12); pad(38, .9); beat(37, 1, fill=False); riff(37, .8)
+beat(38, .9, fill=True); bass(38, ROLL[1]); stab(38, .9); bow(38, .8); swell(at(39), 1.0, .7)
+hit(at(39), .8); [add(piano, grand.note(m, 2.3, .6), at(39) + i * .012, .3) for i, m in enumerate((28, 40, 52, 59, 64, 67, 71, 78, 83))]; [add(strings, violins.note(m, 1.7, .9) * .8, at(39), .3, p) for m, p in ((76, -.3), (83, .3))]; add(strings, cellos.note(52, 1.7, .9), at(39), .4)
 # Under the pictures: taps, pins, the topo map arriving, cells painted
 for t, m in ((5.52, 71), (6.55, 74), (7.59, 76), (8.97, 79), (9.66, 83), (10.34, 86)): tick(t); bell(t, m, .055, .3)
 for t in (13.8, 17.9, 25.5): bell(t, 88, .05, .35)
-[tick(a + (b - a) * (i + .5) / m, .045) for a, b, m in ((32.35, 33.45, 9), (33.68, 34.5, 6), (34.7, 35.36, 5)) for i in range(m)]; tick(35.96, .16)   # each brush stroke
+[(tick(t), bell(t, m, .06, .35)) for t, m in ((28.93, 79), (30.16, 83))]; [tick(t, .06) for t in (27.55, 29.1, 30.34)]   # a section chosen on each hut's line; the page scrolled
+[tick(CMP + a + (b - a) * (i + .5) / m, .045) for a, b, m in ((32.35, 33.45, 9), (33.68, 34.5, 6), (34.7, 35.36, 5)) for i in range(m)]; tick(CMP + 35.96, .16)   # each brush stroke
 # ================= The mix =================
 duck = np.ones(N)
 for t, g in trig:
     i = int(t * SR); n = int(.2 * SR); j = min(N, i + n)
     if 0 <= i < N: duck[i:j] = np.minimum(duck[i:j], 1 - .62 * g * (1 - np.linspace(0, 1, n)[:j - i] ** .7))
-band = curve([[0, 6500], [5.5, 9000], [11, 14000], [16, 20000], [at(23) - .05, 20000], [at(23) + .35, 620], [at(27), 1100], [at(29) - .25, 9000], [at(29), 20000], [SECS, 20000]])
-piano = fx(piano, HighpassFilter(55), Compressor(-20, 3, 8, 120), HighShelfFilter(5000, 3), Gain(1)); wet = fx(piano, HighpassFilter(250), Reverb(.75, .45, 1.0, 0.0, 1.0)); intro = curve([[0, .72], [at(9), .72], [at(13) - .1, 1], [at(13), .55], [at(23), .55], [at(23) + .1, 1], [at(29), .55], [SECS, .7]]); piano = piano * (.45 + .55 * duck) * intro + wet * .20
-pads = sweep(fx(pads, HighpassFilter(170), Chorus(.6, .25, 7, 0, .4)), curve([[0, 500], [at(9), 500], [at(13) - .1, 5200], [at(13), 6800], [at(17), 4200], [at(19), 9000], [at(23), 9000], [at(29), 9500], [SECS, 6000]])) * duck ** 1.6; strings = fx(strings, HighpassFilter(110), HighShelfFilter(6000, 2)); strings = (strings * (.5 + .5 * duck)) + fx(strings, Reverb(.85, .4, 1, 0, 1)) * .3
+band = curve([[0, 6500], [5.5, 9000], [11, 14000], [16, 20000], [at(27) - .05, 20000], [at(27) + .35, 620], [at(31), 1100], [at(33) - .25, 9000], [at(33), 20000], [SECS, 20000]])
+piano = fx(piano, HighpassFilter(55), Compressor(-20, 3, 8, 120), HighShelfFilter(5000, 3), Gain(1)); wet = fx(piano, HighpassFilter(250), Reverb(.75, .45, 1.0, 0.0, 1.0)); intro = curve([[0, .72], [at(9), .72], [at(13) - .1, 1], [at(13), .55], [at(27), .55], [at(27) + .1, 1], [at(33), .55], [SECS, .7]]); piano = piano * (.45 + .55 * duck) * intro + wet * .20
+pads = sweep(fx(pads, HighpassFilter(170), Chorus(.6, .25, 7, 0, .4)), curve([[0, 500], [at(9), 500], [at(13) - .1, 5200], [at(13), 6800], [at(17), 4200], [at(19), 9000], [at(27), 9000], [at(33), 9500], [SECS, 6000]])) * duck ** 1.6; strings = fx(strings, HighpassFilter(110), HighShelfFilter(6000, 2)); strings = (strings * (.5 + .5 * duck)) + fx(strings, Reverb(.85, .4, 1, 0, 1)) * .3
 reese = fx(np.tanh(sweep(reese, 420 + 380 * (1 + np.sin(2 * np.pi * T / (BAR * 2) - 1.2)) * .9) * 3.2) * .5, HighpassFilter(95), Chorus(.35, .4, 9, 0, .35), LowpassFilter(3800)) * duck ** 1.3; sub = fx(sub, LowpassFilter(190)) * duck ** 1.5
 drums = drums + fx(room, HighpassFilter(300), Reverb(.32, .5, 1, 0, 1)) * .5; drums = fx(drums, HighpassFilter(90), Compressor(-14, 3, 4, 70), HighShelfFilter(8000, 2.0)); kicks = fx(kicks, PeakFilter(62, 2.5, 1), PeakFilter(3200, 2, 1))
 def deess(b, thr=.05):
     hb = np.vstack([filt(c, 5000, 'high') for c in b]); e = np.sqrt(np.convolve((hb ** 2).mean(0), np.ones(480) / 480, 'same')) + 1e-9; return b - hb * (1 - np.minimum(1, thr / e) ** .8)
 def vox(b, send, dry=1.0, lo=150, air=4.5): b = fx(b, HighpassFilter(lo), PeakFilter(420, -2.5, 1), PeakFilter(3100, 2.5, .9), Compressor(-22, 4, 3, 90), HighShelfFilter(8500, air), Gain(3)); b = deess(b); d = fx(b, HighpassFilter(400), LowpassFilter(5200), Delay(BAR * 3 / 8, .36, 1.0)); r = fx(b, HighpassFilter(320), Reverb(.82, .35, 1, 0, 1)); return b * dry + d * send * .55 + r * send
-space = curve([[0, .34], [at(12), .30], [at(13), .20], [at(23), .24], [at(29), .20], [SECS, .3]]); lead = vox(lead, .24); harm = vox(harm, .3, lo=240, air=5); chop = vox(chop, .26, lo=300) * (.5 + .5 * duck); talk = vox(talk, .16, lo=120, air=3)
+space = curve([[0, .34], [at(12), .30], [at(13), .20], [at(27), .24], [at(33), .20], [SECS, .3]]); lead = vox(lead, .24); harm = vox(harm, .3, lo=240, air=5); chop = vox(chop, .26, lo=300) * (.5 + .5 * duck); talk = vox(talk, .16, lo=120, air=3)
 back = piano * 1.0 + pads * .62 + strings * .62; back = sweep(back, band); low = kicks * .50 + sub * .33 + reese * .46; low = sweep(low, np.maximum(band, 900)); dr = sweep(drums * 1.12, np.maximum(band, 2200))
 voice = np.sqrt(np.convolve((lead ** 2).mean(0), np.ones(4800) / 4800, 'same')); under = 1 - .42 * np.clip(voice / .06, 0, 1); body = fx(back, HighpassFilter(350), LowpassFilter(5200)); back = back - body * (1 - under)   # the band leans back while the voice sings
 stems = dict(music=back, low=low, drums=dr, lead=lead * 1.95, harm=harm * 1.05, chop=chop * 1.0, talk=talk * 1.5, sfx=sfx * .72); mix = sum(stems.values())
 mix *= curve([[0, 0], [.02, 1], [SECS - 1.8, 1], [SECS - .05, 0], [SECS, 0]]); mix = fx(mix, HighpassFilter(28), Compressor(-15, 1.8, 18, 160)); mix = np.tanh(mix * .92) / np.tanh(.92)
 import pyloudnorm as pl; M = pl.Meter(SR); g = -11.5 - M.integrated_loudness(mix.T); mix = fx(mix * 10 ** (g / 20), Limiter(-1.4, 60)); G = lambda a, b: [[at(a, 16 - b) - .012, None], [at(a, 16 - b), -20], [at(a + 1) - .006, -20], [at(a + 1), 0]]
 # Each drop follows a held breath, and is louder than what led to it.
-lev = [[0, -3.2], [at(5), -2.8], [at(9), -2.8], [at(12), -1.6]] + G(12, 2.5) + [[at(23), 0], [at(23) + .2, -2.6], [at(27), -2.6]] + G(28, 2) + [[SECS, 0]]; lev = [[a, b if b is not None else -1.4] for a, b in lev]; mix *= 10 ** (curve(lev) / 20)
+lev = [[0, -3.2], [at(5), -2.8], [at(9), -2.8], [at(12), -1.6]] + G(12, 2.5) + [[at(27), 0], [at(27) + .2, -2.6], [at(31), -2.6]] + G(32, 2) + [[SECS, 0]]; lev = [[a, b if b is not None else -1.4] for a, b in lev]; mix *= 10 ** (curve(lev) / 20)
 mix *= 10 ** ((-11.2 - M.integrated_loudness(mix.T)) / 20); mix *= min(1, 10 ** (-1.2 / 20) / np.abs(mix).max()); print('LUFS', round(M.integrated_loudness(mix.T), 1), 'peak', round(20 * np.log10(np.abs(mix).max()), 1))
 sf.write(OUT, mix.T, SR, subtype='PCM_16')
 if STEMS: os.makedirs(STEMS, exist_ok=True); [sf.write(f'{STEMS}/{k}.wav', v.T * .7, SR, subtype='PCM_16') for k, v in stems.items()]
-for a, b in ((1, 5), (5, 9), (9, 13), (13, 23), (23, 29), (29, 35)): i, j = int(at(a) * SR), int(at(b) * SR); print(f'bars {a}-{b - 1}', f'{at(a):.2f}s', round(M.integrated_loudness(mix.T[i:j]), 1), {k: round(20 * np.log10(np.sqrt((v[:, i:j] ** 2).mean()) + 1e-9), 1) for k, v in stems.items()})
+for a, b in ((1, 5), (5, 9), (9, 13), (13, 27), (27, 33), (33, 39)): i, j = int(at(a) * SR), int(at(b) * SR); print(f'bars {a}-{b - 1}', f'{at(a):.2f}s', round(M.integrated_loudness(mix.T[i:j]), 1), {k: round(20 * np.log10(np.sqrt((v[:, i:j] ** 2).mean()) + 1e-9), 1) for k, v in stems.items()})
