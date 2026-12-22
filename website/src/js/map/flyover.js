@@ -6,9 +6,10 @@
 // video is never blurry), encoded to MP4 (WebCodecs, lib/mp4-muxer.mjs) for stories,
 // reels and posts, with a small Razorback Maps mark in its corner.
 import { Map as MapLibre } from '/vendor/maplibre-gl-6.16.0-p2/maplibre-gl.mjs';
-import { el, distance, height, toast, ask } from './ui.js';
+import { el, distance, height, toast, ask, store } from './ui.js';
 import { data as worker } from './workers.js';
 import { length } from '../core/geo.js';
+import { cinema, clearance } from './cinema.js';
 
 const FORMATS = {
   story: { w: 1080, h: 1920, label: 'Story 9:16' },
@@ -121,12 +122,14 @@ function makePath(samples, line = samples.map((s) => s.p)) {
   return { L, d, h, p, up, at, centreAt, bearing, lift, E, xAt, mean, drawn, dotAt, box, high, low, lat0 };
 }
 
-/** The flight's timeline: seconds → camera, distance along. */
-function makeFlight(path, map, pace, leadFactor) {
+/** The flight's timeline: seconds → camera, distance along. With `ground` (cinema.js's
+ * clearance) it is the Cinematic one: lower, so the ranges stand against the sky, every
+ * change of speed or direction eased, looking over what is in the way. */
+function makeFlight(path, map, pace, leadFactor, ground = null) {
   const km = path.L / 1000;
   // Close in on short walks, further out on long tramps.
   const zoom = clamp(14.9 - 0.65 * Math.log2(Math.max(km, 0.3) / 5), 12.3, 15.5);
-  const pitch = 60;
+  const pitch = ground ? 72 : 60;
   const intro = 3.2, outro = 4.2, hold = 1.6;
   const follow = clamp(8 + 6 * Math.sqrt(km), 12, 48) * pace;
   const T = intro + follow + outro + hold;
@@ -143,7 +146,7 @@ function makeFlight(path, map, pace, leadFactor) {
     const pad = Math.round(Math.min(cw, ch) * 0.14);
     const c = map.cameraForBounds(path.box, { padding: { top: pad * 1.6, bottom: pad * 1.8, left: pad, right: pad }, bearing }) || { center: path.p[0], zoom: 12 };
     const center = c.center.toArray ? c.center.toArray() : [c.center.lng ?? c.center[0], c.center.lat ?? c.center[1]];
-    return { center, zoom: Math.min(c.zoom - 0.25, zoom - 0.5), pitch: 42, bearing, elevation: path.mean * ex };
+    return { center, zoom: Math.min(c.zoom - 0.25, zoom - 0.5), pitch: ground ? 60 : 42, bearing, elevation: path.mean * ex };
   };
   const start = follower(0), end = follower(path.L);
   const fromView = overview(start.bearing - 25), toView = overview(end.bearing + 20);
@@ -165,8 +168,52 @@ function makeFlight(path, map, pace, leadFactor) {
     const u = clamp((t - intro - follow) / outro, 0, 1), spin = (t - intro - follow) * 3;
     return { camera: between(end, { ...toView, bearing: toView.bearing + spin }, u), x: path.L, phase: 'outro' };
   };
-  return { T, frame };
+  return ground ? { T, frame: glide(frame, T, path, map, ground) } : { T, frame };
 }
+/** A flight's camera averaged over a moment either side, and looking down more steeply
+ * where it would come within CLEAR metres of the ground or a ridge would hide the dot:
+ * worked out for the whole flight at once, so nothing is corrected on the way. */
+const CLEAR = 220;
+function glide(frame, T, path, map, ground) {
+  const HZ = 20, n = Math.ceil(T * HZ), ex = map.getTerrain?.()?.exaggeration ?? 1;
+  const raw = [], dots = []; let last = null;
+  for (let i = 0; i <= n; i++) {
+    const { camera: c, x } = frame(Math.min(T, i / HZ)), b = last == null ? c.bearing : shortest(last, c.bearing);
+    last = b; dots.push(x); raw.push([mercX(c.center[0]), mercY(c.center[1]), c.zoom, c.pitch, b, c.elevation]);
+  }
+  const average = (list, reach, sig) => list.map((_, i) => {
+    const out = new Array(list[0].length).fill(0); let w = 0;
+    for (let j = -reach; j <= reach; j++) { const q = list[clamp(i + j, 0, n)], g = Math.exp(-(j * j) / (2 * sig * sig)); w += g; for (let k = 0; k < out.length; k++) out[k] += q[k] * g; }
+    return out.map((v) => v / w);
+  });
+  const cam = average(raw, 28, 9), kx = R * Math.cos(path.lat0 * rad) * rad, ky = R * rad;
+  const high = map.getContainer().clientHeight * 1.5; // the camera's distance in pixels (MapLibre's field of view)
+  // How steeply the camera must look down, at the least: over the ground beneath it, and over
+  // every ridge between it and the dot.
+  const need = cam.map(([x, y, zoom, pitch, bearing, elevation], i) => {
+    const lat = unY(y), away = (high * 40_075_016.686 * Math.cos(lat * rad)) / (512 * 2 ** zoom), back = away * Math.sin(pitch * rad);
+    const eye = [unX(x) - (back * Math.sin(bearing * rad)) / kx, lat - (back * Math.cos(bearing * rad)) / ky];
+    let down = 90 - pitch;
+    down = Math.max(down, Math.asin(clamp((ground(eye) * ex + CLEAR - elevation) / away, 0, 0.8)) / rad);
+    const dot = path.dotAt(dots[i]), foot = path.at(dots[i]).h * ex, wide = Math.hypot((eye[0] - dot[0]) * kx, (eye[1] - dot[1]) * ky);
+    for (let k = 1; k <= 8; k++) {
+      const f = k / 9, d = wide * f;
+      if (d < 200) continue;
+      const g = ground([lerp(dot[0], eye[0], f), lerp(dot[1], eye[1], f)], 0.05) * ex + 25;
+      down = Math.max(down, Math.atan((g - foot) / d) / rad);
+    }
+    return Math.min(down, 48);
+  });
+  const wide = need.map((_, i) => { let m = 0; for (let j = Math.max(0, i - 24); j <= Math.min(n, i + 24); j++) m = Math.max(m, need[j]); return [m]; });
+  const down = average(wide, 48, 17);
+  return (t) => {
+    const fr = frame(t), u = clamp(t * HZ, 0, n), i = Math.min(n - 1, Math.floor(u)), f = u - i, at = (k) => lerp(cam[i][k], cam[i + 1][k], f);
+    return { ...fr, camera: { center: [unX(at(0)), unY(at(1))], zoom: at(2), pitch: 90 - lerp(down[i][0], down[i + 1][0], f), bearing: at(4), elevation: at(5) } };
+  };
+}
+/** The flight's light, as last chosen: the map as it is, or the Cinematic look by day or at sunset. */
+const LIGHTS = { off: ['Plain'], day: ['Cinematic'], sunset: ['Sunset'] };
+const lightChoice = { get: () => { const v = store.get('flyLight', 'day'); return LIGHTS[v] ? v : 'day'; }, set: (v) => store.set('flyLight', v) };
 
 // ---- The overlay drawn over the map: name, live figures, profile and the mark ----
 let logo = null;
@@ -175,25 +222,32 @@ const logoReady = new Promise((resolve) => { logo = new Image(); logo.onload = r
 function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 function fit(g, text, max) { if (g.measureText(text).width <= max) return text; let t = text; while (t.length > 1 && g.measureText(`${t}…`).width > max) t = t.slice(0, -1); return `${t.trimEnd()}…`; }
 
-function drawOverlay(g, W, H, { name, path, x, showStats, showName, format, scale, margins, mark = true }) {
+function drawOverlay(g, W, H, { name, path, x, showStats, showName, format, scale, margins, mark = true, cine = false }) {
   g.clearRect(0, 0, W, H);
+  if (cine) {
+    const v = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.45, W / 2, H / 2, Math.hypot(W, H) * 0.56);
+    v.addColorStop(0, 'rgba(6,10,18,0)'); v.addColorStop(1, 'rgba(6,14,34,0.2)');
+    g.fillStyle = v; g.fillRect(0, 0, W, H);
+  }
   let titleBox = null;
   const u = scale || Math.min(W, H) / 1080;
   // Clear of a story's own bars (Instagram's: about 250 px above, 340 below).
   const story = format === 'story';
   const { top, bottom, side } = margins || (story ? { top: 250, bottom: 220, side: 72 } : { top: 64 * u, bottom: 84 * u, side: 64 * u });
   g.textBaseline = 'alphabetic';
-  // Shade top and bottom so white text reads over snow and sky.
+  // Shade top and bottom so white text reads over snow and sky (lighter and bluer over the
+  // Cinematic look, where black turned its snow grey).
   let grad;
+  const shade = (a) => (cine ? `rgba(10,24,56,${a * 0.68})` : `rgba(8,10,12,${a})`);
   if (showName) {
     grad = g.createLinearGradient(0, 0, 0, top + 230 * u);
-    grad.addColorStop(0, 'rgba(8,10,12,0.55)'); grad.addColorStop(1, 'rgba(8,10,12,0)');
+    grad.addColorStop(0, shade(0.55)); grad.addColorStop(1, shade(0));
     g.fillStyle = grad; g.fillRect(0, 0, W, top + 230 * u);
   }
   if (showStats) {
     const fromY = H - bottom - 300 * u;
     grad = g.createLinearGradient(0, fromY, 0, H);
-    grad.addColorStop(0, 'rgba(8,10,12,0)'); grad.addColorStop(0.45, 'rgba(8,10,12,0.5)'); grad.addColorStop(1, 'rgba(8,10,12,0.62)');
+    grad.addColorStop(0, shade(0)); grad.addColorStop(0.45, shade(0.5)); grad.addColorStop(1, shade(0.62));
     g.fillStyle = grad; g.fillRect(0, fromY, W, H - fromY);
   }
   g.shadowColor = 'rgba(0,0,0,0.45)'; g.shadowBlur = 10 * u; g.shadowOffsetY = 2 * u;
@@ -452,16 +506,24 @@ function createMap(container, main, { pixelRatio, video = false }) {
     if (img?.data && !map.hasImage(e.id)) map.addImage(e.id, img.data, { pixelRatio: img.pixelRatio, sdf: img.sdf });
   });
   eagerTerrain(map);
+  map.cine = cinema(map);
   map.once('style.load', () => { for (const [id, levels, ratio] of [['terrain', 8, 3.5], ['aerial', 6, 3.5]]) { try { map.setSourceTileLodParams(levels, ratio, id); } catch { /* older engines */ } } });
   return map;
 }
 
+/** The ground for the Cinematic look, on its way to the graphics card: its clearance, or
+ * null where the look can't be shown (an old browser, or no heights). */
+async function groundFor(map, path) {
+  if (!map.cine) return null;
+  try { return (await map.cine.load(path)) ? await clearance(path) : null; } catch (e) { console.warn('Cinematic', e); return null; }
+}
+
 /** The export screen: the flight at the video's own shape and size, its name and
  * options, and the video made from it. Closing it returns to the viewer (onClose). */
-function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClose }) {
+function openStudio(ctx, { name, path, pace, showStats, showName, cine, at = 0, onClose }) {
   const main = ctx.map;
   let format = 'story';
-  let map = null, flight = null, update = null, t = 0, playing = false, raf = 0, exporting = null, closed = false;
+  let map = null, flight = null, update = null, t = 0, playing = false, raf = 0, exporting = null, closed = false, ground = null;
 
   // ---- The panel ----
   const stage = el('div', { class: 'fly-stage' });
@@ -474,6 +536,7 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
   const clock = el('span', { class: 'fly-time' }, '0:00');
   const statsToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: showStats, onchange: (e) => { showStats = e.target.checked; draw(); } }), 'Show stats');
   const nameToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: showName, onchange: (e) => { showName = e.target.checked; title.disabled = !showName; draw(); } }), 'Show name');
+  const lights = chips(LIGHTS, cine, (k) => { cine = k; lightChoice.set(k); map?.cine?.set(k !== 'off' && ground, 500); rebuild(); }, 'Light', () => exporting);
   // The name on the video: theirs to change (the route itself keeps its own).
   const title = el('input', { class: 'fly-title', type: 'text', value: name, maxlength: 80, disabled: !showName, 'aria-label': 'Name on the video', placeholder: 'Name on the video', enterkeyhint: 'done',
     oninput: () => { name = title.value.trim(); nameLabel.textContent = name || 'Route'; draw(); },
@@ -491,6 +554,7 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
       el('div', { class: 'fly-options' },
         chips(FORMATS, format, (k) => { format = k; layout(); }, 'Video shape', () => exporting),
         chips(PACES, pace, (k) => { pace = k; rebuild(); }, 'Speed', () => exporting),
+        lights,
         el('div', { class: 'fly-toggles' }, nameToggle, statsToggle)),
       el('div', { class: 'fly-naming' }, title, el('div', { class: 'fly-actions' }, exportButton, progress, result))));
   document.body.append(panel);
@@ -516,17 +580,18 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
   function rebuild() {
     if (!map || !path) return;
     const at = flight ? t / flight.T : 0;
-    flight = makeFlight(path, map, PACES[pace][1], format === 'story' ? 0.05 : -0.08);
+    flight = makeFlight(path, map, PACES[pace][1], format === 'story' ? 0.05 : -0.08, cine !== 'off' ? ground : null);
     seek(at * flight.T);
   }
   function draw() {
     if (!path || !flight) return;
-    drawOverlay(hud.getContext('2d'), hud.width, hud.height, { name, path, x: flight.frame(t).x, showStats, showName, format });
+    drawOverlay(hud.getContext('2d'), hud.width, hud.height, { name, path, x: flight.frame(t).x, showStats, showName, format, cine: map.cine?.on });
   }
   function seek(time) {
     if (!flight) return;
     t = clamp(time, 0, flight.T);
     const fr = flight.frame(t);
+    map.cine?.light(t / flight.T, cine);
     map.jumpTo(fr.camera);
     update(fr.x);
     draw();
@@ -553,10 +618,10 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
     if (exporting) exporting.cancelled = true;
     pause();
     removeEventListener('keydown', onKey); removeEventListener('resize', onResize);
-    map?.remove();
+    map?.cine?.remove(); map?.remove();
     panel.remove();
     document.body.classList.remove('fly-open');
-    onClose?.({ name, pace, showStats, showName, at: flight ? t / flight.T : at });
+    onClose?.({ name, pace, showStats, showName, cine, at: flight ? t / flight.T : at });
   }
 
   async function exportVideo() {
@@ -624,7 +689,11 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
   const ready = async () => {
     if (closed) return;
     update = addRouteLayers(map, path);
-    flight = makeFlight(path, map, PACES[pace][1], format === 'story' ? 0.05 : -0.08);
+    ground = await groundFor(map, path);
+    if (closed) return;
+    map.cine?.set(cine !== 'off' && ground);
+    lights.hidden = !ground;
+    flight = makeFlight(path, map, PACES[pace][1], format === 'story' ? 0.05 : -0.08, cine !== 'off' ? ground : null);
     await logoReady;
     seek(at * flight.T);
     await settled(map, 12000);
@@ -643,7 +712,7 @@ export async function openFlyover(ctx, { name, line }) {
   const main = ctx.map;
   name = name || 'Route';
   let pace = 'normal', showStats = true, showName = true;
-  let map = null, path = null, flight = null, update = null, t = 0, playing = false, raf = 0, closed = false, ready = false;
+  let map = null, path = null, flight = null, update = null, t = 0, playing = false, raf = 0, closed = false, ready = false, cine = lightChoice.get(), ground = null;
 
   const mapBox = el('div', { class: 'fly-map' });
   const hud = el('canvas', { class: 'fly-hud' });
@@ -654,11 +723,12 @@ export async function openFlyover(ctx, { name, line }) {
   const speed = chips(PACES, pace, (k) => { pace = k; rebuild(); }, 'Speed');
   const nameBox = el('input', { type: 'checkbox', checked: true, onchange: (e) => { showName = e.target.checked; draw(); } });
   const statsBox = el('input', { type: 'checkbox', checked: true, onchange: (e) => { showStats = e.target.checked; draw(); } });
+  const lights = chips(LIGHTS, cine, (k) => { cine = k; lightChoice.set(k); map?.cine?.set(k !== 'off' && ground, 500); rebuild(); }, 'Light');
   const exportButton = el('button', { class: 'btn primary fly-export', type: 'button', disabled: true, onclick: () => toStudio() }, 'Export / share');
   const close = el('button', { class: 'fly-close', type: 'button', 'aria-label': 'Close flyover', onclick: () => shut() }, '✕');
   const bar = el('div', { class: 'fly-live-bar' },
     el('div', { class: 'fly-transport' }, close, playButton, scrub, clock),
-    el('div', { class: 'fly-options' }, speed, el('label', { class: 'fly-toggle' }, nameBox, el('span', { class: 'fly-long' }, 'Show '), 'name'), el('label', { class: 'fly-toggle' }, statsBox, el('span', { class: 'fly-long' }, 'Show '), 'stats'), exportButton));
+    el('div', { class: 'fly-options' }, speed, lights, el('label', { class: 'fly-toggle' }, nameBox, el('span', { class: 'fly-long' }, 'Show '), 'name'), el('label', { class: 'fly-toggle' }, statsBox, el('span', { class: 'fly-long' }, 'Show '), 'stats'), exportButton));
   // The name at the top: a tap renames it (for this flyover and its video).
   const rename = el('button', { class: 'fly-rename', type: 'button', hidden: true, 'aria-label': 'Rename', title: 'Rename', onclick: async () => {
     const was = playing; pause();
@@ -686,7 +756,7 @@ export async function openFlyover(ctx, { name, line }) {
   function rebuild() {
     if (!map || !path || !ready) return;
     const at = flight ? t / flight.T : 0;
-    flight = makeFlight(path, map, PACES[pace][1], leadFactor());
+    flight = makeFlight(path, map, PACES[pace][1], leadFactor(), cine !== 'off' ? ground : null);
     seek(at * flight.T);
   }
   function draw() {
@@ -694,7 +764,7 @@ export async function openFlyover(ctx, { name, line }) {
     const k = dpr(), cw = innerWidth, ch = innerHeight;
     const barTop = bar.getBoundingClientRect().top || ch - 120;
     const box = drawOverlay(hud.getContext('2d'), hud.width, hud.height, {
-      name, path, x: flight.frame(t).x, showStats, showName, mark: false,
+      name, path, x: flight.frame(t).x, showStats, showName, mark: false, cine: map.cine?.on,
       scale: k * clamp(Math.min(cw, ch) / 1100, 0.5, 0.62),
       margins: { top: 22 * k, side: 22 * k, bottom: (ch - barTop + 14) * k },
     });
@@ -705,6 +775,7 @@ export async function openFlyover(ctx, { name, line }) {
     if (!flight) return;
     t = clamp(time, 0, flight.T);
     const fr = flight.frame(t);
+    map.cine?.light(t / flight.T, cine);
     map.jumpTo(fr.camera);
     update(fr.x);
     draw();
@@ -714,10 +785,12 @@ export async function openFlyover(ctx, { name, line }) {
     if (!flight) return;
     if (t >= flight.T - 0.05) t = 0;
     playing = true; playButton.classList.add('on'); playButton.setAttribute('aria-label', 'Pause');
-    let last = performance.now();
+    let last = performance.now(), frames = 0, spent = 0;
     const tick = (now) => {
       if (!playing) return;
       const dt = Math.min(0.1, (now - last) / 1000); last = now;
+      // Under 40 frames a second over a second or so of the lit look: simpler shadows.
+      if (map.cine?.on && ++frames > 10) { spent += dt; if (frames === 60 && spent / 50 > 0.025) map.cine.lighter(); }
       seek(t + dt);
       if (t >= flight.T) { pause(); return; }
       raf = requestAnimationFrame(tick);
@@ -731,7 +804,7 @@ export async function openFlyover(ctx, { name, line }) {
     closed = true;
     pause();
     removeEventListener('keydown', onKey); removeEventListener('resize', onResize);
-    map?.remove();
+    map?.cine?.remove(); map?.remove();
     viewer.remove();
     document.body.classList.remove('fly-live-open');
   }
@@ -744,7 +817,11 @@ export async function openFlyover(ctx, { name, line }) {
     const go = async () => {
       if (closed) return;
       update = addRouteLayers(map, path);
-      flight = makeFlight(path, map, PACES[pace][1], leadFactor());
+      ground = await groundFor(map, path);
+      if (closed || !map) return;
+      map.cine?.set(cine !== 'off' && ground);
+      lights.hidden = !ground;
+      flight = makeFlight(path, map, PACES[pace][1], leadFactor(), cine !== 'off' ? ground : null);
       ready = true;
       seek(at * flight.T);
       // The first view sharp before it moves.
@@ -762,11 +839,12 @@ export async function openFlyover(ctx, { name, line }) {
     if (!flight) return;
     pause();
     const at = t / flight.T;
-    map.remove(); map = null; ready = false;
+    map.cine?.remove(); map.remove(); map = null; ready = false;
     viewer.hidden = true;
-    openStudio(ctx, { name, path, pace, showStats, showName, at, onClose: (st) => {
+    openStudio(ctx, { name, path, pace, showStats, showName, cine, at, onClose: (st) => {
       if (closed) return;
-      ({ name, pace, showStats, showName } = st);
+      ({ name, pace, showStats, showName, cine } = st);
+      lights.set(cine);
       speed.set(pace); nameBox.checked = showName; statsBox.checked = showStats;
       viewer.hidden = false;
       startMap(st.at, false);
