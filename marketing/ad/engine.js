@@ -51,15 +51,15 @@ export function phone(src, { w = 330, ratio = 860 / 1864, android = false } = {}
   return n;
 }
 /** The closing card, the same in every film. */
-export function endCard({ tag, dark = true, y = 0 }) {
+export function endCard({ tag, dark = true, y = 0, price = true }) {
   const n = el(`<div class="end ${dark ? 'dark' : 'light'}" style="top:${y}px"><div class="scrim" style="top:${-y}px"></div><img class="icon" src="/shots/icon.png"><div class="name">Razorback Maps</div><div class="tag">${tag}</div>
-    <div class="try">Free for 7 days</div><div class="stores"><img src="/shots/app-store.svg"><img src="/shots/google-play.png"></div>
-    <div class="fine">Subscription after the free trial. Imagery and maps: LINZ, DOC (CC BY 4.0), Esri World Imagery and contributors.</div></div>`);
+    ${price ? '<div class="try">Free for 7 days</div>' : ''}<div class="stores"><img src="/shots/app-store.svg"><img src="/shots/google-play.png"></div>
+    <div class="fine">${price ? 'Subscription after the free trial. ' : ''}Imagery and maps: LINZ, DOC (CC BY 4.0), Esri World Imagery and contributors.</div></div>`);
   const q = (s) => n.querySelector(s), pop = (e, t, a, d = 24) => { const k = P(t, a, a + 0.6, 'expo'); show(e, k); e.style.transform = `translateY(${(1 - k) * d}px)`; };
   n.at = (t, a, { icon = true } = {}) => {
     show(n, t >= a ? 1 : 0); if (t < a) return; show(q('.scrim'), P(t, a, a + 0.7));
     const k = P(t, a, a + 0.55, 'back'); if (icon) { show(q('.icon'), clamp(k * 1.5)); q('.icon').style.transform = `scale(${0.6 + 0.4 * k})`; } else show(q('.icon'), 0);
-    pop(q('.name'), t, a + 0.18); pop(q('.tag'), t, a + 0.34); pop(q('.try'), t, a + 0.62); pop(q('.stores'), t, a + 0.76); pop(q('.fine'), t, a + 1.0, 8);
+    pop(q('.name'), t, a + 0.18); pop(q('.tag'), t, a + 0.34); if (price) pop(q('.try'), t, a + 0.62); pop(q('.stores'), t, a + (price ? 0.76 : 0.6)); pop(q('.fine'), t, a + 1.0, 8);
   };
   return n;
 }
@@ -91,7 +91,7 @@ const SHAPE = new THREE.Vector3();
 export function initWorld() {
   const canvas = document.getElementById('gl');
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
-  renderer.setPixelRatio(1); renderer.setSize(W, H, false); renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.autoClear = true;
+  renderer.setPixelRatio(window.devicePixelRatio || 1); renderer.setSize(W, H, false); renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.autoClear = true;
   renderer.setClearColor(0x14161a);
   scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(42, W / H, 0.05, 260); screenRes = new THREE.Vector2(W, H);
   sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
@@ -111,43 +111,46 @@ precision highp float; uniform sampler2D uDem;uniform float uKm,uRise,uDrop;vary
 void main(){vUv=uv;float h=texture2D(uDem,uv).r/1000.;vHt=h*1000.;vec3 p=vec3((uv.x-.5)*uKm,h*uRise-uDrop,(uv.y-.5)*uKm);vW=p;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`;
 // Three looks (0 aerial, 1 NZ Topo, 2 ink with contours), mixed from A to B by a front that crosses the land.
 const FRAG = `${COMMON}
-uniform sampler2D uDem,uAer,uTop,uNrm,uPaint;uniform float uKm,uRise,uShadow,uA,uB,uWipe,uSoft,uContour,uEdge,uFarHole,uPaintK,uSat,uReveal,uFade,uFeather;uniform sampler2D uHd;uniform vec3 uHdBox;uniform vec2 uDir,uAt;uniform vec3 uConCol,uEdgeCol,uInkCol,uPaintCol;
+uniform sampler2D uDem,uAer,uTop,uNrm,uPaint;uniform float uKm,uRise,uShadow,uA,uB,uWipe,uSoft,uContour,uEdge,uFarHole,uPaintK,uSat,uReveal,uFade,uFeather,uMix,uTopShade,uPaintFlat,uPaintKm,uPlain;uniform sampler2D uHd;uniform vec3 uHdBox;uniform vec2 uDir,uAt;uniform vec3 uConCol,uEdgeCol,uInkCol,uPaintCol;
 varying vec2 vUv;varying vec3 vW;varying float vHt;
 float dem(vec2 p){return texture2D(uDem,p/uKm+.5).r*.001*uRise;}
 float shade(vec3 p,vec3 n){vec3 s=normalize(uSun);if(s.y<=0.)return 0.;float k=1.,d=.09;p+=n*.02+vec3(0,.02,0);for(int i=0;i<17;i++){vec3 q=p+s*d;if(abs(q.x)>uKm*.5||abs(q.z)>uKm*.5||q.y>4.)break;k=min(k,(q.y-dem(q.xz))*7./d+.0);if(k<0.)return 0.;d*=1.33;}return smoothstep(0.,1.,k);}
 float line(float h,float st,float w){float f=h/st,d=fwidth(f),a=abs(fract(f-.5)-.5)/max(d,1e-5);return (1.-smoothstep(w-.5,w+.6,a))*(1.-smoothstep(.22,.5,d));}
+vec3 photo(){vec3 a=texture2D(uAer,vUv).rgb;if(uHdBox.z>0.){vec2 q=(vW.xz-uHdBox.xy)/uHdBox.z;float e=max(abs(q.x),abs(q.y));if(e<1.)a=mix(a,texture2D(uHd,q*.5+.5).rgb,smoothstep(1.,.86,e));}return a;}
 vec3 look(float m,vec3 n,float sh,float ndl){
- if(m<.5){vec3 a=texture2D(uAer,vUv).rgb;if(uHdBox.z>0.){vec2 q=(vW.xz-uHdBox.xy)/uHdBox.z;float e=max(abs(q.x),abs(q.y));if(e<1.)a=mix(a,texture2D(uHd,q*.5+.5).rgb,smoothstep(1.,.86,e));}vec3 t=pow(a,vec3(2.2));float l=dot(t,vec3(.3,.59,.11));t=mix(vec3(l),t,uSat);t=pow(t,vec3(.82));
+ if(m<.5){vec3 a=photo();vec3 t=pow(a,vec3(2.2));float l=dot(t,vec3(.3,.59,.11));t=mix(vec3(l),t,uSat);t=pow(t,vec3(.82));
   vec3 L=uSunCol*ndl*sh*1.55+uAmb*(.55+.45*n.y);return t*L*1.25;}
- if(m<1.5){vec3 t=pow(texture2D(uTop,vUv).rgb,vec3(2.2));float k=mix(1.,.45+.75*ndl*(.4+.6*sh),clamp(uRise*1.3,0.,1.));return t*k*mix(vec3(1.),uSunCol*.75+uAmb*.25,.55);}
+ if(m<1.5){vec3 t=pow(texture2D(uTop,vUv).rgb,vec3(2.2));float k=mix(1.,.45+.75*ndl*(.4+.6*sh),clamp(uRise*1.3,0.,1.)*uTopShade);return t*k*mix(vec3(1.),uSunCol*.75+uAmb*.25,.55);}
  return uInkCol*(.55+1.9*ndl)+uInkCol*.25;}
 void main(){
  if(uFarHole>0.&&abs(vW.x)<uFarHole&&abs(vW.z)<uFarHole)discard;
  vec3 n=texture2D(uNrm,vUv).xyz*2.-1.;n=normalize(vec3(n.x*max(uRise,.02),n.y,n.z*max(uRise,.02)));vec3 s=normalize(uSun);float ndl=max(dot(n,s),0.);
  float sh=uShadow>.5&&uRise>.05?shade(vW,n):smoothstep(-.02,.12,s.y);
- float x=uDir.x>8.?length(vW.xz-uAt):dot(vW.xz-uAt,uDir);float m=1.-smoothstep(uWipe-uSoft,uWipe+uSoft,x+(fbm(vW.xz*1.3)-.5)*uSoft*1.6);
+ float x=uDir.x>8.?length(vW.xz-uAt):dot(vW.xz-uAt,uDir);float m=uMix>=0.?uMix:1.-smoothstep(uWipe-uSoft,uWipe+uSoft,x+(fbm(vW.xz*1.3)-.5)*uSoft*1.6);
  vec3 c=m<=0.?look(uA,n,sh,ndl):m>=1.?look(uB,n,sh,ndl):mix(look(uA,n,sh,ndl),look(uB,n,sh,ndl),m);
  float ink=mix(step(1.5,uA),step(1.5,uB),m);
  float con=max(line(vHt,100.,1.15),line(vHt,20.,.55)*.42)*uContour;c=mix(c,uConCol*(ink>.5?1.:.9),clamp(con,0.,1.)*(ink>.5?.95:.7));
  c+=uEdgeCol*uEdge*exp(-pow((x-uWipe)/(uSoft*.5+.03),2.));
- if(uPaintK>0.){float q=texture2D(uPaint,vUv).r;c=mix(c,uPaintCol*(.35+.8*(uAmb+uSunCol*ndl*.6)),q*uPaintK);}
+ if(uPaintK>0.&&uPaintFlat<.5){float q=texture2D(uPaint,vUv).r;c=mix(c,uPaintCol*(.35+.8*(uAmb+uSunCol*ndl*.6)),q*uPaintK);}
  vec3 v=vW-cameraPosition;float D=length(v);vec3 d=v/D;float f=1.-exp(-D*uFog*(1.+uMist*4.*exp(-max(vW.y-uMistTop*.3,0.)*3.)));
  vec3 o=tone(mix(c,haze(d),clamp(f,0.,1.)*(1.-ink*.9)));
+ if(uPlain>.5)o=mix(mix(photo(),texture2D(uTop,vUv).rgb,m),tone(haze(d)),clamp(f,0.,1.));
  if(ink>0.){vec3 k=pow(clamp(mix(uInkCol*0.+c,uInkCol*.6,clamp(D*.012,0.,1.)),0.,1.),vec3(1./2.2));o=mix(o,k,ink);}
+ if(uPaintFlat>.5&&uPaintK>0.){vec2 q=vW.xz/uPaintKm+.5;if(max(abs(q.x-.5),abs(q.y-.5))<.5)o=mix(o,uPaintCol,texture2D(uPaint,q).r*uPaintK);}
  if(uReveal<1.)o=mix(vec3(.0784,.0863,.102),o,uReveal);
  float eg=uFeather>0.?smoothstep(uKm*.5,uKm*.5*(1.-uFeather),max(abs(vW.x),abs(vW.z))+(fbm(vW.xz*.6)-.5)*uKm*.06*uFeather):1.;gl_FragColor=vec4(o,uFade*eg);}`;
 
 /** A region of real ground: near (1024 heights) inside far. */
-export async function region(name, { topo = false, seg = 520 } = {}) {
+export async function region(name, { topo = false, seg = 520, cells = 128 } = {}) {
   const meta = await (await fetch(`/geo/${name}.json`)).json();
   const f32 = async (n) => new Float32Array(await (await fetch(`/geo/${name}_${n}.f32`)).arrayBuffer());
-  const [near, far, aer, faer, top] = await Promise.all([f32('dem'), f32('fdem'), image(`/geo/${name}_aer.jpg`), image(`/geo/${name}_faer.jpg`), topo ? image(`/geo/${name}_top.jpg`) : null]);
+  const [near, far, aer, faer, top, ftop] = await Promise.all([f32('dem'), f32('fdem'), image(`/geo/${name}_aer.jpg`), image(`/geo/${name}_faer.jpg`), topo ? image(`/geo/${name}_top.jpg`) : null, topo && meta.ftz ? image(`/geo/${name}_ftop.jpg`) : null]);
   const [mx, my] = mercator(meta.lon, meta.lat), kmPer = 40075.016686 * Math.cos((meta.lat * Math.PI) / 180);
-  const R = { meta, km: meta.km, group: new THREE.Group(), rise: 1 };
+  const FD = meta.fd || 512, R = { meta, km: meta.km, group: new THREE.Group(), rise: 1 };
   R.xz = (lon, lat) => { const [x, y] = mercator(lon, lat); return [(x - mx) * kmPer, (y - my) * kmPer]; };
   const sample = (a, n, km, x, z) => { const u = clamp((x / km + 0.5) * (n - 1), 0, n - 1.001), v = clamp((z / km + 0.5) * (n - 1), 0, n - 1.001), i = u | 0, j = v | 0, s = u - i, q = v - j; return lerp(lerp(a[j * n + i], a[j * n + i + 1], s), lerp(a[(j + 1) * n + i], a[(j + 1) * n + i + 1], s), q); };
   /** Ground height in metres at local km. */
-  R.ground = (x, z) => (Math.abs(x) < meta.km / 2 && Math.abs(z) < meta.km / 2 ? sample(near, 1024, meta.km, x, z) : sample(far, 512, meta.far, x, z));
+  R.ground = (x, z) => (Math.abs(x) < meta.km / 2 && Math.abs(z) < meta.km / 2 ? sample(near, 1024, meta.km, x, z) : sample(far, FD, meta.far, x, z));
   R.at = (lon, lat, up = 0) => { const [x, z] = R.xz(lon, lat); return new THREE.Vector3(x, (R.ground(x, z) + up) / 1000, z); };
   const demTex = (a, n) => { const t = new THREE.DataTexture(a, n, n, THREE.RedFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
   const normals = (a, n, km) => {
@@ -164,16 +167,16 @@ export async function region(name, { topo = false, seg = 520 } = {}) {
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1; idx.set([a, c, b, b, c, d], k); k += 6; }
     const g = new THREE.BufferGeometry(); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array((n + 1) ** 2 * 3), 3)); g.setIndex(new THREE.BufferAttribute(idx, 1)); return g;
   };
-  R.paint = document.createElement('canvas'); R.paint.width = R.paint.height = 128; R.paintTex = new THREE.CanvasTexture(R.paint); R.paintTex.flipY = false; R.paintTex.minFilter = R.paintTex.magFilter = THREE.NearestFilter;
+  R.paint = document.createElement('canvas'); R.paint.width = R.paint.height = cells; R.paintTex = new THREE.CanvasTexture(R.paint); R.paintTex.flipY = false; R.paintTex.minFilter = R.paintTex.magFilter = THREE.NearestFilter;
   R.u = {
     ...shared, uRise: { value: 1 }, uShadow: { value: 1 }, uA: { value: 0 }, uB: { value: 0 }, uWipe: { value: 0 }, uSoft: { value: 0.3 }, uContour: { value: 0 }, uEdge: { value: 0 }, uDir: { value: new THREE.Vector2(9, 0) }, uAt: { value: new THREE.Vector2() },
-    uConCol: { value: new THREE.Color(1, 0.62, 0.3) }, uEdgeCol: { value: new THREE.Color(2.2, 1.0, 0.4) }, uInkCol: { value: new THREE.Color(0.012, 0.014, 0.019) }, uPaint: { value: R.paintTex }, uPaintK: { value: 0 }, uPaintCol: { value: new THREE.Color(1.0, 0.72, 0.1) }, uSat: { value: 0.92 }, uReveal: { value: 1 }, uFade: { value: 1 }, uFeather: { value: 0 }, uHd: { value: null }, uHdBox: { value: new THREE.Vector3() },
+    uConCol: { value: new THREE.Color(1, 0.62, 0.3) }, uEdgeCol: { value: new THREE.Color(2.2, 1.0, 0.4) }, uInkCol: { value: new THREE.Color(0.012, 0.014, 0.019) }, uPaint: { value: R.paintTex }, uPaintK: { value: 0 }, uPaintCol: { value: new THREE.Color(1.0, 0.72, 0.1) }, uSat: { value: 0.92 }, uReveal: { value: 1 }, uFade: { value: 1 }, uFeather: { value: 0 }, uMix: { value: -1 }, uPaintFlat: { value: 0 }, uPlain: { value: 0 }, uPaintKm: { value: meta.km }, uTopShade: { value: 1 }, uHd: { value: null }, uHdBox: { value: new THREE.Vector3() },
   };
   const mesh = (a, n, km, img, sg, extra) => {
     const m = new THREE.Mesh(grid(sg), new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { ...R.u, uDem: { value: demTex(a, n) }, uNrm: { value: normals(a, n, km) }, uAer: { value: tex(img) }, uTop: { value: top ? tex(top) : null }, uKm: { value: km }, uDrop: { value: 0 }, uFarHole: { value: 0 }, ...extra } }));
     m.frustumCulled = false; R.group.add(m); return m;
   };
-  R.near = mesh(near, 1024, meta.km, aer, seg, {}); R.far = mesh(far, 512, meta.far, faer, 260, { uDrop: { value: 0.05 }, uFarHole: { value: meta.km / 2 - 0.12 } }); const hole = meta.km / 2 - 0.12;
+  R.near = mesh(near, 1024, meta.km, aer, seg, {}); R.far = mesh(far, FD, meta.far, faer, FD > 512 ? 700 : 260, { uDrop: { value: 0.05 }, uFarHole: { value: meta.km / 2 - 0.12 }, ...(ftop ? { uTop: { value: tex(ftop) } } : {}) }); const hole = meta.km / 2 - 0.12;
   /** A finer photograph over part of the near ground. */
   R.detail = async (name) => { const d = await (await fetch(`/geo/${name}.json`)).json(), [x, z] = R.xz(d.lon, d.lat); R.near.material.uniforms.uHd.value = tex(await image(`/geo/${name}_aer.jpg`)); R.near.material.uniforms.uHdBox.value = new THREE.Vector3(x, z, (d.km / 2) * Math.cos((meta.lat * Math.PI) / 180) / Math.cos((d.lat * Math.PI) / 180)); };
   /** Lets the near ground melt into the far, and both into what lies under them, once the land is flat. */
@@ -200,13 +203,23 @@ export function trace(R, pts, step = 0.06) {
   const h = out.map(([x, z]) => R.ground(x, z)); return { xz: out, cum, h, km: d, n: out.length, pos: (k, up = 0.02) => { const f = clamp(k) * (out.length - 1), i = Math.min(out.length - 2, f | 0), s = f - i; return new THREE.Vector3(lerp(out[i][0], out[i + 1][0], s), (lerp(h[i], h[i + 1], s) / 1000) * R.rise + up, lerp(out[i][1], out[i + 1][1], s)); } };
 }
 /** A line drawn on the land as the app draws it: a colour with a pale edge, seen faintly through hills. */
-export function ribbon(T, { color = C.orange, halo = '#fff3e4', w = 5, up = 0.03, ghost = 0.22 } = {}) {
+export function ribbon(T, { color = C.orange, halo = '#fff3e4', w = 5, up = 0.03, ghost = 0.22, hw = 1.75, ho = 0.9 } = {}) {
   const g = new THREE.Group(), pos = []; for (let i = 0; i < T.n; i++) { const p = T.pos(i / (T.n - 1), up); pos.push(p.x, p.y, p.z); }
   const geo = new LineGeometry(); geo.setPositions(pos);
   const mk = (col, lw, o, depth, ord) => { const m = new LineMaterial({ color: new THREE.Color().setStyle(col, THREE.LinearSRGBColorSpace), linewidth: lw, transparent: true, opacity: o, depthTest: depth, depthWrite: false }); m.resolution.copy(screenRes); const l = new Line2(geo, m); l.renderOrder = ord; l.frustumCulled = false; g.add(l); return m; };
-  const ms = [mk(color, w * 0.8, ghost, false, 3), mk(halo, w * 1.75, 0.9, true, 4), mk(color, w, 1, true, 5)], base = ms.map((m) => m.opacity); scene.add(g);
+  const ms = [mk(color, w * 0.8, ghost, false, 3), mk(halo, w * hw, ho, true, 4), mk(color, w, 1, true, 5)], base = ms.map((m) => m.opacity); scene.add(g);
   g.set = (k, a = 1) => { g.visible = k > 0.001 && a > 0.01; geo.instanceCount = Math.max(1, Math.round((T.n - 1) * clamp(k))); ms.forEach((m, i) => { m.opacity = base[i] * a; }); };
-  g.set(0); return g;
+  g.flat = (on) => ms.forEach((m, i) => { if (i) m.depthTest = !on; }); g.set(0); return g;
+}
+/** The map's own track: pale dashes on a dark edge (website/src/js/map/style.js, nz-tracks). [px] film pixels to a CSS pixel. */
+export function track(T, { px = 2, dash = 0.03 } = {}) {
+  const g = new THREE.Group(), pos = []; for (let i = 0; i < T.n; i++) { const p = T.pos(i / (T.n - 1), 0.022); pos.push(p.x, p.y, p.z); }
+  const geo = new LineGeometry(); geo.setPositions(pos); const probe = new Line2(geo); probe.computeLineDistances();
+  const mk = (col, w, o, dashed, ord) => { const m = new LineMaterial({ color: new THREE.Color().setStyle(col, THREE.LinearSRGBColorSpace), linewidth: w * px, transparent: true, opacity: o, depthWrite: false, dashed, dashSize: dash * 0.78, gapSize: dash * 0.22 }); m.resolution.copy(screenRes); const l = new Line2(geo, m); l.renderOrder = ord; l.frustumCulled = false; g.add(l); return m; };
+  const a = mk('rgb(15,30,31)', 3.5, 0.8, false, 3), b = mk('#f6db94', 1.6, 1, true, 4), c = mk('#f6db94', 1.6, 0, true, 4); scene.add(g);
+  /** [dist]: how far the camera is, km. The dashes keep their size on the screen, one set fading into the next. */
+  g.set = (al, dist) => { g.visible = al > 0.01; const e = Math.log2(Math.max(0.5, dist) / 4), n = Math.floor(e), f = clamp((e - n - 0.35) / 0.3); a.opacity = 0.8 * al; [[b, n, 1 - f], [c, n + 1, f]].forEach(([m, k, o]) => { m.dashScale = 2 ** -k; m.opacity = al * o; }); };
+  g.flat = (on) => [a, b, c].forEach((m) => { m.depthTest = !on; }); return g;
 }
 /** A sea of cloud: thins out where the land comes up through it. */
 export function clouds(R, y = 1.15) {
@@ -230,6 +243,24 @@ export function path(keys) {
     for (let c = 1; c < D; c++) { const m0 = slope(i, c) * h, m1 = slope(i + 1, c) * h, s2 = s * s, s3 = s2 * s; out.push((2 * s3 - 3 * s2 + 1) * a[c] + (s3 - 2 * s2 + s) * m0 + (3 * s2 - 2 * s3) * b[c] + (s3 - s2) * m1); }
     return out;
   };
+}
+/** The same keys as one glide: the whole move is averaged over [sigma] seconds, so speed and turning never jump. ends: held still outside them. */
+export function glide(keys, sigma = 0.55, hz = 60) {
+  const f = path(keys), t1 = keys.at(-1)[0], n = Math.ceil(t1 * hz) + 1, r = Math.ceil(sigma * 3 * hz), D = keys[0].length - 1, raw = []; for (let i = -r; i < n + r; i++) raw.push(f(clamp(i / hz, 0, t1)).slice(1));
+  const k = []; let s = 0; for (let j = -r; j <= r; j++) { const v = Math.exp(-0.5 * (j / hz / sigma) ** 2); k.push(v); s += v; }
+  const out = []; for (let i = 0; i < n; i++) { const o = new Array(D).fill(0); for (let j = 0; j <= 2 * r; j++) { const q = raw[i + j], w = k[j] / s; for (let c = 0; c < D; c++) o[c] += q[c] * w; } out.push(o); }
+  const at = (t) => { const x = clamp(t, 0, t1) * hz, i = Math.min(n - 2, Math.floor(x)), a = x - i; return [t, ...out[i].map((v, c) => lerp(v, out[i + 1][c], a))]; }; at.out = out; at.hz = hz; return at;
+}
+/** Where the camera stands for a key: [x, y, z]. */
+export const stand = ([, x, z, y, d, b, p]) => { const B = (b * Math.PI) / 180, Q = (Math.min(89.9, p) * Math.PI) / 180; return [x - Math.sin(B) * Math.cos(Q) * d, y + Math.sin(Q) * d, z + Math.cos(B) * Math.cos(Q) * d]; };
+/** A whole flight worked out beforehand: keys glided, the camera eased up and over any ground nearer than [clear] km, so nothing is corrected mid-shot. */
+export function fly(R, keys, { sigma = 0.6, clear = 0.35, rise = () => 1 } = {}) {
+  const at = glide(keys, sigma), n = at.out.length, hz = at.hz, need = new Float64Array(n), w = 0.35;
+  for (let i = 0; i < n; i++) { const o = at.out[i], q = Math.exp(o[3]), [cx, cy, cz] = stand([0, o[0], o[1], o[2], q, o[4], o[5]]); let g = -1e9; for (const [dx, dz] of [[0, 0], [w, 0], [-w, 0], [0, w], [0, -w]]) g = Math.max(g, R.ground(cx + dx, cz + dz) / 1000); need[i] = Math.max(0, g * rise(i / hz) + clear - cy); }
+  const m = Math.round(0.9 * hz), top = need.map((_, i) => { let v = 0; for (let j = Math.max(0, i - m); j <= Math.min(n - 1, i + m); j++) v = Math.max(v, need[j]); return v; }), s = 0.45 * hz, r = Math.ceil(s * 2.6), up = new Float64Array(n);
+  for (let i = 0; i < n; i++) { let a = 0, b = 0; for (let j = -r; j <= r; j++) { const k = Math.exp(-0.5 * (j / s) ** 2); a += k * top[clamp(i + j, 0, n - 1)]; b += k; } up[i] = a / b; }
+  const f = (t) => { const k = at(t), x = clamp(t, 0, keys.at(-1)[0]) * hz, i = Math.min(n - 2, Math.floor(x)); k[4] = Math.exp(k[4]); k.up = lerp(up[i], up[i + 1], x - i); return k; };
+  f.put = (k) => { const [cx, cy, cz] = stand(k); camera.position.set(cx, cy + k.up, cz); camera.up.set(0, 1, 0); camera.fov = k[7] || 42; camera.updateProjectionMatrix(); camera.lookAt(SHAPE.set(k[1], k[3], k[2])); camera.updateMatrixWorld(); }; return f;
 }
 /** bearing: the way the camera looks (0 north, 90 east). pitch: 90 straight down, 0 level. */
 export function look(R, k, t = 0, shake = 0.4) {
