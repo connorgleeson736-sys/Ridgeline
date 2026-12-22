@@ -1,7 +1,7 @@
 // "One flight": a single unbroken camera move over Mt Aspiring. No soundtrack.
 // The panels are the app's (ui.js); the route, tracks, huts and peaks are the website's (tools/site.py).
 import * as A from '../engine.js'; import * as U from '../ui.js';
-import { STYLES, draw } from '../strokes.js';
+import { STYLES, SOFT, draw } from '../strokes.js';
 const { P, el, show, lerp, clamp, W, H } = A;
 /** When the two huts are compared; that part is written from its own start. */
 const CB = 57.9, CMP = 10.15; // the comparison: when it starts, how long it takes
@@ -62,7 +62,7 @@ export const ready = (async () => {
   const PART = [[41.75, 44.95, LOW], [46.75, 50.05, MAX]], PICKED = 45.6, GET = 51.75, GO = [52, 52.35, 54.1], HOLD = 0.24, GAP = 0.34; // when each half is painted, Maximum chosen, Download pressed; preparing, downloading, done
   const mids = Array.from({ length: 181 }, (_, i) => along(i / 10, 0.8)), mid1 = (k) => { const f = clamp(k * 10, 0, 179.999), i = f | 0; return [0, 1].map((c) => lerp(mids[i][c], mids[i + 1][c], f - i)); };
   const beside = (k, side) => { const q = mid1(k), e = mid1(k + 0.6), f = mid1(k - 0.6), L = Math.hypot(e[0] - f[0], e[1] - f[1]) || 1, over = k > KM ? k - KM : k < 0 ? k : 0; return [q[0] - ((e[1] - f[1]) / L) * side + ((e[0] - f[0]) / L) * over, q[1] + ((e[0] - f[0]) / L) * side + ((e[1] - f[1]) / L) * over]; };
-  const style = new URLSearchParams(location.search).get('brush') || 'scrub', finger = PART.flatMap(([a, b, detail], j) => { const S = STYLES[style][j].map((q) => draw(q, beside)), all = S.reduce((v, q) => v + q.time, 0), room = b - a - HOLD * S.length - GAP * (S.length - 1); let at = a; return S.map(({ o, time, length }) => { const d = (room * time) / all, r = { a: at + HOLD, b: at + HOLD + d, down: at, o, detail, length }; at = r.b + GAP; return r; }); });
+  const style = new URLSearchParams(location.search).get('brush') || 'loose', finger = PART.flatMap(([a, b, detail], j) => { const S = STYLES[style][j].map((q) => draw(q, beside, SOFT[style])), all = S.reduce((v, q) => v + q.time, 0), room = b - a - HOLD * S.length - GAP * (S.length - 1); let at = a; return S.map(({ o, time, length }) => { const d = (room * time) / all, r = { a: at + HOLD, b: at + HOLD + d, down: at, o, detail, length }; at = r.b + GAP; return r; }); });
   const dabs = []; for (const { a, b, o, detail } of finger) o.forEach(([px, pz], i) => { const u = px / kmT + ox, v = pz / kmT + oy, r = BR / kmT, at = a - 0.02 + ((b - a) * i) / (o.length - 1); for (let p = Math.floor(u - r); p <= u + r; p++) for (let q = Math.floor(v - r); q <= v + r; q++) if (Math.hypot(p + 0.5 - u, q + 0.5 - v) <= r) dabs.push([p, q, at, detail]); });
   const cellsAt = (end) => { const m = new Map(); for (const [p, q, at, d] of dabs) if (at <= end) m.set(`${p},${q}`, d); return m; }, cells = cellsAt(1e9), shareOf = (d) => Math.round(([...cells.values()].filter((v) => v === d).length / cells.size) * 100);
   /** The size and files the app gives for these squares (PaintedArea.tilesOf, TileLoader.estimateTiles): LINZ photographs, labels, NZ Topo and heights, each square down to its own detail. */

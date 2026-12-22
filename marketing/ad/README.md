@@ -10,7 +10,7 @@ Five storylines for a video ad, as code: four under 35 seconds, and One flight a
 | `films/unfold.js` | The map stands up: a paper Topo50 sheet rises into the real Aoraki |
 | `films/kea.js` | Kea steal everything: the kea from the app icon takes the view, the route and the signal |
 
-`engine.js` is the shared 3D ground, camera, light, lines, phones and end card. It is the ad's own renderer, not the app's. `ui.js` rebuilds the app's bottom sheets from its Android source, in the app's units. `strokes.js` is how a finger paints: four ways to brush along a route (`?film=flight&brush=scrub`, `loops`, `upback` or `short`), at a hand's uneven speed. `sound.py` makes the other films' soundtracks from scratch.
+`engine.js` is the shared 3D ground, camera, light, lines, phones and end card. It is the ad's own renderer, not the app's. `ui.js` rebuilds the app's bottom sheets from its Android source, in the app's units. `strokes.js` is how a finger paints: six ways to brush along a route (`?film=flight&brush=loose`, the film's own, or `weave`, `scrub`, `loops`, `upback`, `short`), at a hand's uneven speed. `sound.py` makes the other films' soundtracks from scratch.
 
 ## Making a film
 
