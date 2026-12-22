@@ -1,39 +1,51 @@
-# Google Play: replaces one line (here: puts the original website line back) of the en-AU full description (the website line), leaving
-# the rest of the listing as it is. Opens an edit, patches the listing, commits.
+# Google Play: small changes to the en-AU store listing, leaving the rest as it is: one line of
+# the full description, the video link and the banner (docs/store/google-play/feature-graphic-1024x500.jpg).
+# If anything does not go as expected, nothing is committed.
 name: Play description line
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/youthful-hypatia-lrzouw]
-    paths: [.github/workflows/play-description.yml]
 permissions: {contents: read}
+concurrency: {group: play-upload, cancel-in-progress: false}
 jobs:
   edit:
     runs-on: ubuntu-latest
     env:
       PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
       PKG: nz.co.razorbackmaps
-      OLD: "Plan on the big screen at razorbackmaps.co.nz, then take it into the hills with the app."
-      NEW: "Explore the map free in your browser at razorbackmaps.co.nz."
+      LANG_TAG: en-AU
+      OLD: "• Your routes, recordings and location stay on your phone"
+      NEW: "• We never receive your routes, recordings or location"
+      VIDEO: "https://www.youtube.com/watch?v=H-InaDOE4Dc"
+      BANNER: docs/store/google-play/feature-graphic-1024x500.jpg
     steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: docs/store/google-play}
       - run: pip install -q google-auth requests
       - shell: python
         run: |
-          import json, os, requests
+          import hashlib, json, os, sys, requests
           from google.oauth2 import service_account
           from google.auth.transport.requests import Request
           creds = service_account.Credentials.from_service_account_info(json.loads(os.environ["PLAY_JSON"]), scopes=["https://www.googleapis.com/auth/androidpublisher"])
           creds.refresh(Request()); H = {"Authorization": f"Bearer {creds.token}"}
-          base = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{os.environ['PKG']}"
-          eid = requests.post(f"{base}/edits", headers=H).json()["id"]
-          done = False
-          for l in requests.get(f"{base}/edits/{eid}/listings", headers=H).json().get("listings", []):
-              d = l.get("fullDescription", "")
-              if os.environ["OLD"] in d:
-                  r = requests.patch(f"{base}/edits/{eid}/listings/{l['language']}", headers=H, json={"fullDescription": d.replace(os.environ["OLD"], os.environ["NEW"])})
-                  print(l["language"], "description:", r.status_code, r.text[:300] if r.status_code >= 300 else ""); done = done or r.status_code < 300
-              else: print(l["language"], "website line not found; left as it is")
-          if done:
-              r = requests.post(f"{base}/edits/{eid}:commit", headers=H); print("commit:", r.status_code, r.text[:400] if r.status_code >= 300 else "")
-              if r.status_code >= 300: raise SystemExit(1)
-          else: requests.delete(f"{base}/edits/{eid}", headers=H); print("nothing changed")
+          path = f"androidpublisher/v3/applications/{os.environ['PKG']}/edits"
+          api, up = f"https://androidpublisher.googleapis.com/{path}", f"https://androidpublisher.googleapis.com/upload/{path}"
+          def ok(r, what):
+              if not r.ok: sys.exit(f"{what}: HTTP {r.status_code} {r.text[:500]}")
+              print(f"{what}: HTTP {r.status_code}"); return r.json() if r.content else {}
+          lang, old, new, video = (os.environ[k] for k in ("LANG_TAG", "OLD", "NEW", "VIDEO"))
+          data = open(os.environ["BANNER"], "rb").read()
+          edit = ok(requests.post(api, headers=H), "open edit")["id"]; at = f"{api}/{edit}/listings/{lang}"
+          was = ok(requests.get(at, headers=H), "read listing"); d = was["fullDescription"]
+          if d.count(old) == 1: d = d.replace(old, new)
+          elif new not in d: sys.exit("the line to change is not in the description; nothing changed")
+          ok(requests.patch(at, headers=H, json={"fullDescription": d, "video": video}), "description and video")
+          ok(requests.delete(f"{at}/featureGraphic", headers=H), "clear the old banner")
+          ok(requests.post(f"{up}/{edit}/listings/{lang}/featureGraphic?uploadType=media", headers={**H, "Content-Type": "image/jpeg"}, data=data, timeout=120), "banner")
+          now = ok(requests.get(at, headers=H), "read back")
+          got = [i.get("sha256") for i in ok(requests.get(f"{at}/featureGraphic", headers=H), "read banner").get("images", [])]
+          shots = len(ok(requests.get(f"{at}/phoneScreenshots", headers=H), "read pictures").get("images", []))
+          if now["fullDescription"].strip() != d.strip() or got != [hashlib.sha256(data).hexdigest()] or any(now.get(k) != was.get(k) for k in ("title", "shortDescription")):
+              sys.exit("read back differs; not committed")
+          ok(requests.post(f"{api}/{edit}:commit", headers=H), "commit")
+          print("title:", now["title"], "| video:", now.get("video"), "| phone pictures:", shots, "| new line in:", new in now["fullDescription"])
