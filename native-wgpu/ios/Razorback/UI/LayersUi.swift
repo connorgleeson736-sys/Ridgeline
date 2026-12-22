@@ -110,13 +110,15 @@ final class LayersUi {
         row.pin(line, top: 0, leading: 0, bottom: 0, trailing: 0)
         parent.addArrangedSubview(row)
     }
+    /// A slider's number ends where the tick boxes do, clear of the scroll bar.
+    private static let VALUE_END: CGFloat = 14
     private func slider(_ parent: UIStackView, _ label: String, _ max: Int, _ value: Int, release: Bool = false, _ format: @escaping (Int) -> String = { String($0) }, _ change: @escaping (Int) -> Void) {
         let row = NativeUi.row()
         let name = NativeUi.text(label, 14); name.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let shown = NativeUi.text(format(value), 14)
         shown.setContentHuggingPriority(.required, for: .horizontal); shown.textAlignment = .right
         row.addArrangedSubview(name); row.addArrangedSubview(shown)
-        let wrap = UIView(); wrap.pin(row, top: 10, leading: 0, bottom: 0, trailing: 0)
+        let wrap = UIView(); wrap.pin(row, top: 10, leading: 0, bottom: 0, trailing: LayersUi.VALUE_END)
         parent.addArrangedSubview(wrap)
         let bar = StepSlider(max, value) { v, done in shown.text = format(v); if !release || done { change(v) } }
         bar.accessibilityLabel = label
@@ -189,7 +191,7 @@ final class LayersUi {
         let value = NativeUi.text(shown(current, !state.topoSwitch.isFinite), 14)
         value.setContentHuggingPriority(.required, for: .horizontal); value.textAlignment = .right
         row.addArrangedSubview(name); row.addArrangedSubview(value)
-        let wrap = UIView(); wrap.pin(row, top: 12, leading: 0, bottom: 0, trailing: 0); parent.addArrangedSubview(wrap)
+        let wrap = UIView(); wrap.pin(row, top: 12, leading: 0, bottom: 0, trailing: LayersUi.VALUE_END); parent.addArrangedSubview(wrap)
         let start = Int(((current.coerceIn(TopoLayers.MIN_SWITCH, TopoLayers.MAX_SWITCH) - TopoLayers.MIN_SWITCH) * 2).rounded())
         let bar = StepSlider(steps, start) { [weak self] v, done in
             value.text = shown(at(v), false)

@@ -75,7 +75,7 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         val auto=TopoLayers.defaultSwitch(density)
         fun shown(v:Float,isAuto:Boolean)=String.format(java.util.Locale.ROOT,"%.1f",v)+if(isAuto)" (LINZ)" else ""
         val current=if(state.topoSwitch.isFinite())state.topoSwitch else auto
-        val row=LinearLayout(activity).apply{setPadding(0,dp(12),0,0)}
+        val row=LinearLayout(activity).apply{setPadding(0,dp(12),dp(VALUE_END),0)}
         val value=NativeUi.text(activity,shown(current,!state.topoSwitch.isFinite()),14f)
         row.addView(NativeUi.text(activity,"Topo50 from zoom",14f),LinearLayout.LayoutParams(0,-2,1f));row.addView(value);parent.addView(row)
         val steps=((TopoLayers.MAX_SWITCH-TopoLayers.MIN_SWITCH)*2).toInt()
@@ -94,8 +94,10 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
             paintFlags=paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG;setTextColor(if(NativeUi.dark)Color.rgb(126,196,146)else Color.rgb(58,110,76));minHeight=dp(40);gravity=Gravity.CENTER_VERTICAL;isClickable=true
             setOnClickListener{settings.change{it.copy(topoSwitch=Float.NaN)};render()}})
     }
+    /** A slider's number ends where the tick boxes do, clear of the scroll bar (dp). */
+    private val VALUE_END=7
     private fun slider(parent:LinearLayout,label:String,max:Int,value:Int,format:(Int)->String={it.toString()},change:(Int)->Unit){
-        val row=LinearLayout(activity).apply{setPadding(0,dp(10),0,0)};val shown=NativeUi.text(activity,format(value),14f)
+        val row=LinearLayout(activity).apply{setPadding(0,dp(10),dp(VALUE_END),0)};val shown=NativeUi.text(activity,format(value),14f)
         row.addView(NativeUi.text(activity,label,14f),LinearLayout.LayoutParams(0,-2,1f));row.addView(shown);parent.addView(row)
         parent.addView(SeekBar(activity).apply{this.max=max;progress=value;contentDescription=label
             progressTintList=android.content.res.ColorStateList.valueOf(NativeUi.ink);thumbTintList=progressTintList

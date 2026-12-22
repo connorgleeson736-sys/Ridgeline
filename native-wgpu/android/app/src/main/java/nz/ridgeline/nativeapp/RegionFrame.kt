@@ -41,7 +41,7 @@ internal class RegionFrame(context:Context):View(context){
     /** The map behind the status bar, above this view: shaded with the rest. */
     var above=0f
     /** Kept clear at the top: the 2D/3D switch and compass, which a corner handle would cover. */
-    private val top get()=min(52*dp,usable*.2f)
+    private val top get()=max(usable*.2f,min(52*dp,usable-170*dp))
     private val usable get()=max(60f,height-bottomInset.toFloat())
     fun page(size:String,landscape:Boolean){
         val room=(usable-top).toDouble();val b=pageFrame(size,landscape,width.toDouble(),room)
@@ -67,7 +67,7 @@ internal class RegionFrame(context:Context):View(context){
     }
     /** Custom size: keep the current frame, corners now resize it freely. */
     fun custom(){aspect=0.0;clampToUsable();invalidate();onChange()}
-    private fun clampToUsable(){if(height<=0)return;val limit=min(.94,usable/height.toDouble());if(box[3]>limit){val shift=box[3]-limit;box[3]=limit;box[1]=max(.06,box[1]-shift)}}
+    private fun clampToUsable(){if(height<=0)return;val limit=min(.94,usable/height.toDouble());if(box[3]>limit){val shift=box[3]-limit;box[3]=limit;box[1]=max(top/height.toDouble(),box[1]-shift)}}
     /** Screen corners in pixels: left, top, right, bottom. */
     fun corners()=floatArrayOf((box[0]*width).toFloat(),(box[1]*height).toFloat(),(box[2]*width).toFloat(),(box[3]*height).toFloat())
     override fun onSizeChanged(w:Int,h:Int,ow:Int,oh:Int){if(ow==0||oh==0)return;val cx=(box[0]+box[2])/2;val cy=(box[1]+box[3])/2;val fw=(box[2]-box[0])*ow;val fh=(box[3]-box[1])*oh
@@ -93,7 +93,7 @@ internal class RegionFrame(context:Context):View(context){
         val w=width.toDouble();val h=height.toDouble();val right=index==1||index==2;val lower=index<2
         val ax=box[if(right)0 else 2]*w;val ay=box[if(lower)1 else 3]*h
         var fw=max(64*dp.toDouble(),abs(x-ax));if(aspect>0)fw=max(fw,abs(y-ay)*aspect)
-        val maxW=if(right)w*.96-ax else ax-w*.04;val maxH=if(lower)min(h*.94,usable.toDouble())-ay else ay-h*.06
+        val maxW=if(right)w*.96-ax else ax-w*.04;val maxH=if(lower)min(h*.94,usable.toDouble())-ay else ay-max(h*.06,top.toDouble())
         fw=min(fw,maxW);var fh=if(aspect>0)fw/aspect else max(64*dp.toDouble(),abs(y-ay));if(fh>maxH){fh=maxH;if(aspect>0)fw=fh*aspect}
         if(right)box[2]=(ax+fw)/w else box[0]=(ax-fw)/w
         if(lower)box[3]=(ay+fh)/h else box[1]=(ay-fh)/h
