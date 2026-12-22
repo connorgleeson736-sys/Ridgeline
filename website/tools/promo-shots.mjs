@@ -13,8 +13,10 @@ const { chromium } = require('playwright');
 const out = process.argv[2] || 'promo';
 const only = process.argv.slice(3);
 const SITE = process.env.SITE || 'http://localhost:8137';
-// DSF=1 for quick framing previews.
-const DSF = +(process.env.DSF || 2);
+// DSF=1 for quick framing previews. HEIGHT=860: the phone scenes at another height (Google
+// Play's 1080 x 2160 is 430 x 860 at DSF 2.51163). Phone scenes show the panels as the apps'
+// (Roboto, the apps' route buttons and chart shade).
+const DSF = +(process.env.DSF || 2), HEIGHT = +(process.env.HEIGHT || 0);
 const DEFAULTS = { base: 'aerial', natural: true, threeD: true, relief: 1, names: true, peaks: true, roads: true, tracks: true, huts: true, contours: false, hunting: false, teAraroa: true };
 
 // view: zoom/lat/lng/bearing/pitch. phone: 430x932 (a large phone), desktop: 1600x900.
@@ -139,6 +141,21 @@ const OPTIONS = {
 };
 for (const [name, opts] of Object.entries(OPTIONS)) for (const [k, o] of Object.entries(opts)) SCENES[`${name}~${k}`] = { ...SCENES[name], ...o };
 
+// ---- The website's own panels, dressed as the apps' (NativeUi, NativeSheet, PlannerUi) ----
+const font = (w, f) => `@font-face{font-family:Roboto;font-weight:${w};src:url(data:font/ttf;base64,${readFileSync(new URL(`../../native-wgpu/ios/Razorback/Fonts/Roboto-${f}.ttf`, import.meta.url)).toString('base64')})}`;
+const APP_CSS = `${font(400, 'Regular')}${font(500, 'Medium')}${font(700, 'Bold')}
+  body,button,input,.sheet,.sheet *{font-family:Roboto,system-ui,sans-serif!important}
+  .route-tools .btn{font-weight:500!important}.app-cta{display:none!important}`;
+/** The route sheet's buttons as the apps': Edit, Compare, + Waypoint, Export GPX. */
+const appPanel = (page, compact) => page.evaluate(async (compact) => {
+  await Promise.all([400, 500, 700].map((w) => document.fonts.load(`${w} 14px Roboto`)));
+  const tools = document.querySelector('.route-tools');
+  if (tools) tools.replaceChildren(...['Edit', 'Compare', '+ Waypoint', 'Export GPX'].map((t) => { const b = document.createElement('button'); b.className = 'btn'; b.textContent = t; return b; }));
+  // The apps' compact stop shows the stats and the buttons whole.
+  if (compact) document.head.insertAdjacentHTML('beforeend', '<style>.sheet[data-size="compact"]{height:160px!important;transition:none!important}</style>');
+  dispatchEvent(new Event('resize'));
+}, compact);
+
 // ---- The app's offline Paint tab, drawn over the map (as OfflineUi.kt and PaintedArea.kt) ----
 const PANEL_CSS = `
       .op{position:fixed;left:0;right:0;bottom:0;z-index:50;background:#fbfaf5;border-radius:20px 20px 0 0;box-shadow:0 -4px 18px rgba(0,0,0,.25);padding:8px 12px 14px 16px;font:14px/1.3 Inter,system-ui,sans-serif;color:#1d2a24}
@@ -153,7 +170,7 @@ const PANEL_CSS = `
       `;
 // The Paint page's look (NativeUi's light colours: paper, ink, muted, line, chip).
 const PAINT_CSS = `
-      .pp{position:fixed;left:0;right:0;bottom:0;z-index:50;background:#fafafa;border-radius:20px 20px 0 0;box-shadow:0 -4px 18px rgba(0,0,0,.22);padding:0 0 12px;font:14px/1.25 Inter,Roboto,system-ui,sans-serif;color:#22252a}
+      .pp{position:fixed;left:0;right:0;bottom:0;z-index:50;background:#fafafa;border-radius:20px 20px 0 0;box-shadow:0 -4px 18px rgba(0,0,0,.22);padding:0 0 12px;font:14px/1.25 Roboto,system-ui,sans-serif;color:#22252a}
       .pp .grip{position:relative;height:28px}.pp .grip i{position:absolute;left:50%;top:12px;width:32px;height:4px;margin-left:-16px;border-radius:3px;background:#8d9198}
       .pp .grip b{position:absolute;right:0;top:0;width:46px;height:28px;display:flex;align-items:center;justify-content:center;font-size:21px;font-weight:400}
       .pp .seg{display:flex;background:#eceef1;border-radius:11px;padding:3px}.pp .seg span{flex:1;height:34px;display:flex;align-items:center;justify-content:center;font-size:13px;border-radius:8px}
@@ -162,17 +179,17 @@ const PAINT_CSS = `
       .pp .mini{width:118px;border-radius:9px}.pp .mini span{height:24px;font-size:12px}
       .pp .cards{display:flex;gap:6px}.pp .card{flex:1;display:flex;flex-direction:column;align-items:center;padding:9px 2px 8px;background:#fff;border:1.5px solid #d8dbe0;border-radius:11px;font-size:11.5px}
       .pp .card i{width:16px;height:16px;border-radius:50%;margin-bottom:4px}.pp .card.on{border:2.5px solid #22252a;padding:8px 1px 7px;font-weight:700}
-      .pp .tools{display:flex;gap:6px;margin-top:6px}.pp .btn{flex:1;height:40px;display:flex;align-items:center;justify-content:center;gap:5px;background:#fff;border:1px solid #d8dbe0;border-radius:7px;font-size:13px}
-      .pp .name{margin-top:2px;padding:13px 2px 9px;border-bottom:1.5px solid #8d9198;font-size:14px}
+      .pp .tools{display:flex;gap:6px;margin-top:6px}.pp .btn{flex:1;height:40px;display:flex;align-items:center;justify-content:center;gap:5px;background:#fff;border:1px solid #d8dbe0;border-radius:7px;font-size:13px;font-weight:500}
+      .pp .name{margin-top:2px;padding:13px 2px 9px;border-bottom:1px solid #d8dbe0;font-size:14px}
       .pp .foot{display:flex;align-items:center;margin-top:8px}.pp .info{flex:1;font-size:12.5px;color:#22252a;line-height:1.35}.pp .info b{font-size:14.75px}
       .pp .info em{display:inline-flex;width:13px;height:13px;margin-left:7px;border:1.3px solid #62676f;border-radius:50%;color:#62676f;font:italic 700 9px/13px Georgia,serif;justify-content:center;vertical-align:1px}
-      .pp .sd{flex:0 0 96px;height:46px;margin-left:8px;border-radius:7px;background:#fff;border:1px solid #d8dbe0;box-sizing:border-box;font-size:13px;display:flex;align-items:center;justify-content:center}
+      .pp .sd{flex:0 0 96px;height:46px;margin-left:8px;border-radius:7px;background:#fff;border:1px solid #d8dbe0;box-sizing:border-box;font-size:13px;font-weight:500;display:flex;align-items:center;justify-content:center}
       .pp .dl{flex:0 0 104px;height:46px;margin-left:8px;border-radius:7px;background:#22252a;color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center}`;
 const REGION_CSS = `
       .pp .set{display:flex;align-items:center;min-height:43px;border-bottom:1px solid #e3e5e8;font-size:15px}.pp .set>div{flex:1}.pp .set small{display:block;font-size:11.5px;color:#62676f;margin-top:1px}
       .pp .set em{font-style:normal;color:#62676f}.pp .set em i{font-style:normal;font-size:12px;margin-left:2px}.pp .set strong{font-weight:400;flex:2}
       .pp .sw{width:38px;height:18px;border-radius:9px;background:#d6d8dc;position:relative;margin-right:4px}.pp .sw i{position:absolute;top:-3px;left:-2px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
-      .pp .sw.on{background:#f3a99c}.pp .sw.on i{left:auto;right:-2px;background:#e0503a}
+      .pp .sw.on{background:#f3b6b0}.pp .sw.on i{left:auto;right:-2px;background:#e03e2d}
       .pp .foot .pdf{flex:0 0 104px}
       .rgf i{position:fixed;z-index:40;background:rgba(16,40,35,.27)}.rgf b{position:fixed;z-index:41;box-sizing:border-box;border:2.5px solid #fff;box-shadow:0 0 0 1.5px rgba(18,32,35,.6),inset 0 0 0 1.5px rgba(18,32,35,.6)}
       .rgf u{position:fixed;z-index:42;width:18px;height:18px;border-radius:50%;background:#fff;box-sizing:border-box;border:2px solid #1d2a24}`;
@@ -356,15 +373,23 @@ mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 for (const [name, scene] of Object.entries(SCENES)) {
   if (only.length && !only.includes(name)) continue;
-  const [w, h] = scene.size;
+  const w = scene.size[0], h = w < 800 && HEIGHT ? HEIGHT : scene.size[1];
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: DSF, isMobile: w < 800, hasTouch: w < 800 });
-  await ctx.addInitScript((s) => { localStorage.setItem('bushline.settings', JSON.stringify(s)); localStorage.removeItem('bushline.view'); }, { ...DEFAULTS, ...scene.settings });
+  await ctx.addInitScript((s) => { localStorage.setItem('bushline.settings', JSON.stringify(s)); localStorage.setItem('bushline.taDefaultOff', '1'); localStorage.removeItem('bushline.view'); }, { ...DEFAULTS, ...scene.settings });
   const page = await ctx.newPage();
+  if (w < 800) {
+    // The apps' charts: a paler fill under the line.
+    await page.addInitScript(() => {
+      const d = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'fillStyle');
+      Object.defineProperty(CanvasRenderingContext2D.prototype, 'fillStyle', { ...d, set(v) { d.set.call(this, v === 'rgba(224,62,45,0.133)' ? 'rgb(248,233,226)' : v); } });
+    });
+  }
   // A local copy has no alert relay: no alerts (not "couldn't load") in the pictures.
   if (/localhost/.test(SITE)) await page.route(/\/api\/(doc-alerts|te-araroa\/alerts)\//, (r) => r.fulfill({ contentType: 'application/json', body: '{"alerts":[]}' }));
   page.on('pageerror', (e) => console.error(name, 'page error', String(e)));
   const t0 = Date.now();
   await page.goto(`${SITE}/?promo#${scene.view}`, { waitUntil: 'load' });
+  if (w < 800) await page.addStyleTag({ content: APP_CSS });
   await ready(page);
   let gpx = null, line = null;
   const walkGuid = scene.routeWalk?.[0] || (scene.open?.[0] === 'walk' && scene.waypoints ? scene.open[1] : null);
@@ -429,6 +454,7 @@ for (const [name, scene] of Object.entries(SCENES)) {
     await page.evaluate((v) => window.bushlinePromo.view(v), scene.after);
     await ready(page);
   }
+  if (w < 800) await appPanel(page, scene.sheet === 'compact');
   // [hideSheet]: the map alone (the panel's line stays lit).
   if (scene.hideSheet) await page.evaluate(() => { document.getElementById('sheet').style.visibility = 'hidden'; });
   const ok = await ready(page, 4000);
