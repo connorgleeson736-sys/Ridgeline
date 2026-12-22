@@ -519,10 +519,6 @@ enum PageFrame {
     /// Paper sizes in millimetres, as the Capacitor app (in order).
     static let PAPER: [(String, (Double, Double))] = [("A5", (148.0, 210.0)), ("A4", (210.0, 297.0)), ("A3", (297.0, 420.0)), ("Letter", (215.9, 279.4)), ("Legal", (215.9, 355.6))]
     static func paper(_ size: String) -> (Double, Double) { PAPER.first { $0.0 == size }?.1 ?? (210.0, 297.0) }
-    /// How much of the map's top the frame leaves clear: the status bar ([safe]) and the 2D/3D
-    /// switch's row under it, which covered a corner handle. With little map showing ([usable],
-    /// the keyboard up) the frame has what there is.
-    static func clearTop(_ safe: Double, _ usable: Double) -> Double { max(usable * 0.2, min(safe + 52, usable - 170)) }
     /// The page's shape (the PDF map fills the page), 84% of the available space.
     /// Fractions [left, top, right, bottom].
     static func pageFrame(_ size: String, _ landscape: Bool, _ width: Double, _ height: Double) -> [Double] {

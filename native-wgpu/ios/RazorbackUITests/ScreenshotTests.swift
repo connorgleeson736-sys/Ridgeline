@@ -64,6 +64,9 @@ final class ScreenshotTests: XCTestCase {
         map.pinch(withScale: 2.5, velocity: 2)
         sleep(12)
         keep("04-after-zoom", app)
+        // The compass: north up, straight down, tilted again.
+        let compass = element(app, "BEGINSWITH", "Compass")
+        for shot in ["04b-compass-north", "04c-compass-down", "04d-compass-tilted"] { compass.tap(); sleep(4); keep(shot, app) }
         // The layers panel opens in front of everything; Advanced; a tap outside closes it.
         app.buttons["Map layers"].tap()
         sleep(2)

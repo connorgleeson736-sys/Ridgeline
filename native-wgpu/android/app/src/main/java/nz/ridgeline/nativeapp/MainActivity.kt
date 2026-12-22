@@ -313,7 +313,7 @@ class MainActivity:Activity(){
         planner.onDrawing={drawing->drawingNote.visibility=if(drawing)View.VISIBLE else View.GONE
             // Its tip goes once it has been done, or the drawing is over.
             if(!drawing||planner.controller.state.points.isNotEmpty())Tips.hide(Tips.ROUTE)}
-        // Capacitor layout: kea launcher and locate (top left), 2D/3D switch,
+        // Capacitor layout: kea launcher and locate (top left),
         // compass and layers (top right). No zoom buttons: pinch and double-tap zoom.
         val launcher=MapControls.logo(this){layersUi.dismiss();planner.showRoutes()}
         mapHost.addView(launcher,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(10)})
@@ -322,10 +322,7 @@ class MainActivity:Activity(){
         field.onSprites={mapLayers.sprites("field",it)}
         // While a track records: a chip under Locate (time and distance) that opens its bar.
         mapHost.addView(field.recordChip,FrameLayout.LayoutParams(-2,dp(36),Gravity.TOP or Gravity.START).apply{marginStart=dp(10);topMargin=dp(118)})
-        val perspective=MapControls.Perspective(this){enabled->loader.mapSettings.change{it.copy(threeD=enabled,base=if(enabled&&it.base==MapSettings.Base.TOPO)it.lastPhoto else it.base)}}
-        perspective.set(loader.mapSettings.state.threeD)
-        mapHost.addView(perspective,FrameLayout.LayoutParams(-2,dp(34),Gravity.TOP or Gravity.END).apply{marginEnd=dp(54);topMargin=dp(10)})
-        val compass=MapControls.Compass(this){terrain.northUp()}
+        val compass=MapControls.Compass(this){terrain.compass(loader.mapSettings.state.threeD)}
         mapHost.addView(compass,FrameLayout.LayoutParams(dp(34),dp(34),Gravity.TOP or Gravity.END).apply{marginEnd=dp(10);topMargin=dp(10)})
         mapHost.addView(MapControls.iconButton(this,MapControls.LayersIcon(this),"Map layers"){planner.dismissDrawer();layersUi.show()},FrameLayout.LayoutParams(dp(34),dp(34),Gravity.TOP or Gravity.END).apply{marginEnd=dp(10);topMargin=dp(52)})
         // Compare: the elevation of tracks, walks and routes on one scale (Compare.kt); its map
@@ -429,7 +426,7 @@ class MainActivity:Activity(){
         }
         updateChrome()
         terrain.onCamera={updateChrome();location.camera();loader.cameraChanged();mapLayers.refresh();planner.cameraChanged()}
-        loader.mapSettings.onChange={before,after->perspective.set(after.threeD);field.showWaypoints=after.waypoints;terrain.maxZoom=if(after.base==MapSettings.Base.TOPO)16.0 else 19.0;if(before.threeD!=after.threeD)terrain.dimension(after.threeD);loader.changeMapStyle(before,after);mapLayers.refresh()}
+        loader.mapSettings.onChange={before,after->field.showWaypoints=after.waypoints;terrain.maxZoom=if(after.base==MapSettings.Base.TOPO)16.0 else 19.0;if(before.threeD!=after.threeD)terrain.dimension(after.threeD);loader.changeMapStyle(before,after);mapLayers.refresh()}
         loader.externalDiagnostics={mapLayers.snapshot()}
         if(!loader.mapSettings.state.threeD)terrain.dimension(false)
         if(loader.mapSettings.state.base==MapSettings.Base.TOPO)terrain.maxZoom=16.0

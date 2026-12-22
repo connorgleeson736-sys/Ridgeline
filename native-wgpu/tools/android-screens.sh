@@ -47,6 +47,8 @@ adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity"
 for t in 2 5 10 20; do sleep 2; adb shell pidof "$PKG" >/dev/null && echo "running after ~${t}s" || { echo "::error::the app is not running"; echo "The app is not running after launch" >> "$OUT/../failed.txt"; break; }; done
 sleep 20; shot 01-map-20s
 want first && { sleep 25; shot 02-map-45s; }
+# basemap NAME: chooses it in the layers panel, and closes the panel.
+basemap(){ tapon eq "Map layers" && { sleep 2; tapon eq "$1"; sleep 1; adb shell input tap $(at 20 50); sleep 1; }; }
 # "[screens: video]" only (never by default): a screen recording for Google Play's
 # FOREGROUND_SERVICE_LOCATION declaration. Start a recording, walk (emulator GPS), see the
 # notification, leave the app while it keeps recording, come back, stop and save.
@@ -56,8 +58,8 @@ if [[ " ${SCREENS:-} " == *" video "* ]]; then
   # about 12 m a second once recording starts, so the recorded line shows at this zoom.
   fix(){ adb emu geo fix $(python3 -c "import math;i=$1;print(round(170.10+i*0.00012+0.0002*math.sin(i/12),6), round(-43.72-i*0.00006+0.0001*math.cos(i/15),6), 900+i)") >/dev/null 2>&1; }
   ( i=0; while [ ! -f "$OUT/.walk-stop" ]; do fix $i; [ -f "$OUT/.walk-go" ] && i=$((i+1)); sleep 1; done ) & WALK=$!
-  # 2D: the emulator's software GPU hides map lines under 3D terrain (real phones draw them).
-  sleep 30; adb shell input tap $(at 71 6); sleep 5; adb shell input tap $(at 8 12); sleep 75        # follow the walker; let the tiles finish
+  # NZ Topo, flat: the emulator's software GPU hides map lines under 3D terrain (real phones draw them).
+  sleep 30; basemap "NZ Topo · 2D"; sleep 5; adb shell input tap $(at 8 12); sleep 75        # follow the walker; let the tiles finish
   adb shell rm -f /sdcard/fgs.mp4
   adb shell screenrecord --size 1080x2348 --bit-rate 8000000 --time-limit 150 /sdcard/fgs.mp4 & REC=$!
   sleep 2; adb shell pidof screenrecord >/dev/null || { adb shell screenrecord --size 736x1600 --bit-rate 8000000 --time-limit 150 /sdcard/fgs.mp4 & REC=$!; }
@@ -78,15 +80,15 @@ if [[ " ${SCREENS:-} " == *" video "* ]]; then
   tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 2; shot video-routes-list; }
   adb pull /sdcard/fgs.mp4 "$OUT/foreground-service-location.mp4" && echo "video saved"
 fi
-# "[screens: lines]" only: are lines drawn on the map (ruler, recording), in 2D and 3D?
+# "[screens: lines]" only: are lines drawn on the map (ruler, recording), flat (NZ Topo) and in 3D?
 if [[ " ${SCREENS:-} " == *" lines "* ]]; then
   adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null; adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null
   tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
   if tapon eq "Measure distance and bearing"; then sleep 1
     adb shell input tap $(at 40 45); sleep 2; adb shell input tap $(at 60 50); sleep 2; adb shell input tap $(at 50 65); sleep 8
     shot lines-ruler-3d
-    adb shell input tap $(at 71 6); sleep 10; shot lines-ruler-2d
-    adb shell input tap $(at 81 6); sleep 10; shot lines-ruler-3d-again
+    basemap "NZ Topo · 2D"; sleep 10; shot lines-ruler-2d
+    basemap "LINZ aerial"; sleep 10; shot lines-ruler-3d-again
     tapon eq "×"; sleep 2
   fi
   for i in $(seq 1 30); do adb emu geo fix 170.10 -43.72 900 >/dev/null 2>&1; sleep 2; done
@@ -95,10 +97,12 @@ if [[ " ${SCREENS:-} " == *" lines "* ]]; then
   if tapon eq "Record a GPS track"; then sleep 2; tapon eq "Not now"; sleep 2
     for i in $(seq 1 40); do adb emu geo fix $(python3 -c "i=$i;print(round(170.10+i*0.0003,6), round(-43.72-i*0.0002,6), 900+i)") >/dev/null 2>&1; sleep 1; done
     sleep 3; shot lines-recording-3d
-    adb shell input tap $(at 71 6); sleep 10; shot lines-recording-2d
+    basemap "NZ Topo · 2D"; sleep 10; shot lines-recording-2d
   fi
 fi
 if want first; then
+# The compass: north up (it is already), straight down, tilted again.
+for s in down tilted; do tapon starts "Compass" && { sleep 4; shot "04-compass-$s"; }; done
 # The layers panel; Advanced; a tap outside closes it.
 tapon eq "Map layers" && { sleep 2; shot 05-layers; tapon eq "Advanced" && { sleep 1; shot 06-layers-advanced; adb shell input swipe $(at 70 62) $(at 70 20) 500; sleep 1; shot 06b-layers-saving; }; adb shell input tap $(at 20 50); sleep 2; shot 07-layers-closed; }
 adb shell input tap $(at 50 45); sleep 10; shot 08-map-tap

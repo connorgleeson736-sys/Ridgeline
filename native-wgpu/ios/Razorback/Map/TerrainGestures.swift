@@ -246,14 +246,14 @@ final class TerrainGestures {
     private func startCoast(_ c: GestureMotion.Coast, inertia: Bool) {
         coast = (CACurrentMediaTime(), c, touchX, touchY, touchZoom, touchBearing, touchPitch, inertia ? (0, 0, 0.3, 1) : (0.25, 0.1, 0.25, 1))
     }
-    /// Zoom (and turn) to [zoom] about a point, over 300 ms (Android's easeControls).
-    func ease(zoom: Double, bearing: Float? = nil, _ x: Double, _ y: Double) {
+    /// Zoom (and turn and tilt) to [zoom] about a point, over 300 ms (Android's easeControls).
+    func ease(zoom: Double, bearing: Float? = nil, pitch: Float? = nil, _ x: Double, _ y: Double) {
         let pose = view.pose
-        if zoom == pose.zoom && (bearing ?? pose.bearing) == pose.bearing { return }
+        if zoom == pose.zoom && (bearing ?? pose.bearing) == pose.bearing && (pitch ?? pose.pitch) == pose.pitch { return }
         begin(x, y)
-        startCoast(GestureMotion.Coast(duration: 300, x: 0, y: 0, zoom: zoom - pose.zoom, bearing: Double((bearing ?? pose.bearing) - pose.bearing), pitch: 0), inertia: false)
+        startCoast(GestureMotion.Coast(duration: 300, x: 0, y: 0, zoom: zoom - pose.zoom, bearing: Double((bearing ?? pose.bearing) - pose.bearing), pitch: Double((pitch ?? pose.pitch) - pose.pitch)), inertia: false)
     }
-    /// The tilt set from outside (2D/3D) while a coast or ease runs keeps: the coast held
+    /// The tilt set from outside (flat or tilted) while a coast or ease runs keeps: the coast held
     /// the tilt it started with, so going 2D just as the map turned north (the Region tab,
     /// a page's download frame) was undone and the map stayed tilted.
     func tiltChanged(_ pitch: Float) {

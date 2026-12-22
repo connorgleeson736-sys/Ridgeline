@@ -79,8 +79,6 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     private var editing:Editing?=null
     private var topoTab=false
-    /** Map style before the Topo tab switched to NZ Topo in 2D; restored after. */
-    private var styleBefore:MapSettings.State?=null
     private fun row(vararg views:View)=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;views.forEachIndexed{i,v->addView(v,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(8)})}}
     private fun toggle(label:String,body:View):TextView{
         val header=TextView(activity).apply{text="$label ▸";textSize=13f;setTextColor(NativeUi.ink);setPadding(0,dp(8),0,dp(6));isClickable=true;background=NativeUi.pressable(activity,null)}
@@ -225,7 +223,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         tintSource=null;root.removeCallbacks(tintWatch)
         showStatusChip()
     }
-    private fun restoreStyle(){styleBefore?.let{before->styleBefore=null;loader.mapSettings.change{it.copy(threeD=before.threeD)}}}
+    private fun restoreStyle(){loader.mapSettings.flat(false)}
     private fun removeFrame(){frame?.let{root.removeView(it)};frame=null;frameCover=null}
     /** The bar's height the Region frame was last fitted above (null until it is placed). */
     private var frameCover:Int?=null
@@ -826,7 +824,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     private fun detach(v:View){(v.parent as? ViewGroup)?.removeView(v)}
     /** "Hold, then drag to paint": shown over the map when the Paint tab opens, below the
-     * map's buttons (clear of 2D/3D and layers), in the light or dark theme, until the first
+     * map's buttons (clear of the compass and layers), in the light or dark theme, until the first
      * stroke (or a tap on it). */
     private var paintHintView:View?=null
     private val hidePaintHint=Runnable{paintHintView?.let{v->paintHintView=null;v.animate().alpha(0f).setDuration(250).withEndAction{detach(v)}.start()}}
@@ -1442,8 +1440,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun openTopo(pane:LinearLayout){
         pane.removeAllViews()
         val state=loader.mapSettings.state
-        if(styleBefore==null&&state.threeD)styleBefore=state
-        if(state.threeD)loader.mapSettings.change{it.copy(threeD=false)}
+        loader.mapSettings.flat(true)
         if(!returning)terrain.northUp()
         terrain.coverage(null,null)
         val overlay=RegionFrame(activity).apply{above=terrain.topExtra.toFloat()};frame=overlay

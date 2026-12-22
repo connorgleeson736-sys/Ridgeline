@@ -2,7 +2,7 @@ import UIKit
 
 /// The main screen (MainActivity): the map within the safe area on the app's paper
 /// background, with Android's chrome in the same places and sizes: the kea launcher and
-/// locate button (top left), 2D/3D switch, compass and layers (top right), status notes
+/// locate button (top left), compass and layers (top right), status notes
 /// (top centre), scale bar (bottom left) and the "i" credits (bottom right).
 final class MapViewController: UIViewController {
     /// The bundled data: Android's assets folder, copied into the app as "assets".
@@ -12,7 +12,6 @@ final class MapViewController: UIViewController {
     private var location: LocationUi!
     private let scale = MapControls.Scale()
     private var compass: MapControls.Compass!
-    private var perspective: MapControls.Perspective!
     private let status = PaddedLabel()
     private let topNotes = UIStackView()
     private weak var tipsHost: UIView?
@@ -98,7 +97,7 @@ final class MapViewController: UIViewController {
         mapHost.pin(info, bottom: 6, trailing: 6, width: 36, height: 36, guide: root.safeAreaLayoutGuide)
         mapHost.pin(scale, leading: 12, bottom: 14, width: 102, height: 20, guide: root.safeAreaLayoutGuide)
 
-        // Kea launcher and locate (top left); 2D/3D, compass and layers (top right).
+        // Kea launcher and locate (top left); compass and layers (top right).
         let launcher = MapControls.logo(MapViewController.assets) { [weak self] in
             guard let self = self else { return }
             self.layersUi.dismiss()
@@ -106,13 +105,7 @@ final class MapViewController: UIViewController {
         }
         mapHost.pin(launcher, top: 10, leading: 10, width: 44, height: 44)
         mapHost.pin(location.button, top: 62, leading: 10, width: 44, height: 44)
-        let settings = terrain.loader.mapSettings
-        perspective = MapControls.Perspective { enabled in
-            settings.change { var s = $0; s.threeD = enabled; if enabled && s.base == .TOPO { s.base = s.lastPhoto }; return s }
-        }
-        perspective.set(settings.state.threeD)
-        mapHost.pin(perspective, top: 10, trailing: 54, height: 34)
-        compass = MapControls.Compass { [weak self] in self?.terrain.northUp() }
+        compass = MapControls.Compass { [weak self] in self?.terrain.compass() }
         mapHost.pin(compass, top: 10, trailing: 10, width: 34, height: 34)
         let layersButton = MapControls.iconButton("Map layers", size: 20, MapControls.layersIcon) { [weak self] in self?.layersUi.show() }
         mapHost.pin(layersButton, top: 52, trailing: 10, width: 34, height: 34)
@@ -291,7 +284,6 @@ final class MapViewController: UIViewController {
         }
         terrain.onStyle = { [weak self] after in
             guard let self = self else { return }
-            self.perspective.set(after.threeD)
             self.field?.showWaypoints = after.waypoints
         }
         terrain.onCamera = { [weak self] in self?.updateChrome(); self?.location.camera(); self?.planner?.cameraChanged() }

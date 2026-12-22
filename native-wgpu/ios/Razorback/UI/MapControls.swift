@@ -1,7 +1,7 @@
 import UIKit
 
 /// The map's chrome (MapControls.kt): the menu launcher and locate button (top left),
-/// the 2D/3D switch (top), compass and layers button (top right), the scale bar (bottom
+/// compass and layers button (top right), the scale bar (bottom
 /// left) and the compact attribution (bottom right). There are no zoom buttons.
 enum MapControls {
     /// The white rounded map button, as the Capacitor/MapLibre controls.
@@ -76,37 +76,11 @@ enum MapControls {
         }
         init(_ action: @escaping () -> Void) {
             super.init(frame: .zero)
-            MapControls.tile(self); accessibilityLabel = "Reset bearing to north"; self.action = action
+            MapControls.tile(self); accessibilityLabel = "Compass. Face north, then look straight down, then tilt."; self.action = action
             needle.isUserInteractionEnabled = false
             pin(needle, top: 0, leading: 0, bottom: 0, trailing: 0)
         }
         required init?(coder: NSCoder) { fatalError() }
-    }
-
-    /// The 2D | 3D segmented switch; the active side is filled dark green.
-    final class Perspective: UIView {
-        private let flat = ActionButton(type: .custom), relief = ActionButton(type: .custom)
-        init(_ choose: @escaping (Bool) -> Void) {
-            super.init(frame: .zero)
-            MapControls.tile(self, radius: 10)
-            for (b, label, description, value) in [(flat, "2D", "Show the map in 2D", false), (relief, "3D", "Show the map in 3D", true)] {
-                b.setTitle(label, for: .normal); b.titleLabel?.font = NativeUi.font(12); b.accessibilityLabel = description
-                b.layer.cornerRadius = 8; b.action = { choose(value) }
-            }
-            let row = UIStackView(arrangedSubviews: [flat, relief]); row.axis = .horizontal; row.distribution = .fillEqually
-            pin(row, top: 3, leading: 3, bottom: 3, trailing: 3)
-            flat.widthAnchor.constraint(equalToConstant: 38).isActive = true
-            set(true)
-        }
-        required init?(coder: NSCoder) { fatalError() }
-        func set(_ threeD: Bool) {
-            for (view, active) in [(flat, !threeD), (relief, threeD)] {
-                view.setTitleColor(active ? NativeUi.onInk : NativeUi.ink, for: .normal)
-                view.backgroundColor = active ? NativeUi.ink : .clear
-                view.isSelected = active
-                view.accessibilityTraits = active ? [.button, .selected] : .button
-            }
-        }
     }
 
     /// MapLibre's ScaleControl (at most 100 pt, metric) measured at the map centre.

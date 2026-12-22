@@ -63,7 +63,7 @@ final class MapSettings {
     private(set) var progressiveTerrain: Bool
     var onChange: (State, State) -> Void = { _, _ in }
 
-    init(defaults: UserDefaults? = UserDefaults(suiteName: "map-layers"), camera: UserDefaults? = UserDefaults(suiteName: "camera")) {
+    init(defaults: UserDefaults? = UserDefaults(suiteName: "map-layers")) {
         let prefs = defaults ?? .standard
         self.prefs = prefs
         func bool(_ k: String, _ d: Bool) -> Bool { prefs.object(forKey: k) == nil ? d : prefs.bool(forKey: k) }
@@ -72,17 +72,16 @@ final class MapSettings {
         let topo = float("topoSwitch", .nan)
         let relief = float("relief", 1)
         let storedSky = (prefs.object(forKey: "sky") as? NSNumber)?.int32Value ?? CLEAR_SKY
-        let pitch = (camera?.object(forKey: "pitch") as? NSNumber)?.floatValue ?? 58
         var s = State(
             base: base("base"), natural: bool("natural", true), names: bool("names", true), peaks: bool("peaks", true), roads: bool("roads", true),
             tracks: bool("tracks", true), huts: bool("huts", true), contours: bool("contours", false), borders: bool("imageryBorders", false),
             hillshade: bool("hillshade", false), relief: relief.isFinite ? relief.coerceIn(1, 2) : 1,
             sky: storedSky == Int32(bitPattern: 0xffbdcbd0) && !bool("clearSkyDefault", false) ? CLEAR_SKY : storedSky,
-            threeD: bool("threeD", pitch > 1), lastPhoto: base("lastPhoto") == .TOPO ? .LINZ : base("lastPhoto"),
+            lastPhoto: base("lastPhoto") == .TOPO ? .LINZ : base("lastPhoto"),
             hunting: bool("hunting", false), teAraroa: bool("teAraroa", false),
             topoSwitch: topo.isFinite ? topo.coerceIn(TopoLayers.MIN_SWITCH, TopoLayers.MAX_SWITCH) : .nan,
             waypoints: bool("waypoints", true))
-        if s.base == .TOPO { s.threeD = false }
+        s.threeD = s.base != .TOPO
         // Natural colour, no soft shading and the clear sky (night in dark mode: TerrainView)
         // are fixed; peak names follow the place names switch.
         s.natural = true; s.hillshade = false; s.sky = CLEAR_SKY; s.peaks = s.names
@@ -90,12 +89,16 @@ final class MapSettings {
         progressiveTerrain = true
     }
     func progressiveTerrain(_ enabled: Bool) { progressiveTerrain = enabled; prefs.set(enabled, forKey: "progressiveTerrain") }
+    /// The offline Region page is open: the map lies flat under its frame, whatever the base map.
+    private(set) var flat = false
+    func flat(_ on: Bool) { if flat != on { flat = on; change { $0 } } }
+    /// The aerial map has its terrain (3D) and NZ Topo is flat: there is no switch between them.
     func change(_ update: (State) -> State) {
         let before = state
         var after = update(before)
         after.peaks = after.names
         if after.base == .SATELLITE { after.base = .LINZ }
-        after.threeD = after.threeD && after.base != .TOPO
+        after.threeD = !flat && after.base != .TOPO
         after.lastPhoto = after.base != .TOPO ? after.base : before.lastPhoto
         if after == before { return }
         state = after
@@ -103,9 +106,9 @@ final class MapSettings {
         prefs.set(after.base.rawValue, forKey: "base")
         for (k, v) in [("natural", after.natural), ("names", after.names), ("peaks", after.peaks), ("roads", after.roads), ("tracks", after.tracks),
                        ("huts", after.huts), ("contours", after.contours), ("hunting", after.hunting), ("teAraroa", after.teAraroa),
-                       ("imageryBorders", after.borders), ("hillshade", after.hillshade), ("threeD", after.threeD),
+                       ("imageryBorders", after.borders), ("hillshade", after.hillshade),
                        ("waypoints", after.waypoints)] { prefs.set(v, forKey: k) }
-        prefs.removeObject(forKey: "slope"); prefs.removeObject(forKey: "avalanche")
+        prefs.removeObject(forKey: "threeD"); prefs.removeObject(forKey: "slope"); prefs.removeObject(forKey: "avalanche")
         prefs.set(after.topoSwitch, forKey: "topoSwitch")
         prefs.set(after.relief, forKey: "relief")
         prefs.set(Int(after.sky), forKey: "sky")

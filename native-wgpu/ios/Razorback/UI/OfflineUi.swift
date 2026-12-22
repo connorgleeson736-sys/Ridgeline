@@ -26,8 +26,6 @@ final class OfflineUi: NSObject {
     }
     private var editing: Editing?
     private var topoTab = false
-    /// The map's 2D/3D before the Region tab turned it 2D; restored after.
-    private var threeDBefore: Bool?
 
     init(_ root: UIView, _ mapHost: UIView, _ terrain: TerrainView) {
         self.root = root; self.mapHost = mapHost; self.terrain = terrain
@@ -306,7 +304,7 @@ final class OfflineUi: NSObject {
         showStatusChip()
     }
     private func restoreStyle() {
-        if let before = threeDBefore { threeDBefore = nil; loader.mapSettings.change { var s = $0; s.threeD = before; return s } }
+        loader.mapSettings.flat(false)
     }
     private func removeFrame() { frame?.removeFromSuperview(); frame = nil; frameCover = nil }
     /// The bar's height the Region frame was last fitted above (nil until it is placed).
@@ -1173,7 +1171,7 @@ final class OfflineUi: NSObject {
     private func paintHint() {
         paintHintHide?.cancel(); paintHintView?.removeFromSuperview()
         let view = TapRow { [weak self] in self?.paintHintHide?.perform() }
-        // In the light or dark theme, below the map's buttons (clear of 2D/3D and layers), until
+        // In the light or dark theme, below the map's buttons (clear of the compass and layers), until
         // the first stroke (or a tap on it).
         view.backgroundColor = NativeUi.glass; view.layer.cornerRadius = 18; view.elevate(6)
         let words = NativeUi.text("Hold, then drag to paint", 13.5, color: NativeUi.ink, bold: true); words.isUserInteractionEnabled = false
@@ -2058,12 +2056,12 @@ final class OfflineUi: NSObject {
     private func openTopo(_ pane: UIStackView) {
         pane.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let state = loader.settings
-        if threeDBefore == nil && state.threeD { threeDBefore = true }
-        if state.threeD { loader.mapSettings.change { var s = $0; s.threeD = false; return s } }
+        loader.mapSettings.flat(true)
         if !returning { terrain.northUp() }
         terrain.coverage(nil, nil)
         let overlay = RegionFrameView(); frame = overlay
-        addOverMap(overlay)
+        // Over the map's buttons too (as Android): a corner handle is never hidden under one.
+        addOverMap(overlay); mapHost.bringSubviewToFront(overlay)
         // A settings list: one row per choice, its value on the right; a tap picks.
         let list = NativeUi.column()
         func rule() { let r = UIView(); r.backgroundColor = NativeUi.line; r.heightAnchor.constraint(equalToConstant: 1).isActive = true; list.addArrangedSubview(r) }
@@ -2416,7 +2414,7 @@ final class RegionFrameView: UIView {
     required init?(coder: NSCoder) { fatalError() }
     private var usable: Double { max(60, Double(bounds.height - bottomInset)) }
     /// Clear at the top: the status bar the map runs behind, and the buttons' row.
-    private var clear: Double { PageFrame.clearTop(Double(safeAreaInsets.top), usable) }
+    private var clear: Double { min(Double(safeAreaInsets.top) + 52, usable * 0.2) }
     func page(_ size: String, _ landscape: Bool) {
         let h = Double(bounds.height)
         guard h > 0 else { return }
@@ -2502,7 +2500,7 @@ final class RegionFrameView: UIView {
         var fw = max(64, abs(x - ax))
         if aspect > 0 { fw = max(fw, abs(y - ay) * aspect) }
         let maxW = right ? w * 0.96 - ax : ax - w * 0.04
-        let maxH = lower ? min(h * 0.94, usable) - ay : ay - max(h * 0.06, clear)
+        let maxH = lower ? min(h * 0.94, usable) - ay : ay - h * 0.06
         fw = min(fw, maxW)
         var fh = aspect > 0 ? fw / aspect : max(64, abs(y - ay))
         if fh > maxH { fh = maxH; if aspect > 0 { fw = fh * aspect } }

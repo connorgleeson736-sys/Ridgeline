@@ -91,7 +91,7 @@ final class TerrainView: UIView {
         if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { styleApplied = false; if !suspended { dropFrame() }; requestFrame() }
     }
     /// Settings changed (MainActivity's mapSettings.onChange): the renderer's style,
-    /// what it must load again, the 2D/3D camera and the overlays.
+    /// what it must load again, the flat or tilted camera and the overlays.
     var onStyle: (MapSettings.State) -> Void = { _ in }
     private func styleChanged(_ before: MapSettings.State, _ after: MapSettings.State) {
         let reset = loader.changeMapStyle(before, after)
@@ -109,8 +109,18 @@ final class TerrainView: UIView {
         onStyle(after)
     }
     /// The camera tilted (3D) or flat (2D), as Android's dimension.
-    func dimension(_ threeD: Bool) { gestures.tiltChanged(threeD ? 58 : 0); pose = pose.copy(pitch: threeD ? 58 : 0, elevation: threeD ? pose.elevation : 0) }
-    /// Eases the map back to north up (the compass).
+    func dimension(_ threeD: Bool) { gestures.tiltChanged(threeD ? TerrainView.TILT : 0); pose = pose.copy(pitch: threeD ? TerrainView.TILT : 0, elevation: threeD ? pose.elevation : 0) }
+    private static let TILT: Float = 58
+    /// The compass tapped: north up; already north, straight down; already that, tilted again
+    /// (when the map has terrain to tilt to).
+    func compass() {
+        let p = pose, turned = ((p.bearing + 180).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) - 180
+        let (w, h) = pixelDimensions, x = Double(w) * 0.5, y = Double(h) * 0.5 * (1 - CameraMath.shift)
+        if abs(turned) > 1 { northUp() }
+        else if p.pitch > 1 { gestures.ease(zoom: p.zoom, bearing: p.bearing - turned, pitch: 0, x, y) }
+        else if loader.settings.threeD { gestures.ease(zoom: p.zoom, bearing: p.bearing - turned, pitch: TerrainView.TILT, x, y) }
+    }
+    /// Eases the map back to north up.
     func northUp() {
         let b = pose.bearing, difference = ((b + 180).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) - 180
         let (w, h) = pixelDimensions

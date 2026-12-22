@@ -41,16 +41,13 @@ body.loading .progress { opacity: 1; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 
 /* ---- Map chrome (MapControls / MainActivity) ---- */
-.tile, .launcher, .perspective { position: fixed; z-index: 8; border: 0; padding: 0; background: var(--surface); box-shadow: var(--shadow-2); color: var(--ink); cursor: pointer; display: grid; place-items: center; }
+.tile, .launcher { position: fixed; z-index: 8; border: 0; padding: 0; background: var(--surface); box-shadow: var(--shadow-2); color: var(--ink); cursor: pointer; display: grid; place-items: center; }
 .tile { border-radius: 8px; }
 .tile:active, .launcher:active { background-image: linear-gradient(var(--ripple), var(--ripple)); }
 .launcher { left: 10px; top: var(--top); width: 44px; height: 44px; border-radius: 10px; overflow: hidden; }
 .launcher svg { display: block; }
 .locate { left: 10px; top: calc(var(--top) + 52px); width: 44px; height: 44px; }
 .locate.on { color: var(--orange); }
-.perspective { right: 54px; top: var(--top); height: 34px; border-radius: 10px; padding: 3px; display: flex; gap: 0; cursor: default; }
-.perspective button { width: 38px; height: 100%; border: 0; border-radius: 8px; background: transparent; font-size: 12px; cursor: pointer; color: var(--ink); }
-.perspective button[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
 .compass { right: 10px; top: var(--top); width: 34px; height: 34px; }
 .compass svg { transition: transform .08s linear; }
 .compass .n { fill: var(--ink); stroke: none; }
@@ -458,7 +455,7 @@ body.sheet-open .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left.scal
 .topo-switch .note { margin-top: 2px; }
 .topo-switch .link { border: 0; background: none; padding: 0; font: inherit; color: var(--link); cursor: pointer; text-decoration: underline; }
 /* ?promo (tools/promo-shots.mjs): the map alone, for the website's pictures. */
-body.promo #launcher, body.promo #locate, body.promo #perspective, body.promo #compass, body.promo #layers-button, body.promo #compare-button,
+body.promo #launcher, body.promo #locate, body.promo #compass, body.promo #layers-button, body.promo #compare-button,
 body.promo .maplibregl-ctrl-bottom-left, body.promo .maplibregl-ctrl-bottom-right, body.promo #map-status, body.promo .progress, body.promo #notes { display: none !important; }
 
 /* A walk, hut, region or Te Araroa page's own text (lib/seo-pages.mjs). Until the map

@@ -40,12 +40,10 @@ internal class RegionFrame(context:Context):View(context){
     private var dragging=-1
     /** The map behind the status bar, above this view: shaded with the rest. */
     var above=0f
-    /** Kept clear at the top: the 2D/3D switch and compass, which a corner handle would cover. */
-    private val top get()=max(usable*.2f,min(52*dp,usable-170*dp))
     private val usable get()=max(60f,height-bottomInset.toFloat())
     fun page(size:String,landscape:Boolean){
-        val room=(usable-top).toDouble();val b=pageFrame(size,landscape,width.toDouble(),room)
-        box=doubleArrayOf(b[0],(b[1]*room+top)/height,b[2],(b[3]*room+top)/height)
+        val b=pageFrame(size,landscape,width.toDouble(),usable.toDouble())
+        box=doubleArrayOf(b[0],b[1]*usable/height,b[2],b[3]*usable/height)
         val (w,h)=(PAPER[size]?:PAPER.getValue("A4")).let{if(landscape)it.second to it.first else it}
         aspect=w/h;invalidate();onChange()
     }
@@ -53,11 +51,11 @@ internal class RegionFrame(context:Context):View(context){
     val isDragging get()=dragging>=0
     /** The frame, its shape kept, as large as a page frame above the bar (centred there). */
     fun refit(){
-        val w=width.toDouble();val h=height.toDouble();val t=top.toDouble();val u=usable-t
+        val w=width.toDouble();val h=height.toDouble();val u=usable.toDouble()
         val bw=(box[2]-box[0])*w;val bh=(box[3]-box[1])*h
         if(w<=0||h<=0||bw<=0||bh<=0)return
         val ratio=bw/bh;val fw=min(w*.84,u*.84*ratio);val fh=fw/ratio
-        box=doubleArrayOf(.5-fw/w/2,(t+u/2-fh/2)/h,.5+fw/w/2,(t+u/2+fh/2)/h);invalidate();onChange()
+        box=doubleArrayOf(.5-fw/w/2,(u/2-fh/2)/h,.5+fw/w/2,(u/2+fh/2)/h);invalidate();onChange()
     }
     /** The frame scaled about its centre by [factor]. */
     fun scale(factor:Double){
@@ -67,7 +65,7 @@ internal class RegionFrame(context:Context):View(context){
     }
     /** Custom size: keep the current frame, corners now resize it freely. */
     fun custom(){aspect=0.0;clampToUsable();invalidate();onChange()}
-    private fun clampToUsable(){if(height<=0)return;val limit=min(.94,usable/height.toDouble());if(box[3]>limit){val shift=box[3]-limit;box[3]=limit;box[1]=max(top/height.toDouble(),box[1]-shift)}}
+    private fun clampToUsable(){if(height<=0)return;val limit=min(.94,usable/height.toDouble());if(box[3]>limit){val shift=box[3]-limit;box[3]=limit;box[1]=max(.06,box[1]-shift)}}
     /** Screen corners in pixels: left, top, right, bottom. */
     fun corners()=floatArrayOf((box[0]*width).toFloat(),(box[1]*height).toFloat(),(box[2]*width).toFloat(),(box[3]*height).toFloat())
     override fun onSizeChanged(w:Int,h:Int,ow:Int,oh:Int){if(ow==0||oh==0)return;val cx=(box[0]+box[2])/2;val cy=(box[1]+box[3])/2;val fw=(box[2]-box[0])*ow;val fh=(box[3]-box[1])*oh
@@ -93,7 +91,7 @@ internal class RegionFrame(context:Context):View(context){
         val w=width.toDouble();val h=height.toDouble();val right=index==1||index==2;val lower=index<2
         val ax=box[if(right)0 else 2]*w;val ay=box[if(lower)1 else 3]*h
         var fw=max(64*dp.toDouble(),abs(x-ax));if(aspect>0)fw=max(fw,abs(y-ay)*aspect)
-        val maxW=if(right)w*.96-ax else ax-w*.04;val maxH=if(lower)min(h*.94,usable.toDouble())-ay else ay-max(h*.06,top.toDouble())
+        val maxW=if(right)w*.96-ax else ax-w*.04;val maxH=if(lower)min(h*.94,usable.toDouble())-ay else ay-h*.06
         fw=min(fw,maxW);var fh=if(aspect>0)fw/aspect else max(64*dp.toDouble(),abs(y-ay));if(fh>maxH){fh=maxH;if(aspect>0)fw=fh*aspect}
         if(right)box[2]=(ax+fw)/w else box[0]=(ax-fw)/w
         if(lower)box[3]=(ay+fh)/h else box[1]=(ay-fh)/h

@@ -22,6 +22,8 @@ private const val MOTION_SCALE=.75f
 /** Power saving: drawing scale when still and while moving; frames at most 30 a second. */
 // Power saving: one fixed 60% render scale (no resize on touch), at most 20 frames a second.
 private const val POWER_SCALE=.6f
+/** The aerial map's tilt when the compass (or leaving NZ Topo) tips it up. */
+private const val TILT=58f
 private const val POWER_MOTION_SCALE=.6f
 private const val POWER_FRAME_NANOS=50_000_000L
 /** Names further than this many screen widths from the view's centre are not shown. */
@@ -834,19 +836,26 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     fun zoomBy(delta:Double){
         if(delta.isFinite())easeControls((zoom+delta).coerceIn(4.0,maxZoom),bearing,width*.5,height*.5*(1-CameraMath.shift))
     }
-    fun dimension(threeD:Boolean){cameraPose=cameraPose.copy(pitch=if(threeD)58f else 0f,elevation=if(threeD)cameraPose.elevation else 0f);surfaceFocus.clear();changed()}
-    fun toggleDimension(){dimension(pitch<=1f)}
+    fun dimension(threeD:Boolean){cameraPose=cameraPose.copy(pitch=if(threeD)TILT else 0f,elevation=if(threeD)cameraPose.elevation else 0f);surfaceFocus.clear();changed()}
+    private fun turned()=(((bearing+180f)%360f+360f)%360f)-180f
+    /** The compass tapped: north up; already north, straight down; already that, tilted again
+     * ([tilts]: the map has terrain to tilt to). */
+    fun compass(tilts:Boolean){
+        val x=width*.5;val y=height*.5*(1-CameraMath.shift)
+        when{abs(turned())>1f->northUp();pitch>1f->easeControls(zoom,bearing-turned(),x,y,0f);tilts->easeControls(zoom,bearing-turned(),x,y,TILT)}
+    }
     fun northUp(){
-        val difference=(((bearing+180f)%360f+360f)%360f)-180f
+        val difference=turned()
         if(abs(difference)>.001f)easeControls(zoom,bearing-difference,width*.5,height*.5*(1-CameraMath.shift))
     }
     private var programmaticEase=false
     private var pendingEase:GestureMotion.Coast?=null
-    private fun easeControls(targetZoom:Double,targetBearing:Float,x:Double,y:Double){
-        if(targetZoom==zoom&&targetBearing==bearing)return
+    private fun easeControls(targetZoom:Double,targetBearing:Float,x:Double,y:Double,targetPitch:Float=pitch){
+        if(targetZoom==zoom&&targetBearing==bearing&&targetPitch==pitch)return
+        val tilt=(targetPitch-pitch).toDouble()
         beginGesture(x,y)
         programmaticEase=true
-        pendingEase=GestureMotion.Coast(300,0.0,0.0,targetZoom-zoom,(targetBearing-bearing).toDouble(),0.0)
+        pendingEase=GestureMotion.Coast(300,0.0,0.0,targetZoom-zoom,(targetBearing-bearing).toDouble(),tilt)
     }
     // One terrain plane per gesture. Loading/refinement cannot change its sensitivity.
     private var gestureEpoch=0L

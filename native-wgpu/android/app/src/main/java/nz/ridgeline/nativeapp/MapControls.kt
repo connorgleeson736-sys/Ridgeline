@@ -9,8 +9,8 @@ import android.view.View
 import android.widget.*
 import kotlin.math.*
 
-/** Capacitor map chrome: menu launcher and locate button (top left), 2D/3D
- * switch (top), compass and layers button (top right), scale bar (bottom
+/** Capacitor map chrome: menu launcher and locate button (top left),
+ * compass and layers button (top right), scale bar (bottom
  * left) and compact attribution (bottom right). There are no zoom buttons. */
 internal object MapControls {
     private fun dp(context:Context,v:Int)=NativeUi.dp(context,v)
@@ -82,7 +82,7 @@ internal object MapControls {
     class Compass(context:Context,private val action:()->Unit):View(context){
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG);private val north=Path();private val south=Path()
         var bearing=0f;set(value){if(abs(field-value)>.2f){field=value;invalidate()}}
-        init{background=NativeUi.pressable(context,tile(context));elevation=dp(context,2).toFloat();contentDescription="Reset bearing to north";isClickable=true;setOnClickListener{action()}}
+        init{background=NativeUi.pressable(context,tile(context));elevation=dp(context,2).toFloat();contentDescription="Compass. Face north, then look straight down, then tilt.";isClickable=true;setOnClickListener{action()}}
         override fun onDraw(canvas:Canvas){
             val cx=width/2f;val cy=height/2f;val r=min(width,height)*.32f
             canvas.save();canvas.rotate(-bearing,cx,cy)
@@ -92,28 +92,6 @@ internal object MapControls {
             paint.color=NativeUi.ink;canvas.drawPath(north,paint)
             paint.color=Color.rgb(170,178,174);canvas.drawPath(south,paint)
             canvas.restore()
-        }
-    }
-
-    /** 2D | 3D segmented switch; the active side is filled dark green. */
-    class Perspective(context:Context,private val choose:(Boolean)->Unit):LinearLayout(context){
-        private val flat=segment("2D","Show the map in 2D"){choose(false)}
-        private val relief=segment("3D","Show the map in 3D"){choose(true)}
-        private fun segment(label:String,description:String,action:()->Unit)=TextView(context).apply{
-            text=label;textSize=12f;gravity=Gravity.CENTER;contentDescription=description;isClickable=true;isFocusable=true
-            setOnClickListener{action()}
-        }
-        init{
-            background=tile(context,10);elevation=dp(context,2).toFloat();setPadding(dp(context,3),dp(context,3),dp(context,3),dp(context,3))
-            addView(flat,LayoutParams(dp(context,38),-1));addView(relief,LayoutParams(dp(context,38),-1))
-            set(true)
-        }
-        fun set(threeD:Boolean){
-            for((view,active) in listOf(flat to !threeD,relief to threeD)){
-                view.setTextColor(if(active)NativeUi.onInk else NativeUi.ink)
-                view.background=if(active)GradientDrawable().apply{setColor(NativeUi.ink);cornerRadius=dp(context,8).toFloat()}else NativeUi.pressable(context,null)
-                view.isSelected=active
-            }
         }
     }
 

@@ -22,7 +22,7 @@ final class TopoLayersTests: XCTestCase {
     func testSettingsStateEqualityTreatsTheUnsetSwitchAsEqual() {
         XCTAssertEqual(MapSettings.State(), MapSettings.State())
         let suite = "test-\(UUID().uuidString)"
-        let settings = MapSettings(defaults: UserDefaults(suiteName: suite), camera: nil)
+        let settings = MapSettings(defaults: UserDefaults(suiteName: suite))
         var changes = 0
         settings.onChange = { _, _ in changes += 1 }
         settings.change { $0 }
@@ -31,7 +31,16 @@ final class TopoLayersTests: XCTestCase {
         XCTAssertEqual(1, changes)
         XCTAssertFalse(settings.state.threeD, "NZ Topo is flat")
         XCTAssertEqual(.LINZ, settings.state.lastPhoto)
-        let reread = MapSettings(defaults: UserDefaults(suiteName: suite), camera: nil)
+        let reread = MapSettings(defaults: UserDefaults(suiteName: suite))
         XCTAssertEqual(settings.state, reread.state, "saved and read back")
+        settings.change { var s = $0; s.base = .LINZ; return s }
+        XCTAssertTrue(settings.state.threeD, "the aerial map always has its terrain")
+        settings.flat(true)
+        XCTAssertFalse(settings.state.threeD, "flat while the Region page is open")
+        settings.change { var s = $0; s.base = .TOPO; return s }; settings.change { var s = $0; s.base = .LINZ; return s }
+        XCTAssertFalse(settings.state.threeD, "whatever map is chosen there")
+        XCTAssertTrue(MapSettings(defaults: UserDefaults(suiteName: suite)).state.threeD, "closed there, the app opens in 3D")
+        settings.flat(false)
+        XCTAssertTrue(settings.state.threeD)
     }
 }

@@ -81,6 +81,8 @@ if (!store.get('taDefaultOff')) { settings.teAraroa = false; store.set('taDefaul
 // The Satellite map (Esri's World Imagery as the whole map) is no longer offered: a saved
 // choice of it opens as LINZ aerial, whose gaps Esri still fills (build ESRI_IMAGERY=1).
 if (settings.base === 'satellite') settings.base = 'aerial';
+// The aerial map has its terrain (3D) and NZ Topo is flat, as in the apps: no switch between them.
+settings.threeD = settings.base !== 'topo';
 const saveSettings = () => store.set('settings', settings);
 /** Where NZ Topo changes from Topo250 to Topo50: the chosen map zoom, or LINZ's own. */
 let autoTopoSwitch = 11.5;
@@ -666,18 +668,17 @@ async function main() {
   const compass = $('compass'), needle = compass.querySelector('svg');
   const turn = () => { needle.style.transform = `rotate(${-map.getBearing()}deg)`; };
   map.on('rotate', turn); turn();
-  compass.addEventListener('click', () => map.easeTo({ bearing: 0, duration: reducedMotion ? 0 : 500 }));
+  // North up; already north, straight down; already that, tilted again (as the apps' compass).
+  compass.addEventListener('click', () => {
+    const to = Math.abs(map.getBearing()) > 1 ? {} : { pitch: map.getPitch() > 1 || !settings.threeD ? 0 : 58 };
+    map.easeTo({ bearing: 0, ...to, duration: reducedMotion ? 0 : 500 });
+  });
   attachTrackpad(map, { compass, toast, store });
-  const views = [...document.querySelectorAll('#perspective button')];
-  const showView = () => { for (const b of views) b.setAttribute('aria-pressed', String((b.dataset.view === '3d') === settings.threeD)); };
-  showView();
-  for (const b of views) b.addEventListener('click', () => setThreeD(b.dataset.view === '3d'));
-  // NZ Topo is a flat map (as in the app): 3D returns to aerial imagery.
+  // NZ Topo is a flat map, the aerial one has its terrain.
   function setThreeD(on) {
     if (on === settings.threeD) return;
     settings.threeD = on;
-    if (on && settings.base === 'topo') layersPanel.setBase('aerial', { keep3d: true });
-    saveSettings(); showView();
+    saveSettings();
     map.setTerrain(on ? { source: 'terrain', exaggeration: settings.relief } : null);
     map.easeTo({ pitch: on ? 58 : 0, duration: reducedMotion ? 0 : 600 });
     layersPanel.sync();
@@ -785,12 +786,12 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
       switchBox),
     el('a', { class: 'doc-link', href: 'https://www.doc.govt.nz/parks-and-recreation/know-before-you-go/alerts/', target: '_blank', rel: 'noopener' }, 'Check DOC alerts ↗'));
   const applyAll = () => { for (const ids of Object.values(GROUPS)) for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', shown(id, settings) ? 'visible' : 'none'); labels.refresh(); };
-  function setBase(id, { keep3d = false } = {}) {
+  function setBase(id) {
     settings.base = id; saveSettings();
     for (const layer of ['aerial', 'satellite', 'topo']) for (const l of [layer, `${layer}-cover`]) map.setLayoutProperty(l, 'visibility', id === layer ? 'visible' : 'none');
     map.setLayoutProperty('topo50', 'visibility', id === 'topo' ? 'visible' : 'none');
     applyAll(); overlays.refresh(); sync(); resize();
-    if (id === 'topo' && settings.threeD && !keep3d) setThreeD(false);
+    setThreeD(id !== 'topo');
   }
   function setGroup(key, on) {
     settings[key] = on; saveSettings();

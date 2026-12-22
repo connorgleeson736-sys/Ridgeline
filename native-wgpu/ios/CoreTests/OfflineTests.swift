@@ -164,18 +164,6 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(si.map { $0.key }, parts.flatMap { $0 }.map { $0.key })
         for part in parts { XCTAssertTrue(TeAraroaOffline.legTiles(d, part, 3) <= 30_000) }
     }
-    /// The Region frame's top handles (9 points round) stay below the 2D/3D switch, whose foot is
-    /// 44 points under the status bar, on tall and small iPhones; the keyboard still leaves a frame.
-    func testRegionFrameClearsTheSwitch() {
-        for (safe, usable) in [(62.0, 344.0), (59.0, 330.0), (47.0, 320.0), (20.0, 240.0)] {
-            let t = PageFrame.clearTop(safe, usable), u = usable - t
-            for landscape in [false, true] {
-                let top = t + PageFrame.pageFrame("A4", landscape, 402, u)[1] * u
-                XCTAssertGreaterThanOrEqual(top - 9, safe + 44)
-            }
-        }
-        XCTAssertLessThan(PageFrame.clearTop(62, 79), 20)
-    }
     func testA4PortraitAndLandscapeHaveThePaperShape() {
         let ratio = 210.0 / 297.0
         let f = PageFrame.pageFrame("A4", false, 400, 800)
