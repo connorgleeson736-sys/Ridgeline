@@ -8,6 +8,7 @@ on:
       run_id: {description: 'Android run whose play-bundle artifact to upload', required: true}
       track: {description: 'internal, alpha (closed), beta (open) or production', default: internal}
       status: {description: 'completed (roll out) or draft', default: completed}
+      version: {description: 'Version name for the release title, e.g. 1.0.2', default: 1.0.2}
   # First use, before this file is on the default branch: runs the defaults below.
   push:
     paths: [.github/workflows/play-upload.yml]
@@ -20,9 +21,12 @@ jobs:
       RUN_ID: ${{ inputs.run_id || '50180266637' }}
       TRACK: ${{ inputs.track || 'internal' }}
       STATUS: ${{ inputs.status || 'completed' }}
+      VERSION: ${{ inputs.version || '1.0.2' }}
       PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
       PKG: nz.co.razorbackmaps
     steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: docs/store/whats-new.txt, sparse-checkout-cone-mode: false}
       - uses: actions/download-artifact@v4
         with: {name: play-bundle, path: bundle, run-id: '${{ env.RUN_ID }}', github-token: '${{ github.token }}'}
       - run: pip install -q google-auth requests && ls -la bundle
@@ -45,7 +49,12 @@ jobs:
               b = ok(requests.post(f"https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/{pkg}/edits/{edit}/bundles?uploadType=media",
                      headers={**H, "Content-Type": "application/octet-stream"}, data=f, timeout=900), "upload bundle")
           code = b["versionCode"]; print("version code:", code)
-          rel = {"versionCodes": [str(code)], "status": status, "name": f"1.0.0 ({code})"}
+          # The What's New text, in the listing's own language (Play takes 500 characters).
+          notes = open("docs/store/whats-new.txt", encoding="utf-8").read().strip()
+          if len(notes) > 500: sys.exit(f"whats-new.txt is {len(notes)} characters, over 500")
+          lang = ok(requests.get(f"{api}/edits/{edit}/details", headers=H), "details")["defaultLanguage"]
+          rel = {"versionCodes": [str(code)], "status": status, "name": f"{os.environ['VERSION']} ({code})",
+                 "releaseNotes": [{"language": lang, "text": notes}]}
           ok(requests.put(f"{api}/edits/{edit}/tracks/{track}", headers=H, json={"track": track, "releases": [rel]}), f"set {track} track")
           ok(requests.post(f"{api}/edits/{edit}:commit", headers=H), "commit")
           print(f"Uploaded {code} to {track} ({status}).")
