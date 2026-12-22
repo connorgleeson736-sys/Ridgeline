@@ -39,8 +39,8 @@ def grab(kind,lon,lat,km,z,size,name):
         im.resize((size,size),Image.LANCZOS,box=box).save(f'{OUT}/{name}.jpg',quality=92); print(name,len(jobs),'miss',miss,flush=True)
 if __name__=='__main__':
     R=json.loads(sys.argv[2]); n,lon,lat,km=R['n'],R['lon'],R['lat'],R['km']
-    # Finer ground for a region that asks: as, fs (photograph sizes), fz, fdz (far zooms), fd (far heights).
-    js=[('dem',lon,lat,km,13,1024,n+'_dem'),('aerial',lon,lat,km,R.get('az',14),R.get('as',4096),n+'_aer'),
+    # Finer ground for a region that asks: as, fs (photograph sizes), fz, fdz (far zooms), fd (far heights), dz, nd (near heights).
+    js=[('dem',lon,lat,km,R.get('dz',13),R.get('nd',1024),n+'_dem'),('aerial',lon,lat,km,R.get('az',14),R.get('as',4096),n+'_aer'),
         ('dem',lon,lat,R['far'],R.get('fdz',10),R.get('fd',512),n+'_fdem'),('aerial',lon,lat,R['far'],R.get('fz',11),R.get('fs',2048),n+'_faer')]
     if R.get('topo'): js.append(('topo',lon,lat,km,R.get('tz',14),4096,n+'_top'))
     if R.get('ftz'): js.append(('topo',lon,lat,R['far'],R['ftz'],4096,n+'_ftop'))

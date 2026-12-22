@@ -7,7 +7,7 @@ const [mode, film, out, a3, a4, a5] = process.argv.slice(2), s = await serve(DAT
 async function open() {
   const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), p = await b.newPage({ viewport: { width: 720, height: 1280 }, deviceScaleFactor: +(process.env.SCALE || 1) });
   p.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.error('page:', m.text().slice(0, 900)); });
-  await p.goto(`http://127.0.0.1:${s.port}/?film=${film}${process.env.QUERY ? '&' + process.env.QUERY : ''}`); await p.waitForFunction('window.film||window.filmError', null, { timeout: 60000 });
+  await p.goto(`http://127.0.0.1:${s.port}/?film=${film}${process.env.QUERY ? '&' + process.env.QUERY : ''}`); await p.waitForFunction('window.film||window.filmError', null, { timeout: 120000 });
   const e = await p.evaluate('window.filmError'); if (e) { console.error(e); process.exit(1); } return { b, p };
 }
 const shot = async (p, t) => { await p.evaluate((x) => window.film.seek(x), t); return p.screenshot({ type: 'jpeg', quality: 94 }); };

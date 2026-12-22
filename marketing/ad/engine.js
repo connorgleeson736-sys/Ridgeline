@@ -146,11 +146,13 @@ export async function region(name, { topo = false, seg = 520, cells = 128 } = {}
   const f32 = async (n) => new Float32Array(await (await fetch(`/geo/${name}_${n}.f32`)).arrayBuffer());
   const [near, far, aer, faer, top, ftop] = await Promise.all([f32('dem'), f32('fdem'), image(`/geo/${name}_aer.jpg`), image(`/geo/${name}_faer.jpg`), topo ? image(`/geo/${name}_top.jpg`) : null, topo && meta.ftz ? image(`/geo/${name}_ftop.jpg`) : null]);
   const [mx, my] = mercator(meta.lon, meta.lat), kmPer = 40075.016686 * Math.cos((meta.lat * Math.PI) / 180);
-  const FD = meta.fd || 512, R = { meta, km: meta.km, group: new THREE.Group(), rise: 1 };
+  const FD = meta.fd || 512, ND = meta.nd || 1024, snug = !!meta.nd /* heights read exactly as the picture draws them */, R = { meta, km: meta.km, group: new THREE.Group(), rise: 1 };
   R.xz = (lon, lat) => { const [x, y] = mercator(lon, lat); return [(x - mx) * kmPer, (y - my) * kmPer]; };
-  const sample = (a, n, km, x, z) => { const u = clamp((x / km + 0.5) * (n - 1), 0, n - 1.001), v = clamp((z / km + 0.5) * (n - 1), 0, n - 1.001), i = u | 0, j = v | 0, s = u - i, q = v - j; return lerp(lerp(a[j * n + i], a[j * n + i + 1], s), lerp(a[(j + 1) * n + i], a[(j + 1) * n + i + 1], s), q); };
+  const sample = (a, n, km, x, z) => { const e = snug ? n : n - 1, o = snug ? 0.5 : 0, u = clamp((x / km + 0.5) * e - o, 0, n - 1.001), v = clamp((z / km + 0.5) * e - o, 0, n - 1.001), i = u | 0, j = v | 0, s = u - i, q = v - j; return lerp(lerp(a[j * n + i], a[j * n + i + 1], s), lerp(a[(j + 1) * n + i], a[(j + 1) * n + i + 1], s), q); };
   /** Ground height in metres at local km. */
-  R.ground = (x, z) => (Math.abs(x) < meta.km / 2 && Math.abs(z) < meta.km / 2 ? sample(near, 1024, meta.km, x, z) : sample(far, FD, meta.far, x, z));
+  R.ground = (x, z) => (Math.abs(x) < meta.km / 2 && Math.abs(z) < meta.km / 2 ? sample(near, ND, meta.km, x, z) : sample(far, FD, meta.far, x, z));
+  /** The height of the drawn surface itself, triangle by triangle: what a line has to lie on. */
+  R.mesh = !snug ? R.ground : (x, z) => { if (Math.abs(x) >= meta.km / 2 || Math.abs(z) >= meta.km / 2) return R.ground(x, z); const c = meta.km / seg, u = x / c + seg / 2, v = z / c + seg / 2, i = Math.min(seg - 1, Math.floor(u)), j = Math.min(seg - 1, Math.floor(v)), s = u - i, q = v - j, g = (a, b) => sample(near, ND, meta.km, (a - seg / 2) * c, (b - seg / 2) * c), b = g(i + 1, j), d = g(i, j + 1); if (s + q <= 1) { const a = g(i, j); return a + s * (b - a) + q * (d - a); } const e = g(i + 1, j + 1); return e + (1 - s) * (d - e) + (1 - q) * (b - e); };
   R.at = (lon, lat, up = 0) => { const [x, z] = R.xz(lon, lat); return new THREE.Vector3(x, (R.ground(x, z) + up) / 1000, z); };
   const demTex = (a, n) => { const t = new THREE.DataTexture(a, n, n, THREE.RedFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
   const normals = (a, n, km) => {
@@ -176,7 +178,7 @@ export async function region(name, { topo = false, seg = 520, cells = 128 } = {}
     const m = new THREE.Mesh(grid(sg), new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { ...R.u, uDem: { value: demTex(a, n) }, uNrm: { value: normals(a, n, km) }, uAer: { value: tex(img) }, uTop: { value: top ? tex(top) : null }, uKm: { value: km }, uDrop: { value: 0 }, uFarHole: { value: 0 }, ...extra } }));
     m.frustumCulled = false; R.group.add(m); return m;
   };
-  R.near = mesh(near, 1024, meta.km, aer, seg, {}); R.far = mesh(far, FD, meta.far, faer, FD > 512 ? 700 : 260, { uDrop: { value: 0.05 }, uFarHole: { value: meta.km / 2 - 0.12 }, ...(ftop ? { uTop: { value: tex(ftop) } } : {}) }); const hole = meta.km / 2 - 0.12;
+  R.near = mesh(near, ND, meta.km, aer, seg, {}); R.far = mesh(far, FD, meta.far, faer, FD > 512 ? 700 : 260, { uDrop: { value: 0.05 }, uFarHole: { value: meta.km / 2 - 0.12 }, ...(ftop ? { uTop: { value: tex(ftop) } } : {}) }); const hole = meta.km / 2 - 0.12;
   /** A finer photograph over part of the near ground. */
   R.detail = async (name) => { const d = await (await fetch(`/geo/${name}.json`)).json(), [x, z] = R.xz(d.lon, d.lat); R.near.material.uniforms.uHd.value = tex(await image(`/geo/${name}_aer.jpg`)); R.near.material.uniforms.uHdBox.value = new THREE.Vector3(x, z, (d.km / 2) * Math.cos((meta.lat * Math.PI) / 180) / Math.cos((d.lat * Math.PI) / 180)); };
   /** Lets the near ground melt into the far, and both into what lies under them, once the land is flat. */
@@ -196,26 +198,30 @@ export async function flat(R, src, lon, lat, km, order) {
 export const lift = (px) => { camera.setViewOffset(W, H, 0, px, W, H); camera.updateProjectionMatrix(); };
 
 /** Real track geometry on the ground: evenly spaced points with distance and height. */
-export function trace(R, pts, step = 0.06) {
+export function trace(R, pts, step = 0.06, soft = 0) {
   const q = pts.map((p) => R.xz(p[0], p[1])), out = [], cum = []; let d = 0;
   for (let i = 0; i < q.length - 1; i++) { const [ax, az] = q[i], [bx, bz] = q[i + 1], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / step)); for (let k = 0; k < n; k++) { out.push([lerp(ax, bx, k / n), lerp(az, bz, k / n)]); cum.push(d + (L * k) / n); } d += L; }
   out.push(q.at(-1)); cum.push(d);
-  const h = out.map(([x, z]) => R.ground(x, z)); return { xz: out, cum, h, km: d, n: out.length, pos: (k, up = 0.02) => { const f = clamp(k) * (out.length - 1), i = Math.min(out.length - 2, f | 0), s = f - i; return new THREE.Vector3(lerp(out[i][0], out[i + 1][0], s), (lerp(h[i], h[i + 1], s) / 1000) * R.rise + up, lerp(out[i][1], out[i + 1][1], s)); } };
+  const even = (a) => { const r = Math.ceil((soft / step) * 2.5); return a.map((_, i) => { let s = 0, w = 0; for (let j = Math.max(0, i - r); j <= Math.min(a.length - 1, i + r); j++) { const k = Math.exp(-0.5 * ((cum[j] - cum[i]) / soft) ** 2); s += a[j] * k; w += k; } return s / w; }); };
+  if (soft) { const x = even(out.map((p) => p[0])), z = even(out.map((p) => p[1])); out.forEach((p, i) => { if (i && i < out.length - 1) { p[0] = x[i]; p[1] = z[i]; } }); } // small jitters evened out over [soft] km
+  let h = out.map(([x, z]) => R.mesh(x, z)); if (soft) h = even(h); return { xz: out, cum, h, km: d, n: out.length, pos: (k, up = 0.02) => { const f = clamp(k) * (out.length - 1), i = Math.min(out.length - 2, f | 0), s = f - i; return new THREE.Vector3(lerp(out[i][0], out[i + 1][0], s), (lerp(h[i], h[i + 1], s) / 1000) * R.rise + up, lerp(out[i][1], out[i + 1][1], s)); } };
 }
+/** Lets a line lie on the ground itself: it is compared with the land as if [k] of the way nearer the camera (45 m at most, so a line behind a ridge stays behind it), and its width never sinks into a slope. */
+const onGround = (m, k) => { if (k) m.vertexShader = m.vertexShader.replace('gl_Position = clip;', `gl_Position = clip; { float w0 = clip.w, w1 = w0 - min(w0 * ${k.toFixed(4)}, 0.045); if (w1 > 0.) gl_Position.z = (projectionMatrix[3][2] - projectionMatrix[2][2] * w1) / w1 * w0; }`); return m; };
 /** A line drawn on the land as the app draws it: a colour with a pale edge, seen faintly through hills. */
-export function ribbon(T, { color = C.orange, halo = '#fff3e4', w = 5, up = 0.03, ghost = 0.22, hw = 1.75, ho = 0.9 } = {}) {
+export function ribbon(T, { color = C.orange, halo = '#fff3e4', w = 5, up = 0.03, ghost = 0.22, hw = 1.75, ho = 0.9, near = 0 } = {}) {
   const g = new THREE.Group(), pos = []; for (let i = 0; i < T.n; i++) { const p = T.pos(i / (T.n - 1), up); pos.push(p.x, p.y, p.z); }
   const geo = new LineGeometry(); geo.setPositions(pos);
-  const mk = (col, lw, o, depth, ord) => { const m = new LineMaterial({ color: new THREE.Color().setStyle(col, THREE.LinearSRGBColorSpace), linewidth: lw, transparent: true, opacity: o, depthTest: depth, depthWrite: false }); m.resolution.copy(screenRes); const l = new Line2(geo, m); l.renderOrder = ord; l.frustumCulled = false; g.add(l); return m; };
+  const mk = (col, lw, o, depth, ord) => { const m = new LineMaterial({ color: new THREE.Color().setStyle(col, THREE.LinearSRGBColorSpace), linewidth: lw, transparent: true, opacity: o, depthTest: depth, depthWrite: false }); onGround(m, near); m.resolution.copy(screenRes); const l = new Line2(geo, m); l.renderOrder = ord; l.frustumCulled = false; g.add(l); return m; };
   const ms = [mk(color, w * 0.8, ghost, false, 3), mk(halo, w * hw, ho, true, 4), mk(color, w, 1, true, 5)], base = ms.map((m) => m.opacity); scene.add(g);
   g.set = (k, a = 1) => { g.visible = k > 0.001 && a > 0.01; geo.instanceCount = Math.max(1, Math.round((T.n - 1) * clamp(k))); ms.forEach((m, i) => { m.opacity = base[i] * a; }); };
   g.flat = (on) => ms.forEach((m, i) => { if (i) m.depthTest = !on; }); g.set(0); return g;
 }
 /** The map's own track: pale dashes on a dark edge (website/src/js/map/style.js, nz-tracks). [px] film pixels to a CSS pixel. */
-export function track(T, { px = 2, dash = 0.03 } = {}) {
-  const g = new THREE.Group(), pos = []; for (let i = 0; i < T.n; i++) { const p = T.pos(i / (T.n - 1), 0.022); pos.push(p.x, p.y, p.z); }
+export function track(T, { px = 2, dash = 0.03, up = 0.022, near = 0 } = {}) {
+  const g = new THREE.Group(), pos = []; for (let i = 0; i < T.n; i++) { const p = T.pos(i / (T.n - 1), up); pos.push(p.x, p.y, p.z); }
   const geo = new LineGeometry(); geo.setPositions(pos); const probe = new Line2(geo); probe.computeLineDistances();
-  const mk = (col, w, o, dashed, ord) => { const m = new LineMaterial({ color: new THREE.Color().setStyle(col, THREE.LinearSRGBColorSpace), linewidth: w * px, transparent: true, opacity: o, depthWrite: false, dashed, dashSize: dash * 0.78, gapSize: dash * 0.22 }); m.resolution.copy(screenRes); const l = new Line2(geo, m); l.renderOrder = ord; l.frustumCulled = false; g.add(l); return m; };
+  const mk = (col, w, o, dashed, ord) => { const m = new LineMaterial({ color: new THREE.Color().setStyle(col, THREE.LinearSRGBColorSpace), linewidth: w * px, transparent: true, opacity: o, depthWrite: false, dashed, dashSize: dash * 0.78, gapSize: dash * 0.22 }); onGround(m, near); m.resolution.copy(screenRes); const l = new Line2(geo, m); l.renderOrder = ord; l.frustumCulled = false; g.add(l); return m; };
   const a = mk('rgb(15,30,31)', 3.5, 0.8, false, 3), b = mk('#f6db94', 1.6, 1, true, 4), c = mk('#f6db94', 1.6, 0, true, 4); scene.add(g);
   /** [dist]: how far the camera is, km. The dashes keep their size on the screen, one set fading into the next. */
   g.set = (al, dist) => { g.visible = al > 0.01; const e = Math.log2(Math.max(0.5, dist) / 4), n = Math.floor(e), f = clamp((e - n - 0.35) / 0.3); a.opacity = 0.8 * al; [[b, n, 1 - f], [c, n + 1, f]].forEach(([m, k, o]) => { m.dashScale = 2 ** -k; m.opacity = al * o; }); };
@@ -254,8 +260,8 @@ export function glide(keys, sigma = 0.55, hz = 60) {
 /** Where the camera stands for a key: [x, y, z]. */
 export const stand = ([, x, z, y, d, b, p]) => { const B = (b * Math.PI) / 180, Q = (Math.min(89.9, p) * Math.PI) / 180; return [x - Math.sin(B) * Math.cos(Q) * d, y + Math.sin(Q) * d, z + Math.cos(B) * Math.cos(Q) * d]; };
 /** A whole flight worked out beforehand: keys glided, the camera eased up and over any ground nearer than [clear] km, so nothing is corrected mid-shot. */
-export function fly(R, keys, { sigma = 0.6, clear = 0.35, rise = () => 1 } = {}) {
-  const at = glide(keys, sigma), n = at.out.length, hz = at.hz, need = new Float64Array(n), w = 0.35;
+export function fly(R, keys, { sigma = 0.6, clear = 0.35, wide = 0.35, rise = () => 1 } = {}) {
+  const at = glide(keys, sigma), n = at.out.length, hz = at.hz, need = new Float64Array(n), w = wide;
   for (let i = 0; i < n; i++) { const o = at.out[i], q = Math.exp(o[3]), [cx, cy, cz] = stand([0, o[0], o[1], o[2], q, o[4], o[5]]); let g = -1e9; for (const [dx, dz] of [[0, 0], [w, 0], [-w, 0], [0, w], [0, -w]]) g = Math.max(g, R.ground(cx + dx, cz + dz) / 1000); need[i] = Math.max(0, g * rise(i / hz) + clear - cy); }
   const m = Math.round(0.9 * hz), top = need.map((_, i) => { let v = 0; for (let j = Math.max(0, i - m); j <= Math.min(n - 1, i + m); j++) v = Math.max(v, need[j]); return v; }), s = 0.45 * hz, r = Math.ceil(s * 2.6), up = new Float64Array(n);
   for (let i = 0; i < n; i++) { let a = 0, b = 0; for (let j = -r; j <= r; j++) { const k = Math.exp(-0.5 * (j / s) ** 2); a += k * top[clamp(i + j, 0, n - 1)]; b += k; } up[i] = a / b; }

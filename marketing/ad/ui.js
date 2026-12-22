@@ -57,7 +57,7 @@ export const badgeImage = (kind) => { const i = new Image(); i.src = `data:image
 
 // ---- The sheets ----
 const make = (z, w, html, h) => { const n = el(`<div class="ui" style="zoom:${z};width:${w}px;${h ? `height:${h}px` : ''}">${html}</div>`); return n; };
-/** The route bar: name, saved, tools under the name while drawing, stats, chart. */
+/** The route bar: name, saved, stats, chart, and the tools along the bottom, as on the website (both apps lift them to the top while drawing). */
 export function route({ z = 2, w = 360, h = 350, name }) {
   const n = make(z, w, `${handle(12)}${cross(16)}<div class="abs" style="left:16px;top:16px;height:28px;display:flex;align-items:center">${T(name, 16, B)}</div><div data-saved class="abs" style="right:46px;top:16px;height:28px;display:flex;align-items:center;color:rgb(46,139,78)">${T('✓ Saved', 11, B)}</div>
    <div class="abs" data-tools style="left:16px;right:16px;height:30px;display:flex;gap:6px"></div><div class="abs row" data-stats style="left:16px;right:16px;height:40px">${['Distance', 'Ascent', 'Descent', 'Highest'].map((l, i) => stat(l, '—', i)).join('')}</div><canvas class="abs" style="left:16px"></canvas>`, h);
@@ -65,8 +65,8 @@ export function route({ z = 2, w = 360, h = 350, name }) {
   /** v: the four figures; samples and chart options; drawing: Done, Undo ...; or Edit, Compare .... size: the sheet's height now. */
   n.set = ({ drawing, v, samples, opts, size = h, saved = true }) => {
     if (was !== drawing) { was = drawing; q('[data-tools]').innerHTML = drawing ? btn('Done', 11, '', 'on') + btn('Undo', 11) + btn('Export GPX', 11) + btn('Delete point', 11, 'color:rgb(186 99 53/.43)') : btn('Edit', 11) + btn('Compare', 11) + btn('+ Waypoint', 11) + btn('Export GPX', 11); }
-    n.style.height = `${size}px`; q('[data-saved]').style.opacity = saved ? 1 : 0; const top = drawing ? 82 : 44, tools = drawing ? 46 : size - 38; q('[data-tools]').style.top = `${tools}px`; q('[data-stats]').style.top = `${top}px`; v.forEach((x, i) => { if (vs[i].textContent !== x) vs[i].textContent = x; });
-    const y = top + 44, ch = (drawing ? size - 8 : size - 44) - y; c.style.display = ch > 60 ? 'block' : 'none'; if (ch > 60) { c.style.top = `${y}px`; c.style.width = `${cw}px`; c.style.height = `${ch}px`; const W = Math.round(cw * z), H = Math.round(ch * z); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } chart(c, cw, ch, z, samples, opts); }
+    n.style.height = `${size}px`; q('[data-saved]').style.opacity = saved ? 1 : 0; const top = 44, tools = size - 38; q('[data-tools]').style.top = `${tools}px`; q('[data-stats]').style.top = `${top}px`; v.forEach((x, i) => { if (vs[i].textContent !== x) vs[i].textContent = x; });
+    const y = top + 44, ch = size - 44 - y; c.style.display = ch > 60 ? 'block' : 'none'; c.style.opacity = Math.min(1, Math.max(0, (ch - 90) / 50)); if (ch > 60) { c.style.top = `${y}px`; c.style.width = `${cw}px`; c.style.height = `${ch}px`; const W = Math.round(cw * z), H = Math.round(ch * z); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } chart(c, cw, ch, z, samples, opts); }
   };
   return n;
 }
