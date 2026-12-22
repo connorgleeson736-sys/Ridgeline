@@ -14,6 +14,8 @@ jobs:
       PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
       PKG: nz.co.razorbackmaps
     steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: docs/store/google-play}
       - run: pip install -q google-auth requests
       - shell: python
         run: |
@@ -26,6 +28,13 @@ jobs:
           eid = requests.post(f"{base}/edits", headers=H).json()["id"]
           r = requests.get(f"{base}/edits/{eid}/listings", headers=H)
           d = requests.get(f"{base}/edits/{eid}/details", headers=H)
+          # The pictures: how many, and which (sha256), so they can be matched with docs/store/google-play.
+          import glob, hashlib
+          ours = {hashlib.sha256(open(f, "rb").read()).hexdigest(): f for f in glob.glob("docs/store/google-play/**/*.jpg", recursive=True)}
+          for l in r.json().get("listings", []):
+              for kind in ("featureGraphic", "phoneScreenshots"):
+                  got = requests.get(f"{base}/edits/{eid}/listings/{l['language']}/{kind}", headers=H).json().get("images", [])
+                  for i in got: print(l["language"], kind, ours.get(i.get("sha256"), "not one of ours: " + i.get("url", "")))
           requests.delete(f"{base}/edits/{eid}", headers=H)
           print("listings:", r.status_code, "details:", d.status_code)
           os.makedirs("out", exist_ok=True)
