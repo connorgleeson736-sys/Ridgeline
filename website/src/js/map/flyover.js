@@ -6,9 +6,10 @@
 // video is never blurry), encoded to MP4 (WebCodecs, lib/mp4-muxer.mjs) for stories,
 // reels and posts, with a small Razorback Maps mark in its corner.
 import { Map as MapLibre } from '/vendor/maplibre-gl-6.16.0-p2/maplibre-gl.mjs';
-import { el, distance, height, toast, ask } from './ui.js';
+import { el, distance, height, toast, ask, store } from './ui.js';
 import { data as worker } from './workers.js';
 import { length } from '../core/geo.js';
+import { sunset } from './sunset.js';
 
 const FORMATS = {
   story: { w: 1080, h: 1920, label: 'Story 9:16' },
@@ -452,13 +453,34 @@ function createMap(container, main, { pixelRatio, video = false }) {
     if (img?.data && !map.hasImage(e.id)) map.addImage(e.id, img.data, { pixelRatio: img.pixelRatio, sdf: img.sdf });
   });
   eagerTerrain(map);
+  map.sunset = sunset(map);
   map.once('style.load', () => { for (const [id, levels, ratio] of [['terrain', 8, 3.5], ['aerial', 6, 3.5]]) { try { map.setSourceTileLodParams(levels, ratio, id); } catch { /* older engines */ } } });
   return map;
 }
 
+/** Sunset, as last chosen here (off to begin with). */
+const sunsetChoice = { get: () => store.get('flyLight', '') === 'sunset', set: (on) => store.set('flyLight', on ? 'sunset' : 'off') };
+/** The Sunset switch, for the flight's map (map()): the ground it needs is fetched when it is
+ * first turned on. .start() → once the map is as chosen; .value; .set(on) shows another. */
+function sunsetSwitch(map, value, redraw) {
+  const box = el('input', { type: 'checkbox', checked: value, onchange: () => { value = box.checked; sunsetChoice.set(value); apply(500); } });
+  const label = el('label', { class: 'fly-toggle' }, box, 'Sunset');
+  let path = null;
+  async function apply(ms) {
+    const m = map();
+    if (!m?.sunset || !path) return;
+    if (value && !m.sunset.ready) {
+      try { await m.sunset.load(path); } catch (e) { console.warn('Sunset', e); if (m === map()) { value = box.checked = false; toast('Sunset couldn’t load. Try again in a moment.'); } }
+      if (m !== map()) return;
+    }
+    m.sunset.set(value, ms); redraw();
+  }
+  return { label, get value() { return value; }, set(on) { value = box.checked = on; }, start(p) { path = p; label.hidden = !map()?.sunset; return apply(0); } };
+}
+
 /** The export screen: the flight at the video's own shape and size, its name and
  * options, and the video made from it. Closing it returns to the viewer (onClose). */
-function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClose }) {
+function openStudio(ctx, { name, path, pace, showStats, showName, dusk, at = 0, onClose }) {
   const main = ctx.map;
   let format = 'story';
   let map = null, flight = null, update = null, t = 0, playing = false, raf = 0, exporting = null, closed = false;
@@ -474,6 +496,7 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
   const clock = el('span', { class: 'fly-time' }, '0:00');
   const statsToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: showStats, onchange: (e) => { showStats = e.target.checked; draw(); } }), 'Show stats');
   const nameToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: showName, onchange: (e) => { showName = e.target.checked; title.disabled = !showName; draw(); } }), 'Show name');
+  const light = sunsetSwitch(() => map, dusk, () => { if (flight && !exporting) seek(t); });
   // The name on the video: theirs to change (the route itself keeps its own).
   const title = el('input', { class: 'fly-title', type: 'text', value: name, maxlength: 80, disabled: !showName, 'aria-label': 'Name on the video', placeholder: 'Name on the video', enterkeyhint: 'done',
     oninput: () => { name = title.value.trim(); nameLabel.textContent = name || 'Route'; draw(); },
@@ -491,7 +514,7 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
       el('div', { class: 'fly-options' },
         chips(FORMATS, format, (k) => { format = k; layout(); }, 'Video shape', () => exporting),
         chips(PACES, pace, (k) => { pace = k; rebuild(); }, 'Speed', () => exporting),
-        el('div', { class: 'fly-toggles' }, nameToggle, statsToggle)),
+        el('div', { class: 'fly-toggles' }, light.label, nameToggle, statsToggle)),
       el('div', { class: 'fly-naming' }, title, el('div', { class: 'fly-actions' }, exportButton, progress, result))));
   document.body.append(panel);
   document.body.classList.add('fly-open');
@@ -527,6 +550,7 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
     if (!flight) return;
     t = clamp(time, 0, flight.T);
     const fr = flight.frame(t);
+    map.sunset?.light(t / flight.T);
     map.jumpTo(fr.camera);
     update(fr.x);
     draw();
@@ -553,10 +577,10 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
     if (exporting) exporting.cancelled = true;
     pause();
     removeEventListener('keydown', onKey); removeEventListener('resize', onResize);
-    map?.remove();
+    map?.sunset?.remove(); map?.remove();
     panel.remove();
     document.body.classList.remove('fly-open');
-    onClose?.({ name, pace, showStats, showName, at: flight ? t / flight.T : at });
+    onClose?.({ name, pace, showStats, showName, dusk: light.value, at: flight ? t / flight.T : at });
   }
 
   async function exportVideo() {
@@ -626,7 +650,10 @@ function openStudio(ctx, { name, path, pace, showStats, showName, at = 0, onClos
     update = addRouteLayers(map, path);
     flight = makeFlight(path, map, PACES[pace][1], format === 'story' ? 0.05 : -0.08);
     await logoReady;
+    if (closed) return;
     seek(at * flight.T);
+    await light.start(path);
+    if (closed) return;
     await settled(map, 12000);
     if (closed) return;
     status.hidden = true;
@@ -654,11 +681,12 @@ export async function openFlyover(ctx, { name, line }) {
   const speed = chips(PACES, pace, (k) => { pace = k; rebuild(); }, 'Speed');
   const nameBox = el('input', { type: 'checkbox', checked: true, onchange: (e) => { showName = e.target.checked; draw(); } });
   const statsBox = el('input', { type: 'checkbox', checked: true, onchange: (e) => { showStats = e.target.checked; draw(); } });
+  const light = sunsetSwitch(() => map, sunsetChoice.get(), () => { if (flight) seek(t); });
   const exportButton = el('button', { class: 'btn primary fly-export', type: 'button', disabled: true, onclick: () => toStudio() }, 'Export / share');
   const close = el('button', { class: 'fly-close', type: 'button', 'aria-label': 'Close flyover', onclick: () => shut() }, '✕');
   const bar = el('div', { class: 'fly-live-bar' },
     el('div', { class: 'fly-transport' }, close, playButton, scrub, clock),
-    el('div', { class: 'fly-options' }, speed, el('label', { class: 'fly-toggle' }, nameBox, el('span', { class: 'fly-long' }, 'Show '), 'name'), el('label', { class: 'fly-toggle' }, statsBox, el('span', { class: 'fly-long' }, 'Show '), 'stats'), exportButton));
+    el('div', { class: 'fly-options' }, speed, light.label, el('label', { class: 'fly-toggle' }, nameBox, el('span', { class: 'fly-long' }, 'Show '), 'name'), el('label', { class: 'fly-toggle' }, statsBox, el('span', { class: 'fly-long' }, 'Show '), 'stats'), exportButton));
   // The name at the top: a tap renames it (for this flyover and its video).
   const rename = el('button', { class: 'fly-rename', type: 'button', hidden: true, 'aria-label': 'Rename', title: 'Rename', onclick: async () => {
     const was = playing; pause();
@@ -705,6 +733,7 @@ export async function openFlyover(ctx, { name, line }) {
     if (!flight) return;
     t = clamp(time, 0, flight.T);
     const fr = flight.frame(t);
+    map.sunset?.light(t / flight.T);
     map.jumpTo(fr.camera);
     update(fr.x);
     draw();
@@ -714,10 +743,12 @@ export async function openFlyover(ctx, { name, line }) {
     if (!flight) return;
     if (t >= flight.T - 0.05) t = 0;
     playing = true; playButton.classList.add('on'); playButton.setAttribute('aria-label', 'Pause');
-    let last = performance.now();
+    let last = performance.now(), frames = 0, spent = 0;
     const tick = (now) => {
       if (!playing) return;
       const dt = Math.min(0.1, (now - last) / 1000); last = now;
+      // Under 40 frames a second over the sunset's first second or so: simpler shadows.
+      if (map.sunset?.on && ++frames > 10) { spent += dt; if (frames === 60 && spent / 50 > 0.025) map.sunset.lighter(); }
       seek(t + dt);
       if (t >= flight.T) { pause(); return; }
       raf = requestAnimationFrame(tick);
@@ -731,7 +762,7 @@ export async function openFlyover(ctx, { name, line }) {
     closed = true;
     pause();
     removeEventListener('keydown', onKey); removeEventListener('resize', onResize);
-    map?.remove();
+    map?.sunset?.remove(); map?.remove();
     viewer.remove();
     document.body.classList.remove('fly-live-open');
   }
@@ -747,6 +778,8 @@ export async function openFlyover(ctx, { name, line }) {
       flight = makeFlight(path, map, PACES[pace][1], leadFactor());
       ready = true;
       seek(at * flight.T);
+      await light.start(path);
+      if (closed || !map) return;
       // The first view sharp before it moves.
       await settled(map, 6000);
       if (closed || !map) return;
@@ -762,11 +795,12 @@ export async function openFlyover(ctx, { name, line }) {
     if (!flight) return;
     pause();
     const at = t / flight.T;
-    map.remove(); map = null; ready = false;
+    map.sunset?.remove(); map.remove(); map = null; ready = false;
     viewer.hidden = true;
-    openStudio(ctx, { name, path, pace, showStats, showName, at, onClose: (st) => {
+    openStudio(ctx, { name, path, pace, showStats, showName, dusk: light.value, at, onClose: (st) => {
       if (closed) return;
       ({ name, pace, showStats, showName } = st);
+      light.set(st.dusk);
       speed.set(pace); nameBox.checked = showName; statsBox.checked = showStats;
       viewer.hidden = false;
       startMap(st.at, false);
