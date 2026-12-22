@@ -86,6 +86,8 @@ vec3 skyc(vec3 d){float y=max(d.y,0.);vec3 c=mix(haze(d),uZen,1.-exp(-y*6.5));fl
  c+=uFogSun*(pow(s,900.)*6.+pow(s,60.)*.35)*uGlow*step(0.,uSun.y+.05);
  if(uNight>.01){vec2 g=vec2(atan(d.x,-d.z)*70.,asin(d.y)*70.);vec2 i=floor(g);float r=h21(i);vec2 o=vec2(h21(i+3.1),h21(i+7.7))-.5;float q=length(fract(g)-.5-o*.7);c+=uNight*smoothstep(.13,.0,q)*step(.86,r)*(r-.8)*7.*smoothstep(.02,.25,d.y);}
  return c;}`;
+// The photographs in the website's own colours (website/src/js/map/style.js, grade): MapLibre's saturation -0.25, contrast 0.26, darkest 0.058.
+const GRADE = 'vec3 grade(vec3 c){float a=(c.r+c.g+c.b)/3.;c+=(a-c)*.25;c=(c-.5)*1.35135+.5;return clamp(mix(vec3(.058),vec3(1.),c),0.,1.);}';
 const SHAPE = new THREE.Vector3();
 
 export function initWorld() {
@@ -95,9 +97,9 @@ export function initWorld() {
   renderer.setClearColor(0x14161a);
   scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(42, W / H, 0.05, 260); screenRes = new THREE.Vector2(W, H);
   sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-    uniforms: { ...shared, uInv: { value: new THREE.Matrix4() }, uInk: { value: 0 }, uInkCol: { value: new THREE.Color(C.ink) } }, depthWrite: false, depthTest: false,
+    uniforms: { ...shared, uInv: { value: new THREE.Matrix4() }, uInk: { value: 0 }, uPlain: { value: 0 }, uInkCol: { value: new THREE.Color(C.ink) } }, depthWrite: false, depthTest: false,
     vertexShader: 'varying vec2 vP;void main(){vP=position.xy;gl_Position=vec4(position.xy,1.,1.);}',
-    fragmentShader: `${COMMON} uniform mat4 uInv;uniform float uInk;uniform vec3 uInkCol;varying vec2 vP;void main(){vec4 a=uInv*vec4(vP,1.,1.),b=uInv*vec4(vP,-1.,1.);vec3 d=normalize(a.xyz/a.w-b.xyz/b.w);gl_FragColor=vec4(mix(tone(skyc(d)),uInkCol,uInk),1.);}`,
+    fragmentShader: `${COMMON} uniform mat4 uInv;uniform float uInk,uPlain;uniform vec3 uInkCol;varying vec2 vP;void main(){vec4 a=uInv*vec4(vP,1.,1.),b=uInv*vec4(vP,-1.,1.);vec3 d=normalize(a.xyz/a.w-b.xyz/b.w);vec3 c=uPlain>.5?mix(vec3(.863,.918,.965),vec3(.471,.710,.996),smoothstep(-.02,.42,d.y)):tone(skyc(d));gl_FragColor=vec4(mix(c,uInkCol,uInk),1.);}`,
   }));
   sky.frustumCulled = false; sky.renderOrder = -10; scene.add(sky);
 }
@@ -107,23 +109,24 @@ export { image };
 
 const mercator = (lon, lat) => [(lon + 180) / 360, (1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2];
 const VERT = `
-precision highp float; uniform sampler2D uDem;uniform float uKm,uRise,uDrop;varying vec2 vUv;varying vec3 vW;varying float vHt;
-void main(){vUv=uv;float h=texture2D(uDem,uv).r/1000.;vHt=h*1000.;vec3 p=vec3((uv.x-.5)*uKm,h*uRise-uDrop,(uv.y-.5)*uKm);vW=p;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`;
+precision highp float; uniform sampler2D uDem;uniform float uKm,uRise,uDrop;uniform vec2 uOff;varying vec2 vUv;varying vec3 vW;varying float vHt;
+void main(){vUv=uv;float h=texture2D(uDem,uv).r/1000.;vHt=h*1000.;vec3 p=vec3((uv.x-.5)*uKm+uOff.x,h*uRise-uDrop,(uv.y-.5)*uKm+uOff.y);vW=p;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`;
 // Three looks (0 aerial, 1 NZ Topo, 2 ink with contours), mixed from A to B by a front that crosses the land.
-const FRAG = `${COMMON}
-uniform sampler2D uDem,uAer,uTop,uNrm,uPaint;uniform float uKm,uRise,uShadow,uA,uB,uWipe,uSoft,uContour,uEdge,uFarHole,uPaintK,uSat,uReveal,uFade,uFeather,uMix,uTopShade,uPaintFlat,uPaintKm,uPlain;uniform sampler2D uHd;uniform vec3 uHdBox;uniform vec2 uDir,uAt;uniform vec3 uConCol,uEdgeCol,uInkCol,uPaintCol;
+const FRAG = `${COMMON}${GRADE}
+uniform sampler2D uDem,uAer,uTop,uNrm,uPaint;uniform float uKm,uRise,uShadow,uA,uB,uWipe,uSoft,uContour,uEdge,uFarHole,uPaintK,uSat,uReveal,uFade,uFeather,uMix,uTopShade,uPaintFlat,uPaintKm,uPlain;uniform sampler2D uHd,uHd2,uHd3;uniform vec3 uHdBox,uHdBox2,uHdBox3;uniform vec2 uDir,uAt,uOff,uHole;uniform vec3 uConCol,uEdgeCol,uInkCol,uPaintCol;
 varying vec2 vUv;varying vec3 vW;varying float vHt;
-float dem(vec2 p){return texture2D(uDem,p/uKm+.5).r*.001*uRise;}
+float dem(vec2 p){return texture2D(uDem,(p-uOff)/uKm+.5).r*.001*uRise;}
 float shade(vec3 p,vec3 n){vec3 s=normalize(uSun);if(s.y<=0.)return 0.;float k=1.,d=.09;p+=n*.02+vec3(0,.02,0);for(int i=0;i<17;i++){vec3 q=p+s*d;if(abs(q.x)>uKm*.5||abs(q.z)>uKm*.5||q.y>4.)break;k=min(k,(q.y-dem(q.xz))*7./d+.0);if(k<0.)return 0.;d*=1.33;}return smoothstep(0.,1.,k);}
 float line(float h,float st,float w){float f=h/st,d=fwidth(f),a=abs(fract(f-.5)-.5)/max(d,1e-5);return (1.-smoothstep(w-.5,w+.6,a))*(1.-smoothstep(.22,.5,d));}
-vec3 photo(){vec3 a=texture2D(uAer,vUv).rgb;if(uHdBox.z>0.){vec2 q=(vW.xz-uHdBox.xy)/uHdBox.z;float e=max(abs(q.x),abs(q.y));if(e<1.)a=mix(a,texture2D(uHd,q*.5+.5).rgb,smoothstep(1.,.86,e));}return a;}
+vec3 fine(vec3 a,sampler2D t,vec3 b){vec2 q=(vW.xz-b.xy)/b.z;float e=max(abs(q.x),abs(q.y));return e<1.?mix(a,texture2D(t,q*.5+.5).rgb,smoothstep(1.,.9,e)):a;}
+vec3 photo(){vec3 a=texture2D(uAer,vUv).rgb;if(uHdBox3.z>0.)a=fine(a,uHd3,uHdBox3);if(uHdBox2.z>0.)a=fine(a,uHd2,uHdBox2);if(uHdBox.z>0.)a=fine(a,uHd,uHdBox);return a;}
 vec3 look(float m,vec3 n,float sh,float ndl){
  if(m<.5){vec3 a=photo();vec3 t=pow(a,vec3(2.2));float l=dot(t,vec3(.3,.59,.11));t=mix(vec3(l),t,uSat);t=pow(t,vec3(.82));
   vec3 L=uSunCol*ndl*sh*1.55+uAmb*(.55+.45*n.y);return t*L*1.25;}
  if(m<1.5){vec3 t=pow(texture2D(uTop,vUv).rgb,vec3(2.2));float k=mix(1.,.45+.75*ndl*(.4+.6*sh),clamp(uRise*1.3,0.,1.)*uTopShade);return t*k*mix(vec3(1.),uSunCol*.75+uAmb*.25,.55);}
  return uInkCol*(.55+1.9*ndl)+uInkCol*.25;}
 void main(){
- if(uFarHole>0.&&abs(vW.x)<uFarHole&&abs(vW.z)<uFarHole)discard;
+ if(uFarHole>0.&&abs(vW.x-uHole.x)<uFarHole&&abs(vW.z-uHole.y)<uFarHole)discard;
  vec3 n=texture2D(uNrm,vUv).xyz*2.-1.;n=normalize(vec3(n.x*max(uRise,.02),n.y,n.z*max(uRise,.02)));vec3 s=normalize(uSun);float ndl=max(dot(n,s),0.);
  float sh=uShadow>.5&&uRise>.05?shade(vW,n):smoothstep(-.02,.12,s.y);
  float x=uDir.x>8.?length(vW.xz-uAt):dot(vW.xz-uAt,uDir);float m=uMix>=0.?uMix:1.-smoothstep(uWipe-uSoft,uWipe+uSoft,x+(fbm(vW.xz*1.3)-.5)*uSoft*1.6);
@@ -134,11 +137,11 @@ void main(){
  if(uPaintK>0.&&uPaintFlat<.5){float q=texture2D(uPaint,vUv).r;c=mix(c,uPaintCol*(.35+.8*(uAmb+uSunCol*ndl*.6)),q*uPaintK);}
  vec3 v=vW-cameraPosition;float D=length(v);vec3 d=v/D;float f=1.-exp(-D*uFog*(1.+uMist*4.*exp(-max(vW.y-uMistTop*.3,0.)*3.)));
  vec3 o=tone(mix(c,haze(d),clamp(f,0.,1.)*(1.-ink*.9)));
- if(uPlain>.5)o=mix(mix(photo(),texture2D(uTop,vUv).rgb,m),tone(haze(d)),clamp(f,0.,1.));
+ if(uPlain>.5)o=mix(mix(grade(photo()),texture2D(uTop,vUv).rgb,m),vec3(.863,.918,.965),min(uFog*100.,.6)*smoothstep(14.,75.,D)); // clear air: only the horizon pales
  if(ink>0.){vec3 k=pow(clamp(mix(uInkCol*0.+c,uInkCol*.6,clamp(D*.012,0.,1.)),0.,1.),vec3(1./2.2));o=mix(o,k,ink);}
  if(uPaintFlat>.5&&uPaintK>0.){vec2 q=vW.xz/uPaintKm+.5;if(max(abs(q.x-.5),abs(q.y-.5))<.5)o=mix(o,uPaintCol,texture2D(uPaint,q).r*uPaintK);}
  if(uReveal<1.)o=mix(vec3(.0784,.0863,.102),o,uReveal);
- float eg=uFeather>0.?smoothstep(uKm*.5,uKm*.5*(1.-uFeather),max(abs(vW.x),abs(vW.z))+(fbm(vW.xz*.6)-.5)*uKm*.06*uFeather):1.;gl_FragColor=vec4(o,uFade*eg);}`;
+ float eg=uFeather>0.?smoothstep(uKm*.5,uKm*.5*(1.-uFeather),max(abs(vW.x-uOff.x),abs(vW.z-uOff.y))+(fbm(vW.xz*.6)-.5)*uKm*.06*uFeather):1.;gl_FragColor=vec4(o,uFade*eg);}`;
 
 /** A region of real ground: near (1024 heights) inside far. */
 export async function region(name, { topo = false, seg = 520, cells = 128 } = {}) {
@@ -148,11 +151,12 @@ export async function region(name, { topo = false, seg = 520, cells = 128 } = {}
   const [mx, my] = mercator(meta.lon, meta.lat), kmPer = 40075.016686 * Math.cos((meta.lat * Math.PI) / 180);
   const FD = meta.fd || 512, ND = meta.nd || 1024, snug = !!meta.nd /* heights read exactly as the picture draws them */, R = { meta, km: meta.km, group: new THREE.Group(), rise: 1 };
   R.xz = (lon, lat) => { const [x, y] = mercator(lon, lat); return [(x - mx) * kmPer, (y - my) * kmPer]; };
+  const [ox, oz] = meta.nlon ? R.xz(meta.nlon, meta.nlat) : [0, 0], inside = (x, z) => Math.abs(x - ox) < meta.km / 2 && Math.abs(z - oz) < meta.km / 2;
   const sample = (a, n, km, x, z) => { const e = snug ? n : n - 1, o = snug ? 0.5 : 0, u = clamp((x / km + 0.5) * e - o, 0, n - 1.001), v = clamp((z / km + 0.5) * e - o, 0, n - 1.001), i = u | 0, j = v | 0, s = u - i, q = v - j; return lerp(lerp(a[j * n + i], a[j * n + i + 1], s), lerp(a[(j + 1) * n + i], a[(j + 1) * n + i + 1], s), q); };
   /** Ground height in metres at local km. */
-  R.ground = (x, z) => (Math.abs(x) < meta.km / 2 && Math.abs(z) < meta.km / 2 ? sample(near, ND, meta.km, x, z) : sample(far, FD, meta.far, x, z));
+  R.ground = (x, z) => (inside(x, z) ? sample(near, ND, meta.km, x - ox, z - oz) : sample(far, FD, meta.far, x, z));
   /** The height of the drawn surface itself, triangle by triangle: what a line has to lie on. */
-  R.mesh = !snug ? R.ground : (x, z) => { if (Math.abs(x) >= meta.km / 2 || Math.abs(z) >= meta.km / 2) return R.ground(x, z); const c = meta.km / seg, u = x / c + seg / 2, v = z / c + seg / 2, i = Math.min(seg - 1, Math.floor(u)), j = Math.min(seg - 1, Math.floor(v)), s = u - i, q = v - j, g = (a, b) => sample(near, ND, meta.km, (a - seg / 2) * c, (b - seg / 2) * c), b = g(i + 1, j), d = g(i, j + 1); if (s + q <= 1) { const a = g(i, j); return a + s * (b - a) + q * (d - a); } const e = g(i + 1, j + 1); return e + (1 - s) * (d - e) + (1 - q) * (b - e); };
+  R.mesh = !snug ? R.ground : (x, z) => { if (!inside(x, z)) return R.ground(x, z); const c = meta.km / seg, u = (x - ox) / c + seg / 2, v = (z - oz) / c + seg / 2, i = Math.min(seg - 1, Math.floor(u)), j = Math.min(seg - 1, Math.floor(v)), s = u - i, q = v - j, g = (a, b) => sample(near, ND, meta.km, (a - seg / 2) * c, (b - seg / 2) * c), b = g(i + 1, j), d = g(i, j + 1); if (s + q <= 1) { const a = g(i, j); return a + s * (b - a) + q * (d - a); } const e = g(i + 1, j + 1); return e + (1 - s) * (d - e) + (1 - q) * (b - e); };
   R.at = (lon, lat, up = 0) => { const [x, z] = R.xz(lon, lat); return new THREE.Vector3(x, (R.ground(x, z) + up) / 1000, z); };
   const demTex = (a, n) => { const t = new THREE.DataTexture(a, n, n, THREE.RedFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
   const normals = (a, n, km) => {
@@ -172,15 +176,15 @@ export async function region(name, { topo = false, seg = 520, cells = 128 } = {}
   R.paint = document.createElement('canvas'); R.paint.width = R.paint.height = cells; R.paintTex = new THREE.CanvasTexture(R.paint); R.paintTex.flipY = false; R.paintTex.minFilter = R.paintTex.magFilter = THREE.NearestFilter;
   R.u = {
     ...shared, uRise: { value: 1 }, uShadow: { value: 1 }, uA: { value: 0 }, uB: { value: 0 }, uWipe: { value: 0 }, uSoft: { value: 0.3 }, uContour: { value: 0 }, uEdge: { value: 0 }, uDir: { value: new THREE.Vector2(9, 0) }, uAt: { value: new THREE.Vector2() },
-    uConCol: { value: new THREE.Color(1, 0.62, 0.3) }, uEdgeCol: { value: new THREE.Color(2.2, 1.0, 0.4) }, uInkCol: { value: new THREE.Color(0.012, 0.014, 0.019) }, uPaint: { value: R.paintTex }, uPaintK: { value: 0 }, uPaintCol: { value: new THREE.Color(1.0, 0.72, 0.1) }, uSat: { value: 0.92 }, uReveal: { value: 1 }, uFade: { value: 1 }, uFeather: { value: 0 }, uMix: { value: -1 }, uPaintFlat: { value: 0 }, uPlain: { value: 0 }, uPaintKm: { value: meta.km }, uTopShade: { value: 1 }, uHd: { value: null }, uHdBox: { value: new THREE.Vector3() },
+    uConCol: { value: new THREE.Color(1, 0.62, 0.3) }, uEdgeCol: { value: new THREE.Color(2.2, 1.0, 0.4) }, uInkCol: { value: new THREE.Color(0.012, 0.014, 0.019) }, uPaint: { value: R.paintTex }, uPaintK: { value: 0 }, uPaintCol: { value: new THREE.Color(1.0, 0.72, 0.1) }, uSat: { value: 0.92 }, uReveal: { value: 1 }, uFade: { value: 1 }, uFeather: { value: 0 }, uMix: { value: -1 }, uPaintFlat: { value: 0 }, uPlain: { value: 0 }, uPaintKm: { value: meta.km }, uTopShade: { value: 1 }, uHd: { value: null }, uHdBox: { value: new THREE.Vector3() }, uHd2: { value: null }, uHdBox2: { value: new THREE.Vector3() }, uHd3: { value: null }, uHdBox3: { value: new THREE.Vector3() }, uOff: { value: new THREE.Vector2() }, uHole: { value: new THREE.Vector2(ox, oz) },
   };
   const mesh = (a, n, km, img, sg, extra) => {
     const m = new THREE.Mesh(grid(sg), new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { ...R.u, uDem: { value: demTex(a, n) }, uNrm: { value: normals(a, n, km) }, uAer: { value: tex(img) }, uTop: { value: top ? tex(top) : null }, uKm: { value: km }, uDrop: { value: 0 }, uFarHole: { value: 0 }, ...extra } }));
     m.frustumCulled = false; R.group.add(m); return m;
   };
-  R.near = mesh(near, ND, meta.km, aer, seg, {}); R.far = mesh(far, FD, meta.far, faer, FD > 512 ? 700 : 260, { uDrop: { value: 0.05 }, uFarHole: { value: meta.km / 2 - 0.12 }, ...(ftop ? { uTop: { value: tex(ftop) } } : {}) }); const hole = meta.km / 2 - 0.12;
-  /** A finer photograph over part of the near ground. */
-  R.detail = async (name) => { const d = await (await fetch(`/geo/${name}.json`)).json(), [x, z] = R.xz(d.lon, d.lat); R.near.material.uniforms.uHd.value = tex(await image(`/geo/${name}_aer.jpg`)); R.near.material.uniforms.uHdBox.value = new THREE.Vector3(x, z, (d.km / 2) * Math.cos((meta.lat * Math.PI) / 180) / Math.cos((d.lat * Math.PI) / 180)); };
+  R.near = mesh(near, ND, meta.km, aer, seg, { uOff: { value: new THREE.Vector2(ox, oz) } }); R.far = mesh(far, FD, meta.far, faer, FD > 512 ? 700 : 260, { uDrop: { value: 0.05 }, uFarHole: { value: meta.km / 2 - 0.12 }, ...(ftop ? { uTop: { value: tex(ftop) } } : {}) }); const hole = meta.km / 2 - 0.12;
+  /** A finer photograph over part of the near ground; [slot] '2' lies under the first, '3' under that. */
+  R.detail = async (name, slot = '') => { const d = await (await fetch(`/geo/${name}.json`)).json(), [x, z] = R.xz(d.lon, d.lat); R.near.material.uniforms[`uHd${slot}`].value = tex(await image(`/geo/${name}_aer.jpg`)); R.near.material.uniforms[`uHdBox${slot}`].value = new THREE.Vector3(x, z, (d.km / 2) * Math.cos((meta.lat * Math.PI) / 180) / Math.cos((d.lat * Math.PI) / 180)); };
   /** Lets the near ground melt into the far, and both into what lies under them, once the land is flat. */
   R.melt = (on, alpha) => { for (const [m, o] of [[R.far, -3], [R.near, -2]]) { m.material.transparent = on; m.renderOrder = on ? o : 0; } R.far.material.uniforms.uFarHole.value = on ? 0 : hole; R.u.uFeather.value = on ? 0.45 : 0; R.u.uFade.value = alpha; };
   scene.add(R.group); return R;
@@ -191,7 +195,7 @@ export async function flat(R, src, lon, lat, km, order) {
   const [x, z] = R.xz(lon, lat), size = (km * Math.cos((R.meta.lat * Math.PI) / 180)) / Math.cos((lat * Math.PI) / 180);
   const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, uniforms: { uT: { value: tex(await image(src)) }, uA: { value: 1 }, uDim: { value: 1 }, uEdge: { value: 0.04 } },
     vertexShader: 'varying vec2 vU;void main(){vU=vec2(uv.x,1.-uv.y);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader: 'precision highp float;uniform sampler2D uT;uniform float uA,uDim,uEdge;varying vec2 vU;void main(){vec3 c=texture2D(uT,vU).rgb;float l=dot(c,vec3(.3,.59,.11));c=mix(vec3(l),c,.85)*uDim;vec2 e=min(vU,1.-vU);gl_FragColor=vec4(c,uA*smoothstep(0.,uEdge,min(e.x,e.y)));}' }));
+    fragmentShader: `precision highp float;uniform sampler2D uT;uniform float uA,uDim,uEdge;varying vec2 vU;${GRADE}void main(){vec3 c=grade(texture2D(uT,vU).rgb)*uDim;vec2 e=min(vU,1.-vU);gl_FragColor=vec4(c,uA*smoothstep(0.,uEdge,min(e.x,e.y)));}` }));
   m.position.set(x, 0, z); m.renderOrder = order; m.frustumCulled = false; m.visible = false; scene.add(m); m.a = m.material.uniforms.uA; m.dim = m.material.uniforms.uDim; return m;
 }
 /** Slides the picture up by some pixels, to sit above a panel. */
@@ -262,13 +266,13 @@ export function glide(keys, sigma = 0.55, hz = 60) {
 /** Where the camera stands for a key: [x, y, z]. */
 export const stand = ([, x, z, y, d, b, p]) => { const B = (b * Math.PI) / 180, Q = (Math.min(89.9, p) * Math.PI) / 180; return [x - Math.sin(B) * Math.cos(Q) * d, y + Math.sin(Q) * d, z + Math.cos(B) * Math.cos(Q) * d]; };
 /** A whole flight worked out beforehand: keys glided, the camera eased up and over any ground nearer than [clear] km, so nothing is corrected mid-shot. */
-export function fly(R, keys, { sigma = 0.6, clear = 0.35, wide = 0.35, rise = () => 1 } = {}) {
+export function fly(R, keys, { sigma = 0.6, clear = 0.35, wide = 0.35, rise = () => 1, bank = () => 0 } = {}) {
   const at = glide(keys, sigma), n = at.out.length, hz = at.hz, need = new Float64Array(n), w = wide;
   for (let i = 0; i < n; i++) { const o = at.out[i], q = Math.exp(o[3]), [cx, cy, cz] = stand([0, o[0], o[1], o[2], q, o[4], o[5]]); let g = -1e9; for (const [dx, dz] of [[0, 0], [w, 0], [-w, 0], [0, w], [0, -w]]) g = Math.max(g, R.ground(cx + dx, cz + dz) / 1000); need[i] = Math.max(0, g * rise(i / hz) + clear - cy); }
   const m = Math.round(0.9 * hz), top = need.map((_, i) => { let v = 0; for (let j = Math.max(0, i - m); j <= Math.min(n - 1, i + m); j++) v = Math.max(v, need[j]); return v; }), s = 0.45 * hz, r = Math.ceil(s * 2.6), up = new Float64Array(n);
   for (let i = 0; i < n; i++) { let a = 0, b = 0; for (let j = -r; j <= r; j++) { const k = Math.exp(-0.5 * (j / s) ** 2); a += k * top[clamp(i + j, 0, n - 1)]; b += k; } up[i] = a / b; }
-  const f = (t) => { const k = at(t), x = clamp(t, 0, keys.at(-1)[0]) * hz, i = Math.min(n - 2, Math.floor(x)); k[4] = Math.exp(k[4]); k.up = lerp(up[i], up[i + 1], x - i); return k; };
-  f.put = (k) => { const [cx, cy, cz] = stand(k); camera.position.set(cx, cy + k.up, cz); camera.up.set(0, 1, 0); camera.fov = k[7] || 42; camera.updateProjectionMatrix(); camera.lookAt(SHAPE.set(k[1], k[3], k[2])); camera.updateMatrixWorld(); }; return f;
+  const f = (t) => { const k = at(t), x = clamp(t, 0, keys.at(-1)[0]) * hz, i = Math.min(n - 2, Math.floor(x)); k[4] = Math.exp(k[4]); k.up = lerp(up[i], up[i + 1], x - i); k.roll = bank(t) * (at(t + 0.15)[5] - at(t - 0.15)[5]) / 0.3; return k; }; // leaning into turns: [bank] degrees for each degree a second
+  f.put = (k) => { const [cx, cy, cz] = stand(k); camera.position.set(cx, cy + k.up, cz); camera.up.set(0, 1, 0); camera.fov = k[7] || 42; camera.updateProjectionMatrix(); camera.lookAt(SHAPE.set(k[1], k[3], k[2])); if (k.roll) camera.rotateZ((-k.roll * Math.PI) / 180); camera.updateMatrixWorld(); }; return f;
 }
 /** bearing: the way the camera looks (0 north, 90 east). pitch: 90 straight down, 0 level. */
 export function look(R, k, t = 0, shake = 0.4) {
@@ -287,6 +291,8 @@ export function draw(t) {
   shared.uFog.value = env.fog; shared.uNight.value = env.night; shared.uExp.value = env.exposure; shared.uGlow.value = env.glow; shared.uTime.value = t; shared.uMist.value = env.mist; shared.uMistTop.value = env.mistTop;
   sky.material.uniforms.uInv.value.copy(camera.projectionMatrixInverse).premultiply(camera.matrixWorld); renderer.render(scene, camera);
 }
+/** The website's own clear sky in place of the lit one. */
+export const plainSky = (on) => { sky.material.uniforms.uPlain.value = on ? 1 : 0; };
 export const skyInk = (k, col) => { sky.material.uniforms.uInk.value = k; if (col) sky.material.uniforms.uInkCol.value.set(col); };
 /** Sun from a compass bearing and a height, both in degrees. */
 export function sun(brg, alt) { const b = (brg * Math.PI) / 180, a = (alt * Math.PI) / 180; env.sun.set(Math.sin(b) * Math.cos(a), Math.sin(a), -Math.cos(b) * Math.cos(a)); }

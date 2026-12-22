@@ -1,7 +1,7 @@
 // node tools/site.cjs <out dir>: drives the live website and keeps what it draws around Mt Aspiring: tracks, peaks, and the route it plans from
-// six taps, joined to the rest of the site's own GPX (website/tools/promo-routes), with the figures it shows after each. Then: python3 tools/site.py <out dir> <data>/geo
+// eight taps, joined to the rest of the site's own GPX (website/tools/promo-routes), with the figures it shows after each. Then: python3 tools/site.py <out dir> <data>/geo
 const path = require('path'), fs = require('fs'), WEB = path.join(__dirname, '../../../website/tools'), L = require(path.join(WEB, 'ad/lib.cjs')), OUT = process.argv[2], save = (n, o) => fs.writeFileSync(path.join(OUT, `${n}.json`), JSON.stringify(o));
-const TAPS = [[168.66013526916504, -44.47712520738314], [168.673289, -44.434209], [168.679876, -44.41703], [168.679458, -44.411961], [168.676747, -44.40771], [168.672707, -44.404658]]; // Aspiring Hut, the Upper West Matukituki Track, its end, then three where there is no track
+const TAPS = [[168.66013526916504, -44.47712520738314], [168.673289, -44.434209], [168.679876, -44.41703], [168.679458, -44.411961], [168.676747, -44.40771], [168.672707, -44.404658], [168.674595, -44.400377], [168.681944, -44.398224]]; // Aspiring Hut, the Upper West Matukituki Track, its end, then five where there is no track
 (async () => {
   const b = await L.launch(), { page } = await L.openMap(b, { vp: [430, 932], dsf: 1, settings: { threeD: false }, view: '12.6/-44.44/168.68/0/0' }), go = (c, zoom) => page.evaluate(([center, zoom]) => window.bushlineMap.jumpTo({ center, zoom, pitch: 0, bearing: 0 }), [c, zoom]);
   const tracks = [], peaks = {}; for (const lat of [-44.52, -44.47, -44.42, -44.37, -44.32]) for (const lng of [168.58, 168.68, 168.78, 168.86]) {
