@@ -47,7 +47,7 @@ export const ready = (async () => {
   const LIFT = Array.from({ length: seconds * 60 + 1 }, (_, i) => tallAt(i / 60)), G = []; for (let i = 0; i < LIFT.length; i++) { let a = 0, b = 0; for (let j = -90; j <= 90; j += 2) { const k = Math.exp(-0.5 * (j / 34) ** 2); a += k * LIFT[clamp(i + j, 0, LIFT.length - 1)]; b += k; } G.push(a / b); }
   const liftAt = (t) => { const f = clamp(t * 60, 0, G.length - 1.001), i = f | 0; return lerp(G[i], G[i + 1], f - i) * 0.37; };
   seek = (t) => {
-    const k = cam(t), dist = k[4]; R.rise = rise(t); R.u.uRise.value = R.rise; if (t > 41) { const q = clamp((dist - 46.5) / 2570); k[1] = lerp(k[1], mid[0], q); k[2] = lerp(k[2], mid[1], q); }
+    const k = cam(t), dist = k[4]; R.rise = rise(t); R.u.uRise.value = R.rise; if (t > 40) { const q = clamp((dist - 46) / 2570) * P(t, 40, 42); k[1] = lerp(k[1], mid[0], q); k[2] = lerp(k[2], mid[1], q); }
     const noon = P(t, 27.5, 31.5); if (t < 12) A.light('dawn', 'gold', P(t, 1.2, 6.5)); else A.light('gold', 'day', noon); const day = P(t, 11, 24.5); A.sun(lerp(lerp(lerp(70, 48, P(t, 0, 11)), -72, day), -30, noon), lerp(lerp(lerp(14, 37, P(t, 0.3, 6.5)), 30, day), 50, noon)); // the sun crosses by way of north, morning to afternoon
     A.env.exposure *= 1 - 0.14 * P(t, 15, 18) * (1 - noon); A.env.fog *= 1 - P(t, 29, 33.5); A.env.exposure *= 1 + 0.3 * P(t, 3.6, 6) * (1 - P(t, 10.5, 13));
     if (PLAIN) { A.light('day'); A.sun(20, 52); A.env.fog *= 0.8 * (1 - P(t, 29, 33.5)); }
