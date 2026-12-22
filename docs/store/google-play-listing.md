@@ -4,14 +4,10 @@
 Razorback Maps: NZ Topo in 3D
 
 ## Short description (80 max)
-3D topo maps of NZ for tramping: DOC tracks, huts, routes and offline maps
+3D topo maps of NZ for tramping and hunting: DOC tracks, huts and offline maps
 
 ## Full description (4000 max)
-Plan your next tramp on a 3D topo map of Aotearoa New Zealand, then bring it along. See the real shape of the land under every track, how much you'll climb and the huts on the way: at home before you go, and on the track when there's no signal.
-
-Try everything free for 7 days, then subscribe for NZ$39.99 a year or NZ$6.99 a month, and cancel anytime in Google Play.
-
-Explore the map free in your browser at razorbackmaps.co.nz.
+See the real shape of the land before you walk it. Razorback Maps is a 3D topo map of Aotearoa New Zealand for trampers, hunters, climbers and Te Araroa walkers, with every DOC track and hut on it. Plan at home, then take it with you when there's no signal.
 
 EVERY DOC TRACK AND HUT
 • Every DOC walk and tramping track on the map, with its distance, total climb and the huts along it
@@ -20,7 +16,7 @@ EVERY DOC TRACK AND HUT
 
 A 3D MAP OF THE BACKCOUNTRY
 • Real terrain in 3D: tilt and turn to see ridges, saddles and valleys before you go
-• LINZ aerial photos, with gaps filled from Esri World Imagery
+• Switch between aerial photos and NZ Topo
 • The NZ Topo50 map in full detail, switching to Topo250 as you zoom out
 • Roads, tracks, place names, peaks, contours and heights
 
@@ -28,6 +24,7 @@ PLAN YOUR OWN ROUTES
 • Draw a route on or off track, or load a GPX file
 • Distance, climb and an elevation profile for every route
 • Waypoints for camps, water, hazards and photo spots, on the map and along the profile
+• Compare walks, tracks and routes on one elevation graph
 • Share routes as GPX
 
 OFFLINE MAPS YOU PAINT
@@ -47,7 +44,11 @@ TE ARAROA
 
 PRIVATE BY DESIGN
 • No account, no ads and no analytics
-• Your routes, recordings and location stay on your phone
+• We never receive your routes, recordings or location
+• Your phone's own backup can bring your routes and waypoints back on a new phone
+
+FREE FOR 7 DAYS
+Try everything free for 7 days, then subscribe for NZ$39.99 a year or NZ$6.99 a month. Cancel anytime in Google Play. You can also explore the map free in your browser at razorbackmaps.co.nz.
 
 Razorback Maps is independent and is not affiliated with or endorsed by the Department of Conservation, LINZ, MetService, the NZ Avalanche Advisory or Te Araroa Trust.
 
