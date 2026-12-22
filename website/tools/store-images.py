@@ -14,8 +14,14 @@ SHOTS = [('offline', '1-offline', 'Offline maps you paint'), ('route-earnslaw', 
          ('route-aspiring', '3-route-aspiring', 'Plan your own routes'), ('topo', '4-topo', 'Sharp NZ Topo maps'),
          ('walk-gillespie', '5-walk-gillespie', 'Every DOC walk and hut'), ('region', '6-region', None)]
 
-def heading(im, text):
+def heading(im, text, light=False):
     w, h = im.size
+    if light:  # on the white topo map: the app's ink on a pale fade
+        shade = Image.new('L', (1, h), 0)
+        for y in range(520): shade.putpixel((0, y), 225 if y < 330 else round(225 * (1 - (y - 330) / 190)))
+        im = Image.composite(Image.new('RGB', im.size, (250, 250, 250)), im, shade.resize(im.size))
+        ImageDraw.Draw(im).text((w // 2, 250), text, (34, 37, 42), ImageFont.truetype(FONT, 104), anchor='mm')
+        return im
     # The top a little darker, fading out below the words.
     shade = Image.new('L', (1, h), 0)
     for y in range(480): shade.putpixel((0, y), round(120 * (1 - y / 480) ** 1.2))
@@ -32,7 +38,7 @@ def main():
     for d in ('app-store', 'google-play'): os.makedirs(os.path.join(out, d), exist_ok=True)
     for scene, name, text in SHOTS:
         im = Image.open(os.path.join(ios, scene + '.png')).convert('RGB'); assert im.size == (1290, 2796), im.size
-        (heading(im, text) if text else im).save(os.path.join(out, 'app-store', f'screenshot-{name}.jpg'), quality=92, optimize=True)
+        (heading(im, text, scene == 'topo') if text else im).save(os.path.join(out, 'app-store', f'screenshot-{name}.jpg'), quality=92, optimize=True)
         im = Image.open(os.path.join(play, scene + '.png')).convert('RGB').resize((1080, 2160), Image.Resampling.LANCZOS)
         im.save(os.path.join(out, 'google-play', f'screenshot-{name}.jpg'), quality=92, optimize=True)
 

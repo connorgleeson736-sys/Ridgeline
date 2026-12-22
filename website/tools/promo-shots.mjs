@@ -88,7 +88,7 @@ export const SCENES = {
   'route-roys': { size: [430, 932], view: '12.6/-44.685/169.065/0/60', routeWalk: ['c073dc44-e9aa-4c36-9b8a-75cb8365f047', 'Roys Peak Track'], waypoints: 'roys', after: '12.9/-44.685/169.062/220/64' },
   'route-mueller': { size: [430, 932], view: '13.2/-43.72/170.08/0/60', routeWalk: ['7d8f8b98-f8a9-468e-bf9b-871859ce8828', 'Mueller Hut Route'], waypoints: 'muellerRoute', after: '13.5/-43.719/170.078/300/64' },
   // Earnslaw Burn (a drawn route), seen as on the phone: looking up the valley to the glacier, the sheet small.
-  'route-earnslaw': { size: [430, 932], view: '12.8/-44.68/168.41/-8/62', route: 'earnslaw-burn.gpx', waypoints: 'earnslaw', sheet: 'compact', camera: [12.16, -44.7033, 168.4117, -8.9, 58.9] },
+  'route-earnslaw': { size: [430, 932], view: '12.8/-44.68/168.41/-8/62', route: 'earnslaw-burn.gpx', waypoints: 'earnslaw', sheet: 'compact', camera: [12.1, -44.715, 168.4117, -8.9, 58.9] },
   // Angelus Hut's page, Nelson Lakes.
   'hut-angelus': { size: [430, 932], view: '13.0/-41.885/172.75/200/62', hut: ['Angelus Hut', 172.74869, -41.88825], after: '13.0/-41.89/172.75/200/62' },
 };
@@ -375,7 +375,7 @@ for (const [name, scene] of Object.entries(SCENES)) {
   if (only.length && !only.includes(name)) continue;
   const w = scene.size[0], h = w < 800 && HEIGHT ? HEIGHT : scene.size[1];
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: DSF, isMobile: w < 800, hasTouch: w < 800 });
-  await ctx.addInitScript((s) => { localStorage.setItem('bushline.settings', JSON.stringify(s)); localStorage.setItem('bushline.taDefaultOff', '1'); localStorage.removeItem('bushline.view'); }, { ...DEFAULTS, ...scene.settings });
+  await ctx.addInitScript((s) => { localStorage.setItem('bushline.settings', JSON.stringify(s)); localStorage.removeItem('bushline.view'); }, { ...DEFAULTS, ...scene.settings });
   const page = await ctx.newPage();
   if (w < 800) {
     // The apps' charts: a paler fill under the line.
