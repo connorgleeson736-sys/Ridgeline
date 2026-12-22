@@ -50,7 +50,7 @@ vec3 cGround(vec3 photo) {
   // its snow held back so the light still shapes it.
   vec3 t = pow(photo, vec3(2.2));
   float l = dot(t, vec3(.3, .59, .11));
-  t = max(mix(vec3(l), t, 1.34), 0.) * pow(l + .004, -.3) * .84 / (1. + 1.25 * l * l);
+  t = max(mix(vec3(l), t, 1.2), 0.) * pow(l + .004, -.3) * .84 / (1. + 1.25 * l * l);
   vec3 c = t * (c_sun * facing * lit * 1.1 + c_sky * (.55 + .45 * n.y));
   vec3 v = p - c_eye; float D = length(v);
   return cTone(mix(c, cHaze(v / D), 1. - exp(-max(D - c_clear, 0.) * c_fog)));
