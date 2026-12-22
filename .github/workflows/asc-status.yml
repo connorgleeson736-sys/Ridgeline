@@ -1,0 +1,56 @@
+# App Store Connect, read only: the app's versions and builds, what each review submission
+# held, and the subscriptions' states. Changes nothing; prints no key.
+name: App Store status
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths: [.github/workflows/asc-status.yml]
+permissions: {contents: read}
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      BUNDLE: nz.razorbackmaps.app
+    steps:
+      - run: pip install -q "pyjwt[crypto]" requests
+      - shell: python
+        run: |
+          import os, time, json, jwt, requests
+          kid = os.environ["ASC_KEY_ID"].strip(); iss = os.environ["ASC_ISSUER_ID"].strip(); pem = os.environ["ASC_PRIVATE_KEY"]
+          now = int(time.time())
+          tok = jwt.encode({"iss": iss, "iat": now, "exp": now + 1100, "aud": "appstoreconnect-v1"}, pem, algorithm="ES256", headers={"kid": kid, "typ": "JWT"})
+          def get(path):
+              r = requests.get("https://api.appstoreconnect.apple.com" + path, headers={"Authorization": f"Bearer {tok}"})
+              if not r.ok: print("  !", path.split("?")[0], r.status_code, "; ".join(e.get("detail", "") for e in r.json().get("errors", [])))
+              return r.json() if r.ok else {}
+          def rows(path): return get(path).get("data") or []
+          app = rows(f"/v1/apps?filter[bundleId]={os.environ['BUNDLE']}")[0]["id"]
+          print("== versions")
+          for v in rows(f"/v1/apps/{app}/appStoreVersions?limit=20"):
+              a = v["attributes"]; b = get(f"/v1/appStoreVersions/{v['id']}/build").get("data") or {}
+              print(a["versionString"], a.get("appStoreState"), a.get("appVersionState"), "release:", a.get("releaseType"), "build:", (b.get("attributes") or {}).get("version"), a["createdDate"])
+              for l in rows(f"/v1/appStoreVersions/{v['id']}/appStoreVersionLocalizations"):
+                  la = l["attributes"]; print("   ", la["locale"], "whatsNew:", la.get("whatsNew"), "| description:", len(la.get("description") or ""))
+              d = (get(f"/v1/appStoreVersions/{v['id']}/appStoreReviewDetail").get("data") or {}).get("attributes") or {}
+              print("    review contact set:", all(d.get(k) for k in ("contactFirstName", "contactLastName", "contactPhone", "contactEmail")), "| notes:", len(d.get("notes") or ""))
+          print("== builds")
+          for b in rows(f"/v1/builds?filter[app]={app}&sort=-uploadedDate&limit=6"):
+              a = b["attributes"]; print(a["version"], a["processingState"], "expired" if a["expired"] else "", "encryption:", a.get("usesNonExemptEncryption"), a["uploadedDate"])
+          print("== review submissions")
+          for s in rows(f"/v1/reviewSubmissions?filter[app]={app}&limit=20"):
+              print(s["attributes"])
+              j = get(f"/v1/reviewSubmissions/{s['id']}/items?limit=50")
+              for i in j.get("data") or []:
+                  print("   item", i["attributes"], {k: (v.get("data") or {}).get("type") for k, v in (i.get("relationships") or {}).items() if v.get("data")}, "possible:", sorted((i.get("relationships") or {}).keys()))
+          print("== subscriptions")
+          for g in rows(f"/v1/apps/{app}/subscriptionGroups"):
+              print(g["attributes"], [l["attributes"].get("state") for l in rows(f"/v1/subscriptionGroups/{g['id']}/subscriptionGroupLocalizations")])
+              for s in rows(f"/v1/subscriptionGroups/{g['id']}/subscriptions"):
+                  a = s["attributes"]; print(" ", a["productId"], a.get("state"), "group level", a.get("groupLevel"), "relationships:", sorted((s.get("relationships") or {}).keys()))
+                  for l in rows(f"/v1/subscriptions/{s['id']}/subscriptionLocalizations"): print("    ", l["attributes"])
+                  p = (get(f"/v1/subscriptions/{s['id']}/appStoreReviewScreenshot").get("data") or {}).get("attributes") or {}
+                  print("     review screenshot:", (p.get("assetDeliveryState") or {}).get("state"))
