@@ -87,6 +87,15 @@ jobs:
           for old in call("GET", f"/v1/appScreenshotSets/{ss['id']}/appScreenshots")["data"]: call("DELETE", f"/v1/appScreenshots/{old['id']}")
           for f in sorted(glob.glob("docs/store/app-store/screenshot-*.jpg")): upload("appScreenshots", "appScreenshotSet", "appScreenshotSets", ss["id"], f)
 
+          # Read back: every picture there, in order, and processed by Apple.
+          want = [os.path.basename(f) for f in sorted(glob.glob("docs/store/app-store/screenshot-*.jpg"))]
+          for _ in range(12):
+              time.sleep(8); got = call("GET", f"/v1/appScreenshotSets/{ss['id']}/appScreenshots")["data"]
+              states = [(g["attributes"]["fileName"], (g["attributes"].get("assetDeliveryState") or {}).get("state")) for g in got]
+              if all(st in ("COMPLETE", "FAILED") for _, st in states): break
+          for x in states: print("  ", *x)
+          if [n for n, _ in states] != want or any(st != "COMPLETE" for _, st in states): sys.exit("the screenshots on App Store Connect are not all there, in order and processed")
+
           # The subscriptions' review screenshot (the paywall), if there isn't one yet.
           review = "docs/store/app-store/review-paywall.png"
           if os.path.exists(review):
