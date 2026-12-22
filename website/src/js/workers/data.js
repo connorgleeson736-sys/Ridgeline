@@ -163,19 +163,22 @@ async function profile({ points, max = 600 }) {
 }
 
 // ---- Relief: the ground about a flyover, for its light and shadows (map/sunset.js) ----
-/** Heights (half floats) and slopes (a normal a pixel) over nx x ny tiles. */
-async function relief({ z, x, y, nx, ny }) {
+/** Heights (half floats) and slopes (a normal a pixel) over nx x ny tiles; or, `exact`, the
+ * heights alone in full (map/ground.js), -9999 where there are none. */
+async function relief({ z, x, y, nx, ny, exact }) {
   const S = 256, w = nx * S, h = ny * S, raw = new Float32Array(w * h), list = [];
+  if (exact) raw.fill(-9999);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) list.push([i, j]);
   let got = 0;
   await mapLimit(list, 8, async ([i, j]) => {
-    const tile = await heightTile(z, x + i, y + j);
+    const tile = await heightTile(z, x + i, y + j) || (exact && await heightTile(z, x + i, y + j));
     if (!tile) return; // the sea, or a tile that failed: level ground
     got++;
     const k = tile.size / S;
     for (let b = 0; b < S; b++) for (let a = 0; a < S; a++) raw[(j * S + b) * w + i * S + a] = Math.max(0, k === 1 ? tile.h[b * S + a] : sample(tile, (a + 0.5) / S, (b + 0.5) / S));
   });
   if (!got) throw new Error('No heights here');
+  if (exact) return { w, h, heights: raw };
   const heights = new Uint16Array(w * h), normals = new Uint8Array(w * h * 4);
   for (let b = 0; b < h; b++) {
     const lat = Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + (b + 0.5) / S)) / 2 ** z))), cell = (40_075_016.686 * Math.cos(lat)) / 2 ** z / S;
@@ -223,7 +226,7 @@ self.onmessage = async (event) => {
   if (m.type === 'dragEnd') { dragGraph = null; dragToken = -1; return; }
   try {
     const result = m.type === 'follow' ? await follow(m) : m.type === 'dragStart' ? await dragStart(m) : m.type === 'profile' ? await profile(m) : m.type === 'relief' ? await relief(m) : null;
-    postMessage({ id: m.id, result }, m.type === 'relief' ? [result.heights.buffer, result.normals.buffer] : []);
+    postMessage({ id: m.id, result }, m.type === 'relief' ? [result.heights.buffer, result.normals?.buffer].filter(Boolean) : []);
   } catch (error) {
     postMessage({ id: m.id, error: String(error?.message || error) });
   }

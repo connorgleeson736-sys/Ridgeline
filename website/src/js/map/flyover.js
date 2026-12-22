@@ -10,6 +10,7 @@ import { el, distance, height, toast, ask, store } from './ui.js';
 import { data as worker } from './workers.js';
 import { length } from '../core/geo.js';
 import { sunset } from './sunset.js';
+import { ground, finerMesh } from './ground.js';
 
 const FORMATS = {
   story: { w: 1080, h: 1920, label: 'Story 9:16' },
@@ -441,8 +442,11 @@ const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart
 /** A map for the flight: the main map's look, its own camera. A video's map keeps each
  * frame to be read (and shows tiles without fading in). */
 function createMap(container, main, { pixelRatio, video = false }) {
+  const style = flyoverStyle(main);
+  // A video's frame has two pixels to each of the map's: imagery a zoom finer fills them.
+  if (video && style.sources.aerial) style.sources.aerial.tileSize = 128;
   const map = new MapLibre({
-    container, style: flyoverStyle(main), interactive: false, attributionControl: false,
+    container, style, interactive: false, attributionControl: false,
     pixelRatio, fadeDuration: 0, maxTileCacheSize: 3000, maxPitch: 85,
     center: main.getCenter(), zoom: Math.min(main.getZoom(), 12), pitch: 40,
     canvasContextAttributes: { antialias: true, preserveDrawingBuffer: video },
@@ -454,6 +458,7 @@ function createMap(container, main, { pixelRatio, video = false }) {
   });
   eagerTerrain(map);
   map.sunset = sunset(map);
+  map.ground = ground(map);
   map.once('style.load', () => { for (const [id, levels, ratio] of [['terrain', 8, 3.5], ['aerial', 6, 3.5]]) { try { map.setSourceTileLodParams(levels, ratio, id); } catch { /* older engines */ } } });
   return map;
 }
@@ -577,7 +582,7 @@ function openStudio(ctx, { name, path, pace, showStats, showName, dusk, at = 0, 
     if (exporting) exporting.cancelled = true;
     pause();
     removeEventListener('keydown', onKey); removeEventListener('resize', onResize);
-    map?.sunset?.remove(); map?.remove();
+    map?.sunset?.remove(); map?.ground?.remove(); map?.remove();
     panel.remove();
     document.body.classList.remove('fly-open');
     onClose?.({ name, pace, showStats, showName, dusk: light.value, at: flight ? t / flight.T : at });
@@ -651,8 +656,10 @@ function openStudio(ctx, { name, path, pace, showStats, showName, dusk, at = 0, 
     flight = makeFlight(path, map, PACES[pace][1], format === 'story' ? 0.05 : -0.08);
     await logoReady;
     if (closed) return;
+    finerMesh(map, 256);
     seek(at * flight.T);
-    await light.start(path);
+    status.textContent = 'Loading the ground in full detail…';
+    await Promise.all([light.start(path), map.ground?.load(path, { fine: true }).catch((e) => console.warn('Ground', e))]);
     if (closed) return;
     await settled(map, 12000);
     if (closed) return;
@@ -762,7 +769,7 @@ export async function openFlyover(ctx, { name, line }) {
     closed = true;
     pause();
     removeEventListener('keydown', onKey); removeEventListener('resize', onResize);
-    map?.sunset?.remove(); map?.remove();
+    map?.sunset?.remove(); map?.ground?.remove(); map?.remove();
     viewer.remove();
     document.body.classList.remove('fly-live-open');
   }
@@ -777,8 +784,11 @@ export async function openFlyover(ctx, { name, line }) {
       update = addRouteLayers(map, path);
       flight = makeFlight(path, map, PACES[pace][1], leadFactor());
       ready = true;
+      finerMesh(map, 256);
       seek(at * flight.T);
-      await light.start(path);
+      // The route's ground, whole before it moves; on a slow connection it eases in when it comes.
+      const still = map.ground?.load(path, { ms: 600 }).catch((e) => console.warn('Ground', e));
+      await Promise.all([light.start(path), Promise.race([still, new Promise((r) => setTimeout(r, 6000))])]);
       if (closed || !map) return;
       // The first view sharp before it moves.
       await settled(map, 6000);
@@ -795,7 +805,7 @@ export async function openFlyover(ctx, { name, line }) {
     if (!flight) return;
     pause();
     const at = t / flight.T;
-    map.sunset?.remove(); map.remove(); map = null; ready = false;
+    map.sunset?.remove(); map.ground?.remove(); map.remove(); map = null; ready = false;
     viewer.hidden = true;
     openStudio(ctx, { name, path, pace, showStats, showName, dusk: light.value, at, onClose: (st) => {
       if (closed) return;
