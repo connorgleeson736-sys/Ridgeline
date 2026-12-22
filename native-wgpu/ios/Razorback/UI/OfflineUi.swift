@@ -2416,7 +2416,7 @@ final class RegionFrameView: UIView {
     required init?(coder: NSCoder) { fatalError() }
     private var usable: Double { max(60, Double(bounds.height - bottomInset)) }
     /// Clear at the top: the status bar the map runs behind, and the buttons' row.
-    private var clear: Double { min(Double(safeAreaInsets.top) + 52, usable * 0.2) }
+    private var clear: Double { PageFrame.clearTop(Double(safeAreaInsets.top), usable) }
     func page(_ size: String, _ landscape: Bool) {
         let h = Double(bounds.height)
         guard h > 0 else { return }
@@ -2502,7 +2502,7 @@ final class RegionFrameView: UIView {
         var fw = max(64, abs(x - ax))
         if aspect > 0 { fw = max(fw, abs(y - ay) * aspect) }
         let maxW = right ? w * 0.96 - ax : ax - w * 0.04
-        let maxH = lower ? min(h * 0.94, usable) - ay : ay - h * 0.06
+        let maxH = lower ? min(h * 0.94, usable) - ay : ay - max(h * 0.06, clear)
         fw = min(fw, maxW)
         var fh = aspect > 0 ? fw / aspect : max(64, abs(y - ay))
         if fh > maxH { fh = maxH; if aspect > 0 { fw = fh * aspect } }
