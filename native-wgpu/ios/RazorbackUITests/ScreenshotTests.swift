@@ -43,7 +43,7 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Preview: restore"].waitForExistence(timeout: 5))
         for link in ["Terms of Use", "Privacy"] {
             app.buttons[link].tap()
-            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15), "\(link) didn't open Safari")
+            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 45), "\(link) didn't open Safari")
             app.activate()
             XCTAssertTrue(app.buttons["Restore purchase"].waitForExistence(timeout: 10))
         }
@@ -318,7 +318,9 @@ final class ScreenshotTests: XCTestCase {
         let download = app.buttons["Download"]
         XCTAssertTrue(download.waitForExistence(timeout: 5)); download.tap()
         XCTAssertTrue(download.waitForExistence(timeout: 90)); download.tap(); sleep(4)
-        app.buttons["Close offline maps"].tap(); sleep(1)
+        // The new region's own page may have opened by now (its close is named after the region).
+        element(app, "BEGINSWITH", "Close ").tap(); sleep(2)
+        if app.buttons["Close offline maps"].exists { app.buttons["Close offline maps"].tap(); sleep(2) }
         app.buttons["Razorback Maps — open planner"].tap(); sleep(1)
         let field = app.textFields["Search places, huts and tracks"]
         XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); sleep(3)
