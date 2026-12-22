@@ -1,24 +1,15 @@
-// The flyover's Cinematic look, after the "One flight" ad (marketing/ad/engine.js): the
-// ground lit from the height data, mountains casting shadows on each other, a sun that
-// crosses the sky during the flight, haze with distance and a sky to match. It lives in
-// the flyover's own map only, by adding to that map's terrain and sky shaders as they are
-// compiled; the main map, its imagery and its terrain are as they were.
+// The flyover's Sunset: the same map in the light of a low sun, from the height data. Slopes
+// towards the sun are warmer and brighter, the rest cooler and dimmer, mountains cast their
+// shadows, and the sky is a sunset's. Only the light changes: the map's own colours are
+// multiplied by it, not graded. It lives in the flyover's own map only, by adding to that
+// map's terrain and sky shaders as they are compiled; the main map is as it was.
 import { data as worker } from './workers.js';
 import { EARTH, clamp, cover, lerp, lightAt, mercX, mercY, rad, smooth } from '../core/light.js';
 
 const COMMON = `
 precision highp float;
-uniform highp float c_on, c_fog, c_shine, c_clear, c_stride; uniform highp vec3 c_dir, c_sun, c_sky, c_haze, c_glow, c_zenith;
-vec3 cTone(vec3 c) {
-  c = (c * (2.51 * c + .03)) / (c * (2.43 * c + .59) + .14);
-  c = pow(clamp(c, 0., 1.), vec3(1. / 2.2));
-  return mix(c, c * c * (3. - 2. * c), .34); // a little more contrast than the film curve alone
-}
-vec3 cHaze(vec3 d) { return mix(c_haze, c_glow, pow(max(dot(d, c_dir), 0.), 5.) * .8 * c_shine); }
-vec3 cSkyAt(vec3 d) {
-  float s = max(dot(d, c_dir), 0.);
-  return mix(cHaze(d), c_zenith, 1. - exp(-max(d.y, 0.) * 5.)) + c_glow * (pow(s, 900.) * 5. + pow(s, 60.) * .3) * c_shine;
-}`;
+uniform highp float c_on, c_clear, c_stride; uniform highp vec3 c_dir, c_sun, c_shade, c_haze, c_glow, c_zenith;
+vec3 cHaze(vec3 d) { return mix(c_haze, c_glow, pow(max(dot(d, c_dir), 0.), 5.) * .8); }`;
 const GROUND = `${COMMON}
 in highp vec3 v_cine;
 uniform highp sampler2D c_near, c_far; uniform sampler2D c_nearN, c_farN;
@@ -46,20 +37,22 @@ vec3 cGround(vec3 photo) {
   n = normalize(mix(vec3(0., 1., 0.), n, known));
   float facing = max(dot(n, c_dir), 0.);
   float lit = facing > 0. && known > 0. ? mix(1., cShadow(vec3(p.x, max(p.y, cHeight(p.xz)) + .02, p.z) + n * .02), known) : 1.;
-  // The photograph: its own shadows lifted (they would count twice), its colour kept, and
-  // its snow held back so the light still shapes it.
-  vec3 t = pow(photo, vec3(2.2));
-  float l = dot(t, vec3(.3, .59, .11));
-  t = max(mix(vec3(l), t, 1.2), 0.) * pow(l + .004, -.3) * .84 / (1. + 1.25 * l * l);
-  vec3 c = t * (c_sun * facing * lit * 1.1 + c_sky * (.55 + .45 * n.y));
+  vec3 c = pow(photo, vec3(2.2)) * (c_sun * facing * lit + c_shade);
+  // Snow in full sun keeps the light's colour and its shape.
+  float top = max(c.r, max(c.g, c.b));
+  if (top > .7) c *= (.7 + .3 * (1. - exp((.7 - top) / .3))) / top;
   vec3 v = p - c_eye; float D = length(v);
-  return cTone(mix(c, cHaze(v / D), 1. - exp(-max(D - c_clear, 0.) * c_fog)));
+  return mix(pow(c, vec3(1. / 2.2)), cHaze(v / D), (1. - exp(-max(D - c_clear, 0.) * .006)) * .7);
 }`;
 const HEAVEN = `${COMMON}
 uniform highp vec3 c_ahead, c_right, c_up; uniform highp vec2 c_view;
-vec3 cHeaven() { vec2 s = gl_FragCoord.xy / c_view * 2. - 1.; return cTone(cSkyAt(normalize(c_ahead + c_right * s.x + c_up * s.y))); }`;
+vec3 cHeaven() {
+  vec2 s = gl_FragCoord.xy / c_view * 2. - 1.;
+  vec3 d = normalize(c_ahead + c_right * s.x + c_up * s.y);
+  return min(mix(cHaze(d), c_zenith, 1. - exp(-max(d.y, 0.) * 4.)) + c_glow * (pow(max(dot(d, c_dir), 0.), 900.) + pow(max(dot(d, c_dir), 0.), 60.) * .25), 1.);
+}`;
 
-/** MapLibre's own terrain and sky shaders, with the look added after their own colour. */
+/** MapLibre's own terrain and sky shaders, with the light added after their own colour. */
 function extend(source) {
   if (source.includes('u_fog_ground_blend_opacity') && source.includes('u_texture')) return source.replace('void main() {', () => `${GROUND}\nvoid plain() {`) + '\nvoid main() { plain(); if (c_on > 0.) fragColor = vec4(mix(fragColor.rgb, cGround(texture(u_texture, vec2(v_texture_pos.x, 1. - v_texture_pos.y)).rgb), c_on), fragColor.a); }';
   if (source.includes('v_fog_depth=pos.z')) return source.replace('out float v_fog_depth;', 'out float v_fog_depth;out highp vec3 v_cine;uniform highp vec3 c_origin;').replace('v_texture_pos=a_pos3d.xy/8192.0;', 'v_texture_pos=a_pos3d.xy/8192.0;vec2 c_m=((u_projection_tile_mercator_coords.xy-c_origin.xy)+a_pos3d.xy*u_projection_tile_mercator_coords.zw)*c_origin.z;v_cine=vec3(c_m.x,(ele-ele_delta)*0.001,c_m.y);');
@@ -80,9 +73,9 @@ function relief(path) {
   return reliefs.get(id);
 }
 
-/** The look on one flyover map (made right after the map, before it first draws).
+/** The sunset on one flyover map (made right after the map, before it first draws).
  * `load(path)` fetches the ground; then `set(on)`, and `light(u)` before each frame. */
-export function cinema(map) {
+export function sunset(map) {
   const gl = map.painter?.context?.gl;
   if (!(typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext)) return null;
   const programs = new Map();
@@ -108,8 +101,8 @@ export function cinema(map) {
     // Every sampler has its own unit whether or not the look is on (two kinds may not share one).
     if (u('c_near')) ['c_near', 'c_far', 'c_nearN', 'c_farN'].forEach((n, i) => gl.uniform1i(u(n), 12 + i));
     if (!ground || on <= 0) return;
-    for (const [n, k] of [['c_dir', 'dir'], ['c_sun', 'sun'], ['c_sky', 'sky'], ['c_haze', 'haze'], ['c_glow', 'glow'], ['c_zenith', 'zenith']]) gl.uniform3fv(u(n), now[k]);
-    gl.uniform1f(u('c_fog'), now.fog); gl.uniform1f(u('c_shine'), now.shine); gl.uniform1f(u('c_stride'), stride);
+    for (const [n, k] of [['c_dir', 'dir'], ['c_sun', 'sun'], ['c_shade', 'shade'], ['c_haze', 'haze'], ['c_glow', 'glow'], ['c_zenith', 'zenith']]) gl.uniform3fv(u(n), now[k]);
+    gl.uniform1f(u('c_stride'), stride);
     const t = map._camera.transform, b = t.bearing * rad, q = t.pitch * rad, tan = t.height / 2 / t.cameraToCenterDistance, wide = tan * (t.width / t.height);
     if (u('c_near')) {
       const eye = t.getCameraLngLat();
@@ -164,24 +157,11 @@ export function cinema(map) {
     },
     /** On or off, over `ms`. */
     set(value, ms = 0) { step(value ? 1 : 0, ms); },
+    get ready() { return Boolean(ground); },
     get on() { return wanted > 0 && Boolean(ground); },
-    light(u, mode) { now = lightAt(u, mode); },
+    light(u) { now = lightAt(u); },
     /** Fewer steps to each shadow (its edges a little rougher), for a device that can't keep up. */
     lighter() { stride = 1.75; },
     remove() { removed = true; cancelAnimationFrame(fade); map.off('render', ended); },
-  };
-}
-
-/** How high the ground is about a point (its highest within about `km`), for a camera
- * that keeps clear of it: ([lon, lat], km) → metres. */
-export async function clearance(path) {
-  const [r] = await relief(path), n = 2 ** r.z, { peaks, pw, ph } = r;
-  return ([lon, lat], km = 0.3) => {
-    const x = ((mercX(lon) * n - r.x) / r.nx) * pw, y = ((mercY(lat) * n - r.y) / r.ny) * ph;
-    if (!(x >= 0 && y >= 0 && x < pw && y < ph)) return 0;
-    const q = Math.max(1, Math.ceil((km / (EARTH * Math.cos(lat * rad))) * n / r.nx * pw));
-    let top = 0;
-    for (let j = Math.max(0, Math.floor(y) - q); j <= Math.min(ph - 1, Math.floor(y) + q); j++) for (let i = Math.max(0, Math.floor(x) - q); i <= Math.min(pw - 1, Math.floor(x) + q); i++) top = Math.max(top, peaks[j * pw + i]);
-    return top;
   };
 }

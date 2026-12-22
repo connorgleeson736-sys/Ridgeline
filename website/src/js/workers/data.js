@@ -162,11 +162,10 @@ async function profile({ points, max = 600 }) {
   });
 }
 
-// ---- Relief: the ground about a flyover, for its light and shadows (map/cinema.js) ----
-/** Heights (half floats), slopes (a normal a pixel) and the highest ground in each 8 x 8
- * block, over nx x ny tiles. */
+// ---- Relief: the ground about a flyover, for its light and shadows (map/sunset.js) ----
+/** Heights (half floats) and slopes (a normal a pixel) over nx x ny tiles. */
 async function relief({ z, x, y, nx, ny }) {
-  const S = 256, B = 8, w = nx * S, h = ny * S, raw = new Float32Array(w * h), list = [];
+  const S = 256, w = nx * S, h = ny * S, raw = new Float32Array(w * h), list = [];
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) list.push([i, j]);
   let got = 0;
   await mapLimit(list, 8, async ([i, j]) => {
@@ -177,7 +176,7 @@ async function relief({ z, x, y, nx, ny }) {
     for (let b = 0; b < S; b++) for (let a = 0; a < S; a++) raw[(j * S + b) * w + i * S + a] = Math.max(0, k === 1 ? tile.h[b * S + a] : sample(tile, (a + 0.5) / S, (b + 0.5) / S));
   });
   if (!got) throw new Error('No heights here');
-  const heights = new Uint16Array(w * h), normals = new Uint8Array(w * h * 4), pw = w / B, ph = h / B, peaks = new Float32Array(pw * ph);
+  const heights = new Uint16Array(w * h), normals = new Uint8Array(w * h * 4);
   for (let b = 0; b < h; b++) {
     const lat = Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + (b + 0.5) / S)) / 2 ** z))), cell = (40_075_016.686 * Math.cos(lat)) / 2 ** z / S;
     const up = Math.max(0, b - 1) * w, down = Math.min(h - 1, b + 1) * w, row = b * w;
@@ -185,11 +184,9 @@ async function relief({ z, x, y, nx, ny }) {
       const i = row + a, v = raw[i], dx = (raw[row + Math.max(0, a - 1)] - raw[row + Math.min(w - 1, a + 1)]) / (2 * cell), dz = (raw[up + a] - raw[down + a]) / (2 * cell), l = 1 / Math.hypot(dx, 1, dz);
       heights[i] = half(v);
       normals[i * 4] = (dx * l * 0.5 + 0.5) * 255; normals[i * 4 + 1] = (l * 0.5 + 0.5) * 255; normals[i * 4 + 2] = (dz * l * 0.5 + 0.5) * 255; normals[i * 4 + 3] = 255;
-      const q = (b >> 3) * pw + (a >> 3);
-      if (v > peaks[q]) peaks[q] = v;
     }
   }
-  return { w, h, heights, normals, peaks, pw, ph };
+  return { w, h, heights, normals };
 }
 
 // ---- Messages: {id, type, ...} → {id, result} or {id, error} ----
@@ -226,7 +223,7 @@ self.onmessage = async (event) => {
   if (m.type === 'dragEnd') { dragGraph = null; dragToken = -1; return; }
   try {
     const result = m.type === 'follow' ? await follow(m) : m.type === 'dragStart' ? await dragStart(m) : m.type === 'profile' ? await profile(m) : m.type === 'relief' ? await relief(m) : null;
-    postMessage({ id: m.id, result }, m.type === 'relief' ? [result.heights.buffer, result.normals.buffer, result.peaks.buffer] : []);
+    postMessage({ id: m.id, result }, m.type === 'relief' ? [result.heights.buffer, result.normals.buffer] : []);
   } catch (error) {
     postMessage({ id: m.id, error: String(error?.message || error) });
   }

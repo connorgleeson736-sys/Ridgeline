@@ -115,7 +115,6 @@ export class Sheet {
     this.body.scrollTop = 0;
     // Hidden (or sliding away): it slides in; already up, the new panel takes its place.
     const entering = this.root.hidden || this.closing;
-    if (this.root.hidden) this.raise?.();
     this.closing = false;
     this.root.hidden = false;
     this.root.dataset.kind = panel.kind || '';
@@ -181,30 +180,20 @@ export class Sheet {
     const handles = ['e', 'w', 's', 'n', 'se', 'sw', 'ne', 'nw'].map((d) => el('div', { class: `resize resize-${d}`, 'data-dir': d, 'aria-hidden': 'true' }));
     root.append(...handles);
     let box = store.get('card', null);
-    // Dragged down past the window's foot (low): its size stays and the rest slides out of
-    // sight, down to its top bar and name. It stays there while other panels take its place;
-    // opened again after it was closed, it stands whole on the window's foot (foot).
+    // The card stands where it was put, whatever panel it shows, closed and opened again or
+    // after a reload: nothing moves it but a drag. Down to its top bar and name at the
+    // window's foot; there (box.low) it keeps its size, the rest of it out of sight.
     const BAR = 66;
-    let low = false, foot = false;
-    this.raise = () => { low = false; foot = !!box && box.y > innerHeight - 232; };
-    const clamp = (b) => {
-      const w = Math.min(Math.max(320, b.w), innerWidth - 24), h = b.h == null ? null : Math.min(Math.max(220, b.h), innerHeight - 24);
-      // A card sized to its content (a waypoint's, the ruler's) is kept on screen by its own
-      // height, not the height saved for the larger panels (which pinned it near the top).
-      const tall = root.dataset.size === 'fit' ? Math.min(root.offsetHeight || 220, innerHeight - 24) : h ?? 220;
-      return { x: Math.min(Math.max(12, b.x), innerWidth - w - 12), y: Math.min(Math.max(12, b.y), low ? innerHeight - BAR : innerHeight - tall - 12), w, h };
+    const place = (b) => {
+      const w = Math.min(Math.max(320, b.w), innerWidth - 24);
+      return { x: Math.min(Math.max(12, b.x), innerWidth - w - 12), y: Math.min(Math.max(12, b.y), innerHeight - BAR), w, h: b.h == null ? null : Math.min(Math.max(220, b.h), innerHeight - 24), low: !!b.low };
     };
     const apply = () => {
       if (!wide.matches || !box) { for (const k of ['left', 'top', 'width', 'height', 'bottom', 'maxHeight']) root.style[k] = ''; return; }
-      if (foot && (box.h == null || root.dataset.size === 'fit')) {
-        const b = clamp(box);
-        Object.assign(root.style, { left: `${b.x}px`, top: 'auto', bottom: '12px', width: `${b.w}px`, height: '', maxHeight: `${innerHeight - 120}px` });
-        return;
-      }
-      box = clamp(box);
+      const b = place(box), room = innerHeight - b.y - 12, low = b.low || room < 220;
       // A bar sized to its content (a waypoint, the ruler) keeps the card's place, not its height.
-      const h = root.dataset.size === 'fit' ? null : box.h;
-      Object.assign(root.style, { left: `${box.x}px`, top: `${box.y}px`, bottom: 'auto', width: `${box.w}px`, height: h == null ? '' : `${h}px`, maxHeight: h != null ? '' : low ? `${innerHeight - 120}px` : `${innerHeight - box.y - 12}px` });
+      const h = root.dataset.size === 'fit' || b.h == null ? null : low ? b.h : Math.min(b.h, room);
+      Object.assign(root.style, { left: `${b.x}px`, top: `${b.y}px`, bottom: 'auto', width: `${b.w}px`, height: h == null ? '' : `${h}px`, maxHeight: h != null ? '' : `${low ? innerHeight - 120 : room}px` });
     };
     this.applyCard = apply;
     addEventListener('resize', apply);
@@ -232,8 +221,8 @@ export class Sheet {
         // Only a vertical resize fixes the height; widening alone keeps it fitting its content.
         box = { x, y, w, h: /[ns]/.test(d) ? h : box?.h ?? null };
       }
-      const tall = start.mode === 'move' ? r.h : box.h ?? r.h;
-      low = box.y + tall > innerHeight - 12; foot = false;
+      box = place(box);
+      box.low = box.y + (start.mode === 'move' ? r.h : box.h ?? r.h) > innerHeight - 12;
       apply();
     };
     const up = () => { if (!start) return; start = null; document.body.classList.remove('card-moving', 'card-resizing'); store.set('card', box); };
@@ -243,7 +232,7 @@ export class Sheet {
     root.addEventListener('pointerup', up);
     root.addEventListener('pointercancel', up);
     // Double-click the top bar: back to the default place and size.
-    this.grip.addEventListener('dblclick', () => { if (!wide.matches) return; box = null; low = foot = false; store.set('card', null); apply(); });
+    this.grip.addEventListener('dblclick', () => { if (!wide.matches) return; box = null; store.set('card', null); apply(); });
     apply();
   }
   /** Drag the sheet between its stops by its grip or its title area (the app's
