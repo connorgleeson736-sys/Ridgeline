@@ -37,7 +37,7 @@ const unY = (y) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) / rad);
 const shortest = (a, b) => a + ((((b - a) % 360) + 540) % 360) - 180;
 
 /** The route as samples (distance, height, point) with what the flight needs of it. */
-function makePath(samples, line = samples.map((s) => s.p)) {
+export function makePath(samples, line = samples.map((s) => s.p)) {
   const d = samples.map((s) => s.d), p = samples.map((s) => s.p);
   let last = samples.find((s) => s.h != null)?.h ?? 0;
   const h = samples.map((s) => (last = s.h ?? last));
@@ -310,7 +310,7 @@ varying float v_x;
 void main() { if (v_x > u_upto) discard; gl_FragColor = u_color; }`;
 const rgba = (r, g, b, a) => [(r / 255) * a, (g / 255) * a, (b / 255) * a, a]; // premultiplied
 
-function addRouteLayers(map, path) {
+export function addRouteLayers(map, path) {
   const ex = map.getTerrain?.()?.exaggeration ?? 1;
   const mz = 1 / (40_075_016.686 * Math.cos(path.lat0 * rad));
   const pts = path.drawn, o = [mercX(pts[0].p[0]), mercY(pts[0].p[1])];
@@ -394,7 +394,7 @@ function addRouteLayers(map, path) {
  * changed, and only one tile a frame after that. On a flight that moves every frame,
  * tiles showed old pictures (the line at the wrong width, or the walked part behind) and
  * caught up one by one: the blinking. This map redraws every changed tile in the frame. */
-function eagerTerrain(map) {
+export function eagerTerrain(map) {
   const patch = () => {
     const rtt = map.painter?.renderToTexture;
     if (!rtt || rtt.eager || typeof rtt._textureDifference !== 'function') return;
@@ -407,7 +407,7 @@ function eagerTerrain(map) {
 }
 
 /** Each frame waits for its tiles: drawn only once the map has everything in view. */
-async function settled(map, ms = 8000) {
+export async function settled(map, ms = 8000) {
   // A hidden tab draws nothing: wait until it is seen again.
   while (document.hidden) await new Promise((r) => document.addEventListener('visibilitychange', r, { once: true }));
   return new Promise((resolve) => {

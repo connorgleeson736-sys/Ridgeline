@@ -87,6 +87,13 @@ redoing if LINZ changes those layers.
 The upload writes `data/shade-index.json`; rebuild and deploy after it. A zoom
 missing from the index falls back to LINZ's own shading layers (slower).
 
+## Kea Heist (`/play/`, a prototype)
+
+A stealth game on the real map: draw a kea's flight to a hut, out of the lookouts' sight.
+Not linked from the site and `noindex`, but a deploy publishes the page with the rest.
+`src/js/play/sight.js` has the rules (line of sight, energy, score, best route), `level.js`
+the one level, `kea.js` the bird, `main.js` the page. Tests: `test/play.test.mjs`.
+
 ## Speed
 
 The map uses the old website's measured MapLibre settings (tile LOD, a pixel
