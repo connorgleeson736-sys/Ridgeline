@@ -1,7 +1,7 @@
 // Name that Skyline's rules, apart from any drawing: the day's views, the score, the clues,
 // and what is kept between days. The views are data/skyline.json (tools/skyline/views.py):
 // { n: name, k: kind, p: [lon, lat], e: eye height, g: ground, f: facing, s: skyline's
-//   height in degrees, a: park, t: [town, km], l: 1 well known … 3, v: [[peak, bearing,
+//   height in degrees, a: park, t: [town, km], l: 1 well known … 3, d: drawn, o: the day it is set for, v: [[peak, bearing,
 //   height in degrees, km]…] }.
 import { meters } from '../core/geo.js';
 
@@ -30,6 +30,9 @@ function take(pool, count, day, seed) {
 /** The day's five: two with a known mountain or in a national park, one more from the North
  * Island and two from the south, opening on a known one. */
 export function daily(views, day) {
+  // A day set by hand (panoramas.py mark DAY), in the order an easy one opens it.
+  const set = views.filter((v) => v.o === day);
+  if (set.length === ROUNDS) return [...set].sort((a, b) => a.l - b.l);
   const known = views.filter((v) => v.l < 3), wild = views.filter((v) => v.l === 3);
   const [a, b] = take(known, 2, day, 11).sort((x, y) => x.l - y.l);
   const picks = [a, b, ...take(wild.filter((v) => isNorth(v.p)), 1, day, 23), ...take(wild.filter((v) => !isNorth(v.p)), 2, day, 37)];

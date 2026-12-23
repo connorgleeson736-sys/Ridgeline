@@ -6,7 +6,7 @@
 import { el, store } from '../map/ui.js';
 import { dataUrl } from '../map/data-url.js';
 import { $, reducedMotion, wait } from './basics.js';
-import { makeViewer } from './skyline-pano.js';
+import { idOf, makeViewer } from './skyline-pano.js';
 import { CLUES, MOST, ROUNDS, anyFive, away, daily, dayNumber, distanceOf, firstClue, points, record, ringFor, said, share, tier, title, untilNext, where } from './skyline-rules.js';
 
 const body = document.body, num = (n) => n.toLocaleString('en-NZ'), roomy = matchMedia('(min-width: 800px)');
@@ -18,9 +18,11 @@ const totalOf = (rounds) => rounds.reduce((a, r) => a + r.points, 0);
 function go(to) { phase = to; body.dataset.phase = to; names(); if (to !== 'look') openMap(false); }
 
 // ---- A game ----
+const of = (views) => views.map((v) => idOf(v.p)).join();
 function todays() {
-  const day = dayNumber(), kept = store.get('skyline.day', null);
-  return { day, views: daily(all, day), rounds: kept?.day === day ? kept.rounds : [] };
+  const day = dayNumber(), kept = store.get('skyline.day', null), views = daily(all, day);
+  // Rounds kept from other views (the day's were changed since) do not count.
+  return { day, views, rounds: kept?.day === day && kept.of === of(views) ? kept.rounds : [] };
 }
 /** The first view starts loading at once, behind the start card. */
 async function start() {
@@ -81,7 +83,7 @@ function guess() {
   const v = game.views[at], m = distanceOf(pin, v), got = { guess: pin.map((c) => +c.toFixed(4)), m: Math.round(m), clues, points: points(m, clues) };
   game.rounds.push(got);
   if (game.day) {
-    store.set('skyline.day', { day: game.day, rounds: game.rounds });
+    store.set('skyline.day', { day: game.day, of: of(game.views), rounds: game.rounds });
     if (game.rounds.length === ROUNDS) store.set('skyline.record', record(store.get('skyline.record', {}), game.day, totalOf(game.rounds)));
   }
   body.classList.remove('misty'); $('hint').hidden = true;

@@ -3,11 +3,13 @@
 the game loads a few images instead of hundreds of map tiles, and turning needs none.
 
     LINZ_API_KEY=... python3 tools/skyline/panoramas.py CACHE_DIR OUT_DIR COUNT [PART/PARTS]
-    python3 tools/skyline/panoramas.py CACHE_DIR OUT_DIR mark
+    LINZ_API_KEY=... python3 tools/skyline/panoramas.py CACHE_DIR OUT_DIR only NAME...
+    python3 tools/skyline/panoramas.py CACHE_DIR OUT_DIR mark [DAY]
 
 The first draws COUNT views, of each kind a day needs (or a share of them, to run a few side by
-side); more later adds to them. The second notes in data/skyline.json which are drawn ("d"): the
-game uses only those. Then upload OUT_DIR (tools/upload-r2.mjs) as sky/v1. OUT_DIR gets <id>/0.webp (small), 1.webp (medium) and <column>-<row>.webp
+side); more later adds to them. The second draws the ones named. The third notes in data/skyline.json
+which are drawn ("d": 2, this size; 1, the first ones, half of it): the game uses only those; with
+a DAY, OUT_DIR's are that day's round ("o"). Then upload OUT_DIR (tools/upload-r2.mjs) as sky/v2. OUT_DIR gets <id>/0.webp (small), 1.webp (medium) and <column>-<row>.webp
 (full, in 1024-pixel squares). Finished views are skipped. The ground is LINZ's elevation, the
 photographs the website's own (aerial.mjs); run a build first. Needs numpy, Pillow, gcc, Playwright.
 """
@@ -20,8 +22,9 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE, OUT = sys.argv[1], sys.argv[2]
 KEY = os.environ['LINZ_API_KEY']
-# As play/skyline-pano.js has it: 10,240 pixels round, from 62 degrees down to 46 up.
-W, H, BOTTOM, TOP, TILE = 10240, 3072, -62.0, 46.0, 1024
+# As play/skyline-pano.js has it: 20,480 pixels round (57 a degree, as sharp as a phone's
+# screen), from 62 degrees down to 46 up.
+W, H, BOTTOM, TOP, TILE = 20480, 6144, -62.0, 46.0, 1024
 PER = W / (2 * math.pi)  # pixels a radian
 RINGS = [(17, 170), (16, 520), (15, 1400), (14, 4600), (13, 14500), (12, 42000), (11, 88000)]
 LOW, HIGH = 11, 19
@@ -145,13 +148,18 @@ if __name__ == '__main__':
     if sys.argv[3] == 'mark':
         good = {name(v['p']) for v in whole(views)}
         for v in views:
-            v.pop('d', None)
-            if name(v['p']) in good and os.path.exists(os.path.join(OUT, name(v['p']))): v['d'] = 1
+            if v.get('d') == 2: v.pop('d')
+            if name(v['p']) in good and os.path.exists(os.path.join(OUT, name(v['p']))):
+                v['d'] = 2
+                if len(sys.argv) > 4: v['o'] = int(sys.argv[4])
         with open(path, 'w', encoding='utf-8') as f: json.dump(views, f, ensure_ascii=False, separators=(',', ':'))
+        if len(sys.argv) > 4 and sum(v.get('o') == int(sys.argv[4]) for v in views) != 5: print('A day needs exactly five: it is not set until it has them')
         print(sum('d' in v for v in views), 'drawn')
     else:
-        part, parts = map(int, (sys.argv[4] if len(sys.argv) > 4 else '0/1').split('/'))
-        for v in order(views)[:int(sys.argv[3])][part::parts]:
+        named = sys.argv[3] == 'only'
+        chosen = [v for v in whole(views) if v['n'] in sys.argv[4:]] if named else order(views)[:int(sys.argv[3])]
+        part, parts = map(int, (sys.argv[4] if len(sys.argv) > 4 and not named else '0/1').split('/'))
+        for v in chosen[part::parts]:
             v['id'] = name(v['p'])
             if not os.path.exists(os.path.join(OUT, v['id'])): draw(v)
     aerial.stdin.close()

@@ -97,10 +97,21 @@ static int photo(Tiles *s, int z, int lo, double wx, double wy, float *rgb) {
 }
 static float smooth(float a, float b, float x) { x = (x - a) / (b - a); x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
 
+static float grade(float v, float mean) { v += (mean - v) * .25f; v = (v - .5f) / (1 - .26f) + .5f; v = .058f + (1 - .058f) * v; return v < 0 ? 0 : v > 1 ? 1 : v; }
+
 /* The picture, W by H, top row first, from 2 by 2 rays a pixel. */
 void render(const Dem *m, int n, double cx, double cy, double mpu, double eye, int W, int H, const float *tans, float far, double per, int lo, int hi, const int64_t *keys, const uint8_t *px, int tiles, float bottom, float top, uint8_t *out, int64_t *missing) {
   int edges = H * 2 + 1; int64_t miss = 0;
-  static const float SKY[3] = {.471f, .710f, .996f}, LOW[3] = {.875f, .925f, .965f}, HAZE[3] = {.745f, .845f, .935f}, SEA[3] = {.115f, .275f, .355f};
+  static const float SKY[3] = {.471f, .710f, .996f}, LOW[3] = {.875f, .925f, .965f}, HAZE[3] = {.745f, .845f, .935f};
+  // The sea past its photographs: the colour of the water that is photographed, if there is any.
+  float SEA[3] = {.115f, .275f, .355f}; double sum[3] = {0, 0, 0}; int wet = 0; Tiles look = {keys, px, tiles, -1, NULL};
+  for (int c = 0; c < 720; c++) for (double e = 300; e < 8000; e *= 1.12) {
+    double x = cx + sin(c * PI / 360) * e / mpu, y = cy - cos(c * PI / 360) * e / mpu; float q[3];
+    if (ground(m, n, x, y, e) >= .5f || !photo(&look, level(e, per, mpu, lo, hi), lo, x, y, q)) continue;
+    if (q[0] > .13f || q[0] + q[1] + q[2] < .05f) continue;
+    wet++; for (int k = 0; k < 3; k++) sum[k] += q[k];
+  }
+  if (wet > 150) { float mean = (sum[0] + sum[1] + sum[2]) / 3 / wet; for (int k = 0; k < 3; k++) { float v = sum[k] / wet; v = grade(v, mean); SEA[k] = v; } }
   #pragma omp parallel reduction(+ : miss)
   {
     float *d = malloc(edges * sizeof(float)), *acc = malloc(H * 3 * sizeof(float)); Tiles s = {keys, px, tiles, -1, NULL};
@@ -130,7 +141,7 @@ void render(const Dem *m, int n, double cx, double cy, double mpu, double eye, i
             }
             // The website's colours (map/style.js grade): MapLibre's raster saturation, contrast, brightness.
             float mean = (q[0] + q[1] + q[2]) / 3;
-            for (int k = 0; k < 3; k++) { float v = q[k] + (mean - q[k]) * .25f; v = (v - .5f) / (1 - .26f) + .5f; v = .058f + (1 - .058f) * v; q[k] = v < 0 ? 0 : v > 1 ? 1 : v; }
+            for (int k = 0; k < 3; k++) q[k] = grade(q[k], mean);
             float haze = .72f * (1 - expf(-powf((float)mid / 52000, 1.15f)));
             for (int k = 0; k < 3; k++) { float v = q[k] * (1 - sea) + SEA[k] * sea; col[k] = v * (1 - haze) + HAZE[k] * haze; }
           } else {

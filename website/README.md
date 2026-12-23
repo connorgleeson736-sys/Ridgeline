@@ -103,14 +103,15 @@ pages with the rest. `/play/` lists them:
   everyone and new at midnight here, and a pin on the map for each; or random ones. No server:
   the day's views follow from the date (`skyline-rules.js`), and scores stay in the browser.
   `skyline-pano.js` is the view: a picture all the way round, drawn ahead, so that turning
-  loads nothing (a view is about 2 MB for the whole circle, and shows after its first
-  300 KB or so); `skyline-map.js` is the guess map. `data/skyline.json` has the viewpoints,
+  loads nothing (a view is about 9 MB for the whole circle, nearest squares first, and shows
+  after its first 300 KB or so); `skyline-map.js` is the guess map. `data/skyline.json` has the viewpoints,
   found from the terrain by `tools/skyline/views.py`. `tools/skyline/panoramas.py` draws them
-  from LINZ's elevation and photographs at full detail, in the map's own colours, about 20
-  seconds each, and marks the ones that are drawn; the game uses only those. The pictures are
+  from LINZ's elevation and photographs at full detail, in the map's own colours, about a
+  minute each, and marks the ones that are drawn; the game uses only those. The pictures are
   not in the repository or in `dist/`: upload them to the site's bucket, where `worker/site.js`
   serves them (before a deploy that marks new ones):
-  `OVERVIEW_BUCKET=bushline-site node tools/upload-r2.mjs OUT_DIR sky/v1`.
+  `OVERVIEW_BUCKET=bushline-site node tools/upload-r2.mjs OUT_DIR sky/v2`.
+  The first 61 (`d: 1`, `sky/v1`) are half the size. `mark DAY` sets a day's round by hand.
   Drawing or marking more changes which views each day gets. Only LINZ's photographs are used:
   Esri's may be shown live but not kept.
 

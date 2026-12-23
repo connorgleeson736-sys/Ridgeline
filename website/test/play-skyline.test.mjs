@@ -31,6 +31,12 @@ test('a day has five views, the same each time, apart, and new ones for months',
   }
   assert.ok(seen.size > 60 * R.ROUNDS * 0.8, `${seen.size} different in 60 days`);
 });
+test('a day set by hand is that day’s round, opening on the best known', () => {
+  const set = views.slice(0, 5).map((v, i) => ({ ...v, o: 9, l: [3, 2, 1, 3, 2][i] })), pool = [...set, ...views.slice(5)];
+  assert.deepEqual(new Set(R.daily(pool, 9).map((v) => v.n)), new Set(set.map((v) => v.n)));
+  assert.equal(R.daily(pool, 9)[0].l, 1);
+  assert.equal(R.daily(pool, 10).length, R.ROUNDS);
+});
 test('the views drawn so far make twelve days', () => {
   const drawn = views.filter((v) => v.d), seen = new Set();
   assert.ok(drawn.length >= 60, `${drawn.length} drawn`);

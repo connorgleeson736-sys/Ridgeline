@@ -6,9 +6,10 @@ import { el } from '../map/ui.js';
 import { clamp } from '../core/light.js';
 import { reducedMotion } from './basics.js';
 
-const RAD = Math.PI / 180, COLS = 10, ROWS = 3, TOP = 46, BOTTOM = -62; // as panoramas.py draws them
-const STEP = 24, KEPT = 20; // a square's mesh; how many squares the graphics chip holds
-const ROOT = '/sky/v1';
+const RAD = Math.PI / 180, TOP = 46, BOTTOM = -62; // as panoramas.py draws them
+// Squares across and down, by a view's `d`: 57 pixels a degree, or the first ones' 28.
+const SIZES = { 1: { root: '/sky/v1', cols: 10, rows: 3, kept: 20 }, 2: { root: '/sky/v2', cols: 20, rows: 6, kept: 40 } };
+const STEP = 24; // a square's mesh
 const wide = () => clamp(innerWidth < innerHeight ? 58 : 44, 20, 70);
 export const idOf = (p) => `${Math.floor(p[0] * 1e4 + 0.5)}-${Math.floor(-p[1] * 1e4 + 0.5)}`;
 const apart = (a, b) => Math.abs(((((a - b) % 360) + 540) % 360) - 180);
@@ -36,7 +37,7 @@ void main() {
 /** One view's pictures: fetched whole, and decoded as they are wanted. */
 class Pictures {
   constructor(view) {
-    this.view = view; this.stop = new AbortController(); this.files = new Map(); this.squares = new Map(); this.base = [null, null];
+    this.view = view; this.size = SIZES[view.d] || SIZES[1]; this.stop = new AbortController(); this.files = new Map(); this.squares = new Map(); this.base = [null, null];
     const get = (name, priority) => this.fetch(name, priority);
     // The small one is enough to stand in; the medium one, to look at.
     this.small = this.lay(0, get('0', 'high'));
@@ -48,7 +49,7 @@ class Pictures {
     if (!p) {
       p = (async () => {
         for (let go = 0; ; go++) {
-          try { const r = await fetch(`${ROOT}/${idOf(this.view.p)}/${name}.webp`, { priority, signal: this.stop.signal }); if (!r.ok) throw new Error(`View ${r.status}`); return await r.blob(); } catch (e) { if (this.stop.signal.aborted || go >= 3) throw e; await new Promise((d) => setTimeout(d, 500 * 2 ** go)); }
+          try { const r = await fetch(`${this.size.root}/${idOf(this.view.p)}/${name}.webp`, { priority, signal: this.stop.signal }); if (!r.ok) throw new Error(`View ${r.status}`); return await r.blob(); } catch (e) { if (this.stop.signal.aborted || go >= 3) throw e; await new Promise((d) => setTimeout(d, 500 * 2 ** go)); }
         }
       })();
       p.catch(() => this.files.delete(name));
@@ -57,13 +58,13 @@ class Pictures {
     return p;
   }
   async lay(i, file) { this.base[i] = { image: await createImageBitmap(await file) }; this.changed?.(); }
-  /** Fetches every square, from the way being faced outward. */
-  all(face) {
-    return this.everything ||= (async () => {
-      await this.seen;
-      const list = Array.from({ length: COLS * ROWS }, (_, i) => [i % COLS, Math.floor(i / COLS)]).sort((a, b) => far(a, face) - far(b, face));
-      await Promise.all(Array.from({ length: 6 }, async () => { for (let s; (s = list.shift());) await this.fetch(s.join('-'), 'auto'); }));
-    })();
+  /** How far, in degrees, a square's middle is from a way of facing. */
+  far([x, y], face, up) { return Math.hypot(apart((x + 0.5) * (360 / this.size.cols), face), TOP - (y + 0.5) * ((TOP - BOTTOM) / this.size.rows) - up); }
+  /** Fetches the squares within `reach` degrees of a way of facing, nearest first. */
+  async all(face, up, reach = 400) {
+    await this.seen;
+    const { cols, rows } = this.size, list = Array.from({ length: cols * rows }, (_, i) => [i % cols, Math.floor(i / cols)]).filter((q) => this.far(q, face, up) < reach).sort((a, b) => this.far(a, face, up) - this.far(b, face, up));
+    await Promise.all(Array.from({ length: 6 }, async () => { for (let q; !this.gone && (q = list.shift());) await this.fetch(q.join('-'), 'auto'); }));
   }
   drop(gl) {
     this.stop.abort(); this.gone = true;
@@ -71,9 +72,6 @@ class Pictures {
     this.squares.clear(); this.base = [null, null];
   }
 }
-/** How far a square is from the middle of what is faced: the skyline's row before the others. */
-const far = ([x, y], face) => apart((x + 0.5) * (360 / COLS), face) + [25, 0, 40][y];
-
 /** `parent`: where it goes; `onTurn(viewer)`: after every change of view. */
 export function makeViewer(parent, onTurn = () => {}) {
   const canvas = el('canvas', { class: 'pano' }); parent.append(canvas);
@@ -110,17 +108,19 @@ export function makeViewer(parent, onTurn = () => {}) {
   /** The squares in view and those either side: decoded, and the furthest given up. */
   function tend() {
     if (!now?.base[1]) return;
-    const reach = across() / 2 + 360 / COLS, list = [];
-    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (apart((x + 0.5) * (360 / COLS), face) < reach) list.push([x, y]);
-    list.sort((a, b) => far(a, face) - far(b, face));
+    const { cols, rows, kept } = now.size, down = (TOP - BOTTOM) / rows, list = [];
+    // Looking up or down, the picture's meridians crowd together: more of the way round is in view.
+    const reach = Math.min(180, across() / 2 / Math.max(0.5, Math.cos(up * RAD))) + 360 / cols, tall = fov / 2 + down * 0.75;
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) if (apart((x + 0.5) * (360 / cols), face) < reach && Math.abs(TOP - (y + 0.5) * down - up) < tall) list.push([x, y]);
+    list.sort((a, b) => now.far(a, face, up) - now.far(b, face, up));
     const p = now;
-    for (const s of list.slice(0, KEPT)) {
+    for (const s of list.slice(0, kept)) {
       const k = s.join('-');
       if (p.squares.has(k)) continue;
       const t = { s }; p.squares.set(k, t);
       p.fetch(k, 'high').then((b) => createImageBitmap(b)).then((image) => { if (p.gone || p.squares.get(k) !== t) { image.close(); return; } t.image = image; draw(); }).catch(() => { if (p.squares.get(k) === t) p.squares.delete(k); });
     }
-    if (p.squares.size > KEPT) for (const [k, t] of [...p.squares].sort((a, b) => far(b[1].s, face) - far(a[1].s, face)).slice(0, p.squares.size - KEPT)) { p.squares.delete(k); t.image?.close?.(); if (t.texture) gl.deleteTexture(t.texture); }
+    if (p.squares.size > kept) for (const [k, t] of [...p.squares].sort((a, b) => p.far(b[1].s, face, up) - p.far(a[1].s, face, up)).slice(0, p.squares.size - kept)) { p.squares.delete(k); t.image?.close?.(); if (t.texture) gl.deleteTexture(t.texture); }
   }
   function draw() { if (!frame && !lost) frame = requestAnimationFrame(paint); }
   function paint(time) {
@@ -144,16 +144,17 @@ export function makeViewer(parent, onTurn = () => {}) {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, (small?.texture || full.texture));
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, (medium?.texture || full.texture));
     gl.activeTexture(gl.TEXTURE2);
-    const half = Math.min(180, across() / 2 / Math.max(0.35, Math.cos((Math.abs(up) + fov / 2) * RAD)) + 180 / COLS);
-    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
-      if (apart((x + 0.5) * (360 / COLS), face) > half) continue;
+    const { cols, rows } = now.size, half = Math.min(180, across() / 2 / Math.max(0.35, Math.cos((Math.abs(up) + fov / 2) * RAD)) + 180 / cols);
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+      if (apart((x + 0.5) * (360 / cols), face) > half) continue;
       const t = now.squares.get(`${x}-${y}`);
       gl.bindTexture(gl.TEXTURE_2D, t?.texture || full.texture);
-      gl.uniform2f(where.sharp, mid, shown(t)); gl.uniform4f(where.square, x / COLS, y / ROWS, 1 / COLS, 1 / ROWS);
+      gl.uniform2f(where.sharp, mid, shown(t)); gl.uniform4f(where.square, x / cols, y / rows, 1 / cols, 1 / rows);
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
     }
   }
   // The picture has an end above and below: never past it.
+  const settled = (v) => clamp(v.s - wide() * 0.13, -wide() * 0.15, 30); // the skyline a third of the way down
   const level = (u) => clamp(u, BOTTOM + fov / 2 + 0.2, TOP - fov / 2 - 0.2);
   let told = 0;
   const later = () => { up = level(up); draw(); told ||= requestAnimationFrame(() => { told = 0; onTurn(viewer); }); };
@@ -169,19 +170,19 @@ export function makeViewer(parent, onTurn = () => {}) {
       now = coming?.view === v ? coming : new Pictures(v); if (coming !== now) coming?.drop(gl);
       coming = null; now.changed = draw;
       face = v.f; fov = wide();
-      up = level(clamp(v.s - fov * 0.13, -fov * 0.15, 30)); // the skyline a third of the way down
+      up = level(settled(v));
       later();
     },
     /** Once there is a picture to look at. */
     get seen() { return now.seen; },
-    /** Fetches the rest of the way round, and then the view after this one. */
+    /** Fetches the rest of the way round, and then what the view after this one opens on. */
     async ahead(next) {
       const mine = now;
       try {
-        await mine.all(face);
+        await mine.all(face, up);
         if (mine !== now || !next || coming?.view === next) return;
         coming?.drop(gl); const c = coming = new Pictures(next);
-        await c.all(next.f);
+        await c.all(next.f, settled(next), 60);
       } catch { /* they are asked for again when they are wanted */ }
     },
     turn(dx, dy) { face += dx; up += dy; later(); },
