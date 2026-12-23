@@ -1,18 +1,17 @@
 // Name that Skyline (/play/skyline/, a prototype): you stand somewhere in New Zealand's
 // hills, look around, and pin where you are on the map. Five views a day, the same for
 // everyone, or as many random ones as you like. The rules are in skyline-rules.js, the
-// view in skyline-deck.js, the guess map in skyline-map.js; the views are found ahead by
-// tools/skyline-views.py.
+// view in skyline-pano.js, the guess map in skyline-map.js; the views are found and drawn
+// ahead by tools/skyline/.
 import { el, store } from '../map/ui.js';
 import { dataUrl } from '../map/data-url.js';
-import { $, reducedMotion, wait } from './stage.js';
-import { makeDeck } from './skyline-deck.js';
-import { guessMap } from './skyline-map.js';
+import { $, reducedMotion, wait } from './basics.js';
+import { makeViewer } from './skyline-pano.js';
 import { CLUES, MOST, ROUNDS, anyFive, away, daily, dayNumber, distanceOf, firstClue, points, record, ringFor, said, share, tier, title, untilNext, where } from './skyline-rules.js';
 
 const body = document.body, num = (n) => n.toLocaleString('en-NZ'), roomy = matchMedia('(min-width: 800px)');
 const views = fetch(dataUrl('/data/skyline.json')).then((r) => { if (!r.ok) throw new Error(`Views ${r.status}`); return r.json(); });
-let all = null, game = null, front = null, back = null, backBusy = null, map = null, at = 0, clues = 0, phase = 'start', ticker = 0;
+let all = null, game = null, look = null, guessMap = null, map = null, at = 0, clues = 0, phase = 'start', ticker = 0;
 
 const totalOf = (rounds) => rounds.reduce((a, r) => a + r.points, 0);
 /** What the page shows: 'start', 'look', 'result', 'view' (the answer, seen from there), 'end'. */
@@ -25,15 +24,17 @@ function todays() {
 }
 /** The first view starts loading at once, behind the start card. */
 async function start() {
-  // Its map code and first tiles are asked for before the player has read the card.
-  all = await views;
+  all = (await views).filter((v) => v.d); // the ones drawn so far
   game = todays();
+  look = makeViewer($('decks'), turned);
+  look.stand(game.views[Math.min(game.rounds.length, ROUNDS - 1)]);
   card();
+  window.skyline = { all, look, get game() { return game; }, get map() { return map; } }; // for checks by hand
+  look.seen.then(() => body.classList.add('ready'), () => {});
+  // The guess map after the view: it is not needed until a guess.
+  await Promise.race([look.seen.catch(() => {}), wait(1500)]);
+  ({ guessMap } = await import('./skyline-map.js'));
   map = guessMap($('guessmap'), pinned);
-  front = await makeDeck($('decks'), game.views[Math.min(game.rounds.length, ROUNDS - 1)], turned);
-  window.skyline = { all, get game() { return game; }, get front() { return front; }, get back() { return back; }, get map() { return map; } }; // for checks by hand
-  front.show(true);
-  front.seen.then(() => body.classList.add('ready'));
 }
 function begin(next) {
   game = next; at = game.rounds.length;
@@ -41,35 +42,23 @@ function begin(next) {
   if (at >= ROUNDS) { finish(); return; }
   round();
 }
-/** Has the view after this one load behind, then the rest of the way round this one. */
-async function readyNext() {
-  const mine = front, next = game.views[at + 1];
-  await mine.whole;
-  if (mine !== front) return;
-  mine.warm();
-  if (!next || navigator.deviceMemory <= 2) return;
-  try {
-    if (!back) { backBusy ||= makeDeck($('decks'), next, turned); back = await backBusy; }
-    if (game.views.includes(next) && back !== front && back.view !== next && game.views[at + 1] === next) back.stand(next);
-  } catch (e) { console.warn(e); }
-}
 async function round() {
   const v = game.views[at];
   clues = 0;
-  if (back?.view === v) { [front, back] = [back, front]; front.show(true); back.show(false); } else if (front.view !== v) front.stand(v);
+  look.stand(v);
   map.fresh();
   $('go').disabled = true; $('go').textContent = 'Place your pin';
   $('cluetext').hidden = true; clueButton(); pips();
   go('look');
-  // Mist until it is all there, unless it already is; never for long.
-  const here = front;
+  // Mist until there is a picture, unless there already is.
   let clear = false;
-  const done = here.seen.then(() => { clear = true; });
+  const done = look.seen.then(() => { clear = true; }, () => { clear = true; });
   await wait(30);
-  if (!clear) { body.classList.add('misty'); await Promise.race([done, wait(5000)]); }
-  if (front === here) body.classList.remove('misty');
+  if (!clear) { body.classList.add('misty'); await done; }
+  if (look.view !== v) return;
+  body.classList.remove('misty');
   $('hint').hidden = at > 0 || store.get('skyline.turned', false);
-  readyNext();
+  look.ahead(game.views[at + 1]);
 }
 function clueButton() {
   const b = $('clue');
@@ -110,7 +99,7 @@ function result(v, got) {
       el('p', { class: 'off' }, el('strong', {}, `${said(got.m, got.clues)}. `), `${away(got.m)} away`, got.clues ? el('span', {}, ` · ${got.clues} ${got.clues === 1 ? 'clue' : 'clues'}`) : '')),
     el('div', { class: 'place' }, el('h2', {}, v.n), el('p', {}, `${where(v)} · ${num(v.g)} m`), seen.length ? el('p', { class: 'quiet' }, `In view: ${seen.join(', ')}`) : ''),
     el('div', { class: 'row' },
-      el('button', { class: 'b ghost', type: 'button', onclick: () => { if (v.v.length) front.faceTo(nearest(v)); go('view'); } }, v.v.length ? 'Name the peaks' : 'See the view'),
+      el('button', { class: 'b ghost', type: 'button', onclick: () => { if (v.v.length) look.faceTo(nearest(v)); go('view'); } }, v.v.length ? 'Name the peaks' : 'See the view'),
       el('button', { class: 'b', type: 'button', id: 'next', onclick: next }, last ? 'See your score' : 'Next view')));
   requestAnimationFrame(() => { map.answers([{ guess: got.guess, p: v.p }], padding()); bar.style.width = `${(got.points / MOST) * 100}%`; });
   countUp(count, got.points);
@@ -118,7 +107,7 @@ function result(v, got) {
 }
 /** The named peak nearest to the way the player last faced. */
 const nearest = (v) => v.v.map((p) => p[1]).sort((a, b) => turnTo(a) - turnTo(b))[0];
-const turnTo = (bearing) => Math.abs(((bearing - front.face + 540) % 360) - 180);
+const turnTo = (bearing) => Math.abs(((bearing - look.face + 540) % 360) - 180);
 function countUp(node, to, ms = 900) {
   if (reducedMotion) { node.textContent = num(to); return; }
   let begun = 0;
@@ -174,8 +163,8 @@ function card() {
   play.textContent = done >= ROUNDS ? 'See today’s score' : done ? `Carry on at view ${done + 1}` : 'Play';
   if (rec.streak > 1 && rec.last >= game.day - 1) { $('streak').textContent = `${rec.streak} days in a row`; $('streak').hidden = false; }
   play.disabled = $('random').disabled = false;
-  play.onclick = async () => { play.disabled = true; await deckReady; begin(game); };
-  $('random').onclick = async () => { $('random').disabled = true; await deckReady; random(); };
+  play.onclick = async () => { play.disabled = true; await ready; begin(game); };
+  $('random').onclick = async () => { $('random').disabled = true; await ready; random(); };
 }
 
 // ---- Around the view ----
@@ -188,7 +177,7 @@ function pips() {
 const tape = $('tape');
 for (let d = -180; d < 540; d += 15) tape.append(el('span', { class: d % 45 ? '' : d % 90 ? 'half' : 'main', style: `left:${(d + 180) / 7.2}%` }, d % 45 ? '' : ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][(((d % 360) + 360) % 360) / 45]));
 function turned(deck) {
-  if (deck !== front) return;
+  if (!deck.view) return;
   tape.style.transform = `translateX(${-((deck.face + 180) / 720) * 100}%)`;
   if (phase === 'look' && !$('hint').hidden && Math.abs(((deck.face - deck.view.f + 540) % 360) - 180) > 12) { $('hint').hidden = true; store.set('skyline.turned', true); }
   if (phase === 'view') place();
@@ -198,13 +187,13 @@ let tags = [];
 function names() {
   $('names').replaceChildren(); tags = [];
   if (phase !== 'view') return;
-  tags = front.view.v.map(([n, bearing, up, km]) => ({ bearing, up, node: el('div', { class: 'tag' }, el('span', {}, n, el('small', {}, `${km < 10 ? km : Math.round(km)} km`))) }));
+  tags = look.view.v.map(([n, bearing, up, km]) => ({ bearing, up, node: el('div', { class: 'tag' }, el('span', {}, n, el('small', {}, `${km < 10 ? km : Math.round(km)} km`))) }));
   $('names').append(...tags.map((t) => t.node));
   place();
 }
 function place() {
   for (const t of tags) {
-    const p = front.place(t.bearing, t.up);
+    const p = look.place(t.bearing, t.up);
     t.node.hidden = !p || p[0] < -80 || p[0] > innerWidth + 80;
     if (!t.node.hidden) t.node.style.transform = `translate(${p[0]}px, ${p[1]}px)`;
   }
@@ -213,7 +202,7 @@ function place() {
 // ---- The guess map: a corner that grows on a computer, a sheet on a phone ----
 let leaving = 0;
 function openMap(on) { clearTimeout(leaving); $('guess').classList.toggle('open', on); body.classList.toggle('mapping', on); }
-$('guess').addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && phase === 'look') openMap(true); });
+$('guess').addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && roomy.matches && phase === 'look') openMap(true); });
 $('guess').addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && roomy.matches) leaving = setTimeout(() => openMap(false), 500); });
 $('open').onclick = () => openMap(true);
 $('close').onclick = () => openMap(false);
@@ -223,11 +212,11 @@ $('tomap').onclick = () => go('result');
 addEventListener('keydown', (e) => {
   if (e.target.closest?.('button, a, input') && (e.key === 'Enter' || e.key === ' ')) return;
   const d = { ArrowLeft: [-6, 0], ArrowRight: [6, 0], ArrowUp: [0, 4], ArrowDown: [0, -4] }[e.key];
-  if (d && (phase === 'look' || phase === 'view') && !e.target.closest?.('#guess')) { e.preventDefault(); front.turn(...d); } else if (e.key === 'Enter') { if (phase === 'look') guess(); else next(); } else if (e.key === 'Escape') openMap(false);
+  if (d && (phase === 'look' || phase === 'view') && !e.target.closest?.('#guess')) { e.preventDefault(); look.turn(...d); } else if (e.key === 'Enter') { if (phase === 'look') guess(); else next(); } else if (e.key === 'Escape') openMap(false);
 });
 
-const deckReady = start();
-deckReady.catch((e) => {
+const ready = start();
+ready.catch((e) => {
   console.error(e);
   $('trouble').hidden = false; $('play').textContent = 'Try again'; $('play').disabled = false; $('play').onclick = () => location.reload();
 });

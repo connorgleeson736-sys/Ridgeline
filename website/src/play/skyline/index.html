@@ -10,21 +10,17 @@
 <link rel="icon" href="/img/favicon-32.png?v=3" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="/img/kea-180.png?v=3">
 <link rel="preconnect" href="https://basemaps.linz.govt.nz" crossorigin>
-<link rel="preconnect" href="{{overviewOrigin}}" crossorigin>
 <link rel="stylesheet" href="{{maplibre}}/maplibre-gl.css">
 <link rel="stylesheet" href="/css/skyline.css">
-<link rel="modulepreload" href="{{maplibre}}/maplibre-gl.mjs">
 <link rel="modulepreload" href="/js/play/skyline.js">
 <link rel="preload" href="/data/{{dataVersion}}/skyline.json" as="fetch" crossorigin>
-<link rel="preload" href="/data/{{dataVersion}}/topography-style.json" as="fetch" crossorigin>
-<link rel="preload" href="/data/{{dataVersion}}/overview.json" as="fetch" crossorigin>
-<link rel="preload" href="/data/{{dataVersion}}/shade.json" as="fetch" crossorigin>
-<link rel="preload" href="/data/{{dataVersion}}/gaps-index.json" as="fetch" crossorigin>
 </head>
 <body data-phase="start">
 <div id="decks" aria-label="The view from where you are. Drag to look around."></div>
 <div id="names" aria-hidden="true"></div>
 <div id="mist" aria-hidden="true"><p>The mist is lifting…</p></div>
+
+<a class="credit" href="https://www.linz.govt.nz/products-services/data/licensing-and-using-data/attributing-aerial-imagery-data" target="_blank" rel="noopener">Imagery and terrain © LINZ CC BY 4.0</a>
 
 <header>
   <a class="round" href="/play/" aria-label="All games"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M19.2 12H4.8M10.8 5.4L4.2 12l6.6 6.6"/></svg></a>

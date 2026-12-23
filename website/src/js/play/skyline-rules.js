@@ -1,5 +1,5 @@
 // Name that Skyline's rules, apart from any drawing: the day's views, the score, the clues,
-// and what is kept between days. The views are data/skyline.json (tools/skyline-views.py):
+// and what is kept between days. The views are data/skyline.json (tools/skyline/views.py):
 // { n: name, k: kind, p: [lon, lat], e: eye height, g: ground, f: facing, s: skyline's
 //   height in degrees, a: park, t: [town, km], l: 1 well known … 3, v: [[peak, bearing,
 //   height in degrees, km]…] }.

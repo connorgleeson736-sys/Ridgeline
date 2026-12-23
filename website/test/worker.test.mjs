@@ -20,3 +20,9 @@ test('pages are still served', async () => {
   assert.equal(r.status, 200);
   assert.equal(await r.text(), 'home');
 });
+test('Name that Skyline’s pictures are kept for good; a missing one is not found', async () => {
+  const has = { SITE: { get: async (key) => (key === 'sky/v1/1750000-390000/3-1.webp' ? page('picture') : null), head: async () => null } };
+  const r = await site.fetch(new Request('https://razorbackmaps.co.nz/sky/v1/1750000-390000/3-1.webp'), has);
+  assert.equal(r.status, 200); assert.equal(r.headers.get('Content-Type'), 'image/webp'); assert.match(r.headers.get('Cache-Control'), /immutable/);
+  assert.equal((await site.fetch(new Request('https://razorbackmaps.co.nz/sky/v1/1-1/3-1.webp'), has)).status, 404);
+});

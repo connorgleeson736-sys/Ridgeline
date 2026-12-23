@@ -6,7 +6,7 @@ traced over LINZ's elevation, all the way round. A place is kept for how good it
 is: a skyline with shape, near and far ground, and not a wall in the face. They are then
 spread over the country, so the Southern Alps don't take every day.
 
-    LINZ_API_KEY=... python3 tools/skyline-views.py CACHE_DIR [places.tsv]
+    LINZ_API_KEY=... python3 tools/skyline/views.py CACHE_DIR [places.tsv]
 
 CACHE_DIR keeps the elevation tiles (about 150 MB). Needs numpy and Pillow.
 """
@@ -19,8 +19,8 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
 CACHE = ARGS[0]
-PLACES = ARGS[1] if len(ARGS) > 1 else os.path.join(HERE, '../../native-wgpu/android/app/src/main/assets/search/places.tsv')
-OUT = os.path.join(HERE, '../data/skyline.json')
+PLACES = ARGS[1] if len(ARGS) > 1 else os.path.join(HERE, '../../../native-wgpu/android/app/src/main/assets/search/places.tsv')
+OUT = os.path.join(HERE, '../../data/skyline.json')
 KEY = os.environ['LINZ_API_KEY']
 Z, X0, X1, Y0, Y1 = 11, 1968, 2042, 1246, 1338  # New Zealand's three main islands
 FINE = 14

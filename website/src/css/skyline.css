@@ -27,14 +27,13 @@ small { font-size: 12px; }
 .t3 { --c: var(--t3); } .t2 { --c: var(--t2); } .t1 { --c: var(--t1); } .t0 { --c: var(--t0); }
 
 /* ---- The view ---- */
-#decks, .deck { position: fixed; inset: 0; }
-.deck { opacity: 0; pointer-events: none; }
-.deck.on { opacity: 1; pointer-events: auto; animation: arrive .7s ease-out; z-index: 1; }
-.deck .maplibregl-canvas-container { cursor: grab; touch-action: none; }
-.deck.dragging .maplibregl-canvas-container { cursor: grabbing; }
+#decks, .pano { position: fixed; inset: 0; width: 100%; height: 100%; }
+.pano { cursor: grab; touch-action: none; opacity: 0; transition: opacity .5s; }
+.ready .pano { opacity: 1; }
+.pano.dragging { cursor: grabbing; }
 @keyframes arrive { from { opacity: 0; } }
+.credit { position: fixed; z-index: 2; left: max(10px, env(safe-area-inset-left)); bottom: max(3px, env(safe-area-inset-bottom)); font-size: 10px; color: rgb(255 255 255 / 75%); text-shadow: 0 0 3px rgb(0 0 0 / 70%); text-decoration: none; }
 .maplibregl-ctrl-bottom-left { padding-bottom: env(safe-area-inset-bottom); }
-.deck .maplibregl-ctrl-attrib.maplibregl-compact:not(.maplibregl-compact-show) { opacity: .55; }
 #mist { position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 0; transition: opacity .9s; display: grid; place-items: center; background: linear-gradient(rgb(207 224 240 / 92%), rgb(232 239 245 / 97%) 45%, rgb(186 200 211 / 96%)); }
 .misty #mist { opacity: 1; transition-duration: .15s; }
 #mist p { color: #33475b; font-weight: 600; font-size: 17px; animation: breathe 1.8s ease-in-out infinite alternate; }
@@ -148,5 +147,5 @@ body:not([data-phase="result"]) #result, body:not([data-phase="view"]) #tomap { 
   #card { padding: 24px; } .sheet:not(.intro) { margin: auto; padding: 32px; } .sheet:not(.intro) h1 { font-size: 40px; }
   [data-phase="end"] #card { padding: 24px; } [data-phase="end"] .sheet { margin: auto 0 auto auto; }
 }
-@media (max-width: 799px) { [data-phase="result"] .deck { visibility: hidden; } }
+@media (max-width: 799px) { [data-phase="result"] .pano { visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

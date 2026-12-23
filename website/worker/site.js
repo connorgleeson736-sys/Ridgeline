@@ -64,6 +64,17 @@ export default {
       if (get) await store(cache, request, response, ctx);
       return request.method === 'HEAD' ? new Response(null, { headers: response.headers }) : response;
     }
+    // Name that Skyline's views (tools/skyline/panoramas.py), from the site's own bucket,
+    // kept at the edge likewise: a view drawn again goes under a new /sky/v<n>/.
+    if (/^\/sky\/v\d+\/\d+-\d+\/[\d-]+\.webp$/.test(path)) {
+      const cache = caches.default, get = request.method === 'GET', hit = get ? await cache.match(request) : null;
+      if (hit) return hit;
+      const object = await env.SITE.get(path.slice(1));
+      if (!object) return new Response('Not found', { status: 404 });
+      const response = new Response(object.body, { headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Robots-Tag': 'noindex', ETag: object.httpEtag } });
+      if (get) await store(cache, request, response, ctx);
+      return request.method === 'HEAD' ? new Response(null, { headers: response.headers }) : response;
+    }
     // The original overview ZIPs, for keeping all of them offline in the app: from the
     // same bucket, resumable (Range requests answered 206), cached a day downstream.
     if (env.OVERVIEWS && /^\/packs\/Ridgeline-Overviews-(NI-)?[0-9.]+-[0-9]+-of-[0-9]+\.zip$/.test(path)) {

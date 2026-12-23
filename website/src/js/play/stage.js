@@ -1,6 +1,7 @@
 // What the games at /play/ share: the website's own 3D map set up for a game, the ground's
 // heights and cover as grids, the panel and notes, places on the map, and drawing a route.
 import { Map as MapLibre, Marker, AttributionControl, setWorkerUrl, addProtocol, setMaxParallelImageRequests, config as maplibreConfig } from '/vendor/maplibre-gl-6.16.0-p2/maplibre-gl.mjs';
+import { $, reducedMotion, wait, percent, empty, lineOf, collection } from './basics.js';
 import { build, shown, COVER } from '../map/style.js';
 import { install as installOverview, loadOverview, loadGapIndex } from '../map/overview.js';
 import { install as installVector, attach as attachVector, bytes as vectorBytes } from '../map/vector.js';
@@ -15,13 +16,7 @@ import { decode } from '../core/mvt.js';
 import { makeGrid } from './sight.js';
 import { makeCover, LAYERS } from './walk.js';
 
-export const $ = (id) => document.getElementById(id);
-export const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-export const percent = (v) => `${Math.round(v * 100)}%`;
-export const empty = { type: 'FeatureCollection', features: [] };
-export const lineOf = (coordinates, properties = {}) => ({ type: 'Feature', properties, geometry: { type: 'LineString', coordinates } });
-export const collection = (features) => ({ type: 'FeatureCollection', features });
+export { $, reducedMotion, wait, percent, empty, lineOf, collection };
 
 // ---- Panel, notes, meters ----
 const panel = $('panel'), say = $('say');
