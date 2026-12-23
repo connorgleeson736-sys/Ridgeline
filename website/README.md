@@ -111,7 +111,7 @@ pages with the rest. `/play/` lists them:
   not in the repository or in `dist/`: upload them to the site's bucket, where `worker/site.js`
   serves them (before a deploy that marks new ones):
   `OVERVIEW_BUCKET=bushline-site node tools/upload-r2.mjs OUT_DIR sky/v2`.
-  The first 61 (`d: 1`, `sky/v1`) are half the size. `mark DAY` sets a day's round by hand.
+  (The first ones, `d: 1` in `sky/v1`, were half the size; all are redrawn.) `mark DAY` sets a day's round by hand.
   Drawing or marking more changes which views each day gets. Only LINZ's photographs are used:
   Esri's may be shown live but not kept.
 
