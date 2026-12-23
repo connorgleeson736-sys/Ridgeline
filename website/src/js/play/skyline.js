@@ -1,119 +1,233 @@
-// Name that Skyline (/play/skyline/, a prototype): the view from a hut's deck on the real
-// terrain, and four huts to choose from. Five views a game.
-import { el } from '../map/ui.js';
-import { settled } from '../map/flyover.js';
-import { $, begin, button, loadGround, makeMap, movable, note, reducedMotion, row, show, spot, stars } from './stage.js';
+// Name that Skyline (/play/skyline/, a prototype): you stand somewhere in New Zealand's
+// hills, look around, and pin where you are on the map. Five views a day, the same for
+// everyone, or as many random ones as you like. The rules are in skyline-rules.js, the
+// view in skyline-deck.js, the guess map in skyline-map.js; the views are found ahead by
+// tools/skyline-views.py.
+import { el, store } from '../map/ui.js';
+import { dataUrl } from '../map/data-url.js';
+import { $, reducedMotion, wait } from './stage.js';
+import { makeDeck } from './skyline-deck.js';
+import { guessMap } from './skyline-map.js';
+import { CLUES, MOST, ROUNDS, anyFive, away, daily, dayNumber, distanceOf, firstClue, points, record, ringFor, said, share, tier, title, untilNext, where } from './skyline-rules.js';
 
-/** `face`: the bearing the view opens on. Points from the app's places.tsv (DOC). */
-export const VIEWS = [
-  { name: 'Mueller Hut', where: 'Aoraki/Mount Cook', p: [170.0646, -43.72111], face: 20 },
-  { name: 'Liverpool Hut', where: 'Matukituki Valley', p: [168.66528, -44.4312], face: 100 },
-  { name: 'Syme Hut', where: 'Taranaki', p: [174.06633, -39.30845], face: 315 },
-  { name: 'Brewster Hut', where: 'Haast Pass', p: [169.41226, -44.08783], face: 330 },
-  { name: 'Angelus Hut', where: 'Nelson Lakes', p: [172.74869, -41.88825], face: 215 },
-  { name: 'Plateau Hut', where: 'Aoraki/Mount Cook', p: [170.18414, -43.58375], face: 285 },
-  { name: 'Lake Mackenzie Hut', where: 'Fiordland', p: [168.17355, -44.76763], face: 270 },
-  { name: 'Mangatepopo Hut', where: 'Tongariro', p: [175.59673, -39.14458], face: 110 },
-  { name: 'Powell Hut', where: 'Tararua Range', p: [175.42421, -40.88484], face: 290 },
-  { name: 'Barker Hut', where: 'Arthur’s Pass', p: [171.39761, -42.98898], face: 5 },
-  { name: 'Welcome Flat Hut', where: 'Westland', p: [169.94647, -43.63057], face: 90 },
-];
-const ROUNDS = 5, POINTS = [200, 100, 50, 0], NEAR = 700;
-const shuffle = (a) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
-let map, order = shuffle(VIEWS).slice(0, ROUNDS), round = 0, total = 0, right = 0, view = null, face = 0, up = 0, eye = 0, looking = false, pin = null;
+const body = document.body, num = (n) => n.toLocaleString('en-NZ'), roomy = matchMedia('(min-width: 800px)');
+const views = fetch(dataUrl('/data/skyline.json')).then((r) => { if (!r.ok) throw new Error(`Views ${r.status}`); return r.json(); });
+let all = null, game = null, front = null, back = null, backBusy = null, map = null, at = 0, clues = 0, phase = 'start', ticker = 0;
 
+const totalOf = (rounds) => rounds.reduce((a, r) => a + r.points, 0);
+/** What the page shows: 'start', 'look', 'result', 'view' (the answer, seen from there), 'end'. */
+function go(to) { phase = to; body.dataset.phase = to; names(); if (to !== 'look') openMap(false); }
+
+// ---- A game ----
+function todays() {
+  const day = dayNumber(), kept = store.get('skyline.day', null);
+  return { day, views: daily(all, day), rounds: kept?.day === day ? kept.rounds : [] };
+}
+/** The first view starts loading at once, behind the start card. */
 async function start() {
-  // Zoom 0 and a pitch past level: the camera stands on the ground and looks up at the tops.
-  map = await makeMap(order[0].p, { layers: { names: false, tracks: false, contours: false }, options: { minZoom: 0, maxZoom: 20, maxPitch: 130, fadeDuration: 0 } });
-  window.skyline = { map, VIEWS, stand, get view() { return view; } }; // for checks by hand
-  map.setCenterClampedToGround(false);
-  $('tilt').hidden = true;
-  lookAbout();
-  await stand(order[0]);
-  show(false,
-    el('h1', {}, 'Name that Skyline'),
-    el('p', {}, 'You step out onto the deck of a hut somewhere in New Zealand. Which one?'),
-    el('ul', {}, el('li', {}, 'Drag to look around.'), el('li', {}, `${ROUNDS} views, 200 points each. A wrong guess halves it.`)),
-    button('Step outside', game, true));
+  // Its map code and first tiles are asked for before the player has read the card.
+  all = await views;
+  game = todays();
+  card();
+  map = guessMap($('guessmap'), pinned);
+  front = await makeDeck($('decks'), game.views[Math.min(game.rounds.length, ROUNDS - 1)], turned);
+  window.skyline = { all, get game() { return game; }, get front() { return front; }, get back() { return back; }, get map() { return map; } }; // for checks by hand
+  front.show(true);
+  front.seen.then(() => body.classList.add('ready'));
 }
-/** How high the skyline stands where the view opens, in degrees above level. */
-function skylineOver(grid, v) {
-  let top = -90;
-  for (let turn = -14; turn <= 14; turn += 2) for (let d = 300; d < 8800; d += 100) {
-    const a = ((v.face + turn) * Math.PI) / 180, p = [v.p[0] + (Math.sin(a) * d) / (111_320 * Math.cos((v.p[1] * Math.PI) / 180)), v.p[1] + (Math.cos(a) * d) / 111_320];
-    if (grid.inside(p)) top = Math.max(top, (Math.atan2(grid.height(p) - eye, d) * 180) / Math.PI);
+function begin(next) {
+  game = next; at = game.rounds.length;
+  $('card').hidden = true;
+  if (at >= ROUNDS) { finish(); return; }
+  round();
+}
+/** Has the view after this one load behind, then the rest of the way round this one. */
+async function readyNext() {
+  const mine = front, next = game.views[at + 1];
+  await mine.whole;
+  if (mine !== front) return;
+  mine.warm();
+  if (!next || navigator.deviceMemory <= 2) return;
+  try {
+    if (!back) { backBusy ||= makeDeck($('decks'), next, turned); back = await backBusy; }
+    if (game.views.includes(next) && back !== front && back.view !== next && game.views[at + 1] === next) back.stand(next);
+  } catch (e) { console.warn(e); }
+}
+async function round() {
+  const v = game.views[at];
+  clues = 0;
+  if (back?.view === v) { [front, back] = [back, front]; front.show(true); back.show(false); } else if (front.view !== v) front.stand(v);
+  map.fresh();
+  $('go').disabled = true; $('go').textContent = 'Place your pin';
+  $('cluetext').hidden = true; clueButton(); pips();
+  go('look');
+  // Mist until it is all there, unless it already is; never for long.
+  const here = front;
+  let clear = false;
+  const done = here.seen.then(() => { clear = true; });
+  await wait(30);
+  if (!clear) { body.classList.add('misty'); await Promise.race([done, wait(5000)]); }
+  if (front === here) body.classList.remove('misty');
+  $('hint').hidden = at > 0 || store.get('skyline.turned', false);
+  readyNext();
+}
+function clueButton() {
+  const b = $('clue');
+  b.hidden = clues >= CLUES.length;
+  b.replaceChildren(clues ? 'Another clue' : 'Clue', el('small', {}, `−${num(CLUES[clues] || 0)}`));
+}
+function clue() {
+  if (phase !== 'look' || clues >= CLUES.length) return;
+  clues++;
+  const v = game.views[at];
+  $('cluetext').hidden = false;
+  $('cluetext').textContent = clues === 1 ? firstClue(v) : `${firstClue(v)} The circle on the map has you in it.`;
+  if (clues === 2) { openMap(true); map.ring(ringFor(v)); }
+  clueButton();
+}
+function pinned() { $('go').disabled = false; $('go').textContent = 'Guess'; }
+function guess() {
+  const pin = map?.pin;
+  if (phase !== 'look' || !pin) return;
+  const v = game.views[at], m = distanceOf(pin, v), got = { guess: pin.map((c) => +c.toFixed(4)), m: Math.round(m), clues, points: points(m, clues) };
+  game.rounds.push(got);
+  if (game.day) {
+    store.set('skyline.day', { day: game.day, rounds: game.rounds });
+    if (game.rounds.length === ROUNDS) store.set('skyline.record', record(store.get('skyline.record', {}), game.day, totalOf(game.rounds)));
   }
-  return top;
-}
-/** The camera on a hut's deck. */
-async function stand(v) {
-  const [ground, around] = await Promise.all([loadGround(v.p, 250, 14), loadGround(v.p, 9000, 11)]);
-  // Above the roof, and above any bump close by that would fill the view.
-  let high = ground.height(v.p);
-  for (let a = 0; a < 16; a++) { const t = (a / 16) * Math.PI * 2; high = Math.max(high, ground.height([v.p[0] + (Math.sin(t) * 45) / (111_320 * Math.cos((v.p[1] * Math.PI) / 180)), v.p[1] + (Math.cos(t) * 45) / 111_320])); }
-  view = v; eye = high + 14; face = v.face; up = Math.max(innerWidth < 800 ? -9 : 3, skylineOver(around, v) - 12); looking = true;
-  movable(map, false);
-  point();
-}
-function point() {
-  const a = (face * Math.PI) / 180, to = [view.p[0] + (Math.sin(a) * NEAR) / (111_320 * Math.cos((view.p[1] * Math.PI) / 180)), view.p[1] + (Math.cos(a) * NEAR) / 111_320];
-  map.jumpTo(map.calculateCameraOptionsFromTo(view.p, eye, to, eye + NEAR * Math.tan((up * Math.PI) / 180)));
-}
-/** Dragging turns the head, as the view follows the finger; so do the arrow keys. */
-function lookAbout() {
-  const box = map.getCanvasContainer();
-  document.body.classList.add('look');
-  let last = null, frame = 0;
-  const later = () => { frame ||= requestAnimationFrame(() => { frame = 0; if (looking) point(); }); };
-  box.addEventListener('pointerdown', (e) => { if (looking && e.isPrimary) { last = [e.clientX, e.clientY]; box.setPointerCapture(e.pointerId); } });
-  box.addEventListener('pointermove', (e) => {
-    if (!last || !looking) return;
-    const k = 37 / innerHeight;
-    face -= (e.clientX - last[0]) * k; up = Math.max(-25, Math.min(35, up + (e.clientY - last[1]) * k)); last = [e.clientX, e.clientY]; later();
-  });
-  for (const type of ['pointerup', 'pointercancel']) box.addEventListener(type, () => { last = null; });
-  addEventListener('keydown', (e) => {
-    const d = { ArrowLeft: [-6, 0], ArrowRight: [6, 0], ArrowUp: [0, 4], ArrowDown: [0, -4] }[e.key];
-    if (d && looking) { e.preventDefault(); face += d[0]; up = Math.max(-25, Math.min(35, up + d[1])); later(); }
-  });
+  body.classList.remove('misty'); $('hint').hidden = true;
+  go('result'); pips();
+  result(v, got);
 }
 
-function game() { round = 0; total = 0; right = 0; ask(); }
-async function ask() {
-  const v = order[round];
-  pin?.remove(); pin = null;
-  show(true, el('p', { class: 'muted' }, 'Walking in to the next hut…'));
-  try { await stand(v); } catch (e) { console.warn(e); show(false, el('p', {}, 'That hut’s view didn’t load.'), button('Try again', ask, true)); return; }
-  await settled(map, 5000);
-  // Again, on the finished ground: the map lifts a camera that coarse ground would bury.
-  if (view === v && looking) point();
-  let wrong = 0;
-  const choices = shuffle([v, ...shuffle(VIEWS.filter((x) => x !== v)).slice(0, 3)]), left = el('p', { class: 'muted' }, `For ${POINTS[0]} points`);
-  const buttons = choices.map((c) => el('button', { class: 'btn', type: 'button', onclick: (e) => {
-    const b = e.currentTarget;
-    if (c === v) { b.classList.add('right'); buttons.forEach((x) => { x.disabled = true; }); reveal(v, wrong); return; }
-    wrong++; b.classList.add('wrong'); b.disabled = true; left.textContent = POINTS[wrong] ? `Not that one. For ${POINTS[wrong]} points` : 'Only one left…';
-  } }, c.name, el('small', {}, c.where)));
-  show(false, el('h2', {}, `View ${round + 1} of ${ROUNDS}`), left, el('div', { class: 'choices' }, buttons));
+// ---- After a guess ----
+const padding = () => (roomy.matches ? { top: 110, bottom: 300, left: 80, right: 80 } : { top: 110, bottom: Math.min(innerHeight * 0.5, $('result').offsetHeight + 40), left: 50, right: 50 });
+function result(v, got) {
+  const last = at === ROUNDS - 1, count = el('b', {}, '0'), bar = el('i');
+  const seen = v.v.slice(0, 3).map((p) => p[0]);
+  $('result').replaceChildren(
+    el('div', { class: 'verdict' }, el('p', { class: `points t${tier(got.points)}` }, count, el('span', {}, ' points')), el('div', { class: `bar t${tier(got.points)}` }, bar),
+      el('p', { class: 'off' }, el('strong', {}, `${said(got.m, got.clues)}. `), `${away(got.m)} away`, got.clues ? el('span', {}, ` · ${got.clues} ${got.clues === 1 ? 'clue' : 'clues'}`) : '')),
+    el('div', { class: 'place' }, el('h2', {}, v.n), el('p', {}, `${where(v)} · ${num(v.g)} m`), seen.length ? el('p', { class: 'quiet' }, `In view: ${seen.join(', ')}`) : ''),
+    el('div', { class: 'row' },
+      el('button', { class: 'b ghost', type: 'button', onclick: () => { if (v.v.length) front.faceTo(nearest(v)); go('view'); } }, v.v.length ? 'Name the peaks' : 'See the view'),
+      el('button', { class: 'b', type: 'button', id: 'next', onclick: next }, last ? 'See your score' : 'Next view')));
+  requestAnimationFrame(() => { map.answers([{ guess: got.guess, p: v.p }], padding()); bar.style.width = `${(got.points / MOST) * 100}%`; });
+  countUp(count, got.points);
+  $('next').focus({ preventScroll: true });
 }
-/** Up and back from the deck, to see where it was. */
-function reveal(v, wrong) {
-  const got = POINTS[wrong];
-  total += got; if (!wrong) right++;
-  round++;
-  looking = false; movable(map, true);
-  note(got ? `+${got}` : 'No points this time');
-  pin = spot(map, 'hut', v.name, v.p, 'hut');
-  map.flyTo({ center: v.p, zoom: 13, pitch: 60, bearing: v.face, elevation: eye - 14, duration: reducedMotion ? 0 : 3000 });
-  const last = round >= ROUNDS;
-  show(false,
-    el('h2', {}, v.name),
-    el('p', {}, `${v.where}, ${Math.round(eye - 14).toLocaleString('en-NZ')} m. ${wrong ? `Got there in ${wrong + 1}.` : 'First go!'}`),
-    el('p', { class: 'muted' }, `${total} points so far`),
-    row(button(last ? 'See my score' : 'Next view', last ? finish : ask, true), el('a', { class: 'btn', href: `/#map=13.5/${v.p[1]}/${v.p[0]}/0/55`, target: '_blank', rel: 'noopener' }, 'Explore it')));
+/** The named peak nearest to the way the player last faced. */
+const nearest = (v) => v.v.map((p) => p[1]).sort((a, b) => turnTo(a) - turnTo(b))[0];
+const turnTo = (bearing) => Math.abs(((bearing - front.face + 540) % 360) - 180);
+function countUp(node, to, ms = 900) {
+  if (reducedMotion) { node.textContent = num(to); return; }
+  let begun = 0;
+  const tick = (now) => { begun ||= now; const t = Math.min(1, (now - begun) / ms); node.textContent = num(Math.round(to * (1 - (1 - t) ** 3))); if (t < 1 && node.isConnected) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}
+function next() {
+  if (phase !== 'result' && phase !== 'view') return;
+  at++;
+  if (at >= ROUNDS) finish(); else round();
+}
+
+// ---- The start and the end ----
+function rows() {
+  return el('ol', { class: 'rows' }, game.rounds.map((r, i) => el('li', {}, el('span', { class: `dot t${tier(r.points)}` }, i + 1), el('span', { class: 'name' }, game.views[i].n, el('small', {}, `${where(game.views[i])} · ${away(r.m)} away`)), el('b', {}, num(r.points)))));
 }
 function finish() {
-  const n = total >= 850 ? 3 : total >= 600 ? 2 : total >= 300 ? 1 : 0;
-  show(false, el('h2', {}, ['Time for more tramping', 'Weekend tramper', 'Hut bagger', 'You’ve been everywhere'][n]), stars(n), el('p', {}, `${total.toLocaleString('en-NZ')} of 1,000 points, ${right} of ${ROUNDS} on the first go.`), button('Play again', () => { order = shuffle(VIEWS).slice(0, ROUNDS); game(); }, true));
+  go('end'); pips();
+  const total = totalOf(game.rounds), rec = store.get('skyline.record', {}), count = el('b', {}, '0'), wait24 = el('b', {});
+  const sharing = el('button', { class: 'b', type: 'button', onclick: () => send(total, rec, sharing) }, 'Share');
+  $('card').replaceChildren(el('div', { class: 'sheet end' },
+    el('p', { class: 'eyebrow' }, game.day ? `Skyline #${game.day}` : 'Random five'),
+    el('h1', {}, title(total)),
+    el('p', { class: 'total' }, count, el('span', {}, ` / ${num(ROUNDS * MOST)}`)),
+    rows(),
+    game.day ? el('dl', { class: 'stats' }, [['Played', rec.played], ['Streak', rec.streak], ['Best', rec.best], ['Average', rec.played ? Math.round(rec.sum / rec.played) : 0]].map(([k, n]) => el('div', {}, el('dd', {}, num(n || 0)), el('dt', {}, k)))) : '',
+    el('div', { class: 'row' }, el('button', { class: 'b ghost', type: 'button', onclick: random }, game.day ? 'Play random views' : 'Play five more'), sharing),
+    game.day ? el('p', { class: 'quiet' }, 'Next skyline in ', wait24) : el('p', { class: 'quiet' }, el('button', { class: 'link', type: 'button', onclick: () => location.reload() }, 'Back to today’s skyline'))));
+  $('card').hidden = false; $('card').scrollTop = 0;
+  countUp(count, total, 1300);
+  tick(wait24);
+  const phone = !roomy.matches;
+  requestAnimationFrame(() => map.answers(game.rounds.map((r, i) => ({ guess: r.guess, p: game.views[i].p, n: i + 1 })), phone ? { top: 70, bottom: Math.round(innerHeight * 0.64), left: 40, right: 40 } : { top: 90, bottom: 50, left: 60, right: 480 }));
 }
-begin('Name that Skyline', start);
+function tick(node) {
+  clearInterval(ticker);
+  const show = () => { const s = Math.floor(untilNext() / 1000), two = (n) => String(n).padStart(2, '0'); node.textContent = `${two(Math.floor(s / 3600))}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`; };
+  show(); ticker = setInterval(() => (node.isConnected ? show() : clearInterval(ticker)), 1000);
+}
+async function send(total, rec, node) {
+  const text = share({ day: game.day, rounds: game.rounds, total, streak: game.day ? rec.streak : 0, url: `${location.origin}/play/skyline/` });
+  try {
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ text }); return; }
+    await navigator.clipboard.writeText(text); node.textContent = 'Copied';
+  } catch (e) { if (e.name !== 'AbortError') node.textContent = 'Couldn’t share'; }
+  setTimeout(() => { node.textContent = 'Share'; }, 2000);
+}
+function random() { clearInterval(ticker); begin({ day: 0, views: anyFive(all), rounds: [] }); }
+/** The start card's buttons, once the day's views are known. */
+function card() {
+  const done = game.rounds.length, rec = store.get('skyline.record', {}), play = $('play');
+  $('number').textContent = `${new Intl.DateTimeFormat('en-NZ', { timeZone: 'Pacific/Auckland', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())}`;
+  play.textContent = done >= ROUNDS ? 'See today’s score' : done ? `Carry on at view ${done + 1}` : 'Play';
+  if (rec.streak > 1 && rec.last >= game.day - 1) { $('streak').textContent = `${rec.streak} days in a row`; $('streak').hidden = false; }
+  play.disabled = $('random').disabled = false;
+  play.onclick = async () => { play.disabled = true; await deckReady; begin(game); };
+  $('random').onclick = async () => { $('random').disabled = true; await deckReady; random(); };
+}
+
+// ---- Around the view ----
+function pips() {
+  const now = phase === 'end' || phase === 'start' ? -1 : at;
+  $('pips').replaceChildren(...Array.from({ length: ROUNDS }, (_, i) => el('i', { class: game.rounds[i] ? `t${tier(game.rounds[i].points)}` : i === now ? 'now' : '' })));
+  $('pips').setAttribute('aria-label', `View ${Math.min(at + 1, ROUNDS)} of ${ROUNDS}`);
+  $('score').textContent = num(totalOf(game.rounds));
+}
+const tape = $('tape');
+for (let d = -180; d < 540; d += 15) tape.append(el('span', { class: d % 45 ? '' : d % 90 ? 'half' : 'main', style: `left:${(d + 180) / 7.2}%` }, d % 45 ? '' : ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][(((d % 360) + 360) % 360) / 45]));
+function turned(deck) {
+  if (deck !== front) return;
+  tape.style.transform = `translateX(${-((deck.face + 180) / 720) * 100}%)`;
+  if (phase === 'look' && !$('hint').hidden && Math.abs(((deck.face - deck.view.f + 540) % 360) - 180) > 12) { $('hint').hidden = true; store.set('skyline.turned', true); }
+  if (phase === 'view') place();
+}
+/** The peaks' names, over the skyline, once the answer is out. */
+let tags = [];
+function names() {
+  $('names').replaceChildren(); tags = [];
+  if (phase !== 'view') return;
+  tags = front.view.v.map(([n, bearing, up, km]) => ({ bearing, up, node: el('div', { class: 'tag' }, el('span', {}, n, el('small', {}, `${km < 10 ? km : Math.round(km)} km`))) }));
+  $('names').append(...tags.map((t) => t.node));
+  place();
+}
+function place() {
+  for (const t of tags) {
+    const p = front.place(t.bearing, t.up);
+    t.node.hidden = !p || p[0] < -80 || p[0] > innerWidth + 80;
+    if (!t.node.hidden) t.node.style.transform = `translate(${p[0]}px, ${p[1]}px)`;
+  }
+}
+
+// ---- The guess map: a corner that grows on a computer, a sheet on a phone ----
+let leaving = 0;
+function openMap(on) { clearTimeout(leaving); $('guess').classList.toggle('open', on); body.classList.toggle('mapping', on); }
+$('guess').addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && phase === 'look') openMap(true); });
+$('guess').addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && roomy.matches) leaving = setTimeout(() => openMap(false), 500); });
+$('open').onclick = () => openMap(true);
+$('close').onclick = () => openMap(false);
+$('go').onclick = guess;
+$('clue').onclick = clue;
+$('tomap').onclick = () => go('result');
+addEventListener('keydown', (e) => {
+  if (e.target.closest?.('button, a, input') && (e.key === 'Enter' || e.key === ' ')) return;
+  const d = { ArrowLeft: [-6, 0], ArrowRight: [6, 0], ArrowUp: [0, 4], ArrowDown: [0, -4] }[e.key];
+  if (d && (phase === 'look' || phase === 'view') && !e.target.closest?.('#guess')) { e.preventDefault(); front.turn(...d); } else if (e.key === 'Enter') { if (phase === 'look') guess(); else next(); } else if (e.key === 'Escape') openMap(false);
+});
+
+const deckReady = start();
+deckReady.catch((e) => {
+  console.error(e);
+  $('trouble').hidden = false; $('play').textContent = 'Try again'; $('play').disabled = false; $('play').onclick = () => location.reload();
+});

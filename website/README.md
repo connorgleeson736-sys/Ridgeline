@@ -99,7 +99,13 @@ pages with the rest. `/play/` lists them:
   track. `walk.js` reads the ground's cover from LINZ's topographic tiles and times a walk.
 - **Lost Tramper** (`lost-tramper`): find someone from what they can see. `callout.js` makes
   a new spot and true clues for it each time.
-- **Name that Skyline** (`skyline`): the view from a hut's deck, and four huts to choose from.
+- **Name that Skyline** (`skyline`): five views a day from New Zealand's hills, the same for
+  everyone and new at midnight here, and a pin on the map for each; or random ones. No server:
+  the day's views follow from the date (`skyline-rules.js`), and scores stay in the browser.
+  `skyline-deck.js` is the view (two take turns, so the next one loads behind the one in
+  play; each loads a quick whole picture first, then the main map's full detail),
+  `skyline-map.js` the guess map. `data/skyline.json` has the viewpoints, found from the
+  terrain by `tools/skyline-views.py`; making it again changes which views each day gets.
 
 In `src/js/play/`, each page is the script of its name; `stage.js` is what they share (the
 map, the ground, the panel, drawing). Tests: `test/play*.test.mjs`.

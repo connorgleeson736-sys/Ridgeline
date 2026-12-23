@@ -232,6 +232,7 @@ writeFileSync(join(data, 'gaps.json'), JSON.stringify(gaps.entries));
 // The small part the first tiles need: which zoom-13 tiles have gaps, and the coarse images.
 writeFileSync(join(data, 'gaps-index.json'), JSON.stringify({ z: gaps.z, keys: Object.keys(gaps.entries), coarse: gaps.coarse }));
 // The aerial imagery's shading corrections (tools/shade-corrections.py): which blocks exist.
+writeFileSync(join(data, 'skyline.json'), readFileSync(join(here, 'data/skyline.json'))); // Name that Skyline's viewpoints
 if (existsSync(join(here, 'data/shade-index.json'))) writeFileSync(join(data, 'shade.json'), readFileSync(join(here, 'data/shade-index.json')));
 const dataFiles = {};
 for (const name of readdirSync(staging).sort()) {
@@ -263,9 +264,9 @@ for (const f of readdirSync(join(here, 'vendor', maplibre))) {
   writeFileSync(join(out, 'vendor', maplibre, f), body);
 }
 
-// Every module the map loads at start, found by following static imports from
-// main.js: preloaded together, instead of discovered one level at a time.
-const startModules = (() => {
+// Every module a page loads at start (the map's main.js, or a game's), found by
+// following its static imports: preloaded together, instead of discovered one level at a time.
+const startModules = (entry) => {
   const seen = new Set();
   const visit = (file) => {
     if (seen.has(file)) return;
@@ -275,9 +276,9 @@ const startModules = (() => {
       visit(relative(jsOut, join(jsOut, dirname(file), m[1] || m[2])).split('\\').join('/'));
     }
   };
-  visit('map/main.js');
+  visit(entry);
   return [...seen].slice(1).map((f) => `js/${f}`);
-})();
+};
 
 // ---- Pages: shared header and footer, site values, versioned asset paths ----
 const partials = Object.fromEntries(readdirSync(join(src, '_partials')).map((f) => [f.replace('.html', ''), readFileSync(join(src, '_partials', f), 'utf8')]));
@@ -297,7 +298,7 @@ const render = (html) => html
   .replace(/\/data\/\{\{dataVersion\}\}\/([\w.-]+)/g, (_, name) => (dataFiles[name] ? `/data/${dataFiles[name]}/${name}` : `/data/${name}`))
   .replace(/\{\{maplibre\}\}/g, `/vendor/${maplibre}`)
   .replace(/<link rel="preconnect" href="\{\{overviewOrigin\}\}"[^>]*>\n?/g, overviewUrl ? `<link rel="preconnect" href="${new URL(overviewUrl).origin}" crossorigin>\n` : '')
-  .replace(/(<link rel="modulepreload" href="\/js\/map\/main\.js">\n)/, (line) => line + startModules.map((m) => `<link rel="modulepreload" href="/${m}">\n`).join(''))
+  .replace(/<link rel="modulepreload" href="\/js\/((?:map|play)\/[\w-]+\.js)">\n/, (line, entry) => line + startModules(entry).map((m) => `<link rel="modulepreload" href="/${m}">\n`).join(''))
   .replace(/(["'(])\/js\//g, `$1/js/${jsVersion}/`)
   .replace(/(["'(])\/css\//g, `$1/css/${cssVersion}/`)
   // Promo images keep their names, so a version from their content makes browsers fetch a changed one at once.

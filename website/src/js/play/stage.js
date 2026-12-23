@@ -56,23 +56,24 @@ loadGapIndex();
 // As the main map (map/main.js): more requests at once, terrain and coarse cover first.
 try { setMaxParallelImageRequests(24); } catch { /* older engines */ }
 maplibreConfig.MAX_PARALLEL_IMAGE_REQUESTS_PER_FRAME = 24;
-maplibreConfig.IMAGE_REQUEST_PRIORITY = (request) => request.url.includes('pipeline=terrain-rgb') || request.url.endsWith(COVER);
+maplibreConfig.IMAGE_REQUEST_PRIORITY = (request) => request.url.includes('pipeline=terrain-rgb') || request.url.includes('/topo-raster/') || request.url.endsWith(COVER);
 
 /** The game's map, at the main map's sharpness. `layers`: the style's switches (names,
- * tracks, contours…); `options`: MapLibre's. Resolves once its style is in. */
-export async function makeMap(center, { layers = {}, options = {} } = {}) {
+ * tracks, contours…); `options`: MapLibre's; `tune(style)` may change the style first. Resolves once its style is in. */
+export async function makeMap(center, { layers = {}, options = {}, tune = null, credits = 'bottom-right' } = {}) {
   const settings = { base: 'aerial', natural: true, threeD: true, relief: 1, names: true, peaks: false, roads: false, tracks: true, huts: false, contours: true, hunting: false, teAraroa: false, ...layers };
   const topography = await fetch(dataUrl('/data/topography-style.json')).then((r) => r.json());
   const dpr = devicePixelRatio || 1, area = innerWidth * innerHeight, phone = dpr >= 2 && area <= 600_000;
   const ratio = Math.max(1, phone ? Math.min(dpr, 2.5, Math.sqrt(6_000_000 / area)) : Math.min(dpr, 2, Math.sqrt(8_000_000 / area)));
   const style = build({ topography, settings, dark: false, fine: phone, imageSize: !phone && dpr >= 1.75 ? 128 : undefined });
+  tune?.(style);
   const map = new MapLibre({
     container: 'map', style, center, zoom: 11.5, pitch: 0, minZoom: 10.5, maxZoom: 17, maxPitch: 80,
     pixelRatio: ratio, maxTileCacheSize: 1600, fadeDuration: 150, renderWorldCopies: false, refreshExpiredTiles: false,
     cancelPendingTileRequestsWhileZooming: false, attributionControl: false, bearingSnap: 0,
     canvasContextAttributes: { antialias: true, alpha: false }, dragRotate: { around: 'center', movement: 'linear' }, ...options,
   });
-  map.addControl(new AttributionControl({ compact: true, customAttribution: '<a href="/about/#credits">Data credits</a>' }), 'bottom-right');
+  map.addControl(new AttributionControl({ compact: true, customAttribution: '<a href="/about/#credits">Data credits</a>' }), credits);
   // No game needs the main map's drawn images (hunting hatching, food stops).
   map.on('styleimagemissing', (e) => { if (!map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) }); });
   eagerTerrain(map);
@@ -81,8 +82,10 @@ export async function makeMap(center, { layers = {}, options = {} } = {}) {
   try { map.setSourceTileLodParams(8, 3.5, 'terrain'); map.setSourceTileLodParams(6, 3.5, 'aerial'); } catch { /* older engines */ }
   attachVector(map, () => shown('nz-tracks', settings));
   attachLabels(map, style.metadata.labels);
-  document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
-  const tilt = $('tilt'), label = () => { const flat = map.getPitch() <= 20; tilt.textContent = flat ? '3D' : '2D'; tilt.setAttribute('aria-label', flat ? 'Tilt the map' : 'Look straight down'); };
+  map.getContainer().querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
+  const tilt = $('tilt');
+  if (!tilt) return map;
+  const label = () => { const flat = map.getPitch() <= 20; tilt.textContent = flat ? '3D' : '2D'; tilt.setAttribute('aria-label', flat ? 'Tilt the map' : 'Look straight down'); };
   tilt.addEventListener('click', () => map.easeTo({ pitch: map.getPitch() > 20 ? 0 : 55, duration: reducedMotion ? 0 : 500 }));
   map.on('pitchend', label); map.on('moveend', label);
   return map;
