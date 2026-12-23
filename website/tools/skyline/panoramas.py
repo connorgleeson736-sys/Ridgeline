@@ -4,10 +4,12 @@ the game loads a few images instead of hundreds of map tiles, and turning needs 
 
     LINZ_API_KEY=... python3 tools/skyline/panoramas.py CACHE_DIR OUT_DIR COUNT [PART/PARTS]
     LINZ_API_KEY=... python3 tools/skyline/panoramas.py CACHE_DIR OUT_DIR only NAME...
+    LINZ_API_KEY=... python3 tools/skyline/panoramas.py CACHE_DIR OUT_DIR again [PART/PARTS]
     python3 tools/skyline/panoramas.py CACHE_DIR OUT_DIR mark [DAY]
 
 The first draws COUNT views, of each kind a day needs (or a share of them, to run a few side by
-side); more later adds to them. The second draws the ones named. The third notes in data/skyline.json
+side); more later adds to them. The second draws the ones named; the
+third, those only drawn at the first, smaller size. The last notes in data/skyline.json
 which are drawn ("d": 2, this size; 1, the first ones, half of it): the game uses only those; with
 a DAY, OUT_DIR's are that day's round ("o"). Then upload OUT_DIR (tools/upload-r2.mjs) as sky/v2. OUT_DIR gets <id>/0.webp (small), 1.webp (medium) and <column>-<row>.webp
 (full, in 1024-pixel squares). Finished views are skipped. The ground is LINZ's elevation, the
@@ -157,7 +159,7 @@ if __name__ == '__main__':
         print(sum('d' in v for v in views), 'drawn')
     else:
         named = sys.argv[3] == 'only'
-        chosen = [v for v in whole(views) if v['n'] in sys.argv[4:]] if named else order(views)[:int(sys.argv[3])]
+        chosen = [v for v in whole(views) if v['n'] in sys.argv[4:]] if named else [v for v in order(views) if v.get('d') == 1] if sys.argv[3] == 'again' else order(views)[:int(sys.argv[3])]
         part, parts = map(int, (sys.argv[4] if len(sys.argv) > 4 and not named else '0/1').split('/'))
         for v in chosen[part::parts]:
             v['id'] = name(v['p'])
