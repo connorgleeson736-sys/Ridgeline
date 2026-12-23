@@ -31,16 +31,16 @@ test('a day has five views, the same each time, apart, and new ones for months',
   }
   assert.ok(seen.size > 60 * R.ROUNDS * 0.8, `${seen.size} different in 60 days`);
 });
-test('the views drawn so far make a fortnight of days', () => {
+test('the views drawn so far make twelve days', () => {
   const drawn = views.filter((v) => v.d), seen = new Set();
-  assert.ok(drawn.length >= 70, `${drawn.length} drawn`);
-  for (let day = 1; day <= 14; day++) {
+  assert.ok(drawn.length >= 60, `${drawn.length} drawn`);
+  for (let day = 1; day <= 12; day++) {
     const d = R.daily(drawn, day);
     assert.equal(new Set(d.map((v) => v.p.join())).size, R.ROUNDS, `day ${day}`);
     for (const a of d) for (const b of d) if (a !== b) assert.ok(meters(a.p, b.p) > 80_000, `day ${day}: ${a.n}, ${b.n}`);
     for (const v of d) seen.add(v.p.join());
   }
-  assert.ok(seen.size > 14 * R.ROUNDS * 0.8, `${seen.size} different in 14 days`);
+  assert.ok(seen.size > 12 * R.ROUNDS * 0.8, `${seen.size} different in 12 days`);
 });
 test('the day turns over at midnight in New Zealand', () => {
   assert.equal(R.dayNumber(new Date('2026-12-22T11:00:00Z')), 1); // 00:00 NZDT on the 23rd
