@@ -1,4 +1,4 @@
-// Name that Skyline's panoramas: the ground traced outward from one spot, column by column.
+// Wop Wops' panoramas: the ground traced outward from one spot, column by column.
 // Built and called by panoramas.py.  gcc -O3 -march=native -ffast-math -fopenmp -shared -fPIC
 #include <math.h>
 #include <stdint.h>

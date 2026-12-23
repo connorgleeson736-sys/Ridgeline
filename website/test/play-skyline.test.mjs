@@ -1,4 +1,4 @@
-// Name that Skyline's rules (src/js/play/skyline-rules.js) and its views (data/skyline.json).
+// Wop Wops' rules (src/js/play/skyline-rules.js) and its views (data/skyline.json).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -69,5 +69,5 @@ test('the record: streaks, once a day; and what is shared gives nothing away', (
   assert.deepEqual(R.record(r, 6, 25_000), r);
   assert.equal(R.record(r, 9, 1000).streak, 1); assert.equal(R.record(r, 9, 1000).longest, 2);
   const text = R.share({ day: 6, rounds: [5000, 3000, 1500, 0, 4000].map((points) => ({ points })), total: 13_500, streak: 2, url: 'https://x/' });
-  assert.equal(text, 'Name that Skyline #6: 13,500 / 25,000\n🟩🟨🟧🟥🟩  2 days in a row\nhttps://x/');
+  assert.equal(text, 'Wop Wops #6: 13,500 / 25,000\n🟩🟨🟧🟥🟩  2 days in a row\nhttps://x/');
 });

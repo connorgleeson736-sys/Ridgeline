@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws Name that Skyline's views ahead: each a picture all the way round at full detail, so
+"""Draws Wop Wops' views ahead: each a picture all the way round at full detail, so
 the game loads a few images instead of hundreds of map tiles, and turning needs none.
 
     LINZ_API_KEY=... python3 tools/skyline/panoramas.py CACHE_DIR OUT_DIR COUNT [PART/PARTS]

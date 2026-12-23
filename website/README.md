@@ -99,7 +99,7 @@ pages with the rest. `/play/` lists them:
   track. `walk.js` reads the ground's cover from LINZ's topographic tiles and times a walk.
 - **Lost Tramper** (`lost-tramper`): find someone from what they can see. `callout.js` makes
   a new spot and true clues for it each time.
-- **Name that Skyline** (`skyline`): five views a day from New Zealand's hills, the same for
+- **Wop Wops** (`wopwops`; first called Name that Skyline, so its files are `skyline*`): five views a day from New Zealand's hills, the same for
   everyone and new at midnight here, and a pin on the map for each; or random ones. No server:
   the day's views follow from the date (`skyline-rules.js`), and scores stay in the browser.
   `skyline-pano.js` is the view: a picture all the way round, drawn ahead, so that turning

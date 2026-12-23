@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Finds Name that Skyline's viewpoints: data/skyline.json.
+"""Finds Wop Wops' viewpoints: data/skyline.json.
 
 Every named peak, pass, hut and headland away from town is tried. From each, the horizon is
 traced over LINZ's elevation, all the way round. A place is kept for how good its best view

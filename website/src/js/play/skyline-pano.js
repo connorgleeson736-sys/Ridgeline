@@ -1,4 +1,4 @@
-// Name that Skyline's view: a picture all the way round, drawn ahead from the map's own terrain
+// Wop Wops' view: a picture all the way round, drawn ahead from the map's own terrain
 // and photographs (tools/skyline/panoramas.py), and turned by the graphics chip. Turning loads
 // nothing: a view is a small picture, then a medium one, then the full one in squares, the ones
 // being looked at first. Squares are decoded off the main thread and handed over one a frame.

@@ -1,4 +1,4 @@
-// Name that Skyline's guess map: New Zealand on LINZ's topographic map, one pin, and
+// Wop Wops' guess map: New Zealand on LINZ's topographic map, one pin, and
 // afterwards the lines from guesses to places.
 import { Map as MapLibre, Marker, AttributionControl } from '/vendor/maplibre-gl-6.16.0-p2/maplibre-gl.mjs';
 import { urls, LINZ_ATTRIBUTION } from '../map/style.js';

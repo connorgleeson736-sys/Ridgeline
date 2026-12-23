@@ -64,7 +64,7 @@ export default {
       if (get) await store(cache, request, response, ctx);
       return request.method === 'HEAD' ? new Response(null, { headers: response.headers }) : response;
     }
-    // Name that Skyline's views (tools/skyline/panoramas.py), from the site's own bucket,
+    // Wop Wops' views (tools/skyline/panoramas.py), from the site's own bucket,
     // kept at the edge likewise: a view drawn again goes under a new /sky/v<n>/.
     if (/^\/sky\/v\d+\/\d+-\d+\/[\d-]+\.webp$/.test(path)) {
       const cache = caches.default, get = request.method === 'GET', hit = get ? await cache.match(request) : null;

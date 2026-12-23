@@ -1,4 +1,4 @@
-// Name that Skyline (/play/skyline/, a prototype): you stand somewhere in New Zealand's
+// Wop Wops (/play/wopwops/, a prototype): you stand somewhere in New Zealand's
 // hills, look around, and pin where you are on the map. Five views a day, the same for
 // everyone, or as many random ones as you like. The rules are in skyline-rules.js, the
 // view in skyline-pano.js, the guess map in skyline-map.js; the views are found and drawn
@@ -131,13 +131,13 @@ function finish() {
   const total = totalOf(game.rounds), rec = store.get('skyline.record', {}), count = el('b', {}, '0'), wait24 = el('b', {});
   const sharing = el('button', { class: 'b', type: 'button', onclick: () => send(total, rec, sharing) }, 'Share');
   $('card').replaceChildren(el('div', { class: 'sheet end' },
-    el('p', { class: 'eyebrow' }, game.day ? `Skyline #${game.day}` : 'Random five'),
+    el('p', { class: 'eyebrow' }, game.day ? `Wop Wops #${game.day}` : 'Random five'),
     el('h1', {}, title(total)),
     el('p', { class: 'total' }, count, el('span', {}, ` / ${num(ROUNDS * MOST)}`)),
     rows(),
     game.day ? el('dl', { class: 'stats' }, [['Played', rec.played], ['Streak', rec.streak], ['Best', rec.best], ['Average', rec.played ? Math.round(rec.sum / rec.played) : 0]].map(([k, n]) => el('div', {}, el('dd', {}, num(n || 0)), el('dt', {}, k)))) : '',
     el('div', { class: 'row' }, el('button', { class: 'b ghost', type: 'button', onclick: random }, game.day ? 'Play random views' : 'Play five more'), sharing),
-    game.day ? el('p', { class: 'quiet' }, 'Next skyline in ', wait24) : el('p', { class: 'quiet' }, el('button', { class: 'link', type: 'button', onclick: () => location.reload() }, 'Back to today’s skyline'))));
+    game.day ? el('p', { class: 'quiet' }, 'Next Wop Wops in ', wait24) : el('p', { class: 'quiet' }, el('button', { class: 'link', type: 'button', onclick: () => location.reload() }, 'Back to today’s five'))));
   $('card').hidden = false; $('card').scrollTop = 0;
   countUp(count, total, 1300);
   tick(wait24);
@@ -150,7 +150,7 @@ function tick(node) {
   show(); ticker = setInterval(() => (node.isConnected ? show() : clearInterval(ticker)), 1000);
 }
 async function send(total, rec, node) {
-  const text = share({ day: game.day, rounds: game.rounds, total, streak: game.day ? rec.streak : 0, url: `${location.origin}/play/skyline/` });
+  const text = share({ day: game.day, rounds: game.rounds, total, streak: game.day ? rec.streak : 0, url: `${location.origin}/play/wopwops/` });
   try {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ text }); return; }
     await navigator.clipboard.writeText(text); node.textContent = 'Copied';

@@ -1,4 +1,4 @@
-// Name that Skyline's rules, apart from any drawing: the day's views, the score, the clues,
+// Wop Wops' rules, apart from any drawing: the day's views, the score, the clues,
 // and what is kept between days. The views are data/skyline.json (tools/skyline/views.py):
 // { n: name, k: kind, p: [lon, lat], e: eye height, g: ground, f: facing, s: skyline's
 //   height in degrees, a: park, t: [town, km], l: 1 well known … 3, d: drawn, o: the day it is set for, v: [[peak, bearing,
@@ -66,7 +66,7 @@ export const where = (v) => (v.a ? v.a.replace(/ area$/, '') : v.t[1] < 8 ? `nea
 export const distanceOf = (guess, v) => meters(guess, v.p);
 
 export const share = ({ day, rounds, total, streak, url }) => [
-  `Name that Skyline${day ? ` #${day}` : ''}: ${total.toLocaleString('en-NZ')} / ${(ROUNDS * MOST).toLocaleString('en-NZ')}`,
+  `Wop Wops${day ? ` #${day}` : ''}: ${total.toLocaleString('en-NZ')} / ${(ROUNDS * MOST).toLocaleString('en-NZ')}`,
   rounds.map((r) => ['🟥', '🟧', '🟨', '🟩'][tier(r.points)]).join('') + (streak > 1 ? `  ${streak} days in a row` : ''),
   url].join('\n');
 

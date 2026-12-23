@@ -1,4 +1,4 @@
-/* Name that Skyline (/play/skyline/): dark glass over a full-screen view. */
+/* Wop Wops (/play/wopwops/): dark glass over a full-screen view. */
 :root {
   --glass: rgb(13 21 32 / 72%); --solid: #0f1824; --ink: #f3f6f9; --muted: #a9b5c3; --line: rgb(255 255 255 / 14%);
   --orange: #f0573f; --t3: #3ecf7a; --t2: #f3c43c; --t1: #f58a3c; --t0: #e5484d;
@@ -117,6 +117,7 @@ body:not([data-phase="result"]) #result, body:not([data-phase="view"]) #tomap { 
 .intro { max-width: 400px; margin: auto; padding: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; text-align: center; text-shadow: 0 2px 18px rgb(8 16 26 / 55%); }
 .sheet.intro h1 { font-size: clamp(46px, 13vw, 68px); line-height: .98; letter-spacing: -2px; margin-bottom: 20px; text-wrap: balance; }
 .intro .eyebrow { color: #fff; font-size: 16px; }
+.where { margin: -8px 0 24px; font-size: 18px; font-weight: 600; }
 .streak { font-weight: 700; color: var(--t2); }
 .trouble { color: #ffb4a6; }
 .total { color: var(--muted); font-size: 18px; } .total b { font-size: 46px; font-weight: 800; letter-spacing: -1.5px; color: #fff; font-variant-numeric: tabular-nums; }

@@ -232,7 +232,7 @@ writeFileSync(join(data, 'gaps.json'), JSON.stringify(gaps.entries));
 // The small part the first tiles need: which zoom-13 tiles have gaps, and the coarse images.
 writeFileSync(join(data, 'gaps-index.json'), JSON.stringify({ z: gaps.z, keys: Object.keys(gaps.entries), coarse: gaps.coarse }));
 // The aerial imagery's shading corrections (tools/shade-corrections.py): which blocks exist.
-writeFileSync(join(data, 'skyline.json'), readFileSync(join(here, 'data/skyline.json'))); // Name that Skyline's viewpoints
+writeFileSync(join(data, 'skyline.json'), readFileSync(join(here, 'data/skyline.json'))); // Wop Wops' viewpoints
 if (existsSync(join(here, 'data/shade-index.json'))) writeFileSync(join(data, 'shade.json'), readFileSync(join(here, 'data/shade-index.json')));
 const dataFiles = {};
 for (const name of readdirSync(staging).sort()) {
@@ -367,7 +367,7 @@ writeFileSync(join(out, '_headers'), `/*
 `);
 // One page (/about/): the old pages lead to its sections; the walk and hut lists to
 // the map (each place's own page still opens it). /te-araroa/ is the trail's page.
-const moved = [['/map', '/'], ['/planner', '/'], ['/app', '/about/#app'], ['/support', '/about/#support'], ['/privacy', '/about/#privacy'], ['/credits', '/about/#credits'], ['/walks', '/'], ['/huts', '/']];
+const moved = [['/map', '/'], ['/play/skyline', '/play/wopwops/'], ['/planner', '/'], ['/app', '/about/#app'], ['/support', '/about/#support'], ['/privacy', '/about/#privacy'], ['/credits', '/about/#credits'], ['/walks', '/'], ['/huts', '/']];
 writeFileSync(join(out, '_redirects'), moved.flatMap(([from, to]) => [`${from} ${to} 301`, `${from}/ ${to} 301`]).join('\n') + '\n');
 // The sitemap: each page, when its content last changed (data/page-dates.json, kept by
 // production builds: a page's text hashed without the build's asset versions), and its
