@@ -1,0 +1,17 @@
+<link rel="icon" href="/img/favicon-32.png?v=3" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/img/kea-180.png?v=3">
+<link rel="preconnect" href="https://basemaps.linz.govt.nz" crossorigin>
+<link rel="stylesheet" href="{{maplibre}}/maplibre-gl.css">
+<link rel="stylesheet" href="/css/map.css">
+<link rel="stylesheet" href="/css/play.css">
+</head>
+<body class="play">
+<div id="map" aria-label="Map of the mountains"></div>
+<div id="danger" class="danger" aria-hidden="true"></div>
+<div class="play-top">
+  <a class="tile play-back" href="/play/" aria-label="All games"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M19.2 12H4.8M10.8 5.4L4.2 12l6.6 6.6"/></svg></a>
+  <div id="hud" class="hud" hidden></div>
+  <button id="tilt" class="tile play-tilt" type="button" aria-label="Look straight down">2D</button>
+</div>
+<p id="say" class="say" role="status" hidden></p>
+<section id="panel" class="play-panel" aria-live="polite"><p class="muted">Bringing the mountains into view…</p></section>

@@ -115,7 +115,7 @@ export function score({ end, hidden, energy, shinyAt }) {
 }
 
 /** A binary heap of [cost, cell]. */
-class Heap {
+export class Heap {
   constructor() { this.a = []; }
   push(v) { const a = this.a; let i = a.push(v) - 1; while (i) { const p = (i - 1) >> 1; if (a[p][0] <= v[0]) break; a[i] = a[p]; i = p; } a[i] = v; }
   pop() {

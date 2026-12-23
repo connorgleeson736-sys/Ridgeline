@@ -87,12 +87,22 @@ redoing if LINZ changes those layers.
 The upload writes `data/shade-index.json`; rebuild and deploy after it. A zoom
 missing from the index falls back to LINZ's own shading layers (slower).
 
-## Kea Heist (`/play/`, a prototype)
+## Games (`/play/`, prototypes)
 
-A stealth game on the real map: draw a kea's flight to a hut, out of the lookouts' sight.
-Not linked from the site and `noindex`, but a deploy publishes the page with the rest.
-`src/js/play/sight.js` has the rules (line of sight, energy, score, best route), `level.js`
-the one level, `kea.js` the bird, `main.js` the page. Tests: `test/play.test.mjs`.
+Games on the real map. Not linked from the site and `noindex`, but a deploy publishes the
+pages with the rest. `/play/` lists them:
+
+- **Kea Heist** (`kea-heist`): draw a kea's flight to a hut, out of the lookouts' sight.
+  `sight.js` has the rules (line of sight, energy, score, best route), `level.js` the one
+  level, `kea.js` the bird.
+- **Beat the Track** (`beat-the-track`): draw a way between two huts and race the marked
+  track. `walk.js` reads the ground's cover from LINZ's topographic tiles and times a walk.
+- **Lost Tramper** (`lost-tramper`): find someone from what they can see. `callout.js` makes
+  a new spot and true clues for it each time.
+- **Name that Skyline** (`skyline`): the view from a hut's deck, and four huts to choose from.
+
+In `src/js/play/`, each page is the script of its name; `stage.js` is what they share (the
+map, the ground, the panel, drawing). Tests: `test/play*.test.mjs`.
 
 ## Speed
 
