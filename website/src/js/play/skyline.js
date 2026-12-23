@@ -36,13 +36,22 @@ async function start() {
     el('ul', {}, el('li', {}, 'Drag to look around.'), el('li', {}, `${ROUNDS} views, 200 points each. A wrong guess halves it.`)),
     button('Step outside', game, true));
 }
+/** How high the skyline stands where the view opens, in degrees above level. */
+function skylineOver(grid, v) {
+  let top = -90;
+  for (let turn = -14; turn <= 14; turn += 2) for (let d = 300; d < 8800; d += 100) {
+    const a = ((v.face + turn) * Math.PI) / 180, p = [v.p[0] + (Math.sin(a) * d) / (111_320 * Math.cos((v.p[1] * Math.PI) / 180)), v.p[1] + (Math.cos(a) * d) / 111_320];
+    if (grid.inside(p)) top = Math.max(top, (Math.atan2(grid.height(p) - eye, d) * 180) / Math.PI);
+  }
+  return top;
+}
 /** The camera on a hut's deck. */
 async function stand(v) {
-  const ground = await loadGround(v.p, 250, 14);
+  const [ground, around] = await Promise.all([loadGround(v.p, 250, 14), loadGround(v.p, 9000, 11)]);
   // Above the roof, and above any bump close by that would fill the view.
   let high = ground.height(v.p);
   for (let a = 0; a < 16; a++) { const t = (a / 16) * Math.PI * 2; high = Math.max(high, ground.height([v.p[0] + (Math.sin(t) * 45) / (111_320 * Math.cos((v.p[1] * Math.PI) / 180)), v.p[1] + (Math.cos(t) * 45) / 111_320])); }
-  view = v; eye = high + 14; face = v.face; up = innerWidth < 800 ? -9 : 3; looking = true;
+  view = v; eye = high + 14; face = v.face; up = Math.max(innerWidth < 800 ? -9 : 3, skylineOver(around, v) - 12); looking = true;
   movable(map, false);
   point();
 }
