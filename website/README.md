@@ -90,14 +90,24 @@ missing from the index falls back to LINZ's own shading layers (slower).
 ## NZ Topo close in
 
 NZ Topo from zoom 14 is drawn, not LINZ's enlarged picture (`src/js/map/topo-fine.js`): LINZ's
-topographic tiles in Topo50's colours (`data/topo-map.json`, `data/topo-names.json`, made by
-`tools/topo-map.py`), so names keep one size, with contours traced in a worker from LINZ's 1 m
-LiDAR heights (`src/js/workers/topo-fine.js`, `src/js/core/contours.js`): 10 m lines, then 5, 2
-and 1 m closer in. `data/lidar-cover.bin.gz` (`tools/lidar-cover.py`) says where there is LiDAR;
-elsewhere the 20 m lines alone. Contours are blue on ice. Lettering: Arimo and Archivo Narrow (OFL,
+topographic tiles in Topo50's colours (`data/topo-map.json`, made by `tools/topo-map.py`), with
+contours traced in a worker from LINZ's 1 m LiDAR heights (`src/js/workers/topo-fine.js`,
+`src/js/core/contours.js`): Topo50's 20 m lines, then 10, 5, 2 and 1 m closer in, one step for all
+of the ground so that none stops short. `data/lidar-cover.bin.gz` (`tools/lidar-cover.py`) says
+where there is LiDAR; elsewhere none are closer than 10 m. Contours are blue on ice. Lettering: Arimo and Archivo Narrow (OFL,
 `src/fonts`). Marks LINZ's symbols lack (scree, pylons, reefs) are drawn in `topo-fine.js`.
 
 Its marks (`src/js/map/topo-marks.js`) are copies of the ones printed on Topo50, at their printed size, and its contours keep Topo50's corners (`corners` in `core/contours.js`). LINZ's data has no single trees, so the print's green dots are missing.
+
+Names stand where the print has them. LINZ does not publish those places, so `tools/topo-print/`
+reads them off its printed map: it sets each name (gazetteer, tiles, heights) in the print's
+lettering, line breaks and slopes, and looks for that near the feature. `tools/topo-names.py` makes
+`data/topo-names.json` of it; `build.mjs` cuts that into squares, and the map fetches those in view.
+A name that could not be read goes wherever there is room.
+
+For speed: contour tiles past the screen's edges and the middle of the next zoom are drawn while the
+map rests (not on mobile data or a data saver), and finished tiles are kept on the device
+(`src/js/core/kept.js`). Change `LOOK` in `workers/topo-fine.js` when their look changes.
 
 ## Games (`/play/`, prototypes)
 

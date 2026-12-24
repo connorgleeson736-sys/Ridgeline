@@ -147,6 +147,8 @@ async function main() {
   const map = new MapLibre({
     container: 'map',
     style,
+    // Checked in ?promo, which our own tools use, not on every visit: it takes a third of a second.
+    validateStyle: promo,
     center: view.center, zoom: view.zoom, bearing: view.bearing,
     pitch: settings.threeD ? (view.pitch ?? 0) : 0,
     minZoom: 4.5, maxZoom: 19, maxPitch: 85, maxBounds: NZ_BOUNDS,

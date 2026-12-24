@@ -16,71 +16,131 @@ const AHEAD = FINE_TOPO - 0.4; // the contours are drawn, unseen, from here, to 
 const shownFrom = () => ['step', ['zoom'], 0, from, 1];
 let density = 2, ids = [], loading = null, from = FINE_TOPO, common = null;
 
-/** The contour tiles in view, nearest the middle first. */
-function inView({ center: [lon, lat], zoom }) {
+/** The contour tiles in view (and `margin` tiles round it), nearest the middle first. */
+function inView({ center: [lon, lat], zoom }, margin = 0) {
   const z = Math.round(zoom + Math.log2(density)), n = 2 ** z, x = lonToX(lon) * n, y = latToY(lat) * n;
-  const k = n / (512 * 2 ** zoom) / 2, w = innerWidth * k, h = innerHeight * k, out = [];
-  for (let v = Math.floor(y - h); v <= y + h; v++) for (let u = Math.floor(x - w); u <= x + w; u++) out.push({ z, x: u, y: v, d: Math.hypot(u + 0.5 - x, v + 0.5 - y) });
-  return out.sort((a, b) => a.d - b.d).slice(0, 40);
+  const k = n / (512 * 2 ** zoom) / 2, w = innerWidth * k + margin, h = innerHeight * k + margin, out = [];
+  for (let v = Math.floor(y - h); v <= y + h; v++) for (let u = Math.floor(x - w); u <= x + w; u++) out.push({ z, x: u, y: v, dx: u + 0.5 - x, dy: v + 0.5 - y });
+  return out.sort((a, b) => Math.hypot(a.dx, a.dy) - Math.hypot(b.dx, b.dy)).slice(0, 60);
 }
 
 /** `view` ({ center, zoom }), if the map opens on NZ Topo: its files, threads and the contours
- * in view then start now, while the map itself does, and its contours are drawn (`early`). */
+ * in view then start now, while the map itself does. */
 export function install({ addProtocol }, pixelRatio, view) {
   // Tiles at about one pixel per screen pixel; past 2.5 nobody sees the difference.
   density = Math.min(2.5, Math.max(1, pixelRatio));
   common = { density, cover: new URL(dataUrl('/data/lidar-cover.bin.gz'), location.href).href, urls: { elevation: urls.elevation } };
-  if (view?.zoom >= AHEAD - 0.6) { files().catch(() => {}); worker.post({ type: 'warm', ...common }); }
-  if (view?.zoom >= AHEAD) {
-    const all = inView(view);
-    for (const { z, x, y } of all) heights(z, x, y);
-    for (const { z, x, y } of all) { const p = draw(z, x, y); p.catch(() => {}); early.set(`${z}/${x}/${y}`, p); }
-    // Any the map never asks for (it opened elsewhere).
-    setTimeout(() => { for (const p of early.values()) p.then((image) => image?.close(), () => {}); early.clear(); }, 15_000);
-  }
+  if (view?.zoom >= AHEAD - 0.6) { files().catch(() => {}); worker.post({ type: 'warm', ...common }); for (const k of around(view.center, view.zoom)) square(k); }
+  if (view?.zoom >= AHEAD) for (const t of inView(view).slice(0, 40)) early(t);
   addProtocol('ridgeline-topo', async (params, abort) => {
     const m = /^ridgeline-topo:\/\/(\d+)\/(\d+)\/(\d+)/.exec(params.url);
     if (!m) throw new Error('Unknown tile');
-    const [z, x, y] = m.slice(1).map(Number);
-    const k = `${z}/${x}/${y}`, ready = early.get(k);
-    if (ready) { early.delete(k); const image = await ready.catch(() => null); if (image) return { data: image }; }
-    // Its heights first: they are the slow part, and need not wait for the land.
-    heights(z, x, y, abort.signal);
-    return { data: await draw(z, x, y, abort.signal) };
+    const [z, x, y] = m.slice(1).map(Number), k = `${z}/${x}/${y}`, ready = store.get(k);
+    given.add(k);
+    if (given.size > 300) given.delete(given.values().next().value);
+    asked++;
+    try {
+      if (ready) { store.delete(k); const image = await ready.catch(() => null); if (image) return { data: image }; }
+      return { data: await draw(z, x, y, abort.signal) };
+    } finally { asked--; if (!asked) pump(); }
   });
 }
 
-const heights = (z, x, y, signal) => worker.call({ type: 'heights', z, x, y, ...common }, signal).catch(() => {});
-const early = new Map();
-/** One contour tile, with LINZ's tile of the land, which the map draws from too, to say where there is ice. */
+/** One contour tile: kept from another visit, or drawn, with LINZ's tile of the land, which
+ * the map draws from too, to say where there is ice. */
 async function draw(z, x, y, signal) {
   const up = z - Math.min(15, Math.max(14, Math.floor(z - Math.log2(density) + 0.01))), at = { z: z - up, x: x >> up, y: y >> up };
-  const land = await held(at.z, at.x, at.y).then((b) => ({ ...at, bytes: b }), () => null);
-  return worker.call({ type: 'draw', z, x, y, land, ...common }, signal);
+  const land = held(at.z, at.x, at.y).then((b) => ({ ...at, bytes: b }), () => null);
+  const kept = await worker.call({ type: 'begin', z, x, y, ...common }, signal);
+  return kept || worker.call({ type: 'draw', z, x, y, land: await land, ...common }, signal);
+}
+
+// Tiles drawn before the map asks for them: what is just past the screen's edges, first the
+// way the map is going, and the middle of the next zoom, while the map rests.
+const MOST = innerWidth * innerHeight <= 600_000 || (navigator.deviceMemory || 8) <= 4 ? 30 : 56; // a megabyte each
+const store = new Map(), given = new Set();
+let queue = [], asked = 0, drawing = 0, last = null;
+function early({ z, x, y }) {
+  const k = `${z}/${x}/${y}`, p = draw(z, x, y);
+  p.catch(() => { if (store.get(k) === p) store.delete(k); });
+  store.set(k, p);
+  while (store.size > MOST) { const [old, q] = store.entries().next().value; store.delete(old); q.then((image) => image?.close(), () => {}); }
+  return p;
+}
+function pump() {
+  while (queue.length && drawing < 2 && !asked) {
+    drawing++;
+    early(queue.shift()).catch(() => {}).finally(() => { drawing--; pump(); });
+  }
+}
+/** The browser's data saver, or a phone on mobile data (where the browser says so): nothing ahead. */
+const saving = () => { const n = navigator.connection; return !!n && (n.saveData || n.type === 'cellular' || /2g|3g/.test(n.effectiveType || '')); };
+function lookAhead(map) {
+  queue = [];
+  const zoom = map.getZoom(), { lng, lat } = map.getCenter(), center = [lng, lat];
+  if (!wanted || document.hidden || saving() || zoom < from - 1.2) return;
+  const now = [lonToX(lng), latToY(lat)], gone = last ? [now[0] - last[0], now[1] - last[1]] : [0, 0], far = Math.hypot(...gone) || 1;
+  last = now;
+  const way = (t) => Math.hypot(t.dx, t.dy) - 1.5 * (t.dx * gone[0] + t.dy * gone[1]) / far;
+  const want = zoom < from - 0.4 ? inView({ center, zoom: from }) : [...inView({ center, zoom }, 1).sort((a, b) => way(a) - way(b)), ...(zoom < 17 ? inView({ center, zoom: zoom + 1 }).slice(0, 6) : [])];
+  queue = want.filter(({ z, x, y }) => { const k = `${z}/${x}/${y}`; return !given.has(k) && !store.has(k); }).slice(0, MOST - 6);
+  pump();
 }
 const json = (path) => fetch(new URL(dataUrl(path), location.href)).then((r) => { if (!r.ok) throw new Error(`${path} ${r.status}`); return r.json(); });
 
 let fetched = null;
-const files = () => (fetched ||= Promise.all([json('/data/topo-map.json'), json('/data/topo-names.json')]).catch((e) => { fetched = null; throw e; }));
+const files = () => (fetched ||= json('/data/topo-map.json').catch((e) => { fetched = null; throw e; }));
+
+// The names, in squares of 1/256 of the world (build.mjs): those round the view.
+let squares = null;
+const named = new Map();
+const square = (k) => {
+  if (!named.has(k)) named.set(k, (squares ||= json('/data/topo-names/index.json').catch((e) => { squares = null; throw e; })).then((all) => (all.includes(k) ? json(`/data/topo-names/${k}.json`) : [])).catch(() => { named.delete(k); return null; }));
+  return named.get(k);
+};
+function around([lon, lat], zoom, margin = 0.06) {
+  const k = 256 / (512 * 2 ** zoom) / 2, x = lonToX(lon) * 256, y = latToY(lat) * 256, w = innerWidth * k + margin, h = innerHeight * k + margin, out = [];
+  for (let v = Math.floor(y - h); v <= y + h; v++) for (let u = Math.floor(x - w); u <= x + w; u++) out.push(`${u}-${v}`);
+  return out;
+}
+let shownSquares = '';
+async function nameView(map) {
+  if (map.getZoom() < AHEAD - 0.6) return;
+  const { lng, lat } = map.getCenter(), keys = around([lng, lat], map.getZoom()), id = keys.join();
+  if (id === shownSquares) return;
+  shownSquares = id;
+  const rows = await Promise.all(keys.map(square));
+  if (id !== shownSquares) return;
+  if (rows.includes(null)) shownSquares = ''; // one failed: again at the next move
+  map.getSource('topo-names')?.setData({ type: 'FeatureCollection', features: rows.flatMap((r) => r || []).map(([lon, lat2, n, k, a, t, g]) => ({ type: 'Feature', properties: { n, k, ...(a && { a }), ...(t && { t }), ...(g && { g }) }, geometry: { type: 'Point', coordinates: [lon, lat2] } })) });
+}
 
 /** Its layers, under the Topo50 picture (`uncover`) and everything of ours. The map's style is loaded. */
 async function add(map) {
   worker.post({ type: 'warm', ...common });
-  const [plan, names] = await files();
+  const plan = await files();
   // MapLibre asks for name@2x; Cloudflare sends addresses with an @ round in circles, so ours have a dash.
   map.setTransformRequest((url) => (url.includes('/topo-sprite/') ? { url: url.replace('@2x', '-2x') } : undefined));
   map.addSprite('nzt', new URL(dataUrl('/data/topo-sprite/topographic'), location.href).href);
-  for (const [id, image] of Object.entries(marks())) map.addImage(id, image, { pixelRatio: 3 });
+  const ratio = Math.min(3, Math.max(1, Math.ceil(devicePixelRatio - 0.25)));
+  for (const [id, image] of Object.entries(marks(ratio))) map.addImage(id, image, { pixelRatio: ratio });
   map.addSource('topo-map', { type: 'vector', tiles: ['bushline-vt://{z}/{x}/{y}'], minzoom: 13, maxzoom: 15, bounds: [165, -48, 179, -34] });
   map.addSource('topo-contours', { type: 'raster', tiles: ['ridgeline-topo://{z}/{x}/{y}'], tileSize: Math.round(OUT / density), minzoom: FINE_TOPO, maxzoom: 20, bounds: [165, -48, 179, -34], attribution: 'Fine contours: LINZ LiDAR' });
-  map.addSource('topo-names', { type: 'geojson', maxzoom: 14, data: { type: 'FeatureCollection', features: names.map(([lon, lat, n, r, w]) => ({ type: 'Feature', properties: { n, r, w }, geometry: { type: 'Point', coordinates: [lon, lat] } })) } });
+  map.addSource('topo-names', { type: 'geojson', maxzoom: 14, data: { type: 'FeatureCollection', features: [] } });
+  nameView(map);
+  map.on('moveend', () => { if (wanted) nameView(map); });
   const layers = plan.layers.map((l) => (l.type === 'background' ? l : { source: 'topo-map', ...l }));
   layers.splice(plan.under, 0, { id: 'nzt-contours', type: 'raster', source: 'topo-contours', minzoom: AHEAD, paint: { 'raster-fade-duration': 150, 'raster-opacity': shownFrom() } });
-  for (const l of layers) map.addLayer({ ...l, ...range(l.minzoom, l.maxzoom ?? 24) }, 'topo50');
+  // Straight to the style, unchecked (as main.js has it): map.addLayer checks every one, a freeze of
+  // a third of a second for some 230 layers. The last goes through the map, which then redraws.
+  const ready = layers.map((l) => ({ ...l, ...range(l.minzoom, l.maxzoom ?? 24) })), last = ready.pop();
+  for (const l of ready) map.style.addLayer(l, 'topo50', { validate: /[?&]promo\b/.test(location.search) });
+  map.addLayer(last, 'topo50');
   ids = layers.map((l) => [l.id, l.minzoom, l.maxzoom ?? 24]);
   map.on('zoom', () => { if (map.getZoom() < from) cover(map); });
   map.on('sourcedata', (e) => { if (e.tile && (e.sourceId === 'topo-contours' || e.sourceId === 'topo-map') && ['topo-contours', 'topo-map'].every((s) => map.isSourceLoaded(s))) uncover(map); });
-  map.on('idle', () => uncover(map));
+  map.on('idle', () => { uncover(map); lookAhead(map); });
+  map.on('movestart', () => { queue = []; });
 }
 
 // The Topo50 picture lies over it until all of it in view is there, then goes (and is not
@@ -104,6 +164,7 @@ export async function show(map, on) {
   if (on && !loading) loading = add(map).catch((e) => { loading = null; console.warn('Fine topo:', e); });
   wanted = on;
   await loading;
+  if (on) nameView(map);
   for (const [id] of ids) map.setLayoutProperty(id, 'visibility', wanted ? 'visible' : 'none');
   if (ids.length) { covered = false; cover(map); }
 }

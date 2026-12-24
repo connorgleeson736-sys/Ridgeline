@@ -235,7 +235,16 @@ writeFileSync(join(data, 'gaps-index.json'), JSON.stringify({ z: gaps.z, keys: O
 // Where LINZ's LiDAR has heights, for NZ Topo's fine contours (tools/lidar-cover.py).
 cpSync(join(here, 'data/lidar-cover.bin.gz'), join(data, 'lidar-cover.bin.gz'));
 // The rest of NZ Topo close in: its layers, symbols and names (tools/topo-map.py).
-for (const f of ['topo-map.json', 'topo-names.json', 'topo-sprite']) cpSync(join(here, 'data', f), join(data, f), { recursive: true });
+// The names go in squares of about 110 km, of which the map fetches those in view.
+const names = {};
+for (const row of JSON.parse(readFileSync(join(here, 'data/topo-names.json'), 'utf8'))) {
+  const y = (1 - Math.asinh(Math.tan(row[1] * Math.PI / 180)) / Math.PI) / 2;
+  (names[`${Math.floor((row[0] + 180) / 360 * 256)}-${Math.floor(y * 256)}`] ||= []).push(row);
+}
+mkdirSync(join(data, 'topo-names'));
+writeFileSync(join(data, 'topo-names/index.json'), JSON.stringify(Object.keys(names)));
+for (const [k, rows] of Object.entries(names)) writeFileSync(join(data, 'topo-names', `${k}.json`), JSON.stringify(rows));
+for (const f of ['topo-map.json', 'topo-sprite']) cpSync(join(here, 'data', f), join(data, f), { recursive: true });
 writeFileSync(join(data, 'skyline.json'), readFileSync(join(here, 'data/skyline.json'))); // Wop Wops' viewpoints
 if (existsSync(join(here, 'data/shade-index.json'))) writeFileSync(join(data, 'shade.json'), readFileSync(join(here, 'data/shade-index.json')));
 const dataFiles = {};

@@ -5,13 +5,13 @@
                           style), kept to what Topo50 shows, in Topo50's colours, with
                           lettering that stays one size
   data/topo-sprite/       LINZ's symbols for it
-  data/topo-names.json    names of hills, valleys, ridges, craters, bays…: LINZ's map tiles
-                          leave most of them out, so they come from the NZ Gazetteer
+
+The names are data/topo-names.json, by tools/topo-names.py.
 
   LINZ_API_KEY=… python3 tools/topo-map.py
 
 All LINZ, CC BY 4.0. Run again when LINZ's style or names change, and look at the map after."""
-import csv, io, json, os, re, urllib.request
+import json, os, re, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, '..', 'data')
@@ -174,7 +174,11 @@ first += [land('mud', 'mud', 'fill', {'fill-pattern': 'nzt-mud'}), land('orchard
           *({**land(f'{i}-edge', '', 'line', {'line-color': GREEN, 'line-width': 1.2}), 'filter': next(l for l in first if l['id'] == f'nzt-Vegetation-{i}')['filter']} for i in ('Native', 'Exotic', 'Scrub')),
           *(land(f'{k}-edge', k, 'line', {'line-color': BLACK, 'line-width': 1.2, 'line-dasharray': [6, 3]}) for k in ('cemetery', 'landfill'))]
 under |= {houses['id']} | {l['id'] for l in first}
-layers = first + [buildings, houses, town] + over[:last] + [OUTLINE] + over[last:]
+# Dotted ground is printed in black over the shading and the contours.
+dotted = [l for l in first if l.get('paint', {}).get('fill-pattern') in ('nzt-scree', 'nzt-moraine', 'nzt-sand')]
+first = [l for l in first if l not in dotted]
+under -= {l['id'] for l in dotted}
+layers = first + [buildings, houses, town] + dotted + over[:last] + [OUTLINE] + over[last:]
 dot = lambda i, layer, filt, radius, colour, stroke=0: {'id': f'nzt-{i}', 'type': 'circle', 'source-layer': layer, 'minzoom': START, 'filter': filt,
     'paint': {'circle-radius': at([(14, radius), (18, radius * 1.6)]), 'circle-color': colour, 'circle-stroke-width': stroke, 'circle-stroke-color': BLACK}}
 USES = {'camp': 'Camp', 'fire lookout': 'Fire lookout', 'hospital': 'Hosp', 'school': 'Sch', 'substation': 'Substn', 'marae': 'Marae', 'mill': 'Mill', 'water treatment plant': 'Water treatment plant', 'church': 'Ch'}
@@ -196,13 +200,26 @@ layers += [
 # Buildings Topo50 names by what they are, with its short forms: first to give way, so before other names.
 layers.insert(next(i for i, l in enumerate(layers) if 'text-field' in l.get('layout', {})), {'id': 'nzt-uses', 'type': 'symbol', 'source-layer': 'pois', 'minzoom': START, 'filter': ['in', 'building', *USES],
      'layout': text(NARROW, 16, **{'text-field': ['match', ['get', 'building'], *[v for kv in USES.items() for v in kv], ''], 'text-max-width': 7, 'text-padding': 26, 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': .7}), 'paint': {'text-color': BLACK}})
-# r: 0 other names, 1 hills (narrow), 2 ranges (spaced capitals); w: in blue.
-names = lambda i, filt, font, size, colour, **more: {'id': f'nzt-names{i}', 'type': 'symbol', 'source': 'topo-names', 'minzoom': START, 'filter': filt,
-    'layout': text(font, size, **{'text-field': ['get', 'n'], 'text-max-width': 7, 'text-padding': 5, 'text-variable-anchor': ['top', 'bottom', 'left', 'right'], 'text-radial-offset': .55, **more}),
-    'paint': {'text-color': colour}}
-of = lambda r, w: ['all', ['==', ['get', 'r'], r], ['==', ['get', 'w'], w]]
-layers += [names('', of(0, 0), WIDE_ITALIC, 16, BLACK), names('-hills', of(1, 0), NARROW_ITALIC, 18, BLACK), names('-water', ['==', ['get', 'w'], 1], WIDE_ITALIC, 16, WATER),
-           names('-ranges', of(2, 0), WIDE_ITALIC, 18, BLACK, **{'text-field': ['upcase', ['get', 'n']], 'text-letter-spacing': .3, 'text-max-width': 12})]
+# The names file (tools/topo-names.py; k: its class). A name read off the print has the side (a) that goes
+# at its point, and its turn (t), which stays with the map; another takes whichever side has room.
+def names(i, k, font, size, colour, more={}, halo=None):
+    at = lambda suffix, filt, extra: {'id': f'nzt-names-{i}{suffix}', 'type': 'symbol', 'source': 'topo-names', 'minzoom': START, 'filter': ['all', ['==', ['get', 'k'], k], *filt],
+        'layout': text(font, size, **{'text-field': ['get', 'n'], 'text-max-width': 40 if suffix else 7, 'text-line-height': 1.08, **more, **extra}),
+        'paint': {'text-color': colour, **({'text-halo-color': halo[0], 'text-halo-width': halo[1]} if halo else {})}}
+    side = {'text-anchor': ['get', 'a'], 'text-padding': 1, 'text-justify': ['match', ['get', 'a'], ['left', 'top-left', 'bottom-left'], 'left', ['right', 'top-right', 'bottom-right'], 'right', 'center']}
+    return [at('', [['!', ['has', 'a']]], {'text-padding': 5, 'text-variable-anchor': ['top', 'bottom', 'left', 'right'], 'text-radial-offset': .55}),
+            at('-placed', [['has', 'a'], ['!', ['has', 't']]], side),
+            at('-turned', [['has', 't']], {**side, 'text-rotate': ['get', 't'], 'text-rotation-alignment': 'map', 'text-pitch-alignment': 'viewport'})]
+plain = ('rgba(236,238,235,.8)', 1.1)
+named = [*names('heights', 7, NARROW_ITALIC, 17, BLACK), *names('trigs', 8, NARROW_ITALIC, 16, BLACK), *names('buildings', 4, NARROW, 16, BLACK), *names('other', 0, WIDE_ITALIC, 16, BLACK), *names('hills', 1, NARROW_ITALIC, 18, BLACK), *names('water', 3, WIDE_ITALIC, 16, WATER),
+         *names('ranges', 2, WIDE_ITALIC, 18, BLACK, {'text-field': ['upcase', ['get', 'n']], 'text-letter-spacing': ['coalesce', ['get', 'g'], .3], 'text-max-width': 12}),
+         *names('places', 5, NARROW, 20, BLACK, {'text-letter-spacing': .02}, plain), *names('towns', 6, NARROW_BOLD, 26, BLACK, halo=(GROUND, 1.6))]
+kind = lambda l: (0 if l['id'].endswith('-turned') or l['id'].endswith('-placed') else -1)
+layers += sorted(named, key=kind)  # those with a printed place go first (the last layers do)
+# Those the tiles name too: their marks alone from the tiles.
+for l in layers:
+    if l['id'] in ('nzt-heights', 'nzt-Poi-Trig-Symbol', 'nzt-Poi-Hut-Label', 'nzt-Poi-Bivouac', 'nzt-Poi-Bivouac-Rock'): l['layout'] = {k: v for k, v in l['layout'].items() if not k.startswith('text')}
+layers = [l for l in layers if not re.match('nzt-(uses|Poi-Trig-Elevation|All-Lake-Names|All-Reef-Names|Landcover-Swamp-Name|Place-Label)', l['id'])]
 # The sea, hiding the picture below; and the land fetched a zoom early, so it is there at the change.
 sea = {'id': 'nzt-sea', 'type': 'background', 'minzoom': START, 'paint': {'background-color': WATER_FILL}}
 embankment = next(l for l in layers if l['id'] == 'nzt-Landcover-Embankment')
@@ -211,8 +228,7 @@ i = next(i for i, l in enumerate(layers) if l['id'] == 'nzt-Transport-Railway-Mu
 layers.insert(i + 1, {**layers[i], 'id': 'nzt-rail-white', 'layout': {}, 'paint': {'line-color': '#ffffff', 'line-width': 2.4, 'line-dasharray': [5, .9]}})
 ahead = {'id': 'nzt-ahead', 'type': 'fill', 'source-layer': 'boundaries', 'minzoom': START - 0.6, 'maxzoom': START, 'paint': {'fill-opacity': 0}}
 reefs = {'id': 'nzt-reefs', 'type': 'line', 'source-layer': 'land', 'minzoom': START, 'filter': ['==', 'kind', 'bare_rock'], 'paint': {'line-pattern': 'nzt-reef', 'line-width': 24}}  # its land half under the land
-town = [l for l in layers if re.match('nzt-Place-Label-(Town|City)', l['id'])]  # kept before any other name
-layers = [ahead, sea, reefs, *(l for l in layers if l not in town), *town]
+layers = [ahead, sea, reefs, *layers]
 with open(os.path.join(DATA, 'topo-map.json'), 'w') as f:
     json.dump({'under': len(under) + 3, 'layers': layers}, f, separators=(',', ':'), ensure_ascii=False)
 
@@ -220,20 +236,4 @@ os.makedirs(os.path.join(DATA, 'topo-sprite'), exist_ok=True)
 for f in ('topographic.json', 'topographic.png', 'topographic@2x.json', 'topographic@2x.png'):
     with open(os.path.join(DATA, 'topo-sprite', f.replace('@', '-')), 'wb') as h: h.write(read(f'{BASE}/sprites/{f}'))
 
-# Names the tiles do carry (towns, streams, rivers, lakes, huts, roads) are left to them.
-LAND = 'Hill Mountain Peak Volcano Pass Saddle Crater Valley Gorge Canyon Basin Flat Ridge Range Spur Cliff Bluff Rock Plateau Plain Terrace Knoll Cave Clearing Gully Slip Point Cape Island Peninsula Beach Head Spit Isthmus Area Stack Moraine Cirque Fan Place Landing Track'.split()
-WET = ['Glacier', 'Ice Feature', 'Snowfield', 'Neve', 'Waterfall', 'Bay', 'Sound', 'Inlet', 'Harbour', 'Estuary', 'Channel', 'Rapid', 'Spring', 'Swamp', 'Wetland', 'Bend', 'Reach', 'Fiord', 'Strait', 'Passage', 'Cove', 'Arm']
-out, seen = [], set()
-for r in csv.DictReader(io.StringIO(read('https://gazetteer.linz.govt.nz/gaz.csv').decode('utf-8-sig'))):
-    t = r['feat_type']
-    if t not in LAND and t not in WET or r['status'] in ('Unofficial Discontinued', 'Unofficial Replaced'): continue
-    try: lat, lon = float(r['crd_latitude']), float(r['crd_longitude'])
-    except ValueError: continue
-    if not (165 <= lon <= 180 and -48.5 <= lat <= -33): continue
-    name = re.sub(r'^Mount\b', 'Mt', r['name'].strip())
-    key = (name.lower(), round(lat, 2), round(lon, 2))
-    if key in seen: continue
-    seen.add(key)
-    out.append([round(lon, 5), round(lat, 5), name, 2 if t == 'Range' else 1 if t in ('Mountain', 'Volcano', 'Peak', 'Hill', 'Knoll', 'Saddle', 'Pass', 'Spur', 'Ridge') else 0, int(t in WET)])
-with open(os.path.join(DATA, 'topo-names.json'), 'w') as f: json.dump(out, f, separators=(',', ':'), ensure_ascii=False)
-print(len(layers), 'layers,', len(under), 'under the contours;', len(out), 'names')
+print(len(layers), 'layers,', len(under), 'under the contours')

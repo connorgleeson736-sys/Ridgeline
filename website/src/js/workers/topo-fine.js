@@ -3,9 +3,10 @@
 // ground leaves room (core/contours.js). Clear tiles, laid over the land's colours and under
 // its water, tracks and names (map/topo-fine.js). Where the land is not surveyed
 // (data/lidar-cover.bin.gz) the contours are the 20 m ones alone.
-import { INK, ICE_INK, blur, settle, finest, shading, trace, lengthOf, corners, Cover } from '../core/contours.js';
+import { INK, ICE_INK, blur, settle, stepAt, shading, trace, lengthOf, corners, Cover } from '../core/contours.js';
 import { decode } from '../core/mvt.js';
 import { lonToX, latToY } from '../core/geo.js';
+import { keeper } from '../core/kept.js';
 
 const OUT = 512, HEIGHT = 256, PAD = 40, FINEST = 17;
 let urls = null, cover = null;
@@ -125,16 +126,16 @@ async function draw({ z, x, y, density, land }, signal) {
   g.imageSmoothingQuality = 'high';
   g.drawImage(relief.c, 0, 0, OUT, OUT);
   // The map's zoom (256-pixel tiles count one more than MapLibre's): finer steps as it grows.
-  const zoom = z - Math.log2(density), least = zoom < 14.75 ? 10 : zoom < 16.75 ? 5 : 1;
+  const zoom = z - Math.log2(density), step = stepAt(zoom);
   const cell = OUT / across, whole = cells.length === across * across, has = new Set(cells.map(([i, j]) => j * across + i));
   const surveyed = (px, py) => has.has(Math.min(across - 1, Math.max(0, Math.floor(py / cell))) * across + Math.min(across - 1, Math.max(0, Math.floor(px / cell))));
   const at = (v) => (v + 0.5 - PAD) * per;
   // On snow and ice the contours are blue, as printed: drawn apart, then tinted there.
   const ice = iceIn(land, z, x, y), lines = ice ? canvas(OUT) : { c, g };
-  const paint = (heights, allow, inside, clip) => {
+  const paint = (heights, step, inside, clip) => {
     const { g } = lines;
     const edge = (v) => v <= 0 || v >= size - 1;
-    const traced = trace(heights, size, size, allow).filter((l) => {
+    const traced = trace(heights, size, size, step).filter((l) => {
       // One that runs on past what is known here is kept: the next tile may know it to be long.
       const p = l.points, n = p.length;
       if (!l.closed && (edge(p[0]) || edge(p[1]) || edge(p[n - 2]) || edge(p[n - 1]))) return true;
@@ -171,12 +172,10 @@ async function draw({ z, x, y, density, land }, signal) {
     g.restore();
   };
   if (cells.length) {
-    const h = settle(raw, size, size, metres);
-      // Room for a line, in screen pixels between neighbours: less close in, where they are hairlines.
-    paint(h, finest(h, size, size, (zoom < 15.75 ? 5.2 : zoom < 16.75 ? 4.6 : 3.8) * density / per, least), (px, py) => whole || surveyed(px, py), whole ? null : (g) => { for (const [i, j] of cells) g.rect(i * cell, j * cell, cell, cell); });
+    paint(settle(raw, size, size, metres), step, (px, py) => whole || surveyed(px, py), whole ? null : (g) => { for (const [i, j] of cells) g.rect(i * cell, j * cell, cell, cell); });
   }
-  // No survey: LINZ's older 8 m heights, made from Topo50's own 20 m contours, so just those.
-  if (!whole) paint(blur(raw, size, size, Math.max(1, Math.round(5 / metres)), 2), new Uint8Array(size * size).fill(20), (px, py) => !surveyed(px, py), cells.length ? (g) => { for (let j = 0; j < across; j++) for (let i = 0; i < across; i++) if (!has.has(j * across + i)) g.rect(i * cell, j * cell, cell, cell); } : null);
+  // No survey: LINZ's older 8 m heights, made from Topo50's own 20 m contours, so none closer than 10.
+  if (!whole) paint(blur(raw, size, size, Math.max(1, Math.round(5 / metres)), 2), Math.max(10, step), (px, py) => !surveyed(px, py), cells.length ? (g) => { for (let j = 0; j < across; j++) for (let i = 0; i < across; i++) if (!has.has(j * across + i)) g.rect(i * cell, j * cell, cell, cell); } : null);
   if (ice) { lines.g.globalCompositeOperation = 'source-atop'; lines.g.fillStyle = ICE_INK; lines.g.fill(ice, 'evenodd'); g.drawImage(lines.c, 0, 0); }
   return c.transferToImageBitmap();
 }
@@ -189,20 +188,39 @@ async function start(m) {
   // Unpacked here, unless the host already did.
   cover = new Cover(v[0] === 0x1f && v[1] === 0x8b ? await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : b);
 }
+// Finished tiles, kept for the next visit (about 80 MB at most). A change to how they look needs a new number.
+const LOOK = 1;
+const drawn = keeper(`ridgeline-topo-${LOOK}`, 400, 30);
+const keyOf = (m) => `${m.density.toFixed(2)}/${m.z}/${m.x}/${m.y}`;
+async function keep(m, image) {
+  const { c, g } = canvas(OUT);
+  g.drawImage(image, 0, 0);
+  await drawn.put(keyOf(m), await c.convertToBlob({ type: 'image/webp', quality: 0.92 }));
+}
 let ready = null;
 const running = new Map();
 onmessage = async ({ data: m }) => {
   if (m.type === 'cancel') { running.get(m.target)?.abort(); return; }
-  if (m.type === 'warm') { ready ||= start(m).catch(() => { ready = null; }); return; }
-  if (m.type === 'heights') { urls ||= m.urls; ground(m.z, m.x, m.y).catch(() => {}); postMessage({ id: m.id }); return; }
+  if (m.type === 'warm') { if (typeof caches !== 'undefined') caches.keys().then((all) => { for (const k of all) if (/^ridgeline-topo-/.test(k) && k !== `ridgeline-topo-${LOOK}`) caches.delete(k); }, () => {}); ready ||= start(m).catch(() => { ready = null; }); return; }
+  // The tile itself if it is kept; if not, its heights are on their way for `draw`.
+  if (m.type === 'begin') {
+    urls ||= m.urls;
+    const kept = await drawn.get(keyOf(m)), result = kept && await kept.blob().then(createImageBitmap).catch(() => null);
+    if (result) { postMessage({ id: m.id, result }, [result]); return; }
+    ground(m.z, m.x, m.y).catch(() => {});
+    postMessage({ id: m.id });
+    return;
+  }
   const control = new AbortController();
   running.set(m.id, control);
   try {
     ready ||= start(m).catch((e) => { ready = null; throw e; });
     await ready;
     const result = control.signal.aborted ? null : await draw(m, control.signal);
+    const copy = result && m.land ? await createImageBitmap(result) : null;
     if (!control.signal.aborted) postMessage({ id: m.id, result }, result ? [result] : []);
     else result?.close?.();
+    if (copy) setTimeout(() => keep(m, copy).finally(() => copy.close()), 1500); // out of the way of the tiles still to draw
   } catch (error) {
     if (!control.signal.aborted) postMessage({ id: m.id, error: String(error?.message || error) });
   } finally { running.delete(m.id); }

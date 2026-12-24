@@ -3,10 +3,10 @@
 
 /** The Topo50 contour ink, between its look on open ground and over bush. */
 export const INK = '#dc8b28', ICE_INK = '#0a86c2';
-/** Contour steps in metres by the finest wanted: each a multiple of the one before, so no line
- * ends where the ground steepens but the finer ones. 20 m is Topo50's own, 100 m its bold one. */
-const STEPS = { 10: [10, 20], 5: [5, 10, 20], 1: [1, 2, 10, 20] };
-const TOP = 20;
+/** The contour step in metres at a zoom of the map: Topo50's own 20, then finer. One step for the
+ * whole of the ground, as printed, so no line ends where it steepens. The lines come as
+ * close together at each as Topo50's do (a 45° slope: about 5 screen pixels). */
+export const stepAt = (zoom) => (zoom < 14.75 ? 20 : zoom < 15.75 ? 10 : zoom < 16.75 ? 5 : zoom < 17.75 ? 2 : 1);
 /** Lines are cut this far above their height: LINZ's heights come in steps of 0.1 m, and a
  * lake lying exactly on a level would otherwise be scribbled over. */
 const CUT = 0.05;
@@ -53,29 +53,14 @@ export function settle(raw, w, h, metresPerSample) {
   return fine;
 }
 
-/** The finest step that fits at each sample: lines of it at least `room` samples apart, and
- * no finer than `least`. */
-export function finest(g, w, h, room, least = 1) {
-  const steps = STEPS[least];
-  const s = blur(slope(blur(g, w, h, 3, 1), w, h), w, h, 12, 2), out = new Uint8Array(g.length);
-  for (let i = 0; i < s.length; i++) {
-    const need = s[i] * room;
-    out[i] = steps.find((v) => v >= need) || TOP;
-  }
-  return out;
-}
-
-/** Every contour of the grid as lines: [{ level, step, closed, points: Float32Array x,y… }].
- * `allow` (finest): the finest step wanted at each sample; a level is drawn where its own
- * step (100 m counts as 20) is no finer than that. */
-export function trace(g, w, h, allow) {
+/** Every contour of the grid as lines: [{ level, step, closed, points: Float32Array x,y… }]. */
+export function trace(g, w, h, step) {
   const cuts = new Map(); // level → its pieces, as pairs of the grid edges they join
   const stepOf = (level) => (level % 20 === 0 ? 20 : level % 10 === 0 ? 10 : level % 5 === 0 ? 5 : level % 2 === 0 ? 2 : 1);
   for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
     const i = y * w + x, a = g[i], b = g[i + 1], c = g[i + w + 1], d = g[i + w];
     const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d);
     if (!(hi > 0)) continue;
-    const step = allow[i];
     for (let level = Math.max(step, Math.ceil((lo - CUT) / step) * step); level + CUT < hi; level += step) {
       // Corners at or above the level; an edge is crossed where its ends differ.
       const v = level + CUT, A = a > v, B = b > v, C = c > v, D = d > v;

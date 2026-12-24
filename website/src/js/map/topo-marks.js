@@ -1,20 +1,28 @@
 // The marks printed on Topo50, copied from it at its own size: LINZ's symbols for its live map
-// (data/topo-sprite) are other drawings. Three pixels to one of the screen's.
+// (data/topo-sprite) are other drawings. Drawn at the screen's own density: shrunk to
+// it, their edges go rough and small dots square.
 
 const BLACK = '#232220', BLUE = '#0a86c2', GREEN = '#a8bf5e', RED = '#dd5a2b', HIGHWAY = '#eb632a';
 
+let scale = 3;
 /** `w` × `h` screen pixels, drawn by `f` with the origin in the middle (`corner`: top left). */
 function draw(w, h, f, corner) {
-  const g = new OffscreenCanvas(w * 3, h * 3).getContext('2d');
-  g.scale(3, 3);
+  const g = new OffscreenCanvas(w * scale, h * scale).getContext('2d');
+  g.scale(scale, scale);
   if (!corner) g.translate(w / 2, h / 2);
   g.lineCap = 'round';
   f(g);
-  return g.getImageData(0, 0, w * 3, h * 3);
+  return g.getImageData(0, 0, w * scale, h * scale);
 }
 const line = (g, d, width = 1.3, colour = BLACK) => { g.lineWidth = width; g.strokeStyle = colour; g.stroke(new Path2D(d)); };
 const fill = (g, d, colour = BLACK) => { g.fillStyle = colour; g.fill(new Path2D(d)); };
 const disc = (g, x, y, r, colour = BLACK) => { g.fillStyle = colour; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+/** A speck with the print's soft edge. */
+const speck = (g, x, y, r, colour = BLACK) => {
+  const ink = g.createRadialGradient(x, y, Math.max(0, r - 0.55), x, y, r + 0.55);
+  ink.addColorStop(0, colour); ink.addColorStop(1, `${colour}00`);
+  g.fillStyle = ink; g.fillRect(x - r - 1, y - r - 1, 2 * r + 2, 2 * r + 2);
+};
 const cross = (colour) => draw(16, 16, (g) => line(g, 'M-6.5,-6.5L6.5,6.5M-6.5,6.5L6.5,-6.5', 1.4, colour));
 /** Over a square `size` wide: evenly but not in rows, the same every time, clear of its edges. */
 function scatter(n, size, f) {
@@ -22,11 +30,25 @@ function scatter(n, size, f) {
   const rnd = () => (a = (a * 16807) % 2147483647) / 2147483647, step = size / n;
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) f((i + 0.2 + 0.6 * rnd()) * step, (j + 0.2 + 0.6 * rnd()) * step, rnd());
 }
-const dots = (colour, n, r) => draw(72, 72, (g) => scatter(n, 72, (x, y) => disc(g, x, y, r, colour)), true);
+const dots = (colour, n, r) => draw(72, 72, (g) => scatter(n, 72, (x, y) => speck(g, x, y, r, colour)), true);
+/** Topo50's scree, as thick as printed: specks at random, some touching, and a few small stones. */
+const scree = () => draw(144, 144, (g) => {
+  let a = 11;
+  const rnd = () => (a = (a * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 16; i++) for (let j = 0; j < 16; j++) {
+    const x = (i + rnd()) * 9, y = (j + rnd()) * 9, t = rnd(), r = 1.05 + 0.25 * rnd();
+    // Over an edge, on at the other side: the squares join without a seam.
+    for (const u of [x, x - 144, x + 144]) for (const v of [y, y - 144, y + 144]) {
+      if (u < -3 || v < -3 || u > 147 || v > 147) continue;
+      if (t < 0.93) speck(g, u, v, r); else line(g, `M${u + 1.3},${v}A1.3,1.3 0 1 1 ${u + 1.3},${v - 0.01}Z`, 0.75, 'rgba(35,34,32,.85)');
+    }
+  }
+}, true);
 // Rows of bushes, or of a marine farm's floats.
 const rows = (colour) => draw(12, 13, (g) => { fill(g, 'M-2.8,-1.8H2.8V1.8H-2.8Z', colour); line(g, 'M-4,0H4', 1.3, colour); });
 
-export const marks = () => ({
+/** Their images, `ratio` pixels to one of the screen's. */
+export const marks = (ratio) => (scale = ratio, {
   'nzt-house': draw(8, 8, (g) => fill(g, 'M-3.5,-3.5H3.5V3.5H-3.5Z')),
   'nzt-hut': draw(10, 10, (g) => fill(g, 'M-4.2,-4.2H4.2V4.2H-4.2Z')),
   'nzt-square': draw(13, 13, (g) => line(g, 'M-5,-5H5V5H-5Z', 1.1)),
@@ -69,7 +91,7 @@ export const marks = () => ({
   'nzt-reef': draw(27, 24, (g) => { g.lineJoin = 'miter'; line(g, 'M-13.5,0H13.5M-12,0L-11,-9L-7.5,-8L-8,0M-4.5,0L-5,-11L-1.5,-10L-1,0M2.5,0L3.5,-8L7,-9L6.5,0M10,0L10.5,-10.5', 1.4); }),
   'nzt-arc': draw(22, 16, (g) => line(g, 'M-4.5,-4A5.5,5.5 0 0 0 5,3', 1.2)),
   // Over an area.
-  'nzt-scree': draw(72, 72, (g) => scatter(11, 72, (x, y, t) => { if (t < 0.86) disc(g, x, y, 0.9); else line(g, `M${x - 1.8},${y}l1.8,-1.8l1.8,1.8l-1.8,1.8Z`, 0.7); }), true),
+  'nzt-scree': scree(),
   'nzt-moraine': dots(BLACK, 12, 1.25),
   'nzt-sand': dots(BLACK, 10, 0.95),
   'nzt-mud': dots(BLUE, 10, 0.95),
