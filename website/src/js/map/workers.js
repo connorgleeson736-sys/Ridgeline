@@ -92,3 +92,5 @@ const shadeBlock = (m) => {
   return null;
 };
 export const imagery = pool('../workers/imagery.js', threads, shadeBlock);
+// NZ Topo's fine contours: the tiles of one neighbourhood on one thread, which keeps their heights.
+export const topoFine = pool('../workers/topo-fine.js', Math.max(1, Math.min(3, threads)), (m) => (m.z ? `${m.z}/${m.x >> 2}/${m.y >> 2}` : null));

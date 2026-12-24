@@ -29,6 +29,7 @@ import { chain } from '../core/geo.js';
 import { openWalk, openTrack, openHut, openHunting, openTeAraroa, openTeAraroaPlace, openTeAraroaStop, openTeAraroaShop, pickOnTeAraroa } from './details.js';
 import * as teAraroa from './te-araroa.js';
 import { attach as attachField } from './field.js';
+import * as fineTopo from './topo-fine.js';
 import { addFoodImages } from './food.js';
 import { walkFor } from '../core/walks.js';
 import { el, icon, store, toast } from './ui.js';
@@ -91,6 +92,8 @@ const topoSwitch = () => (Number.isFinite(settings.topoSwitch) ? settings.topoSw
 // ---- Pixel budget (the old website's RidgePerformance.pixelRatio) ----
 const memory = navigator.deviceMemory || 8, saveData = !!navigator.connection?.saveData;
 const lowPower = memory <= 2 || saveData;
+/** NZ Topo drawn close in (topo-fine.js). */
+const fineTopoOn = fineTopo.supported && !lowPower;
 // ?promo: pictures for the website (tools/promo-shots.mjs): no controls, drawn at the
 // screen's full density with imagery tiles to match, no fades.
 const promo = /[?&]promo\b/.test(location.search);
@@ -138,6 +141,8 @@ async function main() {
   // Aerial imagery to match the screen too: a 2× computer screen asks for tiles a zoom
   // finer than a 1× one (as NZ Topo does); phones half a zoom finer (style.js).
   const imageSize = promoSize || (phone ? undefined : topoSize < 256 ? topoSize : undefined);
+  // NZ Topo close in, drawn, with contours from LiDAR; the picture alone where data or memory is short.
+  if (fineTopoOn) fineTopo.install({ addProtocol }, devicePixelRatio);
   const style = build({ topography, settings, dark: dark.matches, fine: phone, topoSize: promoSize || topoSize, topoSwitch: topoSwitch(), imageSize });
   const map = new MapLibre({
     container: 'map',
@@ -383,6 +388,10 @@ async function main() {
   };
   const refreshOverlays = overlays.refresh;
   overlays.refresh = () => { refreshOverlays(); syncTeAraroa(); };
+  if (fineTopoOn) {
+    fineTopo.startAt(map, topoSwitch());
+    if (settings.base === 'topo') { const put = () => fineTopo.show(map, settings.base === 'topo'); if (map.isStyleLoaded()) put(); else map.once('style.load', put); }
+  }
   attachVector(map, () => shown('nz-tracks', settings));
   const labels = attachLabels(map, style.metadata.labels);
   ctx.overlays = overlays;
@@ -761,6 +770,7 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     settings.topoSwitch = v == null ? null : v; saveSettings();
     const z = topoSwitch();
     map.setLayerZoomRange('topo', 0, z); map.setLayerZoomRange('topo50', z, 24);
+    fineTopo.startAt(map, z);
     showTopoSwitch();
   }
   map.on('zoomend', () => { if (!switchBox.hidden && !panel.hidden) showTopoSwitch(); });
@@ -790,6 +800,7 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     settings.base = id; saveSettings();
     for (const layer of ['aerial', 'satellite', 'topo']) for (const l of [layer, `${layer}-cover`]) map.setLayoutProperty(l, 'visibility', id === layer ? 'visible' : 'none');
     map.setLayoutProperty('topo50', 'visibility', id === 'topo' ? 'visible' : 'none');
+    if (fineTopoOn) fineTopo.show(map, id === 'topo');
     applyAll(); overlays.refresh(); sync(); resize();
     setThreeD(id !== 'topo');
   }

@@ -87,6 +87,15 @@ redoing if LINZ changes those layers.
 The upload writes `data/shade-index.json`; rebuild and deploy after it. A zoom
 missing from the index falls back to LINZ's own shading layers (slower).
 
+## NZ Topo close in
+
+NZ Topo from zoom 14 is drawn, not LINZ's enlarged picture (`src/js/map/topo-fine.js`): LINZ's
+topographic tiles in Topo50's colours (`data/topo-map.json`, `data/topo-names.json`, made by
+`tools/topo-map.py`), so names keep one size, with contours traced in a worker from LINZ's 1 m
+LiDAR heights (`src/js/workers/topo-fine.js`, `src/js/core/contours.js`): 10 m lines, then 5, 2
+and 1 m closer in. `data/lidar-cover.bin.gz` (`tools/lidar-cover.py`) says where there is LiDAR;
+elsewhere the 20 m lines alone. Lettering: Arimo (OFL, `src/fonts/arimo`).
+
 ## Games (`/play/`, prototypes)
 
 Games on the real map. Not linked from the site and `noindex`, but a deploy publishes the

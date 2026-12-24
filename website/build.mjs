@@ -232,6 +232,10 @@ writeFileSync(join(data, 'gaps.json'), JSON.stringify(gaps.entries));
 // The small part the first tiles need: which zoom-13 tiles have gaps, and the coarse images.
 writeFileSync(join(data, 'gaps-index.json'), JSON.stringify({ z: gaps.z, keys: Object.keys(gaps.entries), coarse: gaps.coarse }));
 // The aerial imagery's shading corrections (tools/shade-corrections.py): which blocks exist.
+// Where LINZ's LiDAR has heights, for NZ Topo's fine contours (tools/lidar-cover.py).
+cpSync(join(here, 'data/lidar-cover.bin.gz'), join(data, 'lidar-cover.bin.gz'));
+// The rest of NZ Topo close in: its layers, symbols and names (tools/topo-map.py).
+for (const f of ['topo-map.json', 'topo-names.json', 'topo-sprite']) cpSync(join(here, 'data', f), join(data, f), { recursive: true });
 writeFileSync(join(data, 'skyline.json'), readFileSync(join(here, 'data/skyline.json'))); // Wop Wops' viewpoints
 if (existsSync(join(here, 'data/shade-index.json'))) writeFileSync(join(data, 'shade.json'), readFileSync(join(here, 'data/shade-index.json')));
 const dataFiles = {};
