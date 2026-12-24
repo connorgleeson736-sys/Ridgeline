@@ -2,7 +2,7 @@
 // Plain functions of arrays, so they run in Node's tests as in the browser.
 
 /** The Topo50 contour ink, between its look on open ground and over bush. */
-export const INK = '#d48526';
+export const INK = '#dc8b28', ICE_INK = '#0a86c2';
 /** Contour steps in metres by the finest wanted: each a multiple of the one before, so no line
  * ends where the ground steepens but the finer ones. 20 m is Topo50's own, 100 m its bold one. */
 const STEPS = { 10: [10, 20], 5: [5, 10, 20], 1: [1, 2, 10, 20] };
@@ -135,7 +135,7 @@ export function shading(g, w, h, metresPerSample, soft) {
     const lit = (0.5 * u + 0.5 * v + Math.SQRT1_2) / Math.hypot(u, v, 1) - Math.SQRT1_2, j = i * 4;
     if (s[i] < 0.5) continue; // the sea
     if (lit > 0) { out[j] = out[j + 1] = out[j + 2] = 255; out[j + 3] = Math.min(0.55, lit * 2) * 255; }
-    else { out[j] = 70; out[j + 1] = 92; out[j + 2] = 58; out[j + 3] = Math.min(0.24, -lit * 0.3) * 255; }
+    else { out[j] = 70; out[j + 1] = 92; out[j + 2] = 58; out[j + 3] = Math.min(0.19, -lit * 0.27) * 255; }
   }
   return out;
 }

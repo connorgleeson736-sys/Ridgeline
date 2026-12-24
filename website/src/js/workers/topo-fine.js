@@ -3,7 +3,9 @@
 // ground leaves room (core/contours.js). Clear tiles, laid over the land's colours and under
 // its water, tracks and names (map/topo-fine.js). Where the land is not surveyed
 // (data/lidar-cover.bin.gz) the contours are the 20 m ones alone.
-import { INK, blur, settle, finest, shading, trace, lengthOf, Cover } from '../core/contours.js';
+import { INK, ICE_INK, blur, settle, finest, shading, trace, lengthOf, Cover } from '../core/contours.js';
+import { decode } from '../core/mvt.js';
+import { lonToX, latToY } from '../core/geo.js';
 
 const OUT = 512, HEIGHT = 256, PAD = 40, FINEST = 17;
 let urls = null, cover = null;
@@ -103,7 +105,20 @@ function labels(lines, at, every, sizeOf, inside, density) {
   return out;
 }
 
-async function draw({ z, x, y, density }, signal) {
+/** The snow and ice in LINZ's tile (z, x, y of m.land), as a path in the drawn tile's pixels; null where there is none. */
+function iceIn(land, z, x, y) {
+  if (!land?.bytes.byteLength) return null;
+  const n = 2 ** z, path = new Path2D();
+  let any = false;
+  for (const f of decode(land.bytes, land.z, land.x, land.y, new Set(['land']))) {
+    if (f.type !== 3 || f.properties.kind !== 'ice') continue;
+    any = true;
+    for (const ring of f.paths) { ring.forEach(([lon, lat], i) => path[i ? 'lineTo' : 'moveTo']((lonToX(lon) * n - x) * OUT, (latToY(lat) * n - y) * OUT)); path.closePath(); }
+  }
+  return any ? path : null;
+}
+
+async function draw({ z, x, y, density, land }, signal) {
   const { across, cells } = cover.within(z, x, y), { g: raw, size, per, ez } = await ground(z, x, y), { c, g } = canvas(OUT);
   if (signal.aborted) return null;
   const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + 0.5) / 2 ** z))), metres = 40_075_016.7 * Math.cos(lat) / 2 ** ez / HEIGHT;
@@ -116,9 +131,12 @@ async function draw({ z, x, y, density }, signal) {
   const cell = OUT / across, whole = cells.length === across * across, has = new Set(cells.map(([i, j]) => j * across + i));
   const surveyed = (px, py) => has.has(Math.min(across - 1, Math.max(0, Math.floor(py / cell))) * across + Math.min(across - 1, Math.max(0, Math.floor(px / cell))));
   const at = (v) => (v + 0.5 - PAD) * per;
+  // On snow and ice the contours are blue, as printed: drawn apart, then tinted there.
+  const ice = iceIn(land, z, x, y), lines = ice ? canvas(OUT) : { c, g };
   const paint = (heights, allow, inside, clip) => {
+    const { g } = lines;
     const edge = (v) => v <= 0 || v >= size - 1;
-    const lines = trace(heights, size, size, allow).filter((l) => {
+    const traced = trace(heights, size, size, allow).filter((l) => {
       // One that runs on past what is known here is kept: the next tile may know it to be long.
       const p = l.points, n = p.length;
       if (!l.closed && (edge(p[0]) || edge(p[1]) || edge(p[n - 2]) || edge(p[n - 1]))) return true;
@@ -126,11 +144,11 @@ async function draw({ z, x, y, density }, signal) {
       return long > (l.step === 20 ? 14 : l.closed ? 34 : l.step < 5 ? 60 : 28);
     });
     g.save();
-    if (clip) { g.beginPath(); clip(); g.clip(); }
+    if (clip) { g.beginPath(); clip(g); g.clip(); }
     g.strokeStyle = g.fillStyle = INK; g.lineJoin = 'round'; g.lineCap = 'butt';
     const every = zoom < 14.75 ? 100 : zoom < 15.75 ? 20 : 10;
-    const sizeOf = (level) => Math.round(density * (level % 100 ? 10 : 12));
-    const written = labels([...lines].sort((a, b) => (b.level % 100 === 0) - (a.level % 100 === 0) || b.step - a.step), at, every, sizeOf, inside, density);
+    const sizeOf = (level) => Math.round(density * (level % 100 ? 10.5 : 14.5));
+    const written = labels([...traced].sort((a, b) => (b.level % 100 === 0) - (a.level % 100 === 0) || b.step - a.step), at, every, sizeOf, inside, density);
     // Lines stop either side of a height written on them.
     if (written.length) {
       g.save(); g.beginPath(); g.rect(0, 0, OUT, OUT);
@@ -141,10 +159,10 @@ async function draw({ z, x, y, density }, signal) {
       }
       g.clip('evenodd');
     }
-    const minor = density * (zoom < 14.75 ? 1.15 : 1.3) * (density < 1.5 ? 1.25 : 1); // thin lines pale on plain screens
+    const minor = density * (zoom < 14.75 ? 1.3 : 1.4) * (density < 1.5 ? 1.25 : 1); // thin lines pale on plain screens
     for (const [test, width] of [[(l) => l.step < 5, 0.45], [(l) => l.step === 5, 0.62], [(l) => l.step === 10, 0.72], [(l) => l.step === 20 && l.level % 100 !== 0, 1], [(l) => l.level % 100 === 0, 2]]) {
       g.beginPath();
-      for (const l of lines) if (test(l)) lineTo(g, l.points, at, l.closed);
+      for (const l of traced) if (test(l)) lineTo(g, l.points, at, l.closed);
       g.lineWidth = width * minor; g.stroke();
     }
     if (written.length) g.restore();
@@ -155,10 +173,11 @@ async function draw({ z, x, y, density }, signal) {
   if (cells.length) {
     const h = settle(raw, size, size, metres);
       // Room for a line, in screen pixels between neighbours: less close in, where they are hairlines.
-    paint(h, finest(h, size, size, (zoom < 15.75 ? 5.2 : zoom < 16.75 ? 4.6 : 3.8) * density / per, least), (px, py) => whole || surveyed(px, py), whole ? null : () => { for (const [i, j] of cells) g.rect(i * cell, j * cell, cell, cell); });
+    paint(h, finest(h, size, size, (zoom < 15.75 ? 5.2 : zoom < 16.75 ? 4.6 : 3.8) * density / per, least), (px, py) => whole || surveyed(px, py), whole ? null : (g) => { for (const [i, j] of cells) g.rect(i * cell, j * cell, cell, cell); });
   }
   // No survey: LINZ's older 8 m heights, made from Topo50's own 20 m contours, so just those.
-  if (!whole) paint(blur(raw, size, size, Math.max(1, Math.round(5 / metres)), 2), new Uint8Array(size * size).fill(20), (px, py) => !surveyed(px, py), cells.length ? () => { for (let j = 0; j < across; j++) for (let i = 0; i < across; i++) if (!has.has(j * across + i)) g.rect(i * cell, j * cell, cell, cell); } : null);
+  if (!whole) paint(blur(raw, size, size, Math.max(1, Math.round(5 / metres)), 2), new Uint8Array(size * size).fill(20), (px, py) => !surveyed(px, py), cells.length ? (g) => { for (let j = 0; j < across; j++) for (let i = 0; i < across; i++) if (!has.has(j * across + i)) g.rect(i * cell, j * cell, cell, cell); } : null);
+  if (ice) { lines.g.globalCompositeOperation = 'source-atop'; lines.g.fillStyle = ICE_INK; lines.g.fill(ice, 'evenodd'); g.drawImage(lines.c, 0, 0); }
   return c.transferToImageBitmap();
 }
 

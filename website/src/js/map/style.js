@@ -109,7 +109,8 @@ export function build(options) {
   return style;
 }
 
-const arimo = (style) => [['latin', ['U+0-FF', 'U+2000-206F']], ['latin-ext', ['U+100-2AF', 'U+1E00-1EFF']]].map(([part, range]) => ({ url: new URL(`/fonts/arimo/arimo-${part}-400-${style}.woff2`, location.href).href, 'unicode-range': range }));
+/** A typeface of ours (src/fonts), in the two files its letters come in; macrons are in the second. */
+const face = (name, weight, style) => [['latin', ['U+0-FF', 'U+2000-206F']], ['latin-ext', ['U+100-2AF', 'U+1E00-1EFF']]].map(([part, range]) => ({ url: new URL(`/fonts/${name}/${name}-${part}-${weight}-${style}.woff2`, location.href).href, 'unicode-range': range }));
 
 function buildStyle({ topography, settings, dark, fine = false, topoSize = 256, topoSwitch = 11.5, imageSize: forcedSize }) {
   // Phones (small, dense screens): aerial and satellite imagery half a zoom finer.
@@ -140,8 +141,8 @@ function buildStyle({ topography, settings, dark, fine = false, topoSize = 256, 
     name: 'Razorback Maps',
     glyphs: urls.glyphs,
     // Fonts drawn on the device: the old-map lettering of the Te Araroa name (OFL).
-    // and Arimo (OFL), close to Topo50's own lettering, for NZ Topo close in.
-    'font-faces': { 'IM Fell English SC': new URL('/fonts/im-fell-english-sc/IMFellEnglishSC-Regular.ttf', location.href).href, Arimo: arimo('normal'), 'Arimo Italic': arimo('italic') },
+    // and Arimo and Archivo Narrow (OFL), close to Topo50's own lettering, for NZ Topo close in.
+    'font-faces': { 'IM Fell English SC': new URL('/fonts/im-fell-english-sc/IMFellEnglishSC-Regular.ttf', location.href).href, Arimo: face('arimo', 400, 'normal'), 'Arimo Italic': face('arimo', 400, 'italic'), 'Archivo Narrow': face('archivo-narrow', 400, 'normal'), 'Archivo Narrow Italic': face('archivo-narrow', 400, 'italic'), 'Archivo Narrow Bold': face('archivo-narrow', 700, 'normal') },
     sky: sky(dark),
     sources: {
       // Overview imagery for zooms 5–12 (the app's, averaged from LINZ's zoom-13 photography), LINZ beyond.

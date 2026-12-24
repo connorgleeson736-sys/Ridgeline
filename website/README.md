@@ -94,7 +94,8 @@ topographic tiles in Topo50's colours (`data/topo-map.json`, `data/topo-names.js
 `tools/topo-map.py`), so names keep one size, with contours traced in a worker from LINZ's 1 m
 LiDAR heights (`src/js/workers/topo-fine.js`, `src/js/core/contours.js`): 10 m lines, then 5, 2
 and 1 m closer in. `data/lidar-cover.bin.gz` (`tools/lidar-cover.py`) says where there is LiDAR;
-elsewhere the 20 m lines alone. Lettering: Arimo (OFL, `src/fonts/arimo`).
+elsewhere the 20 m lines alone. Contours are blue on ice. Lettering: Arimo and Archivo Narrow (OFL,
+`src/fonts`). Marks LINZ's symbols lack (scree, pylons, reefs) are drawn in `topo-fine.js`.
 
 ## Games (`/play/`, prototypes)
 
