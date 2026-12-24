@@ -158,7 +158,7 @@ async function main() {
     validateStyle: promo,
     center: view.center, zoom: view.zoom, bearing: view.bearing,
     pitch: settings.threeD ? (view.pitch ?? 0) : 0,
-    minZoom: 4.5, maxZoom: 19, maxPitch: 85, maxBounds: NZ_BOUNDS,
+    minZoom: 4.5, maxZoom: 19, maxPitch: settings.threeD ? 85 : 0, maxBounds: NZ_BOUNDS,
     // No snapping to north when a turn ends close to it (MapLibre's 7° default).
     bearingSnap: 0,
     pixelRatio: pixelRatio(view.zoom),
@@ -707,15 +707,24 @@ async function main() {
     const to = Math.abs(map.getBearing()) > 1 ? {} : { pitch: map.getPitch() > 1 || !settings.threeD ? 0 : 58 };
     map.easeTo({ bearing: 0, ...to, duration: reducedMotion ? 0 : 500 });
   });
-  attachTrackpad(map, { compass, toast, store });
+  function compassSays() {
+    compass.title = settings.threeD ? 'Click to face north, again to look straight down, and again to tilt. Drag to tilt and turn the map.' : 'Click to face north. Drag to turn the map.';
+    compass.setAttribute('aria-label', settings.threeD ? 'Compass: face north, then look straight down, then tilt' : 'Compass: face north');
+  }
+  compassSays();
+  attachTrackpad(map, { compass, toast, store, tilts: () => settings.threeD });
   // NZ Topo is a flat map, the aerial one has its terrain.
   function setThreeD(on) {
     if (on === settings.threeD) return;
     settings.threeD = on;
     saveSettings();
     map.setTerrain(on ? { source: 'terrain', exaggeration: settings.relief } : null);
+    if (on) map.setMaxPitch(85);
+    // Flat first, then held there: no way of moving the map tilts NZ Topo.
+    else map.once('moveend', () => { if (!settings.threeD) map.setMaxPitch(0); });
     map.easeTo({ pitch: on ? 58 : 0, duration: reducedMotion ? 0 : 600 });
     layersPanel.sync();
+    compassSays();
   }
   let watching = null, you = null;
   const inNz = (p) => p[0] > 165 && p[0] < 179.5 && p[1] < -33 && p[1] > -48;

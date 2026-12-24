@@ -28,7 +28,7 @@ export function fromTrackpad(e) {
   return Math.abs(d) < 40;                         // Firefox: small steps are fingers
 }
 
-export function attach(map, { compass, toast, store }) {
+export function attach(map, { compass, toast, store, tilts = () => true }) {
   const box = map.getContainer();
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   let gesture = null, last = 0, safariPinch = false;
@@ -122,7 +122,7 @@ export function attach(map, { compass, toast, store }) {
     if (told) return;
     told = true;
     store.set('trackpadHint', true);
-    toast('Two fingers move the map and pinching zooms. Hold Shift and move two fingers to tilt and turn.', 6000);
+    toast(`Two fingers move the map and pinching zooms. Hold Shift and move two fingers to ${tilts() ? 'tilt and turn' : 'turn'}.`, 6000);
   }
 
   // Dragging the compass tilts (up and down) and turns (left and right).
