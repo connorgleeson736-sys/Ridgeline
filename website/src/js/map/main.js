@@ -142,7 +142,7 @@ async function main() {
   // finer than a 1× one (as NZ Topo does); phones half a zoom finer (style.js).
   const imageSize = promoSize || (phone ? undefined : topoSize < 256 ? topoSize : undefined);
   // NZ Topo close in, drawn, with contours from LiDAR; the picture alone where data or memory is short.
-  if (fineTopoOn) fineTopo.install({ addProtocol }, devicePixelRatio);
+  if (fineTopoOn) fineTopo.install({ addProtocol }, devicePixelRatio, settings.base === 'topo' ? view : null);
   const style = build({ topography, settings, dark: dark.matches, fine: phone, topoSize: promoSize || topoSize, topoSwitch: topoSwitch(), imageSize });
   const map = new MapLibre({
     container: 'map',
@@ -173,6 +173,7 @@ async function main() {
     locale: { 'NavigationControl.ZoomIn': 'Zoom in', 'NavigationControl.ZoomOut': 'Zoom out' },
   });
   window.bushlineMap = map;
+  const styled = new Promise((done) => map.once('style.load', done));
   // Offline: a cover over the map pointing to the app (offline.js).
   import('./offline.js').then((m) => m.watch(map));
   // Drawn images (hunting hatching), added as soon as the style
@@ -390,7 +391,7 @@ async function main() {
   overlays.refresh = () => { refreshOverlays(); syncTeAraroa(); };
   if (fineTopoOn) {
     fineTopo.startAt(map, topoSwitch());
-    if (settings.base === 'topo') { const put = () => fineTopo.show(map, settings.base === 'topo'); if (map.isStyleLoaded()) put(); else map.once('style.load', put); }
+    if (settings.base === 'topo') styled.then(() => fineTopo.show(map, settings.base === 'topo'));
   }
   attachVector(map, () => shown('nz-tracks', settings));
   const labels = attachLabels(map, style.metadata.labels);

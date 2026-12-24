@@ -1,0 +1,93 @@
+// The marks printed on Topo50, copied from it at its own size: LINZ's symbols for its live map
+// (data/topo-sprite) are other drawings. Three pixels to one of the screen's.
+
+const BLACK = '#232220', BLUE = '#0a86c2', GREEN = '#a8bf5e', RED = '#dd5a2b', HIGHWAY = '#eb632a';
+
+/** `w` × `h` screen pixels, drawn by `f` with the origin in the middle (`corner`: top left). */
+function draw(w, h, f, corner) {
+  const g = new OffscreenCanvas(w * 3, h * 3).getContext('2d');
+  g.scale(3, 3);
+  if (!corner) g.translate(w / 2, h / 2);
+  g.lineCap = 'round';
+  f(g);
+  return g.getImageData(0, 0, w * 3, h * 3);
+}
+const line = (g, d, width = 1.3, colour = BLACK) => { g.lineWidth = width; g.strokeStyle = colour; g.stroke(new Path2D(d)); };
+const fill = (g, d, colour = BLACK) => { g.fillStyle = colour; g.fill(new Path2D(d)); };
+const disc = (g, x, y, r, colour = BLACK) => { g.fillStyle = colour; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+const cross = (colour) => draw(16, 16, (g) => line(g, 'M-6.5,-6.5L6.5,6.5M-6.5,6.5L6.5,-6.5', 1.4, colour));
+/** Over a square `size` wide: evenly but not in rows, the same every time, clear of its edges. */
+function scatter(n, size, f) {
+  let a = 7;
+  const rnd = () => (a = (a * 16807) % 2147483647) / 2147483647, step = size / n;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) f((i + 0.2 + 0.6 * rnd()) * step, (j + 0.2 + 0.6 * rnd()) * step, rnd());
+}
+const dots = (colour, n, r) => draw(72, 72, (g) => scatter(n, 72, (x, y) => disc(g, x, y, r, colour)), true);
+// Rows of bushes, or of a marine farm's floats.
+const rows = (colour) => draw(12, 13, (g) => { fill(g, 'M-2.8,-1.8H2.8V1.8H-2.8Z', colour); line(g, 'M-4,0H4', 1.3, colour); });
+
+export const marks = () => ({
+  'nzt-house': draw(8, 8, (g) => fill(g, 'M-3.5,-3.5H3.5V3.5H-3.5Z')),
+  'nzt-hut': draw(10, 10, (g) => fill(g, 'M-4.2,-4.2H4.2V4.2H-4.2Z')),
+  'nzt-square': draw(13, 13, (g) => line(g, 'M-5,-5H5V5H-5Z', 1.1)),
+  'nzt-ring': draw(17, 17, (g) => { disc(g, 0, 0, 6.6, '#eceeeb'); line(g, 'M6.6,0A6.6,6.6 0 1 1 6.6,-.01Z', 1.3); }),
+  'nzt-tank': draw(16, 16, (g) => disc(g, 0, 0, 6.6)),
+  'nzt-tank-open': draw(16, 16, (g) => line(g, 'M6.4,0A6.4,6.4 0 1 1 6.4,-.01Z', 1)),
+  'nzt-dot': draw(7, 7, (g) => disc(g, 0, 0, 2.7)),
+  'nzt-rock': draw(9, 9, (g) => disc(g, 0, 0, 3.5)),
+  'nzt-trig': draw(24, 20, (g) => fill(g, 'M0,-9.5L11,9.5H-11Z')),
+  'nzt-mast': draw(26, 28, (g) => line(g, 'M-1.5,-12.5H1.5L8,12.5M-1.5,-12.5L-8,12.5M-11,12.5H11')),
+  'nzt-beacon': draw(24, 30, (g) => { line(g, 'M0,-7L8,12.5M0,-7L-8,12.5M-10,12.7L10.5,12.2'); line(g, 'M3.4,-10.4A3.4,3.4 0 1 1 3.4,-10.41Z'); }),
+  'nzt-lighthouse': draw(22, 30, (g) => line(g, 'M-4.8,11.5V-10Q0,-17 4.8,-10V11.5M-8,-9H8M-4.8,11.5L-9,13.5H9L4.8,11.5')),
+  'nzt-cave': draw(28, 16, (g) => { fill(g, 'M-7.3,4.5A7.3,7.3 0 1 1 7.3,4.5Z'); line(g, 'M-12.8,4.8H12.8', 1.4); }),
+  'nzt-gate': draw(5, 24, (g) => line(g, 'M0,-10V10', 2.8, 'rgba(221,80,35,.75)')),
+  'nzt-floodgate': draw(22, 8, (g) => line(g, 'M-9,-1.5L9,1.5', 1.8)),
+  'nzt-star': draw(18, 18, (g) => fill(g, 'M0,-8.4L2,-2.6L8,-2.6L3.2,1L5,6.8L0,3.3L-5,6.8L-3.2,1L-8,-2.6L-2,-2.6Z', RED)),
+  'nzt-hot': cross(RED),
+  'nzt-cold': cross(BLUE),
+  'nzt-mine': draw(24, 24, (g) => { line(g, 'M-8,8L6,-6M8,8L-6,-6', 1.8); line(g, 'M1.5,-7.5Q8,-8 8.5,-1.5M-9,-3L-3,-9', 2); }),
+  'nzt-monument': draw(20, 26, (g) => fill(g, 'M0,-12.5Q3.2,-11 3.8,-7L5,6Q6,8.5 9.2,11H-9.2Q-6,8.5 -5,6L-3.8,-7Q-3.2,-11 0,-12.5Z')),
+  'nzt-tower': draw(22, 26, (g) => { fill(g, 'M-4.8,-10.5H4.8L6.2,10.5H-6.2Z'); line(g, 'M-7.5,-10.5H7.5M-9.5,10.5H9.5', 1.2); }),
+  'nzt-windmill': draw(28, 28, (g) => { fill(g, 'M0,-7L3.6,12H-3.6Z'); line(g, 'M-8,12H8', 1.9); g.lineCap = 'butt'; line(g, 'M-12,-3L12,-12M-12,-12L12,-3', 2); }),
+  'nzt-wreck': draw(44, 24, (g) => line(g, 'M-20,6.5L21,8.5L-13,-7.5L-10,7M4.5,1L10.5,-11.5')),
+  'nzt-outcrop': draw(38, 24, (g) => line(g, 'M-17,8.5L17,10M-9,9L-7,-4H-1M1,9.5L-1,-4L0,-10H5L8.5,9.6', 1.2)),
+  'nzt-pa': draw(26, 26, (g) => { line(g, 'M-6.5,-6.5H6.5V6.5H-6.5Z', 1.5); line(g, 'M-6.5,-6.5L-10.8,-10.8M6.5,-6.5L10.8,-10.8M-6.5,6.5L-10.8,10.8M6.5,6.5L10.8,10.8', 1.5); }),
+  'nzt-redoubt': draw(20, 20, (g) => line(g, 'M-8,-8H8V8H-8ZM-8,-8L8,8M8,-8L-8,8', 1.5)),
+  'nzt-stockyard': draw(24, 24, (g) => line(g, 'M-9.5,-9.5H9.5V9.5H-9.5ZM0,-9.5V9.5M-9.5,0H9.5', 2.3)),
+  'nzt-cross': draw(18, 18, (g) => line(g, 'M0,-7.5V7.5M-7.5,0H7.5', 1.5)),
+  'nzt-helipad': draw(30, 30, (g) => { line(g, 'M13,0A13,13 0 1 1 13,-.01Z', 1.1); line(g, 'M-4.5,-7.5V7.5M4.5,-7.5V7.5M-4.5,0H4.5', 1.9); }),
+  'nzt-soakhole': draw(18, 16, (g) => line(g, 'M0,-7V6M-7,-3L0,6L7,-3', 2, BLUE)),
+  'nzt-shield': draw(42, 42, (g) => {
+    const d = 'M-14,-18.5Q0,-20.5 14,-18.5Q15,-13 19,-9Q18,9 0,18.5Q-18,9 -19,-9Q-15,-13 -14,-18.5Z';
+    fill(g, d, '#ffffff'); line(g, d, 1.7, HIGHWAY);
+  }),
+  'nzt-fall': draw(20, 20, (g) => line(g, 'M-7.5,-2.3H7.5M-7.5,2.3H7.5', 1.9, BLUE)),
+  'nzt-flag': draw(30, 30, (g) => { g.scale(1.35, 1.35); line(g, 'M-1,7L1,-8M4,7A5,2 0 1 1 4,6.99Z', 1.2); fill(g, 'M1,-8L-5,-6L.4,-3Z'); }),
+  'nzt-tuft': draw(20, 24, (g) => line(g, 'M-3.5,-10Q0,-4 .5,3M5.5,-8Q3.5,-3 3.5,3M9,-4Q7.5,0 7,3.5M-6,-3L-2.5,4.5M-4.5,7L9,6M-1,9.5L6,9', 1.7, BLUE)),
+  // Along a line, whose middle is the middle: teeth on the low side.
+  'nzt-cliff': draw(13, 26, (g) => { g.lineCap = 'butt'; line(g, 'M-7,0H7', 1.3); fill(g, 'M-3.6,0Q-.8,1.2 0,11.5Q.8,1.2 3.6,0Z'); }),
+  'nzt-reef': draw(27, 24, (g) => { g.lineJoin = 'miter'; line(g, 'M-13.5,0H13.5M-12,0L-11,-9L-7.5,-8L-8,0M-4.5,0L-5,-11L-1.5,-10L-1,0M2.5,0L3.5,-8L7,-9L6.5,0M10,0L10.5,-10.5', 1.4); }),
+  'nzt-arc': draw(22, 16, (g) => line(g, 'M-4.5,-4A5.5,5.5 0 0 0 5,3', 1.2)),
+  // Over an area.
+  'nzt-scree': draw(72, 72, (g) => scatter(11, 72, (x, y, t) => { if (t < 0.86) disc(g, x, y, 0.9); else line(g, `M${x - 1.8},${y}l1.8,-1.8l1.8,1.8l-1.8,1.8Z`, 0.7); }), true),
+  'nzt-moraine': dots(BLACK, 12, 1.25),
+  'nzt-sand': dots(BLACK, 10, 0.95),
+  'nzt-mud': dots(BLUE, 10, 0.95),
+  'nzt-rows': rows(GREEN),
+  'nzt-floats': rows(BLUE),
+  'nzt-swamp': draw(72, 64, (g) => {
+    for (const [x, y] of [[20, 17], [56, 48]]) line(g, `M${x - 12.5},${y + 4}H${x + 12.5}M${x - 6},${y + 7.3}H${x + 7}M${x - 7},${y + 3}l-1,-6M${x - 2.5},${y + 3}l-1.5,-9M${x + 1.5},${y + 3}v-10M${x + 5.5},${y + 3}l1,-7M${x + 9.5},${y + 3}l1.5,-4`, 1.5, BLUE);
+    line(g, 'M42,8h10M60,17h8M43,25h9M6,36h10M27,42h9M8,53h9M27,60h9M60,30h9', 1.5, BLUE);
+  }, true),
+  'nzt-mangrove': draw(68, 68, (g) => {
+    for (const [x, y] of [[20, 18], [52, 50]]) line(g, `M${x - 9},${y + 4}h5M${x - 3},${y + 7}V${y}a4.5,4.5 0 1 1 7,3.5`, 1.3, GREEN);
+    line(g, 'M42,10h7M10,40h7M28,58h7M56,28h7', 1.3, GREEN);
+  }, true),
+  'nzt-scrub': draw(64, 64, (g) => {
+    g.setLineDash([4.5, 2.6]);
+    for (const [x, y, a] of [[14, 14, 0.4], [46, 20, 2], [20, 47, 4], [52, 51, 5.2]]) { g.lineWidth = 1.2; g.strokeStyle = GREEN; g.beginPath(); g.arc(x, y, 5.6, a, a + 4.4); g.stroke(); }
+  }, true),
+  'nzt-pine': draw(44, 44, (g) => {
+    for (const [x, y] of [[11, 13], [33, 35]]) line(g, `M${x},${y - 8}V${y + 8}` + [[-3, 3.4], [1, 5], [5, 6.4]].map(([d, w]) => `M${x - w},${y + d}L${x},${y + d - w * 0.7}L${x + w},${y + d}`).join(''), 0.9, 'rgba(168,191,94,.8)');
+  }, true),
+});

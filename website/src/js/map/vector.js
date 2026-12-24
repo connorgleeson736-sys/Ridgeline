@@ -30,6 +30,9 @@ function get(z, x, y) {
   return p;
 }
 
+/** A tile's bytes, kept for the map, which wants the same one. */
+export const held = (z, x, y) => get(z, x, y).then((d) => d.slice(0));
+
 /** A tile's bytes for another thread (workers/data.js), as that thread reads
  * them: empty where LINZ has none (204, or 404 outside its tiles). A tile the
  * map holds (or is fetching) is not downloaded again; others are fetched

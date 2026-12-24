@@ -69,12 +69,8 @@ export function finest(g, w, h, room, least = 1) {
  * `allow` (finest): the finest step wanted at each sample; a level is drawn where its own
  * step (100 m counts as 20) is no finer than that. */
 export function trace(g, w, h, allow) {
-  const ends = new Map(); // level → Map(edge → [other edge, other edge])
+  const cuts = new Map(); // level → its pieces, as pairs of the grid edges they join
   const stepOf = (level) => (level % 20 === 0 ? 20 : level % 10 === 0 ? 10 : level % 5 === 0 ? 5 : level % 2 === 0 ? 2 : 1);
-  const link = (net, a, b) => {
-    const p = net.get(a); if (p) p.push(b); else net.set(a, [b]);
-    const q = net.get(b); if (q) q.push(a); else net.set(b, [a]);
-  };
   for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
     const i = y * w + x, a = g[i], b = g[i + 1], c = g[i + w + 1], d = g[i + w];
     const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d);
@@ -84,40 +80,85 @@ export function trace(g, w, h, allow) {
       // Corners at or above the level; an edge is crossed where its ends differ.
       const v = level + CUT, A = a > v, B = b > v, C = c > v, D = d > v;
       const n = 2 * i, top = n, left = n + 1, right = n + 3, bottom = 2 * (i + w);
-      const cut = [];
-      if (A !== B) cut.push(top);
-      if (B !== C) cut.push(right);
-      if (C !== D) cut.push(bottom);
-      if (D !== A) cut.push(left);
-      if (cut.length < 2) continue;
-      let net = ends.get(level);
-      if (!net) ends.set(level, net = new Map());
-      if (cut.length === 2) link(net, cut[0], cut[1]);
-      else if (((a + b + c + d) / 4 > v) === A) { link(net, top, right); link(net, bottom, left); } else { link(net, top, left); link(net, right, bottom); }
+      const T = A !== B, R = B !== C, M = C !== D, L = D !== A;
+      if (!T && !R && !M && !L) continue;
+      let net = cuts.get(level);
+      if (!net) cuts.set(level, net = []);
+      if (T && R && M && L) { if (((a + b + c + d) / 4 > v) === A) net.push(top, right, bottom, left); else net.push(top, left, right, bottom); }
+      else if (T) net.push(top, R ? right : M ? bottom : left);
+      else if (R) net.push(right, M ? bottom : left);
+      else net.push(bottom, left);
     }
   }
   const out = [];
-  for (const [level, net] of ends) {
+  // The one or two edges each edge is joined to on the level in hand (0: none; edges count from 1 here).
+  const one = new Int32Array(2 * w * h), two = new Int32Array(2 * w * h), seen = new Uint8Array(2 * w * h);
+  for (const [level, net] of cuts) {
+    for (let k = 0; k < net.length; k += 2) {
+      const p = net[k], q = net[k + 1];
+      if (one[p]) two[p] = q + 1; else one[p] = q + 1;
+      if (one[q]) two[q] = p + 1; else one[q] = p + 1;
+    }
     const at = (e, to) => {
       const i = e >> 1, x = i % w, y = (i - x) / w, p = g[i], q = e & 1 ? g[i + w] : g[i + 1], t = q === p ? 0.5 : (level + CUT - p) / (q - p);
       to.push(e & 1 ? x : x + t, e & 1 ? y + t : y);
     };
-    const seen = new Set();
     const walk = (from) => {
       const points = [];
       let e = from, closed = false;
       for (;;) {
-        seen.add(e); at(e, points);
-        const next = net.get(e).find((v) => !seen.has(v));
-        if (next === undefined) { closed = points.length > 4 && net.get(from).length === 2 && net.get(e).includes(from); break; }
-        e = next;
+        seen[e] = 1; at(e, points);
+        if (one[e] && !seen[one[e] - 1]) e = one[e] - 1;
+        else if (two[e] && !seen[two[e] - 1]) e = two[e] - 1;
+        else { closed = points.length > 4 && two[from] > 0 && (one[e] === from + 1 || two[e] === from + 1); break; }
       }
       if (points.length > 2) out.push({ level, step: stepOf(level), closed, points: Float32Array.from(points) });
     };
-    for (const [e, to] of net) if (to.length === 1 && !seen.has(e)) walk(e);
-    for (const e of net.keys()) if (!seen.has(e)) walk(e);
+    for (const e of net) if (!two[e] && !seen[e]) walk(e);
+    for (const e of net) if (!seen[e]) walk(e);
+    for (const e of net) one[e] = two[e] = seen[e] = 0;
   }
   return out;
+}
+
+/** A line as Topo50 draws them: straight pieces with corners, never more than `far` from the
+ * true one. It keeps a corner where it crosses the lines x or y = `from` and `to` (a tile's
+ * edges), so the pieces drawn by two tiles meet. */
+export function corners(p, far, from, to) {
+  const q = [], fixed = [];
+  const n = p.length / 2;
+  for (let i = 0; i < n; i++) {
+    const x = p[2 * i], y = p[2 * i + 1];
+    if (i) {
+      const u = p[2 * i - 2], v = p[2 * i - 1], cuts = [];
+      for (const e of [from, to]) {
+        if ((u < e) !== (x < e)) cuts.push((e - u) / (x - u));
+        if ((v < e) !== (y < e)) cuts.push((e - v) / (y - v));
+      }
+      for (const t of cuts.sort((a, b) => a - b)) { fixed.push(q.length / 2); q.push(u + (x - u) * t, v + (y - v) * t); }
+    }
+    q.push(x, y);
+  }
+  const m = q.length / 2, keep = new Uint8Array(m);
+  keep[0] = keep[m - 1] = 1;
+  for (const i of fixed) keep[i] = 1;
+  // A closed line has no ends of its own: its farthest point from the first is one too.
+  if (!fixed.length && Math.hypot(q[2 * m - 2] - q[0], q[2 * m - 1] - q[1]) < 3) {
+    let best = 0, b = m >> 1;
+    for (let i = 1; i < m - 1; i++) { const d = Math.hypot(q[2 * i] - q[0], q[2 * i + 1] - q[1]); if (d > best) { best = d; b = i; } }
+    keep[b] = 1;
+  }
+  const spans = [];
+  for (let i = 1, a = 0; i < m; i++) if (keep[i]) { spans.push([a, i]); a = i; }
+  while (spans.length) {
+    const [a, b] = spans.pop(), ax = q[2 * a], ay = q[2 * a + 1], dx = q[2 * b] - ax, dy = q[2 * b + 1] - ay, len = Math.hypot(dx, dy) || 1;
+    let worst = far, at = -1;
+    for (let i = a + 1; i < b; i++) { const d = Math.abs(dx * (q[2 * i + 1] - ay) - dy * (q[2 * i] - ax)) / len; if (d > worst) { worst = d; at = i; } }
+    if (at > 0) { keep[at] = 1; spans.push([a, at], [at, b]); }
+  }
+  const out = [];
+  for (let i = 0; i < m; i++) if (keep[i]) out.push(q[2 * i], q[2 * i + 1]);
+  return Float32Array.from(out);
 }
 
 export function lengthOf(p) {

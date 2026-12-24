@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { blur, finest, settle, shading, trace, Cover } from '../src/js/core/contours.js';
+import { blur, finest, settle, shading, trace, Cover, corners } from '../src/js/core/contours.js';
 
 const N = 80;
 const grid = (f) => Float32Array.from({ length: N * N }, (_, i) => f(i % N, Math.floor(i / N)));
@@ -83,4 +83,18 @@ test('the drawn map: its parts are there and in order', () => {
   }
   const names = JSON.parse(readFileSync(new URL('../data/topo-names.json', import.meta.url)));
   for (const n of ['Red Crater', 'South Crater', 'Mt Ollivier']) assert.ok(names.some((r) => r[2] === n), n);
+});
+
+test('corners: straight pieces, close to the line, meeting at a tile edge', () => {
+  const p = []; for (let i = 0; i <= 200; i++) p.push(i, 50 + 20 * Math.sin(i / 12));
+  const left = corners(Float32Array.from(p.slice(0, 260)), 1, -50, 100), right = corners(Float32Array.from(p.slice(140)), 1, 100, 250);
+  assert.ok(left.length < 60 && left.length > 8);
+  const at = (q) => { for (let i = 0; i < q.length; i += 2) if (q[i] === 100) return q[i + 1]; return NaN; };
+  assert.ok(Math.abs(at(left) - at(right)) < 1e-4);
+  for (let i = 0; i < p.length; i += 2) {
+    if (p[i] > 100) break;
+    let near = 99;
+    for (let k = 2; k < left.length; k += 2) { const [a, b, c, d] = left.slice(k - 2, k + 2), t = Math.max(0, Math.min(1, ((p[i] - a) * (c - a) + (p[i + 1] - b) * (d - b)) / ((c - a) ** 2 + (d - b) ** 2))); near = Math.min(near, Math.hypot(a + t * (c - a) - p[i], b + t * (d - b) - p[i + 1])); }
+    assert.ok(near <= 1.001);
+  }
 });

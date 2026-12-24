@@ -21,13 +21,30 @@ START = 14  # the map zoom it takes over from the Topo50 picture (style.js FINE_
 
 # Topo50's inks, read off LINZ's picture of it.
 BLACK, WATER, WATER_FILL, ORANGE, HIGHWAY = '#232220', '#0a86c2', '#cfe7f5', '#f0931e', '#eb632a'
+GREEN = '#a8bf5e'
 GROUND, BUSH, SCRUB, PINE, TOWN = '#eceeeb', '#c9d8ac', '#dbe6c6', '#d9e5c0', '#babcb7'
 # Its lettering: Helvetica for water, coast, tracks and roads; narrow for huts, hills and heights.
 WIDE, WIDE_ITALIC, NARROW, NARROW_ITALIC, NARROW_BOLD = 'Arimo', 'Arimo Italic', 'Archivo Narrow', 'Archivo Narrow Italic', 'Archivo Narrow Bold'
 
-DROP = re.compile(r'^(Background|hillshade|Contours|Parcels|Building3D|Housenumber|Buildings-(Shadow|Outline)|Poi-Tank-Pt-Background|'
+DROP = re.compile(r'^(Background|hillshade|Contours|Parcels|Poi-Mine-Quarry-Poly|Poi-Storage-Tank-(Empty|Water)|Landcover-(GolfCourse$|Orchard-Fill|Vineyard-Fill|Swamp-Fill|Sand$|Shingle-pattern|Swamp-sparse-half|Scree-poly-half|Moraine-poly-half)|Landuse-(Landfill$|Mangrove$|Mangrove-poly-sparse-half|GravelPit-(shade|poly-half)|Cemetery-poly|MarineFarm-half)|Poi-(RifleRange-Fill|Showground$|Grave-Pt)|Aeroway-Aerodrome$|Building3D|Housenumber|Buildings-(Shadow|Outline)|Poi-Tank-Pt-Background|'
                   r'Place-(?!Label-(Suburb|Locality|Town|City-14))|Transport-Roads-9|Vegetation-Exotic-Random-Dense(-Quarter)?$|Poi-Railway-Symbol|Landcover-Rock-Pt|Landcover-GolfCourse-Symbol|Landcover-Tree-Pt|Landuse-Mangrove-Symbol|Landuse-Boom|Landcover-Shingle-poly-quarter|Waterway-Waterfall-Pt|Poi-Tank-Pt|Landcover-Rock-Ln|'
                   r'Height-Point|Poi-GeoBore|Fence-Posts|Landcover-Shingle-pattern-shade|.*-Shadow$|All-River-Names|Poi-Slipway)')
+
+# Topo50's own marks (topo-marks.js), over areas and along lines, and at points.
+PATTERN = {'Landcover-Scree-poly': 'scree', 'Landcover-Shingle-poly': 'scree', 'Landuse-GravelPit-poly': 'scree', 'Landuse-PumicePit': 'scree', 'Landcover-Moraine-poly': 'scree',
+           'Landcover-Moraine-Wall-pattern': 'moraine', 'Landcover-Sand-land-pattern-half': 'sand', 'Vegetation-Exotic-Random-Dense-Half': 'pine', 'Vegetation-Scatteredscrub': 'scrub',
+           'Landcover-Swamp-sparse': 'swamp', 'Landuse-Mangrove-poly-sparse': 'mangrove', 'Landuse-MarineFarm': 'floats',
+           'Landcover-Cliff-Ln': 'cliff', 'Landcover-Cutting-Ln': 'cliff', 'Landcover-Slip-Ln': 'cliff', 'Poi-Dredge-Tailing': 'arc'}
+MARK = {'Poi-Beacon': 'beacon', 'Poi-Beacon-Lighthouse': 'lighthouse', 'Poi-Bivouac-Rock': 'cave', 'Poi-Bivouac': 'hut', 'Poi-Hut-Label': 'hut', 'Poi-Cave-Pt': 'cave', 'Poi-Cemetery-Pt': 'cross',
+        'Landuse-Grave-Pt': 'cross', 'Poi-Chimney': 'tank', 'Poi-Radar-Dome': 'tank', 'Poi-Floodgate': 'floodgate', 'Poi-GasValve': 'mast', 'Poi-Mast-Label-Triangle': 'mast', 'Poi-Gate': 'gate',
+        'Poi-Historic-Site': 'star', 'Poi-Mine-Pt': 'mine', 'Poi-Monument': 'monument', 'Poi-Pa': 'pa', 'Poi-Pylon': 'square', 'Poi-Redoubt': 'redoubt', 'Poi-Soakhole': 'soakhole',
+        'Poi-Stockyard': 'stockyard', 'Poi-Trig-Symbol': 'trig', 'Poi-Windmill': 'windmill', 'Poi-Wreck': 'wreck', 'Landuse-Tower': 'tower', 'Landcover-Fumarole': 'hot', 'Water-Spring-Hot': 'hot',
+        'Water-Spring-Cold': 'cold', 'Landcover_RockOutcrop': 'outcrop', 'Landcover-Swamp-pt': 'tuft', 'Aeroway-Helipads': 'helipad', 'All-Highway-Labels-three': 'shield', 'All-Highway-Labels-standard': 'shield',
+        # Named, with no mark.
+        'Poi-Quarry-Poly-NoName': '', 'Poi-Quarry-Poly-Name': '', 'Poi-RifleRange-Label': '', 'Poi-Showground-Symbol': '', 'Landuse-Landfill-Symbol': '', 'Aeroway-Aerodrome-Label': '', 'Orchard-Label': '', 'Vineyard-Label': ''}
+SAYS = {'Poi-Quarry-Poly-NoName': 'Quarry', 'Poi-Quarry-Poly-Name': '{name}', 'Poi-RifleRange-Label': 'Rifle range', 'Poi-Showground-Symbol': 'Showgrounds', 'Landuse-Landfill-Symbol': 'Landfill',
+        'Landuse-GravelPit-Label': 'Gravel pit', 'Poi-Floodgate': 'FG', 'Poi-Cemetery-Pt': '', 'Poi-Cave-Pt': '', 'Orchard-Label': '', 'Vineyard-Label': '', 'Poi-Mine-Pt': '', 'Landcover-Fumarole': '',
+        'Water-Spring-Cold': '', 'Water-Spring-Hot': '', 'Landuse-MarineFarm-Label': '', 'Poi-FishFarm-Label': ''}
 
 def at(stops):  # straight lines between zooms
     return ['interpolate', ['linear'], ['zoom'], *[v for s in stops for v in s]]
@@ -40,39 +57,48 @@ def layer(l):
     out['minzoom'] = max(START, l.get('minzoom', 0))
     if l.get('maxzoom', 24) <= 16 and i.startswith('Place-'): out.pop('maxzoom', None)
     if 'Residential' in i: out.pop('maxzoom', None)
-    fill = {'Coastline2': GROUND, 'Vegetation-Native': BUSH, 'Vegetation-Exotic': PINE, 'Vegetation-Scrub': SCRUB, 'Vegetation-Scatteredscrub': SCRUB,
+    fill = {'Coastline2': GROUND, 'Vegetation-Native': BUSH, 'Vegetation-Exotic': PINE, 'Vegetation-Scrub': SCRUB, 'Aeroway-Runway-Sealed': '#ffffff', 'Poi-Storage-Tank-Fuel': BLACK,
             'Landuse-Residential': TOWN, 'Buildings': BLACK, 'Water-Lake': WATER_FILL, 'Water-Lagoon': WATER_FILL, 'Water-River-Poly': WATER_FILL,
-            'Water-Canal-Poly': WATER_FILL, 'Landuse-Pond': WATER_FILL, 'Landcover-Ice': '#fafcfc', 'Landcover-Swamp-Fill': '#dfecee', 'Landcover-Sand': '#dcebf2', 'Landcover-GolfCourse': SCRUB, 'Poi-SportsField': SCRUB}
+            'Water-Canal-Poly': WATER_FILL, 'Landuse-Pond': WATER_FILL, 'Landcover-Ice': '#fafcfc', 'Poi-SportsField': SCRUB}
     if i in fill:
         p['fill-color'] = fill[i]; p.pop('fill-opacity', None); p.pop('fill-outline-color', None)
-    if i in ('Vegetation-Native', 'Vegetation-Exotic', 'Vegetation-Scrub'): p['fill-outline-color'] = '#a9c077'
-    own = {'Landcover-Scree-poly': 'scree', 'Landcover-Scree-poly-half': 'scree', 'Landcover-Shingle-poly': 'scree', 'Landuse-GravelPit-poly': 'scree', 'Landuse-GravelPit-poly-half': 'scree', 'Landcover-Moraine-poly': 'scree', 'Landcover-Moraine-poly-half': 'scree', 'Landcover-Moraine-Wall-pattern': 'scree', 'Landcover-Sand-land-pattern-half': 'sand', 'Vegetation-Exotic-Random-Dense-Half': 'pine'}
-    if 'fill-pattern' in p: p['fill-opacity'] = 1 if i in own else 0.75
-    if i == 'Vegetation-Exotic-Random-Dense-Half': out.pop('maxzoom', None)
-    if i == 'Landcover-Shingle-poly': out['minzoom'] = START
+    if i in ('Vegetation-Native', 'Vegetation-Exotic', 'Vegetation-Scrub'): p['fill-outline-color'] = GREEN
+    if i in PATTERN:
+        p.clear(); p[f'{"line" if kind == "line" else "fill"}-pattern'] = f'nzt-{PATTERN[i]}'
+        if kind == 'line': p['line-width'] = {'reef': 24, 'arc': 16}.get(PATTERN[i], 26 if 'Slip' not in i else 18)
+        out['type'] = 'line' if kind == 'line' else 'fill'
+        out['minzoom'] = START; out.pop('maxzoom', None)
+    elif 'fill-pattern' in p: p['fill-opacity'] = .75
     if kind == 'line' and 'line-pattern' not in p:
         w = None
         if i.startswith('Transport'):
             wide = 'Casing' in i or 'Bridge-VT' in i
             lanes = '1' if re.search(r'-1|UnMetalled$', i) and '2UnM' not in i else '2'
-            base = {'1': 4.4, '2': 6.4}[lanes] + (.8 if 'HWY' in i else 0)
-            if 'HWY' in i and lanes == '2' and not re.search(r'-2HWY', i): base = 9.5
+            base = {'1': 6.3, '2': 9.8}[lanes] + (.8 if 'HWY' in i else 0)
+            if 'HWY' in i and lanes == '2' and not re.search(r'-2HWY', i): base = 11.5
             if 'Track' not in i and 'Rail' not in i and 'Cable' not in i and 'Ski' not in i and 'Ferry' not in i and 'Bridge-Foot' not in i and 'Tunnel' not in i:
-                extra = 2.2 if 'Casing' in i else 5.2 if wide else 0
-                w = at([(z, round(base * k + extra * (1 if z < 15 else 1.2), 2)) for z, k in ((14, .95), (16, 1.35), (19, 2.6))])
+                extra = 2.7 if 'Casing' in i else 6.2 if wide else 0
+                w = at([(z, round(base * k + extra * (1 if z < 15 else 1.2), 2)) for z, k in ((14, .95), (16, 1.15), (19, 2))])
                 y['line-cap'] = 'butt' if 'Bridge' in i or 'line-dasharray' in p else 'round'; y['line-join'] = 'round'
                 p['line-color'] = BLACK if wide else HIGHWAY if 'HWY' in i else '#ffffff' if re.search('White|UnMetalled', i) else ORANGE
             else:
                 p['line-color'] = BLACK
                 if 'Track' in i:
-                    w = at([(14, 2.3), (16, 2.8), (19, 3.8)]); p['line-dasharray'] = [5.5, 1.7] if 'Vehicle' in i else [3, 1.5]
+                    w = at([(14, 2.8), (16, 3.2), (19, 4)]); p['line-dasharray'] = [5.5, 1.7] if 'Vehicle' in i else [3, 1.5]
                     y['line-join'] = 'round'
-            if 'Rail' in i: w = at([(14, 1.8 if 'Siding' in i else 3.2), (19, 5)])
+            if 'Rail' in i: w = 3 if 'Siding' in i else 7 if 'Multiple' in i else 5
             p.pop('line-blur', None); p.pop('line-opacity', None)
         elif re.match(r'(Waterway-(River|Canal|Drain|WaterRace|Rapid$)|Water-Polys|Coastline)', i):
             p['line-color'] = WATER; p.pop('line-opacity', None)
             if i != 'Waterway-Rapid': w = at([(14, 2), (16, 2.3), (19, 3)])
         elif 'Vegetation' not in i and 'Breakwater' not in i: p['line-color'] = BLACK
+        if i == 'Vegetation-Ln': p['line-color'] = GREEN; w = 5
+        if i in ('Water-Reef', 'Water-Shoal-ln', 'Landcover-Swamp-Ln'): p.update({'line-color': WATER, 'line-dasharray': [5, 3]}); w = 1.3
+        if i in ('Poi-Mine-Quarry-Outline', 'Poi-RifleRange-Outline'): p['line-dasharray'] = [7, 3.5]; w = 1.3
+        if i == 'Aeroway-Runway-Sealed-Ln': w = 1.4
+        if i == 'Landcover-Stopbank': p['line-dasharray'] = [.1, .5]; w = 14
+        if i in ('Poi-Racetrack', 'Poi-Raceway'): w = 1.4
+        if i == 'Landuse-Breakwater': p['line-color'] = BLACK; w = 4
         if i == 'Fence-Ln' or 'Powerline' in i or 'Telephone' in i: w = .9; p.pop('line-blur', None)
         if w: p['line-width'] = w
     if kind == 'symbol' and 'text-field' in y:
@@ -80,13 +106,13 @@ def layer(l):
         place = i.startswith('Place-Label')
         town = 'Town' in i or 'City' in i
         height = 'Elevation' in i or 'Trig' in i
-        y['text-font'] = [WIDE_ITALIC if water else NARROW_ITALIC if height else NARROW_BOLD if town else WIDE if re.search('Road|Track', i) else NARROW]
+        y['text-font'] = [WIDE_ITALIC if water else NARROW_ITALIC if height else NARROW_BOLD if town or 'Highway' in i else WIDE if re.search('Road|Track', i) else NARROW]
         y['text-size'] = 26 if town else 20 if place else 12.5 if 'Road-Labels' in i else 14.5 if 'Track' in i else 16
         p.update({'text-color': WATER if water else BLACK, 'text-opacity': 1})
         for k in [k for k in p if k.startswith('text-halo')]: p.pop(k)
         if town: p.update({'text-halo-color': GROUND, 'text-halo-width': 1.6}); y.update({'text-anchor': 'bottom-left', 'text-offset': [.6, -.5]})
         elif place or i == 'All-Road-Labels': p.update({'text-halo-color': 'rgba(236,238,235,.8)', 'text-halo-width': 1.1})  # they cross black buildings
-        if 'Highway' in i: p['text-color'] = '#ffffff'; y['text-size'] = 13
+        if 'Highway' in i: y['text-size'] = 19; p['text-color'] = HIGHWAY
         if 'Track-Labels' in i:
             # Along the track, as printed, without LINZ's walker symbol.
             for k in [k for k in y if k.startswith('icon')]: y.pop(k)
@@ -102,13 +128,24 @@ def layer(l):
         if 'Waterfall' in i: y['text-field'] = '{name}'
         if 'Trig' in i and 'icon-image' in y: p['icon-opacity'] = 1; y['icon-size'] = 1
         if place: y.update({'text-letter-spacing': .02, 'text-max-width': 12})
-    if 'icon-image' in y:
+    if i in SAYS: y['text-field'] = SAYS[i]
+    if i in MARK:
+        for k in [k for k in y if k.startswith('icon')]: y.pop(k)
+        for k in [k for k in p if k.startswith('icon')]: p.pop(k)
+        if MARK[i]:
+            y.update({'icon-image': f'nzt-{MARK[i]}', 'icon-rotation-alignment': 'viewport'})
+            if 'shield' in MARK[i]: y.update({'text-rotation-alignment': 'viewport', 'text-max-width': 1.2, 'text-line-height': .85, 'symbol-spacing': 400})
+            else:
+                y['icon-allow-overlap'] = True
+                if y.get('text-field'):
+                    y.update({'text-optional': True, 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': 1.05})
+                    y.pop('text-offset', None); y.pop('text-anchor', None)
+    elif 'icon-image' in y:
         v = y['icon-image']
         pre = lambda s: s if s.startswith('nzt:') or not s else f'nzt:{s}'
         y['icon-image'] = pre(v) if isinstance(v, str) else {**v, 'stops': [[z, pre(s)] for z, s in v['stops']]}
     for k in ('fill-pattern', 'line-pattern'):
-        if k in p and i in own: p[k] = f'nzt-{own[i]}'
-        elif k in p: p[k] = f'nzt:{p[k]}' if isinstance(p[k], str) else {**p[k], 'stops': [[z, f'nzt:{s}'] for z, s in p[k]['stops']]}
+        if k in p and i not in PATTERN: p[k] = f'nzt:{p[k]}' if isinstance(p[k], str) else {**p[k], 'stops': [[z, f'nzt:{s}'] for z, s in p[k]['stops']]}
     return out
 
 style = json.loads(read(f'{BASE}/styles/topographic-v2.json?api={os.environ["LINZ_API_KEY"]}'))
@@ -129,7 +166,15 @@ over = [l for l in over if l['id'] not in under]
 bridge = next(l for l in over if l['id'] == 'nzt-Transport-Bridge-VT'); over.remove(bridge)
 over.insert(next(i for i, l in enumerate(over) if l['id'].startswith('nzt-Transport-1Casing')), bridge)
 last = max(i for i, l in enumerate(over) if l['type'] == 'fill' and l['source-layer'] == 'water_polygons') + 1
-layers = first + [buildings, town] + over[:last] + [OUTLINE] + over[last:]
+# A small building is a square on the print, whatever its shape; close in, where it is as big as that, itself.
+houses = {'id': 'nzt-houses', 'type': 'symbol', 'source-layer': 'buildings', 'minzoom': START, 'maxzoom': 16.5, 'filter': ['==', 'kind', 'building'], 'layout': {'icon-image': 'nzt-house', 'icon-allow-overlap': True, 'icon-ignore-placement': True, 'icon-padding': 0}}
+land = lambda i, kind, ty, paint: {'id': f'nzt-{i}', 'type': ty, 'source-layer': 'land', 'minzoom': START, 'filter': ['==', 'kind', kind], 'paint': paint}
+first += [land('mud', 'mud', 'fill', {'fill-pattern': 'nzt-mud'}), land('orchards', 'orchard', 'fill', {'fill-pattern': 'nzt-rows'}), land('vineyards', 'vineyard', 'fill', {'fill-pattern': 'nzt-rows'}),
+          land('mangrove-edge', 'mangrove', 'line', {'line-color': GREEN, 'line-width': 1.3, 'line-dasharray': [6, 3]}),
+          *({**land(f'{i}-edge', '', 'line', {'line-color': GREEN, 'line-width': 1.2}), 'filter': next(l for l in first if l['id'] == f'nzt-Vegetation-{i}')['filter']} for i in ('Native', 'Exotic', 'Scrub')),
+          *(land(f'{k}-edge', k, 'line', {'line-color': BLACK, 'line-width': 1.2, 'line-dasharray': [6, 3]}) for k in ('cemetery', 'landfill'))]
+under |= {houses['id']} | {l['id'] for l in first}
+layers = first + [buildings, houses, town] + over[:last] + [OUTLINE] + over[last:]
 dot = lambda i, layer, filt, radius, colour, stroke=0: {'id': f'nzt-{i}', 'type': 'circle', 'source-layer': layer, 'minzoom': START, 'filter': filt,
     'paint': {'circle-radius': at([(14, radius), (18, radius * 1.6)]), 'circle-color': colour, 'circle-stroke-width': stroke, 'circle-stroke-color': BLACK}}
 USES = {'camp': 'Camp', 'fire lookout': 'Fire lookout', 'hospital': 'Hosp', 'school': 'Sch', 'substation': 'Substn', 'marae': 'Marae', 'mill': 'Mill', 'water treatment plant': 'Water treatment plant', 'church': 'Ch'}
@@ -139,10 +184,12 @@ layers += [
      'layout': {'symbol-placement': 'line', 'symbol-spacing': 100, 'icon-image': mark, 'icon-allow-overlap': True, 'icon-ignore-placement': True}} for ty, mark in (('pole', 'nzt-ring'), ('pylon', 'nzt-square'))),
     {'id': 'nzt-golf', 'type': 'symbol', 'source-layer': 'land', 'minzoom': START, 'filter': ['==', 'kind', 'golf_course'], 'layout': {'icon-image': 'nzt-flag', 'icon-allow-overlap': True}},
     {'id': 'nzt-falls', 'type': 'symbol', 'source-layer': 'pois', 'minzoom': START, 'filter': ['==', 'waterway', 'waterfall'],
-     'layout': text(WIDE_ITALIC, 16, **{'icon-image': 'nzt-fall', 'icon-allow-overlap': True, 'text-field': '{name}', 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': .8, 'text-max-width': 7, 'text-optional': True}), 'paint': {'text-color': WATER}},
-    dot('rocks', 'pois', ['==', 'natural', 'rock'], 2.2, BLACK),
+     'layout': text(WIDE_ITALIC, 16, **{'icon-image': 'nzt-fall', 'icon-rotate': ['*', 57.3, ['coalesce', ['get', 'direction'], 0]], 'icon-allow-overlap': True, 'text-field': '{name}', 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': .8, 'text-max-width': 7, 'text-optional': True}), 'paint': {'text-color': WATER}},
+    *({'id': f'nzt-{i}', 'type': 'symbol', 'source-layer': 'pois', 'minzoom': START, 'filter': f, 'layout': {'icon-image': f'nzt-{mark}', 'icon-allow-overlap': True}} for i, f, mark in (
+        ('rocks', ['all', ['==', 'natural', 'rock'], ['!has', 'geological']], 'rock'),
+        ('tanks', ['all', ['==', 'building', 'storage_tank'], ['==', 'store_item', 'fuel']], 'tank'),
+        ('tanks-open', ['all', ['==', 'building', 'storage_tank'], ['!=', 'store_item', 'fuel']], 'tank-open'))),
     dot('stations', 'public_transport', ['==', 'kind', 'station'], 6, HIGHWAY, 1.6),
-    dot('tanks', 'pois', ['==', 'building', 'storage_tank'], 3.4, GROUND, 1.1),
     {'id': 'nzt-heights', 'type': 'symbol', 'source-layer': 'contours', 'minzoom': START, 'filter': ['==', 'kind', 'peak'],
      'layout': text(NARROW_ITALIC, 17, **{'icon-image': 'nzt-dot', 'icon-allow-overlap': True, 'text-field': '{elevation}', 'text-variable-anchor': ['bottom-left', 'bottom-right', 'top-left', 'top-right'], 'text-radial-offset': .3, 'text-optional': True}),
      'paint': {'text-color': BLACK}}]
@@ -158,6 +205,10 @@ layers += [names('', of(0, 0), WIDE_ITALIC, 16, BLACK), names('-hills', of(1, 0)
            names('-ranges', of(2, 0), WIDE_ITALIC, 18, BLACK, **{'text-field': ['upcase', ['get', 'n']], 'text-letter-spacing': .3, 'text-max-width': 12})]
 # The sea, hiding the picture below; and the land fetched a zoom early, so it is there at the change.
 sea = {'id': 'nzt-sea', 'type': 'background', 'minzoom': START, 'paint': {'background-color': WATER_FILL}}
+embankment = next(l for l in layers if l['id'] == 'nzt-Landcover-Embankment')
+embankment['paint'] = {'line-color': BLACK, 'line-width': 25, 'line-dasharray': [.055, .4]}
+i = next(i for i, l in enumerate(layers) if l['id'] == 'nzt-Transport-Railway-Multiple')
+layers.insert(i + 1, {**layers[i], 'id': 'nzt-rail-white', 'layout': {}, 'paint': {'line-color': '#ffffff', 'line-width': 2.4, 'line-dasharray': [5, .9]}})
 ahead = {'id': 'nzt-ahead', 'type': 'fill', 'source-layer': 'boundaries', 'minzoom': START - 0.6, 'maxzoom': START, 'paint': {'fill-opacity': 0}}
 reefs = {'id': 'nzt-reefs', 'type': 'line', 'source-layer': 'land', 'minzoom': START, 'filter': ['==', 'kind', 'bare_rock'], 'paint': {'line-pattern': 'nzt-reef', 'line-width': 24}}  # its land half under the land
 town = [l for l in layers if re.match('nzt-Place-Label-(Town|City)', l['id'])]  # kept before any other name

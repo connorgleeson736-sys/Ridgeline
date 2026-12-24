@@ -3,7 +3,7 @@
 // ground leaves room (core/contours.js). Clear tiles, laid over the land's colours and under
 // its water, tracks and names (map/topo-fine.js). Where the land is not surveyed
 // (data/lidar-cover.bin.gz) the contours are the 20 m ones alone.
-import { INK, ICE_INK, blur, settle, finest, shading, trace, lengthOf, Cover } from '../core/contours.js';
+import { INK, ICE_INK, blur, settle, finest, shading, trace, lengthOf, corners, Cover } from '../core/contours.js';
 import { decode } from '../core/mvt.js';
 import { lonToX, latToY } from '../core/geo.js';
 
@@ -42,9 +42,9 @@ const heights = memo(60, async (z, x, y) => {
   for (let i = 0, j = 0; i < h.length; i++, j += 4) h[i] = -10000 + (d[j] * 65536 + d[j + 1] * 256 + d[j + 2]) * 0.1;
   return h;
 });
-/** The heights under a tile and PAD samples round it: { g, size, per: output pixels per sample }. */
+/** The heights (from LINZ's tiles of the same zoom: a sample to two pixels) under a tile and PAD samples round it: { g, size, per: output pixels per sample }. */
 async function ground(z, x, y) {
-  const ez = Math.min(FINEST, z + 1), k = 2 ** (z - ez), samples = HEIGHT * 2 ** (ez - z);
+  const ez = Math.min(FINEST, z), k = 2 ** (z - ez), samples = HEIGHT * 2 ** (ez - z);
   const size = samples + 2 * PAD, g = new Float32Array(size * size);
   const left = x / k * HEIGHT - PAD, top = y / k * HEIGHT - PAD;
   const x0 = Math.floor(left / HEIGHT), x1 = Math.floor((left + size - 1) / HEIGHT), y0 = Math.floor(top / HEIGHT), y1 = Math.floor((top + size - 1) / HEIGHT);
@@ -61,13 +61,11 @@ async function ground(z, x, y) {
   return { g, size, per: OUT / samples, ez };
 }
 
-/** A line, rounded through the middles of its parts, in output pixels. */
+/** A line's straight pieces, in output pixels. */
 function lineTo(g, p, at, closed) {
-  const n = p.length / 2;
   g.moveTo(at(p[0]), at(p[1]));
-  for (let i = 1; i < n - 1; i++) g.quadraticCurveTo(at(p[2 * i]), at(p[2 * i + 1]), at((p[2 * i] + p[2 * i + 2]) / 2), at((p[2 * i + 1] + p[2 * i + 3]) / 2));
-  g.lineTo(at(p[2 * n - 2]), at(p[2 * n - 1]));
-  if (closed) g.lineTo(at(p[0]), at(p[1]));
+  for (let i = 2; i < p.length; i += 2) g.lineTo(at(p[i]), at(p[i + 1]));
+  if (closed) g.closePath();
 }
 
 /** Heights along the lines, as on the print: in the ink, the line broken for them. */
@@ -143,9 +141,11 @@ async function draw({ z, x, y, density, land }, signal) {
       const long = lengthOf(l.points) * per / density;
       return long > (l.step === 20 ? 14 : l.closed ? 34 : l.step < 5 ? 60 : 28);
     });
+    // With Topo50's corners.
+    const drawn = traced.map((l) => ({ ...l, points: corners(l.points, 1.15 * density / per, PAD - 0.5, size - PAD - 0.5) }));
     g.save();
     if (clip) { g.beginPath(); clip(g); g.clip(); }
-    g.strokeStyle = g.fillStyle = INK; g.lineJoin = 'round'; g.lineCap = 'butt';
+    g.strokeStyle = g.fillStyle = INK; g.lineJoin = 'bevel'; g.lineCap = 'butt';
     const every = zoom < 14.75 ? 100 : zoom < 15.75 ? 20 : 10;
     const sizeOf = (level) => Math.round(density * (level % 100 ? 10.5 : 14.5));
     const written = labels([...traced].sort((a, b) => (b.level % 100 === 0) - (a.level % 100 === 0) || b.step - a.step), at, every, sizeOf, inside, density);
@@ -159,10 +159,10 @@ async function draw({ z, x, y, density, land }, signal) {
       }
       g.clip('evenodd');
     }
-    const minor = density * (zoom < 14.75 ? 1.3 : 1.4) * (density < 1.5 ? 1.25 : 1); // thin lines pale on plain screens
-    for (const [test, width] of [[(l) => l.step < 5, 0.45], [(l) => l.step === 5, 0.62], [(l) => l.step === 10, 0.72], [(l) => l.step === 20 && l.level % 100 !== 0, 1], [(l) => l.level % 100 === 0, 2]]) {
+    const minor = density * (zoom < 14.75 ? 1.6 : 1.55) * (density < 1.5 ? 1.25 : 1); // thin lines pale on plain screens
+    for (const [test, width] of [[(l) => l.step < 5, 0.45], [(l) => l.step === 5, 0.62], [(l) => l.step === 10, 0.72], [(l) => l.step === 20 && l.level % 100 !== 0, 1], [(l) => l.level % 100 === 0, 1.85]]) {
       g.beginPath();
-      for (const l of traced) if (test(l)) lineTo(g, l.points, at, l.closed);
+      for (const l of drawn) if (test(l)) lineTo(g, l.points, at, l.closed);
       g.lineWidth = width * minor; g.stroke();
     }
     if (written.length) g.restore();
@@ -193,6 +193,8 @@ let ready = null;
 const running = new Map();
 onmessage = async ({ data: m }) => {
   if (m.type === 'cancel') { running.get(m.target)?.abort(); return; }
+  if (m.type === 'warm') { ready ||= start(m).catch(() => { ready = null; }); return; }
+  if (m.type === 'heights') { urls ||= m.urls; ground(m.z, m.x, m.y).catch(() => {}); postMessage({ id: m.id }); return; }
   const control = new AbortController();
   running.set(m.id, control);
   try {

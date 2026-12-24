@@ -97,6 +97,8 @@ and 1 m closer in. `data/lidar-cover.bin.gz` (`tools/lidar-cover.py`) says where
 elsewhere the 20 m lines alone. Contours are blue on ice. Lettering: Arimo and Archivo Narrow (OFL,
 `src/fonts`). Marks LINZ's symbols lack (scree, pylons, reefs) are drawn in `topo-fine.js`.
 
+Its marks (`src/js/map/topo-marks.js`) are copies of the ones printed on Topo50, at their printed size, and its contours keep Topo50's corners (`corners` in `core/contours.js`). LINZ's data has no single trees, so the print's green dots are missing.
+
 ## Games (`/play/`, prototypes)
 
 Games on the real map. Not linked from the site and `noindex`, but a deploy publishes the
