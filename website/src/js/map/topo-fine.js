@@ -57,6 +57,8 @@ function marks() {
 async function add(map) {
   const [plan, names] = await Promise.all([json('/data/topo-map.json'), json('/data/topo-names.json')]);
   if (!map.isStyleLoaded()) await new Promise((done) => map.once('styledata', done));
+  // MapLibre asks for name@2x; Cloudflare sends addresses with an @ round in circles, so ours have a dash.
+  map.setTransformRequest((url) => (url.includes('/topo-sprite/') ? { url: url.replace('@2x', '-2x') } : undefined));
   map.addSprite('nzt', new URL(dataUrl('/data/topo-sprite/topographic'), location.href).href);
   for (const [id, image] of Object.entries(marks())) map.addImage(id, image, { pixelRatio: 3 });
   map.addSource('topo-map', { type: 'vector', tiles: ['bushline-vt://{z}/{x}/{y}'], minzoom: 13, maxzoom: 15, bounds: [165, -48, 179, -34] });

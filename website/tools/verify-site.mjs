@@ -3,7 +3,7 @@
 //   node tools/verify-site.mjs https://razorbackmaps.co.nz/ [--www]
 // Exits 1 on the first run of failures (all listed). --www also checks that
 // www.<host> redirects to the domain.
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,6 +45,12 @@ if (dataDir) {
   if (file.endsWith('.json')) check((r.headers.get('content-type') || '').includes('json'), `${file} is JSON (${r.headers.get('content-type')})`);
 }
 
+// NZ Topo's symbols, by the names the map asks for (one with an @ was redirected, and never arrived).
+const sprite = readdirSync(join(here, 'dist/data')).find((d) => existsSync(join(here, 'dist/data', d, 'topo-sprite')));
+for (const file of readdirSync(join(here, 'dist/data', sprite, 'topo-sprite'))) {
+  r = await get(`/data/${sprite}/topo-sprite/${file}`);
+  check(r.status === 200, `/data/${sprite}/topo-sprite/${file} (${r.status})`);
+}
 r = await get('/about/');
 check(r.status === 200 && (await r.text()).includes('Privacy policy'), `/about/ (${r.status})`);
 r = await get('/about');

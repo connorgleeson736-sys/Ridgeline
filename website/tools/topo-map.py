@@ -167,7 +167,7 @@ with open(os.path.join(DATA, 'topo-map.json'), 'w') as f:
 
 os.makedirs(os.path.join(DATA, 'topo-sprite'), exist_ok=True)
 for f in ('topographic.json', 'topographic.png', 'topographic@2x.json', 'topographic@2x.png'):
-    with open(os.path.join(DATA, 'topo-sprite', f), 'wb') as h: h.write(read(f'{BASE}/sprites/{f}'))
+    with open(os.path.join(DATA, 'topo-sprite', f.replace('@', '-')), 'wb') as h: h.write(read(f'{BASE}/sprites/{f}'))
 
 # Names the tiles do carry (towns, streams, rivers, lakes, huts, roads) are left to them.
 LAND = 'Hill Mountain Peak Volcano Pass Saddle Crater Valley Gorge Canyon Basin Flat Ridge Range Spur Cliff Bluff Rock Plateau Plain Terrace Knoll Cave Clearing Gully Slip Point Cape Island Peninsula Beach Head Spit Isthmus Area Stack Moraine Cirque Fan Place Landing Track'.split()
