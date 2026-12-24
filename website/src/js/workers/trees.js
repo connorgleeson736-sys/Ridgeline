@@ -24,7 +24,7 @@ async function pixels(url) {
   return null;
 }
 // Each kind's crown foot, as a part of its height, and which other kind stands in for it.
-const FOOT = [0.29, 0.24, 0.22, 0.336, 0.128, 0.24, 0.064, 0.24, 0.288], ALIKE = [1, 0, 1, 4, 0, 6, 4, 2, 3], MOST = 6;
+const FOOT = [0.29, 0.24, 0.22, 0.336, 0.128, 0.24, 0.064, 0.24, 0.288, 0.16], ALIKE = [1, 0, 1, 4, 0, 6, 4, 2, 3, 4], MOST = 7;
 let species = null; // the national grid of what grows where, fetched once
 const grid = () => (species ||= fetch('/img/trees/forest.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(`forest ${r.status}`)))).then(use).catch((e) => { species = null; throw e; }));
 const heights = (p) => { const h = new Float32Array(S * S); for (let i = 0; i < h.length; i++) h[i] = -10000 + (p.d[i * 4] * 65536 + p.d[i * 4 + 1] * 256 + p.d[i * 4 + 2]) * 0.1; return h; };
@@ -43,7 +43,7 @@ async function trees({ points, km, z, most, origin, unit, relief }) {
   let tiles = corridor(points, km, z, mercX, mercY);
   const cut = tiles.length > most;
   if (cut) tiles = tiles.slice(0, most); // the nearest to the route
-  const n = 2 ** z, got = new Map(), photos = new Map(), tally = new Float64Array(9);
+  const n = 2 ** z, got = new Map(), photos = new Map(), tally = new Float64Array(10);
   let missing = 0;
   const where = grid();
   where.catch(() => {}); // awaited below
@@ -130,7 +130,8 @@ async function trees({ points, km, z, most, origin, unit, relief }) {
       const ring = [near(reachOut, 0), near(-reachOut, 0), near(0, reachOut), near(0, -reachOut), near(diag, diag), near(-diag, diag), near(diag, -diag), near(-diag, -diag)];
       let around = 0, beside = 0;
       for (const v of ring) { around += Math.min(v, height * 1.6) / 8; beside += v / 8; }
-      const kind = pick(mixes[(px < S / 2 ? 0 : 1) + (py < S / 2 ? 0 : 2)], { height, altitude: ground, slope, point: each[e + 6], ratio: Math.sqrt(long * short) / height, lat, random: rnd, above: height - beside, gully, ...(usual && m ? look(r, g, b, usual) : null) });
+      let kind = pick(mixes[(px < S / 2 ? 0 : 1) + (py < S / 2 ? 0 : 2)], { height, altitude: ground, slope, point: each[e + 6], ratio: Math.sqrt(long * short) / height, lat, random: rnd, above: height - beside, gully, ...(usual && m ? look(r, g, b, usual) : null) });
+      if (kind === 4 && rnd() < 0.8) kind = 9; // broadleaf comes in two shapes: domed, and ragged as kamahi and rata are
       tally[kind]++;
       height *= edge;
       const o = k * STRIDE;
@@ -152,7 +153,7 @@ async function trees({ points, km, z, most, origin, unit, relief }) {
   }
   // Only the commonest kinds are drawn, as each needs its own pictures: a rare one gives way to its like.
   const kinds = [...tally.keys()].filter((i) => tally[i] > count * 0.002).sort((a, b) => tally[b] - tally[a]).slice(0, MOST), slot = [];
-  for (let i = 0; i < 9; i++) { let j = i; for (let k = 0; k < 4 && !kinds.includes(j); k++) j = ALIKE[j]; slot.push(Math.max(0, kinds.indexOf(j))); }
+  for (let i = 0; i < 10; i++) { let j = i; for (let k = 0; k < 4 && !kinds.includes(j); k++) j = ALIKE[j]; slot.push(Math.max(0, kinds.indexOf(j))); }
   for (const c of chunks) for (let i = 7; i < c.data.length; i += STRIDE) c.data[i] = slot[c.data[i]];
   return { count, chunks, missing, tiles: tiles.length, cut, kinds, tally: [...tally] };
 }

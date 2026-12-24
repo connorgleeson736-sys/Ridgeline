@@ -78,10 +78,10 @@ export function pick(m, o) {
   w4 *= (h > 30 ? 0.4 : 1) * (1.25 - 0.5 * point);
   if (a > L[3]) w3 *= clamp((24 - h) / 8); // above the rimu line only small cedars and mountain totara
   if (h > 24) w2 *= clamp((32 - h) / 8);
-  const low = clamp((13 - h) / 6) * clamp((h - 1.5) / 1.5); // a tree fern's crown is 3 to 10 m up
+  const low = (ratio * h > 3.6 ? 0 : 1) * clamp((11 - h) / 4) * clamp((h - 1.5) / 1.5); // a tree fern's crown is 3 to 10 m up
   w5 *= low * (2.6 - 1.4 * point) * (ratio > 0.25 ? 1.5 : 0.8) * (above === undefined ? 1 : clamp((4 - above) / 4));
   w5 *= o.gully === undefined ? (slope > 0.9 ? 0.5 : 1) : 0.25 + 2.25 * o.gully;
-  w6 *= h < 5 ? 2.5 : 1.6 * clamp((14 - h) / 9);
+  w6 *= h < 5 ? 2.5 : 1.6 * clamp((10 - h) / 5) * (ratio * h > 3 ? 0.2 : 1);
   if (h < 5) { w6 += 0.04; if (a > L[6] - 150) w6 += 0.3; } // the scrub at the top of the forest
   // By the photo: rimu are browner than what they stand among, broadleaves and ferns a fresher green.
   if (o.bronze !== undefined) { w3 *= Math.exp(1.1 * o.bronze - 0.5 * o.fresh); w4 *= Math.exp(0.7 * o.fresh - 0.4 * o.bronze); w5 *= Math.exp(1.1 * o.fresh - 0.6 * o.bronze); }

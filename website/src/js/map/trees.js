@@ -43,13 +43,13 @@ out vec4 color;
 vec3 V;
 const vec3 GREY = vec3(.3, .6, .1);
 // Skylight a little blue, sunlight a little warm; EVEN is how much of the photo's own shade stays.
-const vec3 SKY = vec3(.29, .34, .40), SUN = vec3(2.45, 2.27, 1.97);
+const vec3 SKY = vec3(.26, .31, .36), SUN = vec3(1.96, 1.82, 1.58);
 const vec3 BEECH = vec3(.95, 1.11, .49); // the three beeches' own mean hue
 // Fitted to the photo with the trees off.
-const float EVEN = .52, BRIGHT = .8, LEAF = 1.4, DEEP = 1.8, SAT = .98;
+const float EVEN = .52, BRIGHT = .74, LEAF = 1.5, DEEP = 2., SAT = .97;
 // ROUND: the crown's own form over its leaves'. FLECK: how strongly leaves show. FLOOR: light left down in the gaps. APART: how unlike its neighbours a tree is. WRAP: how softly light turns to shade.
 // CREASE: the shade where one crown meets the next, which is what sets them apart with the sun behind the camera.
-const float CREASE = .72, ROUND = .66, FLECK = .72, FLOOR = .16, APART = .5, WRAP = .18;
+const float CREASE = .75, ROUND = .55, FLECK = .8, FLOOR = .14, APART = .45, WRAP = .2;
 void frame(vec2 c, out vec2 uv, out vec3 d, out float inside) {
   vec2 e = c / ${N - 1}. * 2. - 1.; d = vec3((e.x + e.y) * .5, 0., (e.x - e.y) * .5); d.y = max(0., 1. - abs(d.x) - abs(d.z)); d = normalize(d);
   vec3 r = normalize(cross(d.y > .999 ? vec3(0., 0., -1.) : vec3(0., 1., 0.), d)), u = cross(d, r); float vd = min(dot(V, d), -.2);
@@ -81,7 +81,8 @@ void main() {
   vec4 e = u_matrix * vec4(wc.x, foot + (ws.x + ws.z) * .5, wc.z, 1.); float size = log2(max(1., length((e.xy / e.w - g.xy / g.w) * .5 * vec2(textureSize(u_ground, 0)))));
   vec3 crown = pow(textureLod(u_ground, s, clamp(size - .3, 0., 6.)).rgb, vec3(2.2)), area = pow(textureLod(u_ground, s, clamp(size + 2.5, 3., 7.)).rgb, vec3(2.2));
   float lc = dot(crown, GREY) + 1e-4, la = dot(area, GREY) + 1e-4;
-  vec3 tint = mix(crown / lc, area / la, .4) * la * pow(clamp(lc / la, .25, 3.), EVEN) * (1. + APART * (own - .5));
+  // Beside a river or a road what lies about it is far brighter than the tree: that must not bleach it.
+  float near_ = min(la, lc * 1.25); vec3 tint = mix(crown / lc, area / la, .4 * smoothstep(1.8, 1.1, la / lc)) * near_ * pow(clamp(lc / near_, .25, 3.), EVEN) * (1. + APART * (own - .5));
   tint = mix(vec3(dot(tint, GREY)), tint, SAT);
   // Some of the kind's own colour: grey trunks and dead limbs, a rimu's bronze.
   float most = max(k.r, max(k.g, k.b)), bark = 1. - smoothstep(.12, .34, (most - min(k.r, min(k.g, k.b))) / (most + .001));
