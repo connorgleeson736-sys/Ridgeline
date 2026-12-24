@@ -244,7 +244,7 @@ for (const row of JSON.parse(readFileSync(join(here, 'data/topo-names.json'), 'u
 mkdirSync(join(data, 'topo-names'));
 writeFileSync(join(data, 'topo-names/index.json'), JSON.stringify(Object.keys(names)));
 for (const [k, rows] of Object.entries(names)) writeFileSync(join(data, 'topo-names', `${k}.json`), JSON.stringify(rows));
-for (const f of ['topo-map.json', 'topo-sprite']) cpSync(join(here, 'data', f), join(data, f), { recursive: true });
+for (const f of ['topo-map.json', 'topo-sprite', 'topo-drawn']) cpSync(join(here, 'data', f), join(data, f), { recursive: true });
 writeFileSync(join(data, 'skyline.json'), readFileSync(join(here, 'data/skyline.json'))); // Wop Wops' viewpoints
 if (existsSync(join(here, 'data/shade-index.json'))) writeFileSync(join(data, 'shade.json'), readFileSync(join(here, 'data/shade-index.json')));
 const dataFiles = {};

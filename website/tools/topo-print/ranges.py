@@ -58,6 +58,6 @@ if __name__=='__main__':
     G=sorted([(g[2],*px(g[0],g[1]),1400) for g in json.load(open('gaznames.json')) if g[3]==2],key=lambda g:g[2])
     done={json.loads(l)[0:3].__repr__() for l in open('rng.out')} if os.path.exists('rng.out') else set()
     G=[g for g in G if list(g[:3]).__repr__() not in done];print(len(G),flush=True)
-    with Pool(2) as p,open('rng.out','a') as o:
+    with Pool(4) as p,open('rng.out','a') as o:
         for i,r in enumerate(p.imap_unordered(go,G)):
             o.write(json.dumps(r,ensure_ascii=False)+'\n');o.flush()

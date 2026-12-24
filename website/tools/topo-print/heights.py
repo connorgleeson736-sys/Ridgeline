@@ -18,8 +18,10 @@ if __name__=='__main__':
     import sys
     if len(sys.argv)>1:
         X,Y=px(float(sys.argv[2]),float(sys.argv[1]));P=[p for p in P if abs(p[3]-X)<2600 and abs(p[4]-Y)<2600];print(len(P))
+    had={(json.loads(l)[3],json.loads(l)[4]) for l in open('heights.out') if l.endswith(']\n')} if len(sys.argv)<2 else set()
+    P=[p for p in P if (p[3],p[4]) not in had and not(p[0]=='h' and p[1] is None)];print('left',len(P),flush=True)
     t=time.time()
-    with Pool(2) as p,open(sys.argv[3]+'/heights.out' if len(sys.argv)>3 else 'heights.out','w') as o:
-        for i,r in enumerate(p.imap(go,P,chunksize=50)):
+    with Pool(12) as p,open(sys.argv[3]+'/heights.out' if len(sys.argv)>3 else 'heights.out','w' if len(sys.argv)>3 else 'a') as o:
+        for i,r in enumerate(p.imap_unordered(go,P,chunksize=50)):
             for a in r:o.write(json.dumps(a,ensure_ascii=False)+'\n')
             if i%2000==0:print(i,round(time.time()-t),flush=True);o.flush()

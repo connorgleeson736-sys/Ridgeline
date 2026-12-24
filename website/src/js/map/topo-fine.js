@@ -29,7 +29,7 @@ function inView({ center: [lon, lat], zoom }, margin = 0) {
 export function install({ addProtocol }, pixelRatio, view) {
   // Tiles at about one pixel per screen pixel; past 2.5 nobody sees the difference.
   density = Math.min(2.5, Math.max(1, pixelRatio));
-  common = { density, cover: new URL(dataUrl('/data/lidar-cover.bin.gz'), location.href).href, urls: { elevation: urls.elevation } };
+  common = { density, cover: new URL(dataUrl('/data/lidar-cover.bin.gz'), location.href).href, drawn: new URL(dataUrl('/data/topo-drawn/index.json'), location.href).href, urls: { elevation: urls.elevation } };
   if (view?.zoom >= AHEAD - 0.6) { files().catch(() => {}); worker.post({ type: 'warm', ...common }); for (const k of around(view.center, view.zoom)) square(k); }
   if (view?.zoom >= AHEAD) for (const t of inView(view).slice(0, 40)) early(t);
   addProtocol('ridgeline-topo', async (params, abort) => {

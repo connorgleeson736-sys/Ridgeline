@@ -64,7 +64,9 @@ export const marks = (ratio) => (scale = ratio, {
   'nzt-beacon': draw(24, 30, (g) => { line(g, 'M0,-7L8,12.5M0,-7L-8,12.5M-10,12.7L10.5,12.2'); line(g, 'M3.4,-10.4A3.4,3.4 0 1 1 3.4,-10.41Z'); }),
   'nzt-lighthouse': draw(22, 30, (g) => line(g, 'M-4.8,11.5V-10Q0,-17 4.8,-10V11.5M-8,-9H8M-4.8,11.5L-9,13.5H9L4.8,11.5')),
   'nzt-cave': draw(28, 16, (g) => { fill(g, 'M-7.3,4.5A7.3,7.3 0 1 1 7.3,4.5Z'); line(g, 'M-12.8,4.8H12.8', 1.4); }),
-  'nzt-gate': draw(5, 24, (g) => line(g, 'M0,-10V10', 2.8, 'rgba(221,80,35,.75)')),
+  // Across its road, as read off the print; red ones are printed over the road's edges.
+  'nzt-gate': draw(24, 5, (g) => line(g, 'M-10.5,0H10.5', 1.9)),
+  'nzt-gate-red': draw(24, 5, (g) => line(g, 'M-10.5,0H10.5', 2.6, 'rgba(221,72,30,.8)')),
   'nzt-floodgate': draw(22, 8, (g) => line(g, 'M-9,-1.5L9,1.5', 1.8)),
   'nzt-star': draw(18, 18, (g) => fill(g, 'M0,-8.4L2,-2.6L8,-2.6L3.2,1L5,6.8L0,3.3L-5,6.8L-3.2,1L-8,-2.6L-2,-2.6Z', RED)),
   'nzt-hot': cross(RED),
@@ -74,7 +76,6 @@ export const marks = (ratio) => (scale = ratio, {
   'nzt-tower': draw(22, 26, (g) => { fill(g, 'M-4.8,-10.5H4.8L6.2,10.5H-6.2Z'); line(g, 'M-7.5,-10.5H7.5M-9.5,10.5H9.5', 1.2); }),
   'nzt-windmill': draw(28, 28, (g) => { fill(g, 'M0,-7L3.6,12H-3.6Z'); line(g, 'M-8,12H8', 1.9); g.lineCap = 'butt'; line(g, 'M-12,-3L12,-12M-12,-12L12,-3', 2); }),
   'nzt-wreck': draw(44, 24, (g) => line(g, 'M-20,6.5L21,8.5L-13,-7.5L-10,7M4.5,1L10.5,-11.5')),
-  'nzt-outcrop': draw(38, 24, (g) => line(g, 'M-17,8.5L17,10M-9,9L-7,-4H-1M1,9.5L-1,-4L0,-10H5L8.5,9.6', 1.2)),
   'nzt-pa': draw(26, 26, (g) => { line(g, 'M-6.5,-6.5H6.5V6.5H-6.5Z', 1.5); line(g, 'M-6.5,-6.5L-10.8,-10.8M6.5,-6.5L10.8,-10.8M-6.5,6.5L-10.8,10.8M6.5,6.5L10.8,10.8', 1.5); }),
   'nzt-redoubt': draw(20, 20, (g) => line(g, 'M-8,-8H8V8H-8ZM-8,-8L8,8M8,-8L-8,8', 1.5)),
   'nzt-stockyard': draw(24, 24, (g) => line(g, 'M-9.5,-9.5H9.5V9.5H-9.5ZM0,-9.5V9.5M-9.5,0H9.5', 2.3)),

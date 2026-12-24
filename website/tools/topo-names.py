@@ -5,8 +5,9 @@ A list of [lon, lat, name, class] or, where the print was read, [lon, lat, name,
 the point is then the edge of the printed name nearest what it names, and `anchor` the side of our
 (smaller) name that goes there, so it keeps to the printed spot at every zoom.
 A range's name is printed over it in spaced capitals: a row for each word, turned, with its spacing (in ems) last.
-Classes: 0 other, 1 hills, 2 ranges, 3 water, 4 buildings, 5 places, 6 towns, 7 heights, 8 trigs."""
-import json, math, os, re, sys, collections
+Classes: 0 other, 1 hills, 2 ranges, 3 water, 4 buildings, 5 places, 6 towns, 7 heights, 8 trigs, 9 gates
+(gates.pkl: `name` is its mark, `turn` its way across the road)."""
+import json, math, os, pickle, re, sys, collections
 W = 256 * 2 ** 15
 HERE = os.path.dirname(os.path.abspath(__file__))
 HILL = {'Mountain', 'Volcano', 'Peak', 'Hill', 'Knoll', 'Saddle', 'Pass', 'Spur', 'Ridge'}
@@ -90,6 +91,8 @@ def ranges(folder, out):
 
 if __name__ == '__main__':
     out, n = read(sys.argv[1])
+    p = os.path.join(sys.argv[1], 'gates.pkl')  # zoom-16 pixels
+    if os.path.exists(p): out += [[lon(x / 2), lat(y / 2), 'nzt-gate-red' if b[2] else 'nzt-gate', 9, 'center', b[1] or 1] for (x, y), b in pickle.load(open(p, 'rb'))]
     out.sort(key=lambda r: (r[0], r[1]))
     with open(os.path.join(HERE, '..', 'data', 'topo-names.json'), 'w', encoding='utf-8') as f:
         f.write('[\n' + ',\n'.join(json.dumps(r, separators=(',', ':'), ensure_ascii=False) for r in out) + '\n]\n')

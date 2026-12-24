@@ -36,10 +36,10 @@ PATTERN = {'Landcover-Scree-poly': 'scree', 'Landcover-Shingle-poly': 'scree', '
            'Landcover-Swamp-sparse': 'swamp', 'Landuse-Mangrove-poly-sparse': 'mangrove', 'Landuse-MarineFarm': 'floats',
            'Landcover-Cliff-Ln': 'cliff', 'Landcover-Cutting-Ln': 'cutting', 'Landcover-Slip-Ln': 'cliff', 'Poi-Dredge-Tailing': 'arc'}
 MARK = {'Poi-Beacon': 'beacon', 'Poi-Beacon-Lighthouse': 'lighthouse', 'Poi-Bivouac-Rock': 'cave', 'Poi-Bivouac': 'hut', 'Poi-Hut-Label': 'hut', 'Poi-Cave-Pt': 'cave', 'Poi-Cemetery-Pt': 'cross',
-        'Landuse-Grave-Pt': 'cross', 'Poi-Chimney': 'tank', 'Poi-Radar-Dome': 'tank', 'Poi-Floodgate': 'floodgate', 'Poi-GasValve': 'mast', 'Poi-Mast-Label-Triangle': 'mast', 'Poi-Gate': 'gate',
+        'Landuse-Grave-Pt': 'cross', 'Poi-Chimney': 'tank', 'Poi-Radar-Dome': 'tank', 'Poi-Floodgate': 'floodgate', 'Poi-GasValve': 'mast', 'Poi-Mast-Label-Triangle': 'mast', 
         'Poi-Historic-Site': 'star', 'Poi-Mine-Pt': 'mine', 'Poi-Monument': 'monument', 'Poi-Pa': 'pa', 'Poi-Pylon': 'square', 'Poi-Redoubt': 'redoubt', 'Poi-Soakhole': 'soakhole',
         'Poi-Stockyard': 'stockyard', 'Poi-Trig-Symbol': 'trig', 'Poi-Windmill': 'windmill', 'Poi-Wreck': 'wreck', 'Landuse-Tower': 'tower', 'Landcover-Fumarole': 'hot', 'Water-Spring-Hot': 'hot',
-        'Water-Spring-Cold': 'cold', 'Landcover_RockOutcrop': 'outcrop', 'Landcover-Swamp-pt': 'tuft', 'Aeroway-Helipads': 'helipad', 'All-Highway-Labels-three': 'shield', 'All-Highway-Labels-standard': 'shield',
+        'Water-Spring-Cold': 'cold', 'Landcover-Swamp-pt': 'tuft', 'Aeroway-Helipads': 'helipad', 'All-Highway-Labels-three': 'shield', 'All-Highway-Labels-standard': 'shield',
         # Named, with no mark.
         'Poi-Quarry-Poly-NoName': '', 'Poi-Quarry-Poly-Name': '', 'Poi-RifleRange-Label': '', 'Poi-Showground-Symbol': '', 'Landuse-Landfill-Symbol': '', 'Aeroway-Aerodrome-Label': '', 'Orchard-Label': '', 'Vineyard-Label': ''}
 SAYS = {'Poi-Quarry-Poly-NoName': 'Quarry', 'Poi-Quarry-Poly-Name': '{name}', 'Poi-RifleRange-Label': 'Rifle range', 'Poi-Showground-Symbol': 'Showgrounds', 'Landuse-Landfill-Symbol': 'Landfill',
@@ -79,7 +79,7 @@ def layer(l):
             if 'Track' not in i and 'Rail' not in i and 'Cable' not in i and 'Ski' not in i and 'Ferry' not in i and 'Bridge-Foot' not in i and 'Tunnel' not in i:
                 extra = 2.7 if 'Casing' in i else 6.2 if wide else 0
                 w = at([(z, round(base * k + extra * (1 if z < 15 else 1.2), 2)) for z, k in ((14, .95), (16, 1.15), (19, 2))])
-                y['line-cap'] = 'butt' if 'Bridge' in i or 'line-dasharray' in p else 'round'; y['line-join'] = 'round'
+                y['line-cap'] = 'butt'; y['line-join'] = 'round'
                 p['line-color'] = BLACK if wide else HIGHWAY if 'HWY' in i else '#ffffff' if re.search('White|UnMetalled', i) else ORANGE
             else:
                 p['line-color'] = BLACK
@@ -218,8 +218,13 @@ kind = lambda l: (0 if l['id'].endswith('-turned') or l['id'].endswith('-placed'
 layers += sorted(named, key=kind)  # those with a printed place go first (the last layers do)
 # Those the tiles name too: their marks alone from the tiles.
 for l in layers:
-    if l['id'] in ('nzt-heights', 'nzt-Poi-Trig-Symbol', 'nzt-Poi-Hut-Label', 'nzt-Poi-Bivouac', 'nzt-Poi-Bivouac-Rock'): l['layout'] = {k: v for k, v in l['layout'].items() if not k.startswith('text')}
-layers = [l for l in layers if not re.match('nzt-(uses|Poi-Trig-Elevation|All-Lake-Names|All-Reef-Names|Landcover-Swamp-Name|Place-Label)', l['id'])]
+    if l['id'] in ('nzt-heights', 'nzt-falls', 'nzt-Poi-Trig-Symbol', 'nzt-Poi-Hut-Label', 'nzt-Poi-Bivouac', 'nzt-Poi-Bivouac-Rock'): l['layout'] = {k: v for k, v in l['layout'].items() if not k.startswith('text')}
+# Rock outcrops are drawn with the contours, each as on the print (workers/topo-fine.js).
+layers = [l for l in layers if not re.match('nzt-(uses|Landcover_RockOutcrop|Waterway-Waterfall-Label|Poi-Trig-Elevation|All-Lake-Names|All-Reef-Names|Landcover-Swamp-Name|Place-Label)', l['id'])]
+# Gates stand as on the print (tools/topo-print/gates.py), which the tiles do not say.
+gate = next(i for i, l in enumerate(layers) if l['id'] == 'nzt-Poi-Gate')
+layers[gate] = {'id': 'nzt-Poi-Gate', 'type': 'symbol', 'source': 'topo-names', 'minzoom': START, 'filter': ['==', ['get', 'k'], 9],
+    'layout': {'icon-image': ['get', 'n'], 'icon-rotate': ['get', 't'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': True, 'icon-ignore-placement': True}}
 # The sea, hiding the picture below; and the land fetched a zoom early, so it is there at the change.
 sea = {'id': 'nzt-sea', 'type': 'background', 'minzoom': START, 'paint': {'background-color': WATER_FILL}}
 embankment = next(l for l in layers if l['id'] == 'nzt-Landcover-Embankment')

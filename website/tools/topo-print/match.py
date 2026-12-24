@@ -1,7 +1,8 @@
 """Finds a name on LINZ's printed Topo50 (its map picture, zoom 15): sets it in the print's
 lettering at a size, slope and line break, and looks for that near a place. Run from a work folder:
 gather.py, then names.py, heights.py and ranges.py (hours; each goes on where it stopped), then
-../topo-names.py <the folder>. Needs LINZ_API_KEY, opencv-python-headless, mapbox_vector_tile and
+../topo-names.py <the folder>. Then gates.py, and for drawn.py the two pairs reefs_find.py, reefs.py and
+outcrops_find.py, outcrops.py. Needs LINZ_API_KEY, opencv-python-headless, mapbox_vector_tile and
 Pillow, and the Liberation Sans fonts (Helvetica's measures; Topo50's narrow is 0.82 of it)."""
 import os,math,io,json,functools,urllib.request,itertools
 import numpy as np, cv2
@@ -40,7 +41,7 @@ def area(x0,y0,w,h):
             t=tile(i,j);l,u=i*256-x0,j*256-y0;xs=max(0,l);ys=max(0,u);xe=min(w,l+256);ye=min(h,u+256)
             a[ys:ye,xs:xe]=t[ys-u:ye-u,xs-l:xe-l]
     return a
-NOISE=np.random.default_rng(1).random((2048,2048),dtype=np.float32)*.06  # flat ground matches nothing
+NOISE=np.random.default_rng(1).random((2900,2900),dtype=np.float32)*.06  # flat ground matches nothing
 def ink(a,blue):
     return ink0(a,blue)+NOISE[:a.shape[0],:a.shape[1]]
 def ink0(a,blue):

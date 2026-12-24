@@ -143,17 +143,16 @@ function houses(g, land, z, x, y, density) {
   }
   if (!all.length) return;
   const put = [], town = areas(land, z, x, y, 'land', (p) => p.kind === 'residential');
-  g.save();
-  if (town) { const country = new Path2D(town); country.rect(-OUT, -OUT, 3 * OUT, 3 * OUT); g.clip(country, 'evenodd'); }
   g.beginPath();
   for (const b of all.sort((a, b) => b.area - a.area)) {
+    if (town && g.isPointInPath(town, b.px, b.py, 'evenodd')) continue;
     if (b.own) { b.ring.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...p)); g.closePath(); continue; }
     if (put.some((o) => Math.hypot(o.px - b.px, o.py - b.py) < side * 0.8)) continue; // one of the same house
     put.push(b);
     const h = side / 2;
     [[-h, -h], [h, -h], [h, h], [-h, h]].forEach(([p, q], i) => g[i ? 'lineTo' : 'moveTo'](b.px + p * b.u - q * b.v, b.py + p * b.v + q * b.u)); g.closePath();
   }
-  g.fillStyle = BLACK; g.fill(); g.restore();
+  g.fillStyle = BLACK; g.fill();
 }
 
 /** Sand, in black dots over the contours. Tidal flats are both sand and mud in LINZ's tiles, and
@@ -171,21 +170,42 @@ function sand(g, land, z, x, y, density) {
   g.drawImage(over.c, 0, 0);
 }
 
-/** Topo50's own reefs, drawn by hand: their strokes, traced off the printed map (tools/topo-reefs.py)
- * and cut into zoom-10 squares. Each is its start and then steps, in half pixels at zoom 16. Null
- * where there are none to copy. */
-let squares = null;
+/** What is drawn by hand on Topo50, copied off the print (tools/topo-print/drawn.py) in zoom-10
+ * squares: the strokes of its reefs (`r`: each a start and then steps, in half pixels at zoom 16),
+ * and which of OUTCROPS each rock outcrop is (`o`: x, y, which). Null where there is none. */
+let squares = null, drawings;
 const reefed = new Map();
-async function strokes(z, x, y) {
+async function byHand(z, x, y) {
   const up = 2 ** (z - 10), key = `${Math.floor(x / up)}-${Math.floor(y / up)}`;
-  const json = (path) => fetch(path).then((r) => { if (!r.ok) throw new Error(`Reefs ${r.status}`); return r.json(); });
-  const all = await (squares ||= json('/data/topo-reefs/index.json').catch(() => { squares = null; return []; }));
+  const json = (path) => fetch(new URL(path, drawings)).then((r) => { if (!r.ok) throw new Error(`Drawn ${r.status}`); return r.json(); });
+  const all = await (squares ||= json('index.json').catch(() => { squares = null; return []; }));
   if (!all.includes(key)) return null;
   if (!reefed.has(key)) {
     if (reefed.size > 12) reefed.delete(reefed.keys().next().value);
-    reefed.set(key, json(`/data/topo-reefs/${key}.json`).catch(() => { reefed.delete(key); return null; }));
+    reefed.set(key, json(`${key}.json`).catch(() => { reefed.delete(key); return null; }));
   }
   return reefed.get(key);
+}
+/** The nine rock outcrops there are, in the map's pixels from the outcrop's point. */
+const OUTCROPS = [
+  'M-17.5,0.0L18.2,2.2M-8.8,0.5L-8.2,-4.0L-6.5,-12.5L-0.6,-12.8M1.5,1.2L-0.6,-12.8L1.0,-18.5L6.0,-18.5L7.5,-7.8L9.2,1.8', // twin
+  'M-18.2,7.9L19.2,-5.2M-13.2,6.0L-12.0,-4.0L-8.5,-16.2L-3.2,-16.2M-5.8,3.2L-3.2,-16.2L-1.2,-24.6L4.8,-24.6L5.5,-19.2L5.0,-0.5M5.5,-19.2L11.1,-18.8L12.2,-3.0', // triple-up
+  'M-11.5,5.8L12.2,-4.2M-6.5,3.5L-6.2,-5.2L-2.5,-14.8L1.2,-14.8M1.0,0.0L1.2,-14.0L3.5,-20.5L7.0,-20.5L9.2,-14.6L9.0,-2.8', // twin-up
+  'M-11.5,-5.2L11.5,7.2M-7.0,-3.0L-5.8,-12.8L-3.0,-20.0L2.2,-20.0L2.8,-14.2L0.8,1.5M2.8,-14.2L6.5,-13.8L8.0,-6.5L7.2,5.0', // twin-down
+  'M-23.5,-0.8L20.8,2.0M-14.8,-0.2L-12.5,-13.2L-11.0,-15.0L-5.1,-15.2M-3.2,0.5L-5.1,-15.2L-3.2,-24.2L2.8,-23.8L3.2,-17.8L3.8,0.8M3.2,-17.8L12.0,-17.5L12.5,-9.0L13.8,1.5', // triple
+  'M-17.5,-7.2L18.0,9.8M-11.2,-4.5L-7.8,-19.8L-2.0,-19.5M-3.0,-0.2L-2.0,-19.5L-0.2,-24.5L5.0,-24.0L6.2,-15.0L6.2,4.0M6.2,-15.0L12.0,-14.5L13.5,-5.2L13.5,7.5', // triple-down
+  'M-12.2,0.2L11.0,1.9M-5.0,0.8L-4.0,-7.0L-2.2,-13.8L3.8,-14.6L5.0,1.5', // one
+  'M-9.9,-5.2L10.0,7.4M-5.0,-2.2L-2.2,-16.0L4.8,-13.8L5.9,-9.5L5.8,4.5', // one-down
+  'M-10.8,4.5L9.9,-1.9M-6.8,3.1L-4.4,-8.4L-2.4,-14.9L4.4,-16.5L6.0,-0.8', // one-up
+].map((d) => typeof Path2D === 'undefined' ? null : new Path2D(d));
+function outcrops(g, all, z, x, y, density) {
+  const up = 2 ** (z - 10), k = OUT * up / 32768, edge = 30 * density;
+  g.strokeStyle = BLACK; g.lineJoin = g.lineCap = 'round'; g.lineWidth = 1.2;
+  for (const [u, v, which] of all) {
+    const px = u * k - x % up * OUT, py = v * k - y % up * OUT;
+    if (px < -edge || py < -edge || px > OUT + edge || py > OUT + edge) continue;
+    g.save(); g.translate(px, py); g.scale(density, density); g.stroke(OUTCROPS[which]); g.restore();
+  }
 }
 function copied(g, lines, z, x, y, density, zoom) {
   const up = 2 ** (z - 10), k = OUT * up / 32768, left = x % up * OUT, top = y % up * OUT, edge = 120 * k;
@@ -197,7 +217,7 @@ function copied(g, lines, z, x, y, density, zoom) {
     g.moveTo(u * k - left, v * k - top);
     for (let i = 2; i < l.length; i += 2) g.lineTo((u += l[i]) * k - left, (v += l[i + 1]) * k - top);
   }
-  g.strokeStyle = BLACK; g.lineJoin = g.lineCap = 'round'; g.lineWidth = density * Math.max(0.9, 1.4 * 2 ** ((zoom - 15) * 0.5));
+  g.strokeStyle = BLACK; g.lineJoin = g.lineCap = 'round'; g.lineWidth = density * Math.max(1, 1.5 * 2 ** ((zoom - 14) * 0.5));
   g.stroke(); g.restore();
 }
 
@@ -318,14 +338,15 @@ async function draw({ z, x, y, density, land }, signal) {
   if (!whole) paint(blur(raw, size, size, Math.max(1, Math.round(5 / metres)), 2), Math.max(10, step), (px, py) => !surveyed(px, py), cells.length ? (g) => { for (let j = 0; j < across; j++) for (let i = 0; i < across; i++) if (!has.has(j * across + i)) g.rect(i * cell, j * cell, cell, cell); } : null);
   if (ice) { lines.g.globalCompositeOperation = 'source-atop'; lines.g.fillStyle = ICE_INK; lines.g.fill(ice, 'evenodd'); g.drawImage(lines.c, 0, 0); }
   sand(g, land, z, x, y, density);
-  const traced = await strokes(z, x, y);
+  const drawn = await byHand(z, x, y);
   if (signal.aborted) return null;
-  if (traced) copied(g, traced, z, x, y, density, zoom); else reefs(g, land, z, x, y, density);
+  if (drawn?.r) copied(g, drawn.r, z, x, y, density, zoom); else reefs(g, land, z, x, y, density);
+  if (drawn?.o) outcrops(g, drawn.o, z, x, y, density);
   return c.transferToImageBitmap();
 }
 
 async function start(m) {
-  urls = m.urls;
+  urls = m.urls; drawings = m.drawn;
   const r = await fetch(m.cover);
   if (!r.ok) throw new Error(`Cover ${r.status}`);
   const b = await r.arrayBuffer(), v = new Uint8Array(b);
