@@ -29,7 +29,6 @@ import { chain } from '../core/geo.js';
 import { openWalk, openTrack, openHut, openHunting, openTeAraroa, openTeAraroaPlace, openTeAraroaStop, openTeAraroaShop, pickOnTeAraroa } from './details.js';
 import * as teAraroa from './te-araroa.js';
 import { attach as attachField } from './field.js';
-import * as fineTopo from './topo-fine.js';
 import { addFoodImages } from './food.js';
 import { walkFor } from '../core/walks.js';
 import { el, icon, store, toast } from './ui.js';
@@ -92,8 +91,6 @@ const topoSwitch = () => (Number.isFinite(settings.topoSwitch) ? settings.topoSw
 // ---- Pixel budget (the old website's RidgePerformance.pixelRatio) ----
 const memory = navigator.deviceMemory || 8, saveData = !!navigator.connection?.saveData;
 const lowPower = memory <= 2 || saveData;
-/** NZ Topo drawn close in (topo-fine.js). */
-const fineTopoOn = fineTopo.supported && !lowPower;
 // ?promo: pictures for the website (tools/promo-shots.mjs): no controls, drawn at the
 // screen's full density with imagery tiles to match, no fades.
 const promo = /[?&]promo\b/.test(location.search);
@@ -102,11 +99,21 @@ let sharp = false;
 // A phone: a small, dense screen. Its drawing buffer is small enough to draw at up to
 // 2.5× at every zoom, and its imagery is asked for half a zoom finer (style.js).
 const phone = !lowPower && (devicePixelRatio || 1) >= 2 && innerWidth * innerHeight <= 600_000;
+// A computer with a wide screen and the memory for it: NZ Topo, a printed map of fine lines, is
+// drawn at up to twice the pixels and shrunk to fit, from tiles never stretched past their own size.
+const wideTopo = !lowPower && !phone && memory > 4 && Math.max(screen.width, innerWidth) >= 1200;
+// Not where that made the map slow to move in the last week (see `watch`, below).
+let topoSlow = Date.now() - store.get('topoSlow', 0) < 7 * 86_400_000;
 function pixelRatio(zoom) {
   if (promo) return Math.min(devicePixelRatio || 1, 4);
   if (zoom >= 15.3) sharp = true; else if (zoom < 14.7) sharp = false;
   const dpr = devicePixelRatio || 1, w = innerWidth, h = innerHeight;
   if (lowPower) return 1;
+  if (settings.base === 'topo' && wideTopo) {
+    // Up to 20 million pixels (a 3440×1440 screen gets 2×); where that leaves little over the screen's own, just those.
+    const most = Math.sqrt(20_000_000 / (w * h)), want = Math.min(Math.max(2, dpr), 3, most);
+    return want >= dpr * 1.25 && !topoSlow ? want : Math.max(1, Math.min(dpr, most));
+  }
   if (settings.base === 'topo') return Math.max(1, Math.min(dpr, 3, Math.sqrt(8_000_000 / (w * h))));
   if (phone) return Math.max(1, Math.min(dpr, 2.5, Math.sqrt(6_000_000 / (w * h))));
   // A computer: the screen's density up to 2×, within a budget of drawn pixels (a
@@ -141,9 +148,9 @@ async function main() {
   // Aerial imagery to match the screen too: a 2× computer screen asks for tiles a zoom
   // finer than a 1× one (as NZ Topo does); phones half a zoom finer (style.js).
   const imageSize = promoSize || (phone ? undefined : topoSize < 256 ? topoSize : undefined);
-  // NZ Topo close in, drawn, with contours from LiDAR; the picture alone where data or memory is short.
-  if (fineTopoOn) fineTopo.install({ addProtocol }, devicePixelRatio, settings.base === 'topo' ? view : null);
-  const style = build({ topography, settings, dark: dark.matches, fine: phone, topoSize: promoSize || topoSize, topoSwitch: topoSwitch(), imageSize });
+  // On a wide screen, half a zoom finer again (after the lines above: the aerial imagery and the switch stay as they are).
+  const fineSize = !wideTopo ? topoSize : dpr >= 1.3 ? 128 : 180;
+  const style = build({ topography, settings, dark: dark.matches, fine: phone, topoSize: promoSize || fineSize, topoSwitch: topoSwitch(), imageSize });
   const map = new MapLibre({
     container: 'map',
     style,
@@ -155,6 +162,8 @@ async function main() {
     // No snapping to north when a turn ends close to it (MapLibre's 7° default).
     bearingSnap: 0,
     pixelRatio: pixelRatio(view.zoom),
+    // MapLibre stops at 4096 by default, too few for a 5K or ultrawide screen; pixelRatio() keeps the budget.
+    maxCanvasSize: [8192, 8192],
     // Tiles kept after they leave the view, per source, by the device's memory
     // (the app's RAM budget): panning back shows them at once.
     maxTileCacheSize: promo ? 4000 : saveData ? 120 : memory <= 2 ? 160 : memory <= 4 ? 360 : imageSize ? 1600 : 640,
@@ -175,7 +184,6 @@ async function main() {
     locale: { 'NavigationControl.ZoomIn': 'Zoom in', 'NavigationControl.ZoomOut': 'Zoom out' },
   });
   window.bushlineMap = map;
-  const styled = new Promise((done) => map.once('style.load', done));
   // Offline: a cover over the map pointing to the app (offline.js).
   import('./offline.js').then((m) => m.watch(map));
   // Drawn images (hunting hatching), added as soon as the style
@@ -391,10 +399,6 @@ async function main() {
   };
   const refreshOverlays = overlays.refresh;
   overlays.refresh = () => { refreshOverlays(); syncTeAraroa(); };
-  if (fineTopoOn) {
-    fineTopo.startAt(map, topoSwitch());
-    if (settings.base === 'topo') styled.then(() => fineTopo.show(map, settings.base === 'topo'));
-  }
   attachVector(map, () => shown('nz-tracks', settings));
   const labels = attachLabels(map, style.metadata.labels);
   ctx.overlays = overlays;
@@ -438,6 +442,8 @@ async function main() {
     }
     overlays.refresh();
     openAddress();
+    // NZ Topo was drawn on the device for a while (December 2026): what it kept there, up to 80 MB, goes.
+    if (typeof caches !== 'undefined') caches.keys().then((all) => all.filter((k) => /^ridgeline-(topo-\d|vector)/.test(k)).forEach((k) => caches.delete(k))).catch(() => {});
     // Tiles just past the edges, loaded ahead (prefetch.js), once the first view is in.
     if (!promo) import('./prefetch.js').then((m) => m.prefetch(map)).catch(() => {});
   };
@@ -464,6 +470,22 @@ async function main() {
   let ratio = map.getPixelRatio();
   const resize = () => { const next = pixelRatio(map.getZoom()); if (Math.abs(next - ratio) >= 0.08) { ratio = next; map.setPixelRatio(next); } };
   map.on('moveend', resize);
+  // NZ Topo at twice the pixels: back to the screen's own when half the frames of a good stretch of moving take over 24 ms.
+  if (wideTopo && !topoSlow && !promo) {
+    let last = 0, times = [], spent = 0;
+    map.on('movestart', () => { last = 0; });
+    const watch = () => {
+      const now = performance.now(), took = last && now - last;
+      last = map.isMoving() && settings.base === 'topo' ? now : 0;
+      if (!took || !last) return;
+      times.push(took); spent += took;
+      if (times.length < 60 && spent < 3000) return; // very slow: fewer will do
+      const middle = times.sort((a, b) => a - b)[times.length >> 1];
+      times = []; spent = 0;
+      if (middle > 24) { topoSlow = true; store.set('topoSlow', Date.now()); map.off('render', watch); }
+    };
+    map.on('render', watch);
+  }
   addEventListener('resize', resize);
 
   // ---- Camera: saved when the browser is idle ----
@@ -773,7 +795,6 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     settings.topoSwitch = v == null ? null : v; saveSettings();
     const z = topoSwitch();
     map.setLayerZoomRange('topo', 0, z); map.setLayerZoomRange('topo50', z, 24);
-    fineTopo.startAt(map, z);
     showTopoSwitch();
   }
   map.on('zoomend', () => { if (!switchBox.hidden && !panel.hidden) showTopoSwitch(); });
@@ -803,7 +824,6 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     settings.base = id; saveSettings();
     for (const layer of ['aerial', 'satellite', 'topo']) for (const l of [layer, `${layer}-cover`]) map.setLayoutProperty(l, 'visibility', id === layer ? 'visible' : 'none');
     map.setLayoutProperty('topo50', 'visibility', id === 'topo' ? 'visible' : 'none');
-    if (fineTopoOn) fineTopo.show(map, id === 'topo');
     applyAll(); overlays.refresh(); sync(); resize();
     setThreeD(id !== 'topo');
   }

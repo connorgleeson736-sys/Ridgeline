@@ -39,10 +39,6 @@ export const urls = {
   glyphs: `${LINZ}/fonts/{fontstack}/{range}.pbf?api=${key}`,
 };
 
-/** The zoom from which NZ Topo is drawn, not a picture (topo-fine.js): where the picture's
- * lettering is about the size the drawn map keeps. */
-export const FINE_TOPO = 14;
-
 /** The clear-sky gradient (the app's default sky). */
 export function sky(dark) {
   return dark
@@ -109,9 +105,6 @@ export function build(options) {
   return style;
 }
 
-/** A typeface of ours (src/fonts), in the two files its letters come in; macrons are in the second. */
-const face = (name, weight, style) => [['latin', ['U+0-FF', 'U+2000-206F']], ['latin-ext', ['U+100-2AF', 'U+1E00-1EFF']]].map(([part, range]) => ({ url: new URL(`/fonts/${name}/${name}-${part}-${weight}-${style}.woff2`, location.href).href, 'unicode-range': range }));
-
 function buildStyle({ topography, settings, dark, fine = false, topoSize = 256, topoSwitch = 11.5, imageSize: forcedSize }) {
   // Phones (small, dense screens): aerial and satellite imagery half a zoom finer.
   // A raster source picks its tile zoom as round(zoom + log2(512 / tileSize)), so 180
@@ -141,8 +134,7 @@ function buildStyle({ topography, settings, dark, fine = false, topoSize = 256, 
     name: 'Razorback Maps',
     glyphs: urls.glyphs,
     // Fonts drawn on the device: the old-map lettering of the Te Araroa name (OFL).
-    // and Arimo and Archivo Narrow (OFL), close to Topo50's own lettering, for NZ Topo close in.
-    'font-faces': { 'IM Fell English SC': new URL('/fonts/im-fell-english-sc/IMFellEnglishSC-Regular.ttf', location.href).href, Arimo: face('arimo', 400, 'normal'), 'Arimo Italic': face('arimo', 400, 'italic'), 'Archivo Narrow': face('archivo-narrow', 400, 'normal'), 'Archivo Narrow Italic': face('archivo-narrow', 400, 'italic'), 'Archivo Narrow Bold': face('archivo-narrow', 700, 'normal') },
+    'font-faces': { 'IM Fell English SC': new URL('/fonts/im-fell-english-sc/IMFellEnglishSC-Regular.ttf', location.href).href },
     sky: sky(dark),
     sources: {
       // Overview imagery for zooms 5–12 (the app's, averaged from LINZ's zoom-13 photography), LINZ beyond.

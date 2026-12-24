@@ -3,7 +3,7 @@
 //   node tools/verify-site.mjs https://razorbackmaps.co.nz/ [--www]
 // Exits 1 on the first run of failures (all listed). --www also checks that
 // www.<host> redirects to the domain.
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,8 +37,7 @@ check(r.status === 200, `/js/${jsHash}/map/main.js (${r.status})`);
 check((r.headers.get('content-type') || '').includes('javascript'), `main.js is JavaScript (${r.headers.get('content-type')})`);
 check((r.headers.get('cache-control') || '').includes('immutable'), `main.js is cached for a year (${r.headers.get('cache-control')})`);
 
-// One of the data files (some of the hashes hold a folder instead).
-const dataDir = readdirSync(join(here, 'dist/data')).find((d) => /^[0-9a-f]{10}$/.test(d) && statSync(join(here, 'dist/data', d, readdirSync(join(here, 'dist/data', d))[0])).isFile());
+const dataDir = readdirSync(join(here, 'dist/data')).find((d) => /^[0-9a-f]{10}$/.test(d));
 if (dataDir) {
   const file = readdirSync(join(here, 'dist/data', dataDir))[0];
   r = await get(`/data/${dataDir}/${file}`);
@@ -46,12 +45,6 @@ if (dataDir) {
   if (file.endsWith('.json')) check((r.headers.get('content-type') || '').includes('json'), `${file} is JSON (${r.headers.get('content-type')})`);
 }
 
-// NZ Topo's symbols, by the names the map asks for (one with an @ was redirected, and never arrived).
-const sprite = readdirSync(join(here, 'dist/data')).find((d) => existsSync(join(here, 'dist/data', d, 'topo-sprite')));
-for (const file of readdirSync(join(here, 'dist/data', sprite, 'topo-sprite'))) {
-  r = await get(`/data/${sprite}/topo-sprite/${file}`);
-  check(r.status === 200, `/data/${sprite}/topo-sprite/${file} (${r.status})`);
-}
 r = await get('/about/');
 check(r.status === 200 && (await r.text()).includes('Privacy policy'), `/about/ (${r.status})`);
 r = await get('/about');

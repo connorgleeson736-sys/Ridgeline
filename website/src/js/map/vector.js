@@ -6,7 +6,6 @@
 //   tracks are in hand when DOC's lines hand over to them.
 import { urls } from './style.js';
 import { tilesFor, lonToX, latToY } from '../core/geo.js';
-import { keeper } from '../core/kept.js';
 
 const MAX = (navigator.deviceMemory || 8) <= 2 ? 48 : 96;
 const AHEAD = 11, TRACKS = 12, AHEAD_TILES = 30, PARALLEL = 6;
@@ -20,29 +19,16 @@ const download = (z, x, y) => fetch(linz(z, x, y)).then((r) => {
   return r.arrayBuffer();
 });
 
-// Close in (NZ Topo, tracks and huts), also kept on the device: a place comes back at once.
-const kept = keeper('ridgeline-vector', 900, 7);
-async function keptOrNew(z, x, y) {
-  const k = `${z}/${x}/${y}`, r = await kept.get(k);
-  if (r) return r.arrayBuffer();
-  const data = await download(z, x, y);
-  kept.put(k, data.slice(0));
-  return data;
-}
-
 function get(z, x, y) {
   const k = `${z}/${x}/${y}`;
   let p = cache.get(k);
   if (p) { cache.delete(k); cache.set(k, p); return p; }
-  p = z < 13 ? download(z, x, y) : keptOrNew(z, x, y);
+  p = download(z, x, y);
   p.catch(() => { if (cache.get(k) === p) cache.delete(k); });
   cache.set(k, p);
   while (cache.size > MAX) cache.delete(cache.keys().next().value);
   return p;
 }
-
-/** A tile's bytes, kept for the map, which wants the same one. */
-export const held = (z, x, y) => get(z, x, y).then((d) => d.slice(0));
 
 /** A tile's bytes for another thread (workers/data.js), as that thread reads
  * them: empty where LINZ has none (204, or 404 outside its tiles). A tile the

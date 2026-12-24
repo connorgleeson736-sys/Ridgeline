@@ -258,10 +258,9 @@ function drawOverlay(g, W, H, { name, path, x, showStats, showName, format, scal
 function flyoverStyle(main) {
   const style = main.getStyle();
   const drop = new Set(Object.entries(style.sources).filter(([, s]) => s.type === 'geojson').map(([id]) => id));
-  for (const id of [...drop, 'topo-map', 'topo-contours']) delete style.sources[id];
+  for (const id of drop) delete style.sources[id];
   // No labels: their placement is worked out again as the camera moves, and they blink.
-  // Nor NZ Topo drawn close in (topo-fine.js), which would lie over the imagery.
-  style.layers = style.layers.filter((l) => !drop.has(l.source) && l.type !== 'symbol' && !l.id.startsWith('nzt-')).map((l) => {
+  style.layers = style.layers.filter((l) => !drop.has(l.source) && l.type !== 'symbol').map((l) => {
     const src = l.source;
     if (['topo', 'topo50', 'topo-cover', 'satellite', 'satellite-cover'].includes(src)) return { ...l, layout: { ...(l.layout || {}), visibility: 'none' } };
     // The map's own track lines would double the route's.
