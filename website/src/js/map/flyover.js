@@ -281,7 +281,7 @@ function flyoverStyle(main) {
 // walked changes, so nothing is re-made and nothing waits on tiles.
 const VERTEX = `
 attribute vec3 a_pos; attribute vec3 a_prev; attribute vec3 a_next; attribute float a_side; attribute float a_x;
-uniform mat4 u_matrix; uniform vec2 u_viewport; uniform float u_width; uniform float u_lift; uniform float u_bias; uniform vec3 u_over;
+uniform mat4 u_matrix; uniform vec2 u_viewport; uniform float u_width; uniform float u_lift; uniform float u_bias;
 varying float v_x;
 vec4 at(vec3 p) { return u_matrix * vec4(p.xy, p.z + u_lift, 1.0); }
 vec2 screen(vec4 c) { return c.xy / c.w * u_viewport * 0.5; }
@@ -303,8 +303,6 @@ void main() {
   gl_Position = c;
   gl_Position.xy += off / (u_viewport * 0.5) * c.w;
   gl_Position.z -= u_bias * c.w;
-  // Trees don't hide the route: it is tested as if it were nearer than they are tall. Hills still do.
-  if (u_over.z > 0.0) gl_Position.z = (u_over.x + u_over.y / max(c.w - u_over.z, c.w * 0.5)) * c.w;
 }`;
 const FRAGMENT = `
 precision highp float;
@@ -332,7 +330,7 @@ export function addRouteLayers(map, path) {
       program = gl.createProgram();
       gl.attachShader(program, shader(gl.VERTEX_SHADER, VERTEX)); gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FRAGMENT));
       gl.linkProgram(program);
-      for (const name of ['u_matrix', 'u_viewport', 'u_width', 'u_lift', 'u_bias', 'u_over', 'u_color', 'u_upto']) u[name] = gl.getUniformLocation(program, name);
+      for (const name of ['u_matrix', 'u_viewport', 'u_width', 'u_lift', 'u_bias', 'u_color', 'u_upto']) u[name] = gl.getUniformLocation(program, name);
       // Two vertices a point (either side of the line), joined as one strip.
       const n = world.length, data = new Float32Array(n * 2 * 11);
       for (let i = 0; i < n; i++) {
@@ -344,48 +342,54 @@ export function addRouteLayers(map, path) {
       gl.bindBuffer(gl.ARRAY_BUFFER, buffers);
       gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     },
-    render(gl, args) {
-      if (!program) return;
-      // The camera's matrix about the route's start (the numbers stay small and steady).
-      const M = args.defaultProjectionData.mainMatrix, T = new Float64Array(16);
-      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) T[c * 4 + r] = M[c * 4 + r];
-      for (let r = 0; r < 4; r++) T[12 + r] = M[r] * o[0] + M[4 + r] * o[1] + M[12 + r];
-      const pr = map.getPixelRatio();
-      // A little over the ground, more as the view widens, so the terrain's own (coarser)
-      // surface doesn't swallow it.
-      const mpp = 40_075_016.686 * Math.cos(path.lat0 * rad) / (512 * 2 ** map.getZoom());
-      gl.useProgram(program);
-      gl.uniformMatrix4fv(u.u_matrix, false, new Float32Array(T));
-      gl.uniform2f(u.u_viewport, gl.drawingBufferWidth, gl.drawingBufferHeight);
-      gl.uniform1f(u.u_lift, Math.max(3, mpp * 1.5) * mz);
-      gl.uniform1f(u.u_bias, 0.00002);
-      // Depth is over.x + over.y / w at any point; over.z is how much nearer, in the units of w.
-      if (map.trees?.on) {
-        const [z0, w0] = [T[14], T[15]], g = Math.hypot(T[3], T[7], T[11]) || 1;
-        const s = 5000 * mz, dir = [T[3] / g, T[7] / g, T[11] / g], z1 = z0 + (T[2] * dir[0] + T[6] * dir[1] + T[10] * dir[2]) * s, w1 = w0 + g * s;
-        const a = (z1 - z0) / (w1 - w0);
-        gl.uniform3f(u.u_over, a, z0 - a * w0, 200 * mz * g);
-      } else gl.uniform3f(u.u_over, 0, 0, 0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffers);
-      const attr = (name, size, offset) => { const l = gl.getAttribLocation(program, name); if (l < 0) return; gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 44, offset * 4); };
-      attr('a_pos', 3, 0); attr('a_prev', 3, 3); attr('a_next', 3, 6); attr('a_side', 1, 9); attr('a_x', 1, 10);
-      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
-      // Each pass covers a pixel once (no darker spots where the line meets or crosses itself).
-      gl.enable(gl.STENCIL_TEST); gl.stencilMask(0xff); gl.stencilFunc(gl.EQUAL, 0, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
-      gl.disable(gl.CULL_FACE);
-      for (const pass of passes) {
-        if (!pass.all && walked <= 0) continue;
-        gl.clearStencil(0); gl.clear(gl.STENCIL_BUFFER_BIT);
-        gl.uniform4fv(u.u_color, pass.color);
-        gl.uniform1f(u.u_width, pass.width * pr);
-        gl.uniform1f(u.u_upto, pass.all ? 1e12 : walked);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, count);
-      }
-      gl.clear(gl.STENCIL_BUFFER_BIT);
-      map.painter?.invalidateTileClippingMasks?.();
-    },
+    render(gl, args) { draw(gl, args, map.trees?.on ? 'marked' : 'seen'); },
+    // Trees don't hide the route, though hills do. So before the trees are drawn (map/trees.js),
+    // the stencil's top bit marks where the ground lets the line show; it is then drawn only there.
+    mark(gl, args) { draw(gl, args, 'mark'); },
   };
+  function draw(gl, args, how) {
+    if (!program) return;
+    // The camera's matrix about the route's start (the numbers stay small and steady).
+    const M = args.defaultProjectionData.mainMatrix, T = new Float64Array(16);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) T[c * 4 + r] = M[c * 4 + r];
+    for (let r = 0; r < 4; r++) T[12 + r] = M[r] * o[0] + M[4 + r] * o[1] + M[12 + r];
+    const pr = map.getPixelRatio();
+    // A little over the ground, more as the view widens, so the terrain's own (coarser)
+    // surface doesn't swallow it.
+    const mpp = 40_075_016.686 * Math.cos(path.lat0 * rad) / (512 * 2 ** map.getZoom());
+    gl.useProgram(program);
+    gl.uniformMatrix4fv(u.u_matrix, false, new Float32Array(T));
+    gl.uniform2f(u.u_viewport, gl.drawingBufferWidth, gl.drawingBufferHeight);
+    gl.uniform1f(u.u_lift, Math.max(3, mpp * 1.5) * mz);
+    gl.uniform1f(u.u_bias, 0.00002);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers);
+    const attr = (name, size, offset) => { const l = gl.getAttribLocation(program, name); if (l < 0) return; gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 44, offset * 4); };
+    attr('a_pos', 3, 0); attr('a_prev', 3, 3); attr('a_next', 3, 6); attr('a_side', 1, 9); attr('a_x', 1, 10);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthFunc(gl.LEQUAL); gl.depthMask(false); gl.enable(gl.STENCIL_TEST); gl.disable(gl.CULL_FACE); gl.clearStencil(0);
+    if (how === 'marked') gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST);
+    if (how === 'mark') {
+      gl.stencilMask(0xff); gl.clear(gl.STENCIL_BUFFER_BIT); gl.stencilFunc(gl.ALWAYS, 0x80, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+      gl.colorMask(false, false, false, false); gl.uniform1f(u.u_width, 9 * pr); gl.uniform1f(u.u_upto, 1e12);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, count);
+      gl.colorMask(true, true, true, true); gl.disable(gl.STENCIL_TEST);
+      return;
+    }
+    // Each pass covers a pixel once (no darker spots where the line meets or crosses itself).
+    gl.stencilMask(0x7f); gl.stencilFunc(gl.EQUAL, how === 'marked' ? 0x80 : 0, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+    if (how === 'seen') { gl.stencilMask(0xff); gl.clear(gl.STENCIL_BUFFER_BIT); gl.stencilMask(0x7f); }
+    for (const pass of passes) {
+      if (!pass.all && walked <= 0) continue;
+      gl.clear(gl.STENCIL_BUFFER_BIT);
+      gl.uniform4fv(u.u_color, pass.color);
+      gl.uniform1f(u.u_width, pass.width * pr);
+      gl.uniform1f(u.u_upto, pass.all ? 1e12 : walked);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, count);
+    }
+    gl.stencilMask(0xff); gl.clear(gl.STENCIL_BUFFER_BIT);
+    map.painter?.invalidateTileClippingMasks?.();
+  }
+  map.routeMark = layer.mark;
   map.addLayer(layer);
   map.addSource('fly-dot', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'Point', coordinates: path.drawn[0].p }, properties: {} } });
   map.addLayer({ id: 'fly-glow', type: 'circle', source: 'fly-dot', paint: { 'circle-radius': 17, 'circle-color': LINE, 'circle-opacity': 0.3, 'circle-blur': 0.4, 'circle-pitch-alignment': 'viewport' } });

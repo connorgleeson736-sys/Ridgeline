@@ -1,7 +1,7 @@
 // Finding trees in a height map (core/canopy.js): the sums behind the export's 3D trees.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { treetops, fill, crown, corridor } from '../src/js/core/canopy.js';
+import { treetops, crowns as outline, fill, crown, corridor } from '../src/js/core/canopy.js';
 import { mercX, mercY } from '../src/js/core/light.js';
 
 const W = 60, PAD = 5, CELL = 1.7;
@@ -32,4 +32,14 @@ test('tiles along a route: nearest first, none beyond the reach', () => {
   const tiles = corridor([[167.66, -45.40], [167.70, -45.42]], 1.5, 15, mercX, mercY);
   assert.ok(tiles.length > 20 && tiles.length < 90, String(tiles.length));
   for (let i = 1; i < tiles.length; i++) assert.ok(tiles[i].d >= tiles[i - 1].d);
+});
+test('each crown is outlined: its width, its stretch and where it meets the next', () => {
+  // One round tree, one twice as long as wide lying 30 degrees off east, and two touching.
+  const c = new Float32Array(W * W), dome = (cx, cy, h, a, b, t) => { for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { const u = Math.cos(t) * (x - cx) + Math.sin(t) * (y - cy), v = -Math.sin(t) * (x - cx) + Math.cos(t) * (y - cy), d = (u / a) ** 2 + (v / b) ** 2; if (d < 1) c[y * W + x] = Math.max(c[y * W + x], h * (1 - 0.3 * d)); } };
+  dome(14, 14, 24, 3, 3, 0); dome(38, 14, 30, 4.4, 2.8, Math.PI / 6); dome(20, 40, 24, 3, 3, 0); dome(24, 40, 24, 3, 3, 0);
+  const tops = [14, 14, 24, 38, 14, 30, 20, 40, 24, 24, 40, 24].map((v, i) => (i % 3 === 2 ? v : v - PAD + 0.5)), { each, taken } = outline(c, W, W, CELL, PAD, tops);
+  assert.ok(Math.abs(each[2] - 3) < 0.4 && Math.abs(each[3] - 3) < 0.4, `round: ${each[2]} ${each[3]}`);
+  assert.ok(each[9] / each[10] > 1.3 && Math.abs(each[11] - Math.PI / 6) < 0.15, `long: ${each[9]} ${each[10]} turned ${each[11]}`);
+  assert.ok(each[21] - each[14] > tops[9] - tops[6], 'touching crowns stand further apart than their tops');
+  assert.equal(taken[0], 0); assert.equal(taken[14 * W + 14], 1);
 });

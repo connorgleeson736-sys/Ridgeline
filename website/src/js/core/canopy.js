@@ -36,13 +36,61 @@ export function treetops(c, w, h, cell, pad) {
 /** A usual crown's radius for a tree this tall, metres. */
 export const crown = (height) => 1.5 + height * 0.18;
 
+/** Each tree's own crown, outlined in the canopy: from every top the crown spreads downhill over
+ * the cells about it until it meets a neighbour's, a gap, or grows too wide for its height
+ * (and to just past the border, which is the next tile's).
+ * `tops` is [x, y, height, …] from treetops, in the same cells. Returns `each`, for every top
+ * [x, y, long, short, turn, depth, point]: the crown's middle and half-widths in cells, which way it is
+ * longest (radians, clockwise from east on the map), how far its edge hangs below its top (0 to 1)
+ * and how pointed it is (0 flat, 1 a cone); and `taken`, 1 for every cell some crown covers. */
+export function crowns(c, w, h, cell, pad, tops, widest = 1.1) {
+  const n = tops.length / 3, own = new Int32Array(w * h).fill(-1), px = new Float32Array(n), py = new Float32Array(n), far = new Float32Array(n);
+  // Highest first: the lists of cells waiting, one for each 20 cm of height.
+  const levels = Array.from({ length: 320 }, () => []), level = (v) => Math.max(0, Math.min(319, (v * 5) | 0));
+  for (let t = 0; t < n; t++) {
+    px[t] = tops[t * 3] + pad - 0.5; py[t] = tops[t * 3 + 1] + pad - 0.5;
+    far[t] = ((crown(tops[t * 3 + 2]) * widest) / cell) ** 2;
+    const i = Math.round(py[t]) * w + Math.round(px[t]);
+    if (own[i] < 0) { own[i] = t; levels[level(tops[t * 3 + 2])].push(i); }
+  }
+  for (let l = 319; l >= 0; l--) for (let k = 0; k < levels[l].length; k++) {
+    const i = levels[l][k], t = own[i], x = i % w, y = (i / w) | 0, top = tops[t * 3 + 2];
+    for (const [a, b] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const u = x + a, v = y + b, o = v * w + u;
+      if (u < pad - 2 || v < pad - 2 || u >= w - pad + 2 || v >= h - pad + 2 || own[o] >= 0 || c[o] < top * 0.5 || c[o] < 1.5) continue;
+      if ((u - px[t]) ** 2 + (v - py[t]) ** 2 > far[t]) continue;
+      own[o] = t; levels[Math.min(l, level(c[o]))].push(o);
+    }
+  }
+  const sum = new Float64Array(n * 8), each = new Float32Array(n * 7), taken = new Uint8Array(w * h);
+  for (let i = 0; i < own.length; i++) {
+    const t = own[i];
+    if (t < 0) continue;
+    taken[i] = 1;
+    const x = i % w, y = (i / w) | 0, u = x - px[t], v = y - py[t], o = t * 8;
+    sum[o]++; sum[o + 1] += u; sum[o + 2] += v; sum[o + 3] += u * u; sum[o + 4] += v * v; sum[o + 5] += u * v;
+    if (!x || !y || x === w - 1 || y === h - 1 || own[i - 1] !== t || own[i + 1] !== t || own[i - w] !== t || own[i + w] !== t) { sum[o + 6]++; sum[o + 7] += c[i]; }
+  }
+  for (let t = 0; t < n; t++) {
+    const o = t * 8, m = sum[o] || 1, x = sum[o + 1] / m, y = sum[o + 2] / m, top = tops[t * 3 + 2];
+    const xx = sum[o + 3] / m - x * x + 1 / 12, yy = sum[o + 4] / m - y * y + 1 / 12, xy = sum[o + 5] / m - x * y;
+    // An ellipse of the crown's own area, as long for its width as the crown is (to a limit).
+    const mean = (xx + yy) / 2, gap = Math.hypot((xx - yy) / 2, xy), ratio = Math.min(1.7, Math.sqrt((mean + gap) / Math.max(1e-6, mean - gap))), r = Math.sqrt(m / Math.PI);
+    const drop = Math.max(0, Math.min(1, 1 - (sum[o + 7] / (sum[o + 6] || 1)) / top));
+    // A crown lopsided about its top stands under its middle, not its top.
+    each.set([tops[t * 3] + x * 0.8, tops[t * 3 + 1] + y * 0.8, r * Math.sqrt(ratio), r / Math.sqrt(ratio), 0.5 * Math.atan2(2 * xy, xx - yy), drop, Math.min(1, (drop * top) / Math.max(0.5, r * cell * 1.4))], t * 7);
+  }
+  return { each, taken };
+}
+
 /** More trees where the canopy is still open: laser heights only show the tops, so the crowns
- * between them, lower and hidden, are missed. Any canopy over 4 m that no crown of `tops`
- * ([x, y, height, radius, …], in cells) covers gets a tree of its own at the measured height.
+ * between them, lower and hidden, are missed. Any canopy over 4 m that no crown covers (not `taken`,
+ * and outside every crown of `tops`, [x, y, height, radius, …] in cells) gets a tree of its own at
+ * the measured height.
  * They stand `apart` crown radii from each other, so neighbouring crowns just overlap.
  * Returns [x, y, height, …] as treetops does. `random` is a function of nothing, 0 to 1. */
-export function fill(c, w, h, cell, pad, tops, random, apart = 1.2) {
-  const covered = new Uint8Array(w * h), out = [];
+export function fill(c, w, h, cell, pad, tops, random, apart = 1.2, taken = null) {
+  const covered = taken ? taken.slice() : new Uint8Array(w * h), out = [];
   const cover = (x, y, r) => {
     const cx = x + pad - 0.5, cy = y + pad - 0.5, n = r * r;
     for (let b = Math.max(0, Math.ceil(cy - r)); b <= Math.min(h - 1, cy + r); b++) for (let a = Math.max(0, Math.ceil(cx - r)); a <= Math.min(w - 1, cx + r); a++) if ((a - cx) ** 2 + (b - cy) ** 2 <= n) covered[b * w + a] = 1;

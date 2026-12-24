@@ -1,10 +1,11 @@
 // Every tree along a flyover's route, from LINZ's data: where and how tall from the laser
-// surface less the ground, and the aerial photo to tell trees from rock, roofs and snow.
-import { treetops, fill, crown, corridor } from '../core/canopy.js';
+// surface less the ground, each crown as wide and as lopsided as it was measured, and the aerial photo to tell trees from rock, roofs and snow.
+import { treetops, crowns, fill, corridor } from '../core/canopy.js';
 import { mercX, mercY } from '../core/light.js';
+import { use, mix, pick } from '../core/species.js';
 
 let key = '';
-const S = 256, PAD = 5, STRIDE = 8; // numbers a tree: east, ground, south, turn, height, radius, shaded to, kind + 0.9 x steepness
+const S = 256, PAD = 5, STRIDE = 11; // numbers a tree: east, ground, south, turn, height, half-length, shaded to, which of `kinds`, half-width, crown's foot (part of the height), how high the canopy stands about it (the same)
 const LINZ = 'https://basemaps.linz.govt.nz/v1/tiles';
 async function pixels(url) {
   for (let go = 0; go < 3; go++) {
@@ -22,16 +23,30 @@ async function pixels(url) {
   }
   return null;
 }
+// Each kind's crown foot, as a part of its height, and which other kind stands in for it.
+const FOOT = [0.29, 0.24, 0.22, 0.336, 0.128, 0.24, 0.064, 0.24, 0.288], ALIKE = [1, 0, 1, 4, 0, 6, 4, 2, 3], MOST = 6;
+let species = null; // the national grid of what grows where, fetched once
+const grid = () => (species ||= fetch('/img/trees/forest.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(`forest ${r.status}`)))).then(use).catch((e) => { species = null; throw e; }));
 const heights = (p) => { const h = new Float32Array(S * S); for (let i = 0; i < h.length; i++) h[i] = -10000 + (p.d[i * 4] * 65536 + p.d[i * 4 + 1] * 256 + p.d[i * 4 + 2]) * 0.1; return h; };
 async function each(items, n, fn) { let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) await fn(items[i++]); })); }
 const random = (seed) => () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+
+// How a crown's colour differs from the forest about it: `pale` 0 to 1 for the bleached grey of a
+// dead one, `bronze` and `fresh` -1 to 1 for browner and for brighter, yellower green.
+function look(r, g, b, u) {
+  const v = r + g + b, w = u.r + u.g + u.b, lift = v / w, green = g / (r + b + 1) / (u.g / (u.r + u.b + 1)), red = r / (g + 1) / (u.r / (u.g + 1));
+  const c = (x) => Math.max(-1, Math.min(1, x));
+  return { pale: Math.max(0, c((lift - 1.35) * 1.6)) * Math.max(0, c((0.93 - green) * 8)), bronze: lift < 0.6 ? 0 : c((red - 1) * 5), fresh: lift < 0.6 ? 0 : c((lift - 1.1) * 1.5 + (green - 1) * 3) };
+}
 
 async function trees({ points, km, z, most, origin, unit, relief }) {
   let tiles = corridor(points, km, z, mercX, mercY);
   const cut = tiles.length > most;
   if (cut) tiles = tiles.slice(0, most); // the nearest to the route
-  const n = 2 ** z, got = new Map(), photos = new Map();
+  const n = 2 ** z, got = new Map(), photos = new Map(), tally = new Float64Array(9);
   let missing = 0;
+  const where = grid();
+  where.catch(() => {}); // awaited below
   await each(tiles, 16, async (t) => {
     const q = `${z}/${t.x}/${t.y}`;
     const [top, base] = await Promise.all([pixels(`${LINZ}/elevation-dsm/WebMercatorQuad/${q}.png?pipeline=terrain-rgb&api=${key}`), pixels(`${LINZ}/elevation/WebMercatorQuad/${q}.png?pipeline=terrain-rgb&api=${key}`)]);
@@ -47,6 +62,7 @@ async function trees({ points, km, z, most, origin, unit, relief }) {
   // The photo a zoom coarser: a pixel is about half a crown.
   const wanted = new Set([...got.values()].map((t) => `${t.x >> 1}/${t.y >> 1}`));
   await each([...wanted], 16, async (q) => { photos.set(q, (await pixels(`${LINZ}/aerial/WebMercatorQuad/${z - 1}/${q}.webp?api=${key}`))?.d); });
+  await where;
   const w = S + PAD * 2, cell = 1 / n / S / unit, chunks = [];
   const reach = (km * 1000), way = points.map((p) => [(mercX(p[0]) - origin[0]) / unit, (mercY(p[1]) - origin[1]) / unit]).filter((p, i, a) => !i || i === a.length - 1 || i % Math.max(1, Math.floor(a.length / 220)) === 0);
   let count = 0;
@@ -58,18 +74,27 @@ async function trees({ points, km, z, most, origin, unit, relief }) {
       const x0 = i < 0 ? S - PAD : 0, x1 = i > 0 ? PAD : S, y0 = j < 0 ? S - PAD : 0, y1 = j > 0 ? PAD : S;
       for (let y = y0; y < y1; y++) pad.set(o.c.subarray(y * S + x0, y * S + x1), (PAD + j * S + y) * w + PAD + i * S + x0);
     }
-    const photo = photos.get(`${t.x >> 1}/${t.y >> 1}`), rnd = random(t.x * 7919 + t.y), found = treetops(pad, w, w, cell, PAD), tops = [];
-    for (let f = 0; f < found.length; f += 3) tops.push(found[f], found[f + 1], found[f + 2], crown(found[f + 2]) / cell);
+    const photo = photos.get(`${t.x >> 1}/${t.y >> 1}`), rnd = random(t.x * 7919 + t.y), found = treetops(pad, w, w, cell, PAD), open = crowns(pad, w, w, cell, PAD, found);
     // How near this tile comes to the route: further off the trees can stand a little wider.
     const mx = ((t.x + 0.5) / n - origin[0]) / unit, my = ((t.y + 0.5) / n - origin[1]) / unit, half = S * cell * 0.71;
     let off = Infinity;
     for (const p of way) off = Math.min(off, Math.hypot(p[0] - mx, p[1] - my));
     const inside = off + half < reach * 0.85;
-    for (const v of fill(pad, w, w, cell, PAD, tops, rnd, 1.2 + 0.4 * Math.min(1, off / reach))) found.push(v);
+    for (const v of fill(pad, w, w, cell, PAD, [], rnd, 1 + 0.4 * Math.min(1, off / reach), open.taken)) found.push(v);
+    // Outlined again now that the trees between are known: each stops where the next begins.
+    const { each } = crowns(pad, w, w, cell, PAD, found);
     const data = new Float32Array((found.length / 3) * STRIDE);
+    // What grows here: one mix for each quarter of the tile, about 200 m across.
+    const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (t.y + 0.5)) / n))) * 180) / Math.PI;
+    const mixes = [0, 1, 2, 3].map((i) => mix(((t.x + 0.25 + (i & 1) * 0.5) / n) * 360 - 180, lat + (i & 2 ? -0.25 : 0.25) * (360 / n) * Math.cos((lat * Math.PI) / 180)));
+    // The forest's usual colour in this part of the photo, to judge each crown's against: the same
+    // tree is a different green in every survey's photos.
+    let ur = 0, ug = 0, ub = 0, um = 0;
+    if (photo) for (let v = 0; v < S / 2; v += 3) for (let u = 0; u < S / 2; u += 3) { if (pad[(v * 2 + PAD) * w + u * 2 + PAD] < 4) continue; const q = (((t.y & 1) * S / 2 + v) * S + (t.x & 1) * S / 2 + u) * 4; ur += photo[q]; ug += photo[q + 1]; ub += photo[q + 2]; um++; }
+    const usual = um > 200 ? { r: ur / um, g: ug / um, b: ub / um } : null;
     let k = 0, low = Infinity, high = -Infinity;
     for (let f = 0; f < found.length; f += 3) {
-      const px = found[f], py = found[f + 1];
+      const e = (f / 3) * 7, px = Math.max(0, Math.min(S - 0.01, each[e])), py = Math.max(0, Math.min(S - 0.01, each[e + 1]));
       let height = found[f + 2];
       const ix = Math.min(S - 1, px | 0), iy = Math.min(S - 1, py | 0), ground = t.g[iy * S + ix];
       const x = ((t.x + px / S) / n - origin[0]) / unit, y = ((t.y + py / S) / n - origin[1]) / unit;
@@ -94,24 +119,42 @@ async function trees({ points, km, z, most, origin, unit, relief }) {
         const q = Math.round(py + PAD - step / cell), v = q < 0 ? 0 : pad[q * w + ix + PAD];
         shaded = Math.max(shaded, v - step * 0.95);
       }
-      // 0 to 1 between slopes of about 22 and 35 degrees, over 4 cells either way.
       const ax = Math.max(0, ix - 4), bx = Math.min(S - 1, ix + 4), ay = Math.max(0, iy - 4), by = Math.min(S - 1, iy + 4);
-      const slope = Math.hypot((t.g[iy * S + bx] - t.g[iy * S + ax]) / (bx - ax), (t.g[by * S + ix] - t.g[ay * S + ix]) / (by - ay)) / cell, steep = Math.max(0, Math.min(1, (slope - 0.4) / 0.3));
-      const wild = rnd(), radius = Math.min(height * 0.5, Math.max(height * 0.14, crown(height) * (0.85 + rnd() * 0.45)));
-      const kind = height > 21 ? (wild < 0.5 ? 0 : wild < 0.85 ? 1 : 2) : height > 12 ? (wild < 0.3 ? 0 : wild < 0.7 ? 1 : 2) : (wild < 0.2 ? 0 : wild < 0.55 ? 1 : 2);
+      const sides = [t.g[iy * S + ax], t.g[iy * S + bx], t.g[ay * S + ix], t.g[by * S + ix]];
+      const slope = Math.hypot((sides[1] - sides[0]) / (bx - ax), (sides[3] - sides[2]) / (by - ay)) / cell;
+      // 0 on a ridge to 1 in a gully: the ground here against that 4 cells either way.
+      const gully = Math.max(0, Math.min(1, 0.4 + ((sides[0] + sides[1] + sides[2] + sides[3]) / 4 - ground) / 3));
+      const half = (r) => Math.min(height * 0.55, Math.max(0.9, height * 0.11, r * cell * 1.15)), long = half(each[e + 2]), short = half(each[e + 3]), drop = each[e + 5];
+      // The canopy about it, 7 m or so out: below that little light comes in from the sides.
+      const reachOut = Math.max(2, Math.round((4 + long) / cell)), diag = Math.round(reachOut * 0.7), cy = iy + PAD, cx = ix + PAD, near = (u, v) => { const a = cx + u, b = cy + v; return a < 0 || b < 0 || a >= w || b >= w ? height : pad[b * w + a]; };
+      const ring = [near(reachOut, 0), near(-reachOut, 0), near(0, reachOut), near(0, -reachOut), near(diag, diag), near(-diag, diag), near(diag, -diag), near(-diag, -diag)];
+      let around = 0, beside = 0;
+      for (const v of ring) { around += Math.min(v, height * 1.6) / 8; beside += v / 8; }
+      const kind = pick(mixes[(px < S / 2 ? 0 : 1) + (py < S / 2 ? 0 : 2)], { height, altitude: ground, slope, point: each[e + 6], ratio: Math.sqrt(long * short) / height, lat, random: rnd, above: height - beside, gully, ...(usual && m ? look(r, g, b, usual) : null) });
+      tally[kind]++;
       height *= edge;
       const o = k * STRIDE;
-      data[o] = x; data[o + 1] = ground * relief - 0.6; data[o + 2] = y; data[o + 3] = rnd() * 6.2832;
-      data[o + 4] = height + 0.6; data[o + 5] = radius * Math.sqrt(edge); data[o + 6] = Math.min(0.95, shaded / Math.max(1, height)); data[o + 7] = kind + 0.9 * steep;
+      data[o] = x; data[o + 1] = ground * relief - 0.6; data[o + 2] = y; data[o + 3] = (rnd() < 0.5 ? Math.PI : 0) - each[e + 4];
+      data[o + 4] = height + 0.6; data[o + 5] = long * Math.sqrt(edge); data[o + 6] = Math.min(0.95, shaded / Math.max(1, height)); data[o + 7] = kind; data[o + 8] = short * Math.sqrt(edge); data[o + 9] = FOOT[kind] * Math.max(0.4, 1.1 - 1.6 * drop);
+      data[o + 10] = Math.min(1.3, around / Math.max(1, height / edge));
       low = Math.min(low, data[o + 1]); high = Math.max(high, data[o + 1] + height);
       k++;
     }
     if (!k) continue;
     count += k;
-    const at = [((t.x + 0.5) / n - origin[0]) / unit, (low + high) / 2, ((t.y + 0.5) / n - origin[1]) / unit], size = S * cell;
-    chunks.push({ data: data.slice(0, k * STRIDE), count: k, at, radius: Math.hypot(size * 0.71, (high - low) / 2) + 8 });
+    // Largest first (roughly): from far off, only the first of them are drawn (map/trees.js).
+    const order = Array.from({ length: k }, (_, i) => i), size = order.map((i) => data[i * STRIDE + 5] * data[i * STRIDE + 8] * (0.35 + rnd()));
+    order.sort((a, b) => size[b] - size[a]);
+    const sorted = new Float32Array(k * STRIDE);
+    order.forEach((i, j) => sorted.set(data.subarray(i * STRIDE, (i + 1) * STRIDE), j * STRIDE));
+    const at = [((t.x + 0.5) / n - origin[0]) / unit, (low + high) / 2, ((t.y + 0.5) / n - origin[1]) / unit], wide = S * cell;
+    chunks.push({ data: sorted, count: k, at, radius: Math.hypot(wide * 0.71, (high - low) / 2) + 8 });
   }
-  return { count, chunks, missing, tiles: tiles.length, cut };
+  // Only the commonest kinds are drawn, as each needs its own pictures: a rare one gives way to its like.
+  const kinds = [...tally.keys()].filter((i) => tally[i] > count * 0.002).sort((a, b) => tally[b] - tally[a]).slice(0, MOST), slot = [];
+  for (let i = 0; i < 9; i++) { let j = i; for (let k = 0; k < 4 && !kinds.includes(j); k++) j = ALIKE[j]; slot.push(Math.max(0, kinds.indexOf(j))); }
+  for (const c of chunks) for (let i = 7; i < c.data.length; i += STRIDE) c.data[i] = slot[c.data[i]];
+  return { count, chunks, missing, tiles: tiles.length, cut, kinds, tally: [...tally] };
 }
 
 self.onmessage = async ({ data: m }) => {
