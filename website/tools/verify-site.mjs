@@ -3,7 +3,7 @@
 //   node tools/verify-site.mjs https://razorbackmaps.co.nz/ [--www]
 // Exits 1 on the first run of failures (all listed). --www also checks that
 // www.<host> redirects to the domain.
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,7 +37,8 @@ check(r.status === 200, `/js/${jsHash}/map/main.js (${r.status})`);
 check((r.headers.get('content-type') || '').includes('javascript'), `main.js is JavaScript (${r.headers.get('content-type')})`);
 check((r.headers.get('cache-control') || '').includes('immutable'), `main.js is cached for a year (${r.headers.get('cache-control')})`);
 
-const dataDir = readdirSync(join(here, 'dist/data')).find((d) => /^[0-9a-f]{10}$/.test(d));
+// One of the data files (some of the hashes hold a folder instead).
+const dataDir = readdirSync(join(here, 'dist/data')).find((d) => /^[0-9a-f]{10}$/.test(d) && statSync(join(here, 'dist/data', d, readdirSync(join(here, 'dist/data', d))[0])).isFile());
 if (dataDir) {
   const file = readdirSync(join(here, 'dist/data', dataDir))[0];
   r = await get(`/data/${dataDir}/${file}`);
