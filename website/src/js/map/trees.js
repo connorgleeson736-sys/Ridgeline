@@ -35,6 +35,8 @@ uniform sampler2DArray u_leaves, u_shape; uniform sampler2D u_ground; uniform ma
 in vec3 co, q, wc, ws; flat in vec2 cs; flat in vec4 f0, f1; flat in vec3 wt; flat in float shaded, kind, foot, steep;
 out vec4 color;
 vec3 V;
+const vec3 GREY = vec3(.3, .6, .1);
+const float CONTRAST = 1.35, BRIGHT = .63;
 float leafy(vec3 k) { return clamp(k.g / (k.r + k.g + k.b + .001) * 2. - .3 + k.r * 2.5, 0., 1.); }
 void frame(vec2 c, out vec2 uv, out vec3 d, out float inside) {
   vec2 e = c / ${N - 1}. * 2. - 1.; d = vec3((e.x + e.y) * .5, 0., (e.x - e.y) * .5); d.y = max(0., 1. - abs(d.x) - abs(d.z)); d = normalize(d);
@@ -72,12 +74,15 @@ void main() {
     g = u_matrix * vec4(wc.x, foot, wc.z, 1.); s = 1. - abs(1. - abs(g.xy / g.w * .5 + .5));
     vec4 e = u_matrix * vec4(wc.x, foot + ws.x, wc.z, 1.); float size = length((e.xy / e.w - g.xy / g.w) * .5 * vec2(textureSize(u_ground, 0)));
     vec3 one = pow(textureLod(u_ground, clamp(s, .004, .996), clamp(log2(max(size, 1.)) - .8, 0., 5.)).rgb, vec3(2.2));
-    photo = mix(photo, one * (.86 + .28 * fract(wc.x * 1.37 + wc.z * 2.11)), steep);
+    // The hue is always the average's: a dark pixel's own, lit up, would come out a vivid green.
+    float own = dot(photo, GREY) / max(dot(one, GREY), 1e-4);
+    photo = one * mix(min(own, 3.), .86 + .28 * fract(wc.x * 1.37 + wc.z * 2.11), steep);
   }
   float leaf = dot(k, vec3(.3, .6, .1)) / .165, facing = max(0., dot(n, u_dir) * .8 + .2);
   // About 1 over a whole crown, so the forest stays as bright as the photo of it.
   float light = (.30 + .30 * open + 1.05 * facing * (.25 + .75 * sunlit) * (.4 + .6 * open)) * mix(1., leaf, .55 + .3 * steep);
-  vec3 o = pow(photo * pow(light, 1. + .45 * steep) * (1. + .12 * steep), vec3(1. / 2.2));
+  // CONTRAST and BRIGHT are fitted to the photo with the trees off, on the Kepler and in the Tararuas.
+  vec3 o = photo * pow(light, CONTRAST) * BRIGHT; o = pow(o, vec3(1. / 2.2));
   color = vec4(o, clamp((al - cut) / max(fwidth(al), .02) + .5, 0., 1.));
 }`;
 const DAY = [0.30, 0.72, -0.63]; // the sun, as when most of the photos were taken: north, high (east, up, south)
