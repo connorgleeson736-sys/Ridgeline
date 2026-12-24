@@ -57,7 +57,7 @@ def layer(l):
     out['minzoom'] = max(START, l.get('minzoom', 0))
     if l.get('maxzoom', 24) <= 16 and i.startswith('Place-'): out.pop('maxzoom', None)
     if 'Residential' in i: out.pop('maxzoom', None)
-    fill = {'Coastline2': GROUND, 'Vegetation-Native': BUSH, 'Vegetation-Exotic': PINE, 'Vegetation-Scrub': SCRUB, 'Aeroway-Runway-Sealed': '#ffffff', 'Poi-Storage-Tank-Fuel': BLACK,
+    fill = {'Coastline2': GROUND, 'Vegetation-Native': BUSH, 'Vegetation-Exotic': PINE, 'Vegetation-Scrub': SCRUB, 'Aeroway-Runway-Sealed': GROUND, 'Poi-Storage-Tank-Fuel': BLACK,
             'Landuse-Residential': TOWN, 'Buildings': BLACK, 'Water-Lake': WATER_FILL, 'Water-Lagoon': WATER_FILL, 'Water-River-Poly': WATER_FILL,
             'Water-Canal-Poly': WATER_FILL, 'Landuse-Pond': WATER_FILL, 'Landcover-Ice': '#fafcfc', 'Poi-SportsField': SCRUB}
     if i in fill:
@@ -73,33 +73,36 @@ def layer(l):
         w = None
         if i.startswith('Transport'):
             wide = 'Casing' in i or 'Bridge-VT' in i
-            lanes = '1' if re.search(r'-1|UnMetalled$', i) and '2UnM' not in i else '2'
-            base = {'1': 6.3, '2': 9.8}[lanes] + (.8 if 'HWY' in i else 0)
-            if 'HWY' in i and lanes == '2' and not re.search(r'-2HWY', i): base = 11.5
+            one = re.search(r'-1(?!\d)|UnMetalled$', i) and '2UnM' not in i
+            # As measured on the print, by lanes: 1, 2, more. An edge is 1.9 a side.
+            by = lambda k, extra: round(4.9 * k + extra, 2) if one else ['case', ['>=', ['coalesce', ['get', 'lane_count'], 2], 3], round(11 * k + extra, 2), *([['==', ['get', 'lane_count'], 1], round(4.9 * k + extra, 2)] if 'Bridge' in i else []), round(7.6 * k + extra, 2)]
             if 'Track' not in i and 'Rail' not in i and 'Cable' not in i and 'Ski' not in i and 'Ferry' not in i and 'Bridge-Foot' not in i and 'Tunnel' not in i:
-                extra = 2.7 if 'Casing' in i else 6.2 if wide else 0
-                w = at([(z, round(base * k + extra * (1 if z < 15 else 1.2), 2)) for z, k in ((14, .95), (16, 1.15), (19, 2))])
+                extra = 3.8 if 'Casing' in i else 7.4 if wide else 0
+                w = at([(z, by(k, round(extra * e, 2))) for z, k, e in ((14, 1, 1), (16, 1.25, 1.1), (19, 2.2, 1.3))])
                 y['line-cap'] = 'butt'; y['line-join'] = 'round'
                 p['line-color'] = BLACK if wide else HIGHWAY if 'HWY' in i else '#ffffff' if re.search('White|UnMetalled', i) else ORANGE
             else:
                 p['line-color'] = BLACK
                 if 'Track' in i:
-                    w = at([(14, 2.8), (16, 3.2), (19, 4)]); p['line-dasharray'] = [5.5, 1.7] if 'Vehicle' in i else [3, 1.5]
+                    w = at([(z, round(v * k, 2)) for v in (3.4 if 'Vehicle' in i else 2.9 if 'Cycle' in i else 2.6,) for z, k in ((14, 1), (16, 1.15), (19, 1.45))]); p['line-dasharray'] = [4.6, 1.4] if 'Vehicle' in i else [3.1, 1.5]
                     y['line-join'] = 'round'
-            if 'Rail' in i: w = 3 if 'Siding' in i else 7 if 'Multiple' in i else 5
+            if 'Rail' in i: w = 3.4 if 'Siding' in i else 6.6 if 'Multiple' in i else 5.4
             p.pop('line-blur', None); p.pop('line-opacity', None)
         elif re.match(r'(Waterway-(River|Canal|Drain|WaterRace|Rapid$)|Water-Polys|Coastline)', i):
             p['line-color'] = WATER; p.pop('line-opacity', None)
-            if i != 'Waterway-Rapid': w = at([(14, 2), (16, 2.3), (19, 3)])
+            if i != 'Waterway-Rapid': w = at([(14, 2.4), (16, 2.7), (19, 3.4)])
         elif 'Vegetation' not in i and 'Breakwater' not in i: p['line-color'] = BLACK
         if i == 'Vegetation-Ln': p['line-color'] = GREEN; w = 5
         if i in ('Water-Reef', 'Water-Shoal-ln', 'Landcover-Swamp-Ln'): p.update({'line-color': WATER, 'line-dasharray': [5, 3]}); w = 1.3
         if i in ('Poi-Mine-Quarry-Outline', 'Poi-RifleRange-Outline'): p['line-dasharray'] = [7, 3.5]; w = 1.3
-        if i == 'Aeroway-Runway-Sealed-Ln': w = 1.4
-        if i == 'Landcover-Stopbank': p['line-dasharray'] = [.1, .5]; w = 14
-        if i in ('Poi-Racetrack', 'Poi-Raceway'): w = 1.4
-        if i == 'Landuse-Breakwater': p['line-color'] = BLACK; w = 4
-        if i == 'Fence-Ln' or 'Powerline' in i or 'Telephone' in i: w = .9; p.pop('line-blur', None)
+        if i == 'Aeroway-Runway-Sealed-Ln': w = 1.8
+        if i == 'Poi-Wharf-Ln': w = 3.6
+        if i == 'Poi-Wharf-Edge': w = 2.3
+        if i == 'Poi-Pipeline': w = 2.4
+        if i == 'Landcover-Stopbank': p['line-dasharray'] = [.12, .48]; w = 14
+        if i in ('Poi-Racetrack', 'Poi-Raceway'): w = 1.9
+        if i == 'Landuse-Breakwater': p['line-color'] = BLACK; w = 5.2
+        if i == 'Fence-Ln' or 'Powerline' in i or 'Telephone' in i: w = 1.3; p.pop('line-blur', None)
         if w: p['line-width'] = w
     if kind == 'symbol' and 'text-field' in y:
         water = re.search('Water|Lake|River|Canal|Reef|Spring|Swamp', i)
@@ -219,8 +222,8 @@ layers += sorted(named, key=kind)  # those with a printed place go first (the la
 # Those the tiles name too: their marks alone from the tiles.
 for l in layers:
     if l['id'] in ('nzt-heights', 'nzt-falls', 'nzt-Poi-Trig-Symbol', 'nzt-Poi-Hut-Label', 'nzt-Poi-Bivouac', 'nzt-Poi-Bivouac-Rock'): l['layout'] = {k: v for k, v in l['layout'].items() if not k.startswith('text')}
-# Rock outcrops are drawn with the contours, each as on the print (workers/topo-fine.js).
-layers = [l for l in layers if not re.match('nzt-(uses|Landcover_RockOutcrop|Waterway-Waterfall-Label|Poi-Trig-Elevation|All-Lake-Names|All-Reef-Names|Landcover-Swamp-Name|Place-Label)', l['id'])]
+# Bridges, tunnels and rock outcrops are drawn with the contours, each as on the print (workers/topo-fine.js).
+layers = [l for l in layers if not re.match('nzt-(uses|Transport-(Bridge|Tunnel-VT)|Landcover_RockOutcrop|Waterway-Waterfall-Label|Poi-Trig-Elevation|All-Lake-Names|All-Reef-Names|Landcover-Swamp-Name|Place-Label)', l['id'])]
 # Gates stand as on the print (tools/topo-print/gates.py), which the tiles do not say.
 gate = next(i for i, l in enumerate(layers) if l['id'] == 'nzt-Poi-Gate')
 layers[gate] = {'id': 'nzt-Poi-Gate', 'type': 'symbol', 'source': 'topo-names', 'minzoom': START, 'filter': ['==', ['get', 'k'], 9],
@@ -228,10 +231,13 @@ layers[gate] = {'id': 'nzt-Poi-Gate', 'type': 'symbol', 'source': 'topo-names', 
 # The sea, hiding the picture below; and the land fetched a zoom early, so it is there at the change.
 sea = {'id': 'nzt-sea', 'type': 'background', 'minzoom': START, 'paint': {'background-color': WATER_FILL}}
 embankment = next(l for l in layers if l['id'] == 'nzt-Landcover-Embankment')
-embankment['paint'] = {'line-color': BLACK, 'line-width': 25, 'line-dasharray': [.055, .4]}
+embankment['paint'] = {'line-color': BLACK, 'line-width': 25, 'line-dasharray': [.067, .388]}
 i = next(i for i, l in enumerate(layers) if l['id'] == 'nzt-Transport-Railway-Multiple')
 layers.insert(i + 1, {**layers[i], 'id': 'nzt-rail-white', 'layout': {}, 'paint': {'line-color': '#ffffff', 'line-width': 2.4, 'line-dasharray': [5, .9]}})
 ahead = {'id': 'nzt-ahead', 'type': 'fill', 'source-layer': 'boundaries', 'minzoom': START - 0.6, 'maxzoom': START, 'paint': {'fill-opacity': 0}}
+# No name over another: the marks may touch, their names give way.
+for l in layers:
+    if l.get('layout', {}).get('text-field'): l['layout'].pop('text-allow-overlap', None); l['layout'].pop('text-ignore-placement', None)
 layers = [ahead, sea, *layers]
 with open(os.path.join(DATA, 'topo-map.json'), 'w') as f:
     json.dump({'under': len(under) + 2, 'layers': layers}, f, separators=(',', ':'), ensure_ascii=False)

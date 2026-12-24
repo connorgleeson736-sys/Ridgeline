@@ -92,7 +92,7 @@ export const marks = (ratio) => (scale = ratio, {
   // Along a line, whose middle is the middle: teeth on the low side.
   'nzt-cliff': draw(13, 26, (g) => { g.lineCap = 'butt'; line(g, 'M-7,0H7', 1.3); fill(g, 'M-3.1,0Q-.7,1.2 0,11.5Q.7,1.2 3.1,0Z'); }),
   'nzt-cutting': draw(12, 20, (g) => { g.lineCap = 'butt'; line(g, 'M-7,0H7', 0.95); fill(g, 'M-1.3,0Q-.5,.8 -.42,8H.42Q.5,.8 1.3,0Z'); }),
-  'nzt-arc': draw(26, 18, (g) => line(g, 'M3.4,-6.8Q-3.6,-4.6 -3.2,.6Q-2.8,4.8 1.8,6.9', 1.2)), // hollow side on along the line
+  'nzt-arc': draw(26, 18, (g) => line(g, 'M3.4,-6.8Q-3.6,-4.6 -3.2,.6Q-2.8,4.8 1.8,6.9', 1.5)), // hollow side on along the line
   // Over an area.
   'nzt-scree': ground(BLACK, true),
   'nzt-moraine': draw(72, 72, (g) => { // close rows, leaning

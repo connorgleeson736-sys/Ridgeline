@@ -71,7 +71,7 @@ function lineTo(g, p, at, closed) {
 }
 
 /** Heights along the lines, as on the print: in the ink, the line broken for them. */
-function labels(lines, at, every, sizeOf, inside, density) {
+function labels(lines, at, every, sizeOf, inside, density, under) {
   const out = [];
   for (const l of lines) {
     if (l.level % every) continue;
@@ -98,11 +98,103 @@ function labels(lines, at, every, sizeOf, inside, density) {
       let turn = Math.atan2(by - ay, bx - ax);
       if (turn > Math.PI / 2) turn -= Math.PI; else if (turn < -Math.PI / 2) turn += Math.PI;
       const cx = (ax + bx) / 2, cy = (ay + by) / 2;
-      if (!inside(cx, cy)) continue;
+      if (!inside(cx, cy) || under(cx, cy, turn, size * (0.29 * String(l.level).length + 0.2), size * 0.45)) continue;
       out.push({ x: cx, y: cy, turn, level: l.level, size });
     }
   }
   return out;
+}
+
+/** What the map writes and draws over the contours here, for no height to go under it: its
+ * names (`names`, boxes in the tile's own measure, turned), and roads, tracks and railways with
+ * the names along them, streams and buildings. Coarse: 4 pixels of the tile to a cell. */
+const COARSE = 4;
+function taken(over, names, z, x, y, density) {
+  const { c, g } = canvas(OUT / COARSE), n = 2 ** z;
+  g.scale(1 / COARSE, 1 / COARSE); g.fillStyle = g.strokeStyle = '#000'; g.lineJoin = 'round';
+  for (const [u, v, x0, y0, x1, y1, turn] of names || []) {
+    g.save(); g.translate(u * OUT, v * OUT); g.rotate(turn); g.scale(density, density); g.fillRect(x0, y0, x1 - x0, y1 - y0); g.restore();
+  }
+  if (over.length) {
+    const lines = [new Path2D(), new Path2D(), new Path2D()], solid = new Path2D();
+    for (const f of over) {
+      const p = f.properties, water = f.layer === 'water_lines', to = f.type === 3 ? solid : lines[water ? 0 : p.name ? 2 : 1];
+      for (const part of f.paths) part.forEach(([lon, lat], i) => to[i ? 'lineTo' : 'moveTo']((lonToX(lon) * n - x) * OUT, (latToY(lat) * n - y) * OUT));
+    }
+    g.fill(solid);
+    lines.forEach((path, i) => { g.lineWidth = [3, 13, 30][i] * density; g.stroke(path); });
+  }
+  const ink = g.getImageData(0, 0, c.width, c.height).data;
+  /** Whether a height `a` by `b` (half its size), turned so, would touch any of it. */
+  return (cx, cy, turn, a, b) => {
+    const u = Math.cos(turn), v = Math.sin(turn);
+    for (let s = -a; s <= a; s += a / 4) for (let t = -b; t <= b; t += b) {
+      const i = Math.floor((cx + s * u - t * v) / COARSE), j = Math.floor((cy + s * v + t * u) / COARSE);
+      if (i >= 0 && j >= 0 && i < c.width && j < c.height && ink[4 * (j * c.width + i) + 3] > 60) return true;
+    }
+    return false;
+  };
+}
+
+/** Bridges and tunnels, as printed: a rail along each side of the road or railway with a tick out
+ * at its ends; a footbridge a bar with split ends; a tunnel dashes between two brackets. All show
+ * from under the road, which the map draws over them; LINZ gives them as lines of their own. */
+function crossings(g, streets, land, z, x, y, density, zoom) {
+  const n = 2 ** z, m = land && 2 ** land.z, px = ([lon, lat]) => [(lonToX(lon) * n - x) * OUT, (latToY(lat) * n - y) * OUT];
+  const roads = streets.filter((f) => !f.properties.bridge && !f.properties.tunnel);
+  // An end at the edge of LINZ's tile is only where it was cut.
+  const cut = ([lon, lat]) => { const u = lonToX(lon) * m - land.x, v = latToY(lat) * m - land.y; return u < 0 || v < 0 || u > 1 || v > 1; };
+  const grown = zoom < 16 ? 1 + 0.125 * Math.max(0, zoom - 14) : 1.25 + 0.317 * (zoom - 16);
+  /** Half the width of what crosses at [mx, my]: the nearest road going the same way. */
+  const halfOf = (mx, my, ux, uy) => {
+    let near = 7 * density, half = 5.7;
+    for (const f of roads) for (const part of f.paths) for (let i = 1, a = px(part[0]), b; i < part.length; i++, a = b) {
+      b = px(part[i]);
+      const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, t = Math.max(0, Math.min(1, ((mx - a[0]) * dx + (my - a[1]) * dy) / (l * l)));
+      const away = Math.hypot(a[0] + t * dx - mx, a[1] + t * dy - my);
+      if (away < near && Math.abs(dx * ux + dy * uy) > 0.8 * l) { near = away; const p = f.properties; half = !p.lane_count ? 2 : p.lane_count === 1 ? 4.35 : p.lane_count === 2 ? 5.7 : 7.4; }
+    }
+    return half;
+  };
+  g.save(); g.scale(density, density); g.strokeStyle = BLACK; g.lineJoin = 'round'; g.lineCap = 'butt';
+  for (const f of streets) {
+    const { bridge, tunnel, use_1: use } = f.properties;
+    if (!bridge && !tunnel) continue;
+    for (const part of f.paths) {
+      const line = part.map(px).map(([u, v]) => [u / density, v / density]), last = line.length - 1;
+      if (last < 1 || line.every(([u, v]) => u < -40 || v < -40 || u > OUT / density + 40 || v > OUT / density + 40)) continue;
+      const ends = [[0, 1], [last, last - 1]].map(([i, j]) => { const dx = line[i][0] - line[j][0], dy = line[i][1] - line[j][1], l = Math.hypot(dx, dy) || 1; return { at: line[i], u: [dx / l, dy / l], cut: cut(part[i]) }; });
+      const long = lengthOf(line.flat()), foot = use === 'foot traffic', least = tunnel ? 0 : foot ? 11 : 9;
+      if (long < least && !ends[0].cut && !ends[1].cut) for (const [e, i] of [[ends[0], 0], [ends[1], last]]) line[i] = e.at = [e.at[0] + e.u[0] * (least - long) / 2, e.at[1] + e.u[1] * (least - long) / 2];
+      g.beginPath();
+      // From an end: `out` along the way it goes, `side` across it.
+      const from = (e, out, side) => [e.at[0] + e.u[0] * out - e.u[1] * side, e.at[1] + e.u[1] * out + e.u[0] * side];
+      if (tunnel) {
+        g.setLineDash([9, 7]); g.lineWidth = 1.3; line.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...p)); g.stroke();
+        g.setLineDash([]); g.lineWidth = 2; g.beginPath();
+        for (const e of ends) if (!e.cut) { g.moveTo(...from(e, 3.5, -11)); g.lineTo(...from(e, 0, -7)); g.lineTo(...from(e, 0, 7)); g.lineTo(...from(e, 3.5, 11)); }
+        g.stroke();
+        continue;
+      }
+      if (foot || use === 'farm') {
+        g.lineWidth = 3.6; line.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...p)); g.stroke();
+        g.lineWidth = 2.4; g.beginPath();
+        for (const e of ends) if (!e.cut) { if (foot) { g.moveTo(...from(e, 6.5, -6)); g.lineTo(...from(e, -0.5, 0)); g.lineTo(...from(e, 6.5, 6)); } else { g.moveTo(...from(e, 0, -5)); g.lineTo(...from(e, 0, 5)); } }
+        g.stroke();
+        continue;
+      }
+      const a = ends[0].at, b = ends[1].at, l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, mid = line[last >> 1], c = [(line[(last + 1) >> 1][0] + mid[0]) / 2, (line[(last + 1) >> 1][1] + mid[1]) / 2];
+      const half = use === 'train' ? 8.6 * grown : halfOf(c[0] * density, c[1] * density, (b[0] - a[0]) / l, (b[1] - a[1]) / l) * grown;
+      g.lineWidth = 2.6;
+      for (const side of [-half, half]) {
+        line.forEach((p, i) => { const q = line[Math.max(0, i - 1)], r = line[Math.min(last, i + 1)], w = Math.hypot(r[0] - q[0], r[1] - q[1]) || 1; g[i ? 'lineTo' : 'moveTo'](p[0] - (r[1] - q[1]) / w * side, p[1] + (r[0] - q[0]) / w * side); });
+        // `u` points out of the bridge, so across it is the other way round at its two ends.
+        for (const e of ends) if (!e.cut) { g.moveTo(...from(e, 0, side)); g.lineTo(...from(e, 0, side + Math.sign(side) * 5.8 * grown)); }
+      }
+      g.stroke();
+    }
+  }
+  g.restore();
 }
 
 /** What `test` wants of a layer of LINZ's tile (m.land), as a path in the pixels of the drawn tile (z, x, y); null where there is none. */
@@ -217,7 +309,7 @@ function copied(g, lines, z, x, y, density, zoom) {
     g.moveTo(u * k - left, v * k - top);
     for (let i = 2; i < l.length; i += 2) g.lineTo((u += l[i]) * k - left, (v += l[i + 1]) * k - top);
   }
-  g.strokeStyle = BLACK; g.lineJoin = g.lineCap = 'round'; g.lineWidth = density * Math.max(1, 1.5 * 2 ** ((zoom - 14) * 0.5));
+  g.strokeStyle = BLACK; g.lineJoin = g.lineCap = 'round'; g.lineWidth = density * Math.max(1.3, 1.95 * 2 ** ((zoom - 14) * 0.5));
   g.stroke(); g.restore();
 }
 
@@ -271,7 +363,7 @@ function reefs(g, land, z, x, y, density) {
   g.restore();
 }
 
-async function draw({ z, x, y, density, land }, signal) {
+async function draw({ z, x, y, density, land, names }, signal) {
   const { across, cells } = cover.within(z, x, y), { g: raw, size, per, ez } = await ground(z, x, y), { c, g } = canvas(OUT);
   if (signal.aborted) return null;
   const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + 0.5) / 2 ** z))), metres = 40_075_016.7 * Math.cos(lat) / 2 ** ez / HEIGHT;
@@ -292,6 +384,8 @@ async function draw({ z, x, y, density, land }, signal) {
   houses(g, land, z, x, y, density);
   // On snow and ice the contours are blue, as printed: drawn apart, then tinted there.
   const ice = areas(land, z, x, y, 'land', (p) => p.kind === 'ice'), lines = ice ? canvas(OUT) : { c, g };
+  const over = land?.bytes.byteLength ? decode(land.bytes, land.z, land.x, land.y, new Set(['streets', 'water_lines', 'buildings'])) : [];
+  const under = taken(over, names, z, x, y, density);
   const paint = (heights, step, inside, clip) => {
     const { g } = lines;
     const edge = (v) => v <= 0 || v >= size - 1;
@@ -309,7 +403,7 @@ async function draw({ z, x, y, density, land }, signal) {
     g.strokeStyle = g.fillStyle = INK; g.lineJoin = 'bevel'; g.lineCap = 'butt';
     const every = zoom < 14.75 ? 100 : zoom < 15.75 ? 20 : 10;
     const sizeOf = (level) => Math.round(density * (level % 100 ? 10.5 : 14.5));
-    const written = labels([...traced].sort((a, b) => (b.level % 100 === 0) - (a.level % 100 === 0) || b.step - a.step), at, every, sizeOf, inside, density);
+    const written = labels([...traced].sort((a, b) => (b.level % 100 === 0) - (a.level % 100 === 0) || b.step - a.step), at, every, sizeOf, inside, density, under);
     // Lines stop either side of a height written on them.
     if (written.length) {
       g.save(); g.beginPath(); g.rect(0, 0, OUT, OUT);
@@ -342,6 +436,7 @@ async function draw({ z, x, y, density, land }, signal) {
   if (signal.aborted) return null;
   if (drawn?.r) copied(g, drawn.r, z, x, y, density, zoom); else reefs(g, land, z, x, y, density);
   if (drawn?.o) outcrops(g, drawn.o, z, x, y, density);
+  crossings(g, over.filter((f) => f.layer === 'streets' && f.type === 2), land, z, x, y, density, zoom);
   return c.transferToImageBitmap();
 }
 

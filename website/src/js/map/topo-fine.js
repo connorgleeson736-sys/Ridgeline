@@ -46,13 +46,31 @@ export function install({ addProtocol }, pixelRatio, view) {
   });
 }
 
+/** The names on or near a contour tile, as boxes its heights keep clear of: [x, y] in tiles from
+ * its corner, then left, top, right and bottom in screen pixels, and the turn. Sizes as in topo-map.json. */
+const SIZES = [16, 18, 18, 16, 16, 20, 26, 17, 16], WIDE = [0.52, 0.42, 0.95, 0.52, 0.44, 0.46, 0.5, 0.44, 0.44];
+async function namesBy(z, x, y) {
+  const n = 2 ** z, by = 200 * density / OUT, squares = new Set(), out = [];
+  for (const u of [x - by, x + 1 + by]) for (const v of [y - by, y + 1 + by]) squares.add(`${Math.floor(u / n * 256)}-${Math.floor(v / n * 256)}`);
+  for (const rows of await Promise.all([...squares].map(square))) for (const [lon, lat, name, k, a, t] of rows || []) {
+    if (k === 9) continue;
+    const u = lonToX(lon) * n - x, v = latToY(lat) * n - y;
+    if (u < -by || v < -by || u > 1 + by || v > 1 + by) continue;
+    // Half as big again in the tile when the map is furthest out for it; one with no set place goes above or below.
+    const lines = String(name).split('\n'), em = SIZES[k] * 1.2, w = Math.max(...lines.map((s) => s.length)) * WIDE[k] * em, h = lines.length * 1.08 * em;
+    const left = /left/.test(a) ? 0 : /right/.test(a) ? -w : -w / 2, top = /top/.test(a) ? 0 : /bottom/.test(a) ? -h : -h / 2;
+    out.push(a ? [u, v, left - 3, top, left + w + 3, top + h, (t || 0) * Math.PI / 180] : [u, v, -w / 2, -h - 8, w / 2, h + 8, 0]);
+  }
+  return out;
+}
+
 /** One contour tile: kept from another visit, or drawn, with LINZ's tile of the land, which
  * the map draws from too, to say where there is ice. */
 async function draw(z, x, y, signal) {
   const up = z - Math.min(15, Math.max(14, Math.floor(z - Math.log2(density) + 0.01))), at = { z: z - up, x: x >> up, y: y >> up };
-  const land = held(at.z, at.x, at.y).then((b) => ({ ...at, bytes: b }), () => null);
+  const land = held(at.z, at.x, at.y).then((b) => ({ ...at, bytes: b }), () => null), names = namesBy(z, x, y).catch(() => []);
   const kept = await worker.call({ type: 'begin', z, x, y, ...common }, signal);
-  return kept || worker.call({ type: 'draw', z, x, y, land: await land, ...common }, signal);
+  return kept || worker.call({ type: 'draw', z, x, y, land: await land, names: await names, ...common }, signal);
 }
 
 // Tiles drawn before the map asks for them: what is just past the screen's edges, first the
