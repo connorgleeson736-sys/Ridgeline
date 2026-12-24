@@ -160,6 +160,8 @@ export function sunset(map) {
     get ready() { return Boolean(ground); },
     get on() { return wanted > 0 && Boolean(ground); },
     light(u) { now = lightAt(u); },
+    /** The light as it is now, for what stands on the ground (trees.js); null when off. */
+    get look() { return on > 0.5 && ground ? now : null; },
     /** Fewer steps to each shadow (its edges a little rougher), for a device that can't keep up. */
     lighter() { stride = 1.75; },
     remove() { removed = true; cancelAnimationFrame(fade); map.off('render', ended); },

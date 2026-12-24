@@ -80,6 +80,7 @@ function pool(url, size, affinity) {
 }
 export const data = client('../workers/data.js', { key: true });
 export const search = client('../workers/search.js');
+export const trees = client('../workers/trees.js', { key: true });
 // Compositing and de-shading are CPU work per tile: spread over a few threads.
 // A tile's shade-correction block is decoded and kept by one thread, so tiles
 // in the same block go to the same one.

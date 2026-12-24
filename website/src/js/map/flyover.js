@@ -11,6 +11,7 @@ import { data as worker } from './workers.js';
 import { length } from '../core/geo.js';
 import { sunset } from './sunset.js';
 import { ground, finerMesh } from './ground.js';
+import { trees } from './trees.js';
 
 const FORMATS = {
   story: { w: 1080, h: 1920, label: 'Story 9:16' },
@@ -280,7 +281,7 @@ function flyoverStyle(main) {
 // walked changes, so nothing is re-made and nothing waits on tiles.
 const VERTEX = `
 attribute vec3 a_pos; attribute vec3 a_prev; attribute vec3 a_next; attribute float a_side; attribute float a_x;
-uniform mat4 u_matrix; uniform vec2 u_viewport; uniform float u_width; uniform float u_lift; uniform float u_bias;
+uniform mat4 u_matrix; uniform vec2 u_viewport; uniform float u_width; uniform float u_lift; uniform float u_bias; uniform vec3 u_over;
 varying float v_x;
 vec4 at(vec3 p) { return u_matrix * vec4(p.xy, p.z + u_lift, 1.0); }
 vec2 screen(vec4 c) { return c.xy / c.w * u_viewport * 0.5; }
@@ -302,6 +303,8 @@ void main() {
   gl_Position = c;
   gl_Position.xy += off / (u_viewport * 0.5) * c.w;
   gl_Position.z -= u_bias * c.w;
+  // Trees don't hide the route: it is tested as if it were nearer than they are tall. Hills still do.
+  if (u_over.z > 0.0) gl_Position.z = (u_over.x + u_over.y / max(c.w - u_over.z, c.w * 0.5)) * c.w;
 }`;
 const FRAGMENT = `
 precision highp float;
@@ -329,7 +332,7 @@ export function addRouteLayers(map, path) {
       program = gl.createProgram();
       gl.attachShader(program, shader(gl.VERTEX_SHADER, VERTEX)); gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FRAGMENT));
       gl.linkProgram(program);
-      for (const name of ['u_matrix', 'u_viewport', 'u_width', 'u_lift', 'u_bias', 'u_color', 'u_upto']) u[name] = gl.getUniformLocation(program, name);
+      for (const name of ['u_matrix', 'u_viewport', 'u_width', 'u_lift', 'u_bias', 'u_over', 'u_color', 'u_upto']) u[name] = gl.getUniformLocation(program, name);
       // Two vertices a point (either side of the line), joined as one strip.
       const n = world.length, data = new Float32Array(n * 2 * 11);
       for (let i = 0; i < n; i++) {
@@ -356,6 +359,13 @@ export function addRouteLayers(map, path) {
       gl.uniform2f(u.u_viewport, gl.drawingBufferWidth, gl.drawingBufferHeight);
       gl.uniform1f(u.u_lift, Math.max(3, mpp * 1.5) * mz);
       gl.uniform1f(u.u_bias, 0.00002);
+      // Depth is over.x + over.y / w at any point; over.z is how much nearer, in the units of w.
+      if (map.trees?.on) {
+        const [z0, w0] = [T[14], T[15]], g = Math.hypot(T[3], T[7], T[11]) || 1;
+        const s = 5000 * mz, dir = [T[3] / g, T[7] / g, T[11] / g], z1 = z0 + (T[2] * dir[0] + T[6] * dir[1] + T[10] * dir[2]) * s, w1 = w0 + g * s;
+        const a = (z1 - z0) / (w1 - w0);
+        gl.uniform3f(u.u_over, a, z0 - a * w0, 200 * mz * g);
+      } else gl.uniform3f(u.u_over, 0, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffers);
       const attr = (name, size, offset) => { const l = gl.getAttribLocation(program, name); if (l < 0) return; gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 44, offset * 4); };
       attr('a_pos', 3, 0); attr('a_prev', 3, 3); attr('a_next', 3, 6); attr('a_side', 1, 9); attr('a_x', 1, 10);
@@ -459,6 +469,7 @@ function createMap(container, main, { pixelRatio, video = false }) {
   eagerTerrain(map);
   map.sunset = sunset(map);
   map.ground = ground(map);
+  if (video) map.trees = trees(map);
   map.once('style.load', () => { for (const [id, levels, ratio] of [['terrain', 8, 3.5], ['aerial', 6, 3.5]]) { try { map.setSourceTileLodParams(levels, ratio, id); } catch { /* older engines */ } } });
   return map;
 }
@@ -483,6 +494,27 @@ function sunsetSwitch(map, value, redraw) {
   return { label, get value() { return value; }, set(on) { value = box.checked = on; }, start(p) { path = p; label.hidden = !map()?.sunset; return apply(0); } };
 }
 
+/** The 3D trees switch, on the export screen: the trees are found when it is first turned on. */
+function treesSwitch(map, busy, redraw) {
+  let path = null, value = store.get('flyTrees', '') === 'on';
+  const box = el('input', { type: 'checkbox', checked: value, onchange: () => { value = box.checked; store.set('flyTrees', value ? 'on' : 'off'); apply(); } });
+  const label = el('label', { class: 'fly-toggle' }, box, '3D trees');
+  async function apply() {
+    const m = map();
+    if (!m?.trees || !path) return;
+    if (value && !m.trees.count) {
+      busy('Finding the trees along the route…'); box.disabled = true;
+      let problem = '';
+      try { if (!await m.trees.load(path)) problem = 'No tree heights along this route yet, so it stays as the photo.'; } catch (e) { console.warn('Trees', e); problem = 'The trees couldn’t load. Try again in a moment.'; }
+      if (m !== map()) return;
+      busy(''); box.disabled = false;
+      if (problem) { value = box.checked = false; toast(problem, 5000); }
+    }
+    m.trees.set(value); redraw();
+  }
+  return { label, start(p) { path = p; return apply(); } };
+}
+
 /** The export screen: the flight at the video's own shape and size, its name and
  * options, and the video made from it. Closing it returns to the viewer (onClose). */
 function openStudio(ctx, { name, path, pace, showStats, showName, dusk, at = 0, onClose }) {
@@ -502,6 +534,7 @@ function openStudio(ctx, { name, path, pace, showStats, showName, dusk, at = 0, 
   const statsToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: showStats, onchange: (e) => { showStats = e.target.checked; draw(); } }), 'Show stats');
   const nameToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: showName, onchange: (e) => { showName = e.target.checked; title.disabled = !showName; draw(); } }), 'Show name');
   const light = sunsetSwitch(() => map, dusk, () => { if (flight && !exporting) seek(t); });
+  const wood = treesSwitch(() => map, (text) => { status.textContent = text; status.hidden = !text; exportButton.disabled = Boolean(text) || !flight; }, () => { if (flight && !exporting) seek(t); });
   // The name on the video: theirs to change (the route itself keeps its own).
   const title = el('input', { class: 'fly-title', type: 'text', value: name, maxlength: 80, disabled: !showName, 'aria-label': 'Name on the video', placeholder: 'Name on the video', enterkeyhint: 'done',
     oninput: () => { name = title.value.trim(); nameLabel.textContent = name || 'Route'; draw(); },
@@ -519,7 +552,7 @@ function openStudio(ctx, { name, path, pace, showStats, showName, dusk, at = 0, 
       el('div', { class: 'fly-options' },
         chips(FORMATS, format, (k) => { format = k; layout(); }, 'Video shape', () => exporting),
         chips(PACES, pace, (k) => { pace = k; rebuild(); }, 'Speed', () => exporting),
-        el('div', { class: 'fly-toggles' }, light.label, nameToggle, statsToggle)),
+        el('div', { class: 'fly-toggles' }, light.label, wood.label, nameToggle, statsToggle)),
       el('div', { class: 'fly-naming' }, title, el('div', { class: 'fly-actions' }, exportButton, progress, result))));
   document.body.append(panel);
   document.body.classList.add('fly-open');
@@ -582,7 +615,7 @@ function openStudio(ctx, { name, path, pace, showStats, showName, dusk, at = 0, 
     if (exporting) exporting.cancelled = true;
     pause();
     removeEventListener('keydown', onKey); removeEventListener('resize', onResize);
-    map?.sunset?.remove(); map?.ground?.remove(); map?.remove();
+    map?.trees?.remove(); map?.sunset?.remove(); map?.ground?.remove(); map?.remove();
     panel.remove();
     document.body.classList.remove('fly-open');
     onClose?.({ name, pace, showStats, showName, dusk: light.value, at: flight ? t / flight.T : at });
@@ -661,6 +694,9 @@ function openStudio(ctx, { name, path, pace, showStats, showName, dusk, at = 0, 
     status.textContent = 'Loading the ground in full detail…';
     await Promise.all([light.start(path), map.ground?.load(path, { fine: true }).catch((e) => console.warn('Ground', e))]);
     if (closed) return;
+    await wood.start(path);
+    if (closed) return;
+    status.hidden = false; status.textContent = 'Loading the ground in full detail…';
     await settled(map, 12000);
     if (closed) return;
     status.hidden = true;
