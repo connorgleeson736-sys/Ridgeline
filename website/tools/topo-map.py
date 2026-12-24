@@ -26,15 +26,15 @@ GROUND, BUSH, SCRUB, PINE, TOWN = '#eceeeb', '#c9d8ac', '#dbe6c6', '#d9e5c0', '#
 # Its lettering: Helvetica for water, coast, tracks and roads; narrow for huts, hills and heights.
 WIDE, WIDE_ITALIC, NARROW, NARROW_ITALIC, NARROW_BOLD = 'Arimo', 'Arimo Italic', 'Archivo Narrow', 'Archivo Narrow Italic', 'Archivo Narrow Bold'
 
-DROP = re.compile(r'^(Background|hillshade|Contours|Parcels|Poi-Mine-Quarry-Poly|Poi-Storage-Tank-(Empty|Water)|Landcover-(GolfCourse$|Orchard-Fill|Vineyard-Fill|Swamp-Fill|Sand$|Shingle-pattern|Swamp-sparse-half|Scree-poly-half|Moraine-poly-half)|Landuse-(Landfill$|Mangrove$|Mangrove-poly-sparse-half|GravelPit-(shade|poly-half)|Cemetery-poly|MarineFarm-half)|Poi-(RifleRange-Fill|Showground$|Grave-Pt)|Aeroway-Aerodrome$|Building3D|Housenumber|Buildings-(Shadow|Outline)|Poi-Tank-Pt-Background|'
+DROP = re.compile(r'^(Background|Landcover-Sand-land|hillshade|Contours|Parcels|Poi-Mine-Quarry-Poly|Poi-Storage-Tank-(Empty|Water)|Landcover-(GolfCourse$|Orchard-Fill|Vineyard-Fill|Swamp-Fill|Sand$|Shingle-pattern|Swamp-sparse-half|Scree-poly-half|Moraine-poly-half)|Landuse-(Landfill$|Mangrove$|Mangrove-poly-sparse-half|GravelPit-(shade|poly-half)|Cemetery-poly|MarineFarm-half)|Poi-(RifleRange-Fill|Showground$|Grave-Pt)|Aeroway-Aerodrome$|Building3D|Housenumber|Buildings-(Shadow|Outline)|Poi-Tank-Pt-Background|'
                   r'Place-(?!Label-(Suburb|Locality|Town|City-14))|Transport-Roads-9|Vegetation-Exotic-Random-Dense(-Quarter)?$|Poi-Railway-Symbol|Landcover-Rock-Pt|Landcover-GolfCourse-Symbol|Landcover-Tree-Pt|Landuse-Mangrove-Symbol|Landuse-Boom|Landcover-Shingle-poly-quarter|Waterway-Waterfall-Pt|Poi-Tank-Pt|Landcover-Rock-Ln|'
                   r'Height-Point|Poi-GeoBore|Fence-Posts|Landcover-Shingle-pattern-shade|.*-Shadow$|All-River-Names|Poi-Slipway)')
 
 # Topo50's own marks (topo-marks.js), over areas and along lines, and at points.
 PATTERN = {'Landcover-Scree-poly': 'scree', 'Landcover-Shingle-poly': 'scree', 'Landuse-GravelPit-poly': 'scree', 'Landuse-PumicePit': 'scree', 'Landcover-Moraine-poly': 'scree',
-           'Landcover-Moraine-Wall-pattern': 'moraine', 'Landcover-Sand-land-pattern-half': 'sand', 'Vegetation-Exotic-Random-Dense-Half': 'pine', 'Vegetation-Scatteredscrub': 'scrub',
+           'Landcover-Moraine-Wall-pattern': 'moraine', 'Vegetation-Exotic-Random-Dense-Half': 'pine', 'Vegetation-Scatteredscrub': 'scrub',
            'Landcover-Swamp-sparse': 'swamp', 'Landuse-Mangrove-poly-sparse': 'mangrove', 'Landuse-MarineFarm': 'floats',
-           'Landcover-Cliff-Ln': 'cliff', 'Landcover-Cutting-Ln': 'cliff', 'Landcover-Slip-Ln': 'cliff', 'Poi-Dredge-Tailing': 'arc'}
+           'Landcover-Cliff-Ln': 'cliff', 'Landcover-Cutting-Ln': 'cutting', 'Landcover-Slip-Ln': 'cliff', 'Poi-Dredge-Tailing': 'arc'}
 MARK = {'Poi-Beacon': 'beacon', 'Poi-Beacon-Lighthouse': 'lighthouse', 'Poi-Bivouac-Rock': 'cave', 'Poi-Bivouac': 'hut', 'Poi-Hut-Label': 'hut', 'Poi-Cave-Pt': 'cave', 'Poi-Cemetery-Pt': 'cross',
         'Landuse-Grave-Pt': 'cross', 'Poi-Chimney': 'tank', 'Poi-Radar-Dome': 'tank', 'Poi-Floodgate': 'floodgate', 'Poi-GasValve': 'mast', 'Poi-Mast-Label-Triangle': 'mast', 'Poi-Gate': 'gate',
         'Poi-Historic-Site': 'star', 'Poi-Mine-Pt': 'mine', 'Poi-Monument': 'monument', 'Poi-Pa': 'pa', 'Poi-Pylon': 'square', 'Poi-Redoubt': 'redoubt', 'Poi-Soakhole': 'soakhole',
@@ -65,7 +65,7 @@ def layer(l):
     if i in ('Vegetation-Native', 'Vegetation-Exotic', 'Vegetation-Scrub'): p['fill-outline-color'] = GREEN
     if i in PATTERN:
         p.clear(); p[f'{"line" if kind == "line" else "fill"}-pattern'] = f'nzt-{PATTERN[i]}'
-        if kind == 'line': p['line-width'] = {'reef': 24, 'arc': 16}.get(PATTERN[i], 26 if 'Slip' not in i else 18)
+        if kind == 'line': p['line-width'] = {'arc': 18, 'cutting': 20}.get(PATTERN[i], 26 if 'Slip' not in i else 18)
         out['type'] = 'line' if kind == 'line' else 'fill'
         out['minzoom'] = START; out.pop('maxzoom', None)
     elif 'fill-pattern' in p: p['fill-opacity'] = .75
@@ -166,19 +166,19 @@ over = [l for l in over if l['id'] not in under]
 bridge = next(l for l in over if l['id'] == 'nzt-Transport-Bridge-VT'); over.remove(bridge)
 over.insert(next(i for i, l in enumerate(over) if l['id'].startswith('nzt-Transport-1Casing')), bridge)
 last = max(i for i, l in enumerate(over) if l['type'] == 'fill' and l['source-layer'] == 'water_polygons') + 1
-# A small building is a square on the print, whatever its shape; close in, where it is as big as that, itself.
-houses = {'id': 'nzt-houses', 'type': 'symbol', 'source-layer': 'buildings', 'minzoom': START, 'maxzoom': 16.5, 'filter': ['==', 'kind', 'building'], 'layout': {'icon-image': 'nzt-house', 'icon-allow-overlap': True, 'icon-ignore-placement': True, 'icon-padding': 0}}
+# Small buildings are squares on the print, drawn with the contours (workers/topo-fine.js); close in, as they are.
+buildings['minzoom'] = 17
 land = lambda i, kind, ty, paint: {'id': f'nzt-{i}', 'type': ty, 'source-layer': 'land', 'minzoom': START, 'filter': ['==', 'kind', kind], 'paint': paint}
 first += [land('mud', 'mud', 'fill', {'fill-pattern': 'nzt-mud'}), land('orchards', 'orchard', 'fill', {'fill-pattern': 'nzt-rows'}), land('vineyards', 'vineyard', 'fill', {'fill-pattern': 'nzt-rows'}),
           land('mangrove-edge', 'mangrove', 'line', {'line-color': GREEN, 'line-width': 1.3, 'line-dasharray': [6, 3]}),
           *({**land(f'{i}-edge', '', 'line', {'line-color': GREEN, 'line-width': 1.2}), 'filter': next(l for l in first if l['id'] == f'nzt-Vegetation-{i}')['filter']} for i in ('Native', 'Exotic', 'Scrub')),
           *(land(f'{k}-edge', k, 'line', {'line-color': BLACK, 'line-width': 1.2, 'line-dasharray': [6, 3]}) for k in ('cemetery', 'landfill'))]
-under |= {houses['id']} | {l['id'] for l in first}
+under |= {l['id'] for l in first}
 # Dotted ground is printed in black over the shading and the contours.
-dotted = [l for l in first if l.get('paint', {}).get('fill-pattern') in ('nzt-scree', 'nzt-moraine', 'nzt-sand')]
+dotted = [l for l in first if l.get('paint', {}).get('fill-pattern') in ('nzt-scree', 'nzt-moraine')]
 first = [l for l in first if l not in dotted]
 under -= {l['id'] for l in dotted}
-layers = first + [buildings, houses, town] + dotted + over[:last] + [OUTLINE] + over[last:]
+layers = first + [buildings, town] + dotted + over[:last] + [OUTLINE] + over[last:]
 dot = lambda i, layer, filt, radius, colour, stroke=0: {'id': f'nzt-{i}', 'type': 'circle', 'source-layer': layer, 'minzoom': START, 'filter': filt,
     'paint': {'circle-radius': at([(14, radius), (18, radius * 1.6)]), 'circle-color': colour, 'circle-stroke-width': stroke, 'circle-stroke-color': BLACK}}
 USES = {'camp': 'Camp', 'fire lookout': 'Fire lookout', 'hospital': 'Hosp', 'school': 'Sch', 'substation': 'Substn', 'marae': 'Marae', 'mill': 'Mill', 'water treatment plant': 'Water treatment plant', 'church': 'Ch'}
@@ -227,10 +227,9 @@ embankment['paint'] = {'line-color': BLACK, 'line-width': 25, 'line-dasharray': 
 i = next(i for i, l in enumerate(layers) if l['id'] == 'nzt-Transport-Railway-Multiple')
 layers.insert(i + 1, {**layers[i], 'id': 'nzt-rail-white', 'layout': {}, 'paint': {'line-color': '#ffffff', 'line-width': 2.4, 'line-dasharray': [5, .9]}})
 ahead = {'id': 'nzt-ahead', 'type': 'fill', 'source-layer': 'boundaries', 'minzoom': START - 0.6, 'maxzoom': START, 'paint': {'fill-opacity': 0}}
-reefs = {'id': 'nzt-reefs', 'type': 'line', 'source-layer': 'land', 'minzoom': START, 'filter': ['==', 'kind', 'bare_rock'], 'paint': {'line-pattern': 'nzt-reef', 'line-width': 24}}  # its land half under the land
-layers = [ahead, sea, reefs, *layers]
+layers = [ahead, sea, *layers]
 with open(os.path.join(DATA, 'topo-map.json'), 'w') as f:
-    json.dump({'under': len(under) + 3, 'layers': layers}, f, separators=(',', ':'), ensure_ascii=False)
+    json.dump({'under': len(under) + 2, 'layers': layers}, f, separators=(',', ':'), ensure_ascii=False)
 
 os.makedirs(os.path.join(DATA, 'topo-sprite'), exist_ok=True)
 for f in ('topographic.json', 'topographic.png', 'topographic@2x.json', 'topographic@2x.png'):

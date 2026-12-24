@@ -2,7 +2,7 @@
 // (data/topo-sprite) are other drawings. Drawn at the screen's own density: shrunk to
 // it, their edges go rough and small dots square.
 
-const BLACK = '#232220', BLUE = '#0a86c2', GREEN = '#a8bf5e', RED = '#dd5a2b', HIGHWAY = '#eb632a';
+export const BLACK = '#232220', BLUE = '#0a86c2', GREEN = '#a8bf5e', RED = '#dd5a2b', HIGHWAY = '#eb632a';
 
 let scale = 3;
 /** `w` × `h` screen pixels, drawn by `f` with the origin in the middle (`corner`: top left). */
@@ -31,25 +31,27 @@ function scatter(n, size, f) {
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) f((i + 0.2 + 0.6 * rnd()) * step, (j + 0.2 + 0.6 * rnd()) * step, rnd());
 }
 const dots = (colour, n, r) => draw(72, 72, (g) => scatter(n, 72, (x, y) => speck(g, x, y, r, colour)), true);
-/** Topo50's scree, as thick as printed: specks at random, some touching, and a few small stones. */
-const scree = () => draw(144, 144, (g) => {
+/** Loose ground (scree, shingle, sand), as thick as printed: specks at random, some touching,
+ * and on scree a few small stones. LOOSE pixels across, for repeating. */
+export const LOOSE = 144;
+export function loose(g, colour, stones) {
   let a = 11;
-  const rnd = () => (a = (a * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 16; i++) for (let j = 0; j < 16; j++) {
-    const x = (i + rnd()) * 9, y = (j + rnd()) * 9, t = rnd(), r = 1.05 + 0.25 * rnd();
+  const rnd = () => (a = (a * 16807) % 2147483647) / 2147483647, n = stones ? 16 : 17, each = LOOSE / n;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const x = (i + rnd()) * each, y = (j + rnd()) * each, t = rnd(), r = (stones ? 1.05 : 0.85) + 0.25 * rnd();
     // Over an edge, on at the other side: the squares join without a seam.
-    for (const u of [x, x - 144, x + 144]) for (const v of [y, y - 144, y + 144]) {
-      if (u < -3 || v < -3 || u > 147 || v > 147) continue;
-      if (t < 0.93) speck(g, u, v, r); else line(g, `M${u + 1.3},${v}A1.3,1.3 0 1 1 ${u + 1.3},${v - 0.01}Z`, 0.75, 'rgba(35,34,32,.85)');
+    for (const u of [x, x - LOOSE, x + LOOSE]) for (const v of [y, y - LOOSE, y + LOOSE]) {
+      if (u < -3 || v < -3 || u > LOOSE + 3 || v > LOOSE + 3) continue;
+      if (!stones || t < 0.93) speck(g, u, v, r, colour); else line(g, `M${u + 1.3},${v}A1.3,1.3 0 1 1 ${u + 1.3},${v - 0.01}Z`, 0.75, 'rgba(35,34,32,.85)');
     }
   }
-}, true);
+}
+const ground = (colour, stones) => draw(LOOSE, LOOSE, (g) => loose(g, colour, stones), true);
 // Rows of bushes, or of a marine farm's floats.
 const rows = (colour) => draw(12, 13, (g) => { fill(g, 'M-2.8,-1.8H2.8V1.8H-2.8Z', colour); line(g, 'M-4,0H4', 1.3, colour); });
 
 /** Their images, `ratio` pixels to one of the screen's. */
 export const marks = (ratio) => (scale = ratio, {
-  'nzt-house': draw(8, 8, (g) => fill(g, 'M-3.5,-3.5H3.5V3.5H-3.5Z')),
   'nzt-hut': draw(10, 10, (g) => fill(g, 'M-4.2,-4.2H4.2V4.2H-4.2Z')),
   'nzt-square': draw(13, 13, (g) => line(g, 'M-5,-5H5V5H-5Z', 1.1)),
   'nzt-ring': draw(17, 17, (g) => { disc(g, 0, 0, 6.6, '#eceeeb'); line(g, 'M6.6,0A6.6,6.6 0 1 1 6.6,-.01Z', 1.3); }),
@@ -87,19 +89,22 @@ export const marks = (ratio) => (scale = ratio, {
   'nzt-flag': draw(30, 30, (g) => { g.scale(1.35, 1.35); line(g, 'M-1,7L1,-8M4,7A5,2 0 1 1 4,6.99Z', 1.2); fill(g, 'M1,-8L-5,-6L.4,-3Z'); }),
   'nzt-tuft': draw(20, 24, (g) => line(g, 'M-3.5,-10Q0,-4 .5,3M5.5,-8Q3.5,-3 3.5,3M9,-4Q7.5,0 7,3.5M-6,-3L-2.5,4.5M-4.5,7L9,6M-1,9.5L6,9', 1.7, BLUE)),
   // Along a line, whose middle is the middle: teeth on the low side.
-  'nzt-cliff': draw(13, 26, (g) => { g.lineCap = 'butt'; line(g, 'M-7,0H7', 1.3); fill(g, 'M-3.6,0Q-.8,1.2 0,11.5Q.8,1.2 3.6,0Z'); }),
-  'nzt-reef': draw(27, 24, (g) => { g.lineJoin = 'miter'; line(g, 'M-13.5,0H13.5M-12,0L-11,-9L-7.5,-8L-8,0M-4.5,0L-5,-11L-1.5,-10L-1,0M2.5,0L3.5,-8L7,-9L6.5,0M10,0L10.5,-10.5', 1.4); }),
-  'nzt-arc': draw(22, 16, (g) => line(g, 'M-4.5,-4A5.5,5.5 0 0 0 5,3', 1.2)),
+  'nzt-cliff': draw(13, 26, (g) => { g.lineCap = 'butt'; line(g, 'M-7,0H7', 1.3); fill(g, 'M-3.1,0Q-.7,1.2 0,11.5Q.7,1.2 3.1,0Z'); }),
+  'nzt-cutting': draw(12, 20, (g) => { g.lineCap = 'butt'; line(g, 'M-7,0H7', 0.95); fill(g, 'M-1.3,0Q-.5,.8 -.42,8H.42Q.5,.8 1.3,0Z'); }),
+  'nzt-arc': draw(26, 18, (g) => line(g, 'M3.4,-6.8Q-3.6,-4.6 -3.2,.6Q-2.8,4.8 1.8,6.9', 1.2)), // hollow side on along the line
   // Over an area.
-  'nzt-scree': scree(),
-  'nzt-moraine': dots(BLACK, 12, 1.25),
-  'nzt-sand': dots(BLACK, 10, 0.95),
-  'nzt-mud': dots(BLUE, 10, 0.95),
+  'nzt-scree': ground(BLACK, true),
+  'nzt-moraine': draw(72, 72, (g) => { // close rows, leaning
+    let a = 7;
+    const rnd = () => (a = (a * 16807) % 2147483647) / 2147483647 * 0.2, step = 72 / 14;
+    for (let i = -1; i < 16; i++) for (let j = -5; j < 16; j++) speck(g, (i + 0.4 + (i > 0 && i < 13 ? rnd() : 0.1)) * step, (j + 0.4 + i * 3 / 14 + 0.1) * step, 1);
+  }, true),
+  'nzt-mud': ground(BLUE), // sand is black, and drawn with the contours (workers/topo-fine.js)
   'nzt-rows': rows(GREEN),
   'nzt-floats': rows(BLUE),
   'nzt-swamp': draw(72, 64, (g) => {
-    for (const [x, y] of [[20, 17], [56, 48]]) line(g, `M${x - 12.5},${y + 4}H${x + 12.5}M${x - 6},${y + 7.3}H${x + 7}M${x - 7},${y + 3}l-1,-6M${x - 2.5},${y + 3}l-1.5,-9M${x + 1.5},${y + 3}v-10M${x + 5.5},${y + 3}l1,-7M${x + 9.5},${y + 3}l1.5,-4`, 1.5, BLUE);
-    line(g, 'M42,8h10M60,17h8M43,25h9M6,36h10M27,42h9M8,53h9M27,60h9M60,30h9', 1.5, BLUE);
+    for (const [x, y] of [[18, 18], [54, 49]]) line(g, `M${x - 12.5},${y - 0.5}L${x + 12.5},${y + 0.8}M${x - 9},${y + 3.4}L${x + 7},${y + 4}M${x - 7.6},${y - 0.6}l-.4,-6.4M${x - 3},${y - 0.4}l-.6,-9M${x + 1.4},${y}l.2,-9.6M${x + 5.4},${y}l.6,-10.6M${x + 9.6},${y}l1,-4.8`, 1.4, BLUE);
+    line(g, 'M42,8h11M41,29h10M5,37h12M24,57h11', 1.4, BLUE);
   }, true),
   'nzt-mangrove': draw(68, 68, (g) => {
     for (const [x, y] of [[20, 18], [52, 50]]) line(g, `M${x - 9},${y + 4}h5M${x - 3},${y + 7}V${y}a4.5,4.5 0 1 1 7,3.5`, 1.3, GREEN);
@@ -109,7 +114,5 @@ export const marks = (ratio) => (scale = ratio, {
     g.setLineDash([4.5, 2.6]);
     for (const [x, y, a] of [[14, 14, 0.4], [46, 20, 2], [20, 47, 4], [52, 51, 5.2]]) { g.lineWidth = 1.2; g.strokeStyle = GREEN; g.beginPath(); g.arc(x, y, 5.6, a, a + 4.4); g.stroke(); }
   }, true),
-  'nzt-pine': draw(44, 44, (g) => {
-    for (const [x, y] of [[11, 13], [33, 35]]) line(g, `M${x},${y - 8}V${y + 8}` + [[-3, 3.4], [1, 5], [5, 6.4]].map(([d, w]) => `M${x - w},${y + d}L${x},${y + d - w * 0.7}L${x + w},${y + d}`).join(''), 0.9, 'rgba(168,191,94,.8)');
-  }, true),
+  'nzt-pine': draw(29, 30, (g) => line(g, 'M14.5,6V24M14.5,9l-3.5,2.6M14.5,9l3.5,2.6M14.5,13.2l-5,3.2M14.5,13.2l5,3.2M14.5,16.8l-7.4,4.6M14.5,16.8l7.4,4.6', 1.15, 'rgba(158,187,82,.9)'), true),
 });

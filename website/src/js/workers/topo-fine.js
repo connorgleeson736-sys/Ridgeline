@@ -5,6 +5,7 @@
 // (data/lidar-cover.bin.gz) the contours are the 20 m ones alone.
 import { INK, ICE_INK, blur, settle, stepAt, shading, trace, lengthOf, corners, Cover } from '../core/contours.js';
 import { decode } from '../core/mvt.js';
+import { BLACK, LOOSE, loose } from '../map/topo-marks.js';
 import { lonToX, latToY } from '../core/geo.js';
 import { keeper } from '../core/kept.js';
 
@@ -104,17 +105,150 @@ function labels(lines, at, every, sizeOf, inside, density) {
   return out;
 }
 
-/** The snow and ice in LINZ's tile (z, x, y of m.land), as a path in the drawn tile's pixels; null where there is none. */
-function iceIn(land, z, x, y) {
+/** What `test` wants of a layer of LINZ's tile (m.land), as a path in the pixels of the drawn tile (z, x, y); null where there is none. */
+function areas(land, z, x, y, layer, test) {
   if (!land?.bytes.byteLength) return null;
   const n = 2 ** z, path = new Path2D();
   let any = false;
-  for (const f of decode(land.bytes, land.z, land.x, land.y, new Set(['land']))) {
-    if (f.type !== 3 || f.properties.kind !== 'ice') continue;
+  for (const f of decode(land.bytes, land.z, land.x, land.y, new Set([layer]))) {
+    if (f.type !== 3 || !test(f.properties)) continue;
     any = true;
     for (const ring of f.paths) { ring.forEach(([lon, lat], i) => path[i ? 'lineTo' : 'moveTo']((lonToX(lon) * n - x) * OUT, (latToY(lat) * n - y) * OUT)); path.closePath(); }
   }
   return any ? path : null;
+}
+
+/** Buildings, as printed: a small one is a square turned as it stands, a big one its own shape, and
+ * sheds and those in built-up ground are left out. Closer in the map has them all as they are (`nzt-Buildings`). */
+const SQUARE = 7.9;
+function houses(g, land, z, x, y, density) {
+  if (!land?.bytes.byteLength) return;
+  const n = 2 ** z, side = SQUARE * density, edge = side * 2, all = [];
+  for (const f of decode(land.bytes, land.z, land.x, land.y, new Set(['buildings']))) {
+    if (f.type !== 3 || f.properties.kind !== 'building') continue;
+    const ring = f.paths[0].map(([lon, lat]) => [(lonToX(lon) * n - x) * OUT, (latToY(lat) * n - y) * OUT]);
+    // The way it stands: that of its walls, the long ones counting most (a quarter turn is the same).
+    let area = 0, cx = 0, cy = 0, c = 0, s = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const [ax, ay] = ring[i], [bx, by] = ring[(i + 1) % ring.length], k = ax * by - bx * ay, dx = bx - ax, dy = by - ay, d2 = dx * dx + dy * dy, t = 4 * Math.atan2(dy, dx);
+      area += k / 2; cx += (ax + bx) * k; cy += (ay + by) * k; c += d2 * Math.cos(t); s += d2 * Math.sin(t);
+    }
+    if (Math.abs(area) < 5 * density * density) continue; // a shed
+    const turn = Math.atan2(s, c) / 4, px = cx / (6 * area), py = cy / (6 * area), u = Math.cos(turn), v = Math.sin(turn);
+    let wide = 0, high = 0;
+    for (const [a, b] of ring) { wide = Math.max(wide, Math.abs((a - px) * u + (b - py) * v)); high = Math.max(high, Math.abs((b - py) * u - (a - px) * v)); }
+    const reach = 2 * Math.max(wide, high);
+    if (px + reach < -edge || py + reach < -edge || px - reach > OUT + edge || py - reach > OUT + edge) continue;
+    all.push({ ring, area: Math.abs(area), px, py, u, v, own: reach > side * 1.9 || Math.abs(area) > side * side });
+  }
+  if (!all.length) return;
+  const put = [], town = areas(land, z, x, y, 'land', (p) => p.kind === 'residential');
+  g.save();
+  if (town) { const country = new Path2D(town); country.rect(-OUT, -OUT, 3 * OUT, 3 * OUT); g.clip(country, 'evenodd'); }
+  g.beginPath();
+  for (const b of all.sort((a, b) => b.area - a.area)) {
+    if (b.own) { b.ring.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...p)); g.closePath(); continue; }
+    if (put.some((o) => Math.hypot(o.px - b.px, o.py - b.py) < side * 0.8)) continue; // one of the same house
+    put.push(b);
+    const h = side / 2;
+    [[-h, -h], [h, -h], [h, h], [-h, h]].forEach(([p, q], i) => g[i ? 'lineTo' : 'moveTo'](b.px + p * b.u - q * b.v, b.py + p * b.v + q * b.u)); g.closePath();
+  }
+  g.fillStyle = BLACK; g.fill(); g.restore();
+}
+
+/** Sand, in black dots over the contours. Tidal flats are both sand and mud in LINZ's tiles, and
+ * blue on the print: the map draws the mud. */
+function sand(g, land, z, x, y, density) {
+  const all = areas(land, z, x, y, 'land', (p) => p.kind === 'sand');
+  if (!all) return;
+  const mud = areas(land, z, x, y, 'land', (p) => p.kind === 'mud'), size = Math.round(LOOSE * density), square = canvas(size), over = canvas(OUT);
+  square.g.scale(size / LOOSE, size / LOOSE);
+  loose(square.g, BLACK, false);
+  const dots = g.createPattern(square.c, 'repeat');
+  dots.setTransform(new DOMMatrix().translate(-(x * OUT % size), -(y * OUT % size))); // on from the next tile's
+  over.g.fillStyle = dots; over.g.fill(all, 'evenodd');
+  if (mud) { over.g.globalCompositeOperation = 'destination-out'; over.g.fillStyle = BLACK; over.g.fill(mud, 'evenodd'); }
+  g.drawImage(over.c, 0, 0);
+}
+
+/** Topo50's own reefs, drawn by hand: their strokes, traced off the printed map (tools/topo-reefs.py)
+ * and cut into zoom-10 squares. Each is its start and then steps, in half pixels at zoom 16. Null
+ * where there are none to copy. */
+let squares = null;
+const reefed = new Map();
+async function strokes(z, x, y) {
+  const up = 2 ** (z - 10), key = `${Math.floor(x / up)}-${Math.floor(y / up)}`;
+  const json = (path) => fetch(path).then((r) => { if (!r.ok) throw new Error(`Reefs ${r.status}`); return r.json(); });
+  const all = await (squares ||= json('/data/topo-reefs/index.json').catch(() => { squares = null; return []; }));
+  if (!all.includes(key)) return null;
+  if (!reefed.has(key)) {
+    if (reefed.size > 12) reefed.delete(reefed.keys().next().value);
+    reefed.set(key, json(`/data/topo-reefs/${key}.json`).catch(() => { reefed.delete(key); return null; }));
+  }
+  return reefed.get(key);
+}
+function copied(g, lines, z, x, y, density, zoom) {
+  const up = 2 ** (z - 10), k = OUT * up / 32768, left = x % up * OUT, top = y % up * OUT, edge = 120 * k;
+  g.save(); g.beginPath();
+  for (const l of lines) {
+    let u = l[0], v = l[1];
+    // A stroke is short: one that starts well away does not come in.
+    if (u * k - left < -edge || v * k - top < -edge || u * k - left > OUT + edge || v * k - top > OUT + edge) continue;
+    g.moveTo(u * k - left, v * k - top);
+    for (let i = 2; i < l.length; i += 2) g.lineTo((u += l[i]) * k - left, (v += l[i + 1]) * k - top);
+  }
+  g.strokeStyle = BLACK; g.lineJoin = g.lineCap = 'round'; g.lineWidth = density * Math.max(0.9, 1.4 * 2 ** ((zoom - 15) * 0.5));
+  g.stroke(); g.restore();
+}
+
+/** Reefs with no print to copy: uneven strokes in from the edge, fanned round its corners, joined in twos
+ * and threes along it. None where a reef's edge is the shore. */
+const STROKES = [11, 9.8, 8, 11.2, 10.6, 9, 11.6, 10.2, 7.4, 10.8, 9.2, 11.4], STEPS = [0, 0.5, 2.4, 0.2, 0, 2, 2.7, 0.4, 0, 1.5, 0.2, 2.2], APART = 3.8;
+function reefs(g, land, z, x, y, density) {
+  if (!land?.bytes.byteLength) return;
+  const n = 2 ** z, path = new Path2D(), shore = areas(land, z, x, y, 'boundaries', () => true), far = 24 * density;
+  // LINZ's tile, whose cut edge (just outside it) is no reef's.
+  const wide = OUT * 2 ** (z - land.z), west = land.x * wide - x * OUT, north = land.y * wide - y * OUT;
+  let any = false;
+  g.save(); g.lineWidth = 3 * density;
+  const ashore = (px, py) => shore && (g.isPointInPath(shore, px, py, 'evenodd') || g.isPointInStroke(shore, px, py));
+  for (const f of decode(land.bytes, land.z, land.x, land.y, new Set(['land']))) {
+    if (f.type !== 3 || f.properties.kind !== 'bare_rock') continue;
+    const rock = new Path2D(), rings = f.paths.map((ring) => ring.map(([lon, lat]) => [(lonToX(lon) * n - x) * OUT, (latToY(lat) * n - y) * OUT]));
+    for (const ring of rings) { ring.forEach((p, i) => rock[i ? 'lineTo' : 'moveTo'](...p)); rock.closePath(); }
+    for (const ring of rings) {
+      // Where the strokes stand: evenly along the edge.
+      const at = [];
+      for (let i = 0, left = 0; i < ring.length; i++) {
+        const a = ring[i], b = ring[(i + 1) % ring.length], dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy);
+        if (!d) continue;
+        for (; left < d; left += APART * density) at.push([a[0] + dx * left / d, a[1] + dy * left / d]);
+        left -= d;
+      }
+      let last = null;
+      for (let k = 0; k < at.length; k++) {
+        const [px, py] = at[k];
+        if (px < -far || py < -far || px > OUT + far || py > OUT + far || px < west || py < north || px > west + wide || py > north + wide || ashore(px, py)) { last = null; continue; }
+        // Square to the way the edge goes hereabouts, so they fan round a corner. The inside is on
+        // the right (a tile's rings run clockwise, holes the other way).
+        const p = at[(k + at.length - 3) % at.length], q = at[(k + 3) % at.length], d = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+        const u = -(q[1] - p[1]) / d * density, v = (q[0] - p[0]) / d * density, step = STEPS[k % 12];
+        let long = STROKES[k % 12];
+        // Short enough not to run into the other side.
+        while (long > 3 && !g.isPointInPath(rock, px + u * (long + 2), py + v * (long + 2), 'evenodd')) long -= 1.5;
+        const from = [px + u * step, py + v * step];
+        any = true;
+        path.moveTo(px + u * long, py + v * long); path.lineTo(...from);
+        if (last && k % 6 !== 0 && k % 6 !== 3) path.lineTo(...last);
+        last = from;
+      }
+    }
+  }
+  if (any) {
+    if (shore) { const sea = new Path2D(shore); sea.rect(-OUT, -OUT, 3 * OUT, 3 * OUT); g.clip(sea, 'evenodd'); }
+    g.strokeStyle = BLACK; g.lineWidth = 1.45 * density; g.lineJoin = 'miter'; g.stroke(path);
+  }
+  g.restore();
 }
 
 async function draw({ z, x, y, density, land }, signal) {
@@ -125,13 +259,19 @@ async function draw({ z, x, y, density, land }, signal) {
   relief.g.putImageData(new ImageData(shading(raw, size, size, metres, Math.max(1, Math.min(8, Math.round(9 / metres)))), size, size), -PAD, -PAD);
   g.imageSmoothingQuality = 'high';
   g.drawImage(relief.c, 0, 0, OUT, OUT);
+  const shore = areas(land, z, x, y, 'boundaries', () => true);
+  if (shore) { // none on the sea, where the heights are of waves
+    const sea = new Path2D(shore); sea.rect(-OUT, -OUT, 3 * OUT, 3 * OUT);
+    g.globalCompositeOperation = 'destination-out'; g.fill(sea, 'evenodd'); g.globalCompositeOperation = 'source-over';
+  }
   // The map's zoom (256-pixel tiles count one more than MapLibre's): finer steps as it grows.
   const zoom = z - Math.log2(density), step = stepAt(zoom);
   const cell = OUT / across, whole = cells.length === across * across, has = new Set(cells.map(([i, j]) => j * across + i));
   const surveyed = (px, py) => has.has(Math.min(across - 1, Math.max(0, Math.floor(py / cell))) * across + Math.min(across - 1, Math.max(0, Math.floor(px / cell))));
   const at = (v) => (v + 0.5 - PAD) * per;
+  houses(g, land, z, x, y, density);
   // On snow and ice the contours are blue, as printed: drawn apart, then tinted there.
-  const ice = iceIn(land, z, x, y), lines = ice ? canvas(OUT) : { c, g };
+  const ice = areas(land, z, x, y, 'land', (p) => p.kind === 'ice'), lines = ice ? canvas(OUT) : { c, g };
   const paint = (heights, step, inside, clip) => {
     const { g } = lines;
     const edge = (v) => v <= 0 || v >= size - 1;
@@ -177,6 +317,10 @@ async function draw({ z, x, y, density, land }, signal) {
   // No survey: LINZ's older 8 m heights, made from Topo50's own 20 m contours, so none closer than 10.
   if (!whole) paint(blur(raw, size, size, Math.max(1, Math.round(5 / metres)), 2), Math.max(10, step), (px, py) => !surveyed(px, py), cells.length ? (g) => { for (let j = 0; j < across; j++) for (let i = 0; i < across; i++) if (!has.has(j * across + i)) g.rect(i * cell, j * cell, cell, cell); } : null);
   if (ice) { lines.g.globalCompositeOperation = 'source-atop'; lines.g.fillStyle = ICE_INK; lines.g.fill(ice, 'evenodd'); g.drawImage(lines.c, 0, 0); }
+  sand(g, land, z, x, y, density);
+  const traced = await strokes(z, x, y);
+  if (signal.aborted) return null;
+  if (traced) copied(g, traced, z, x, y, density, zoom); else reefs(g, land, z, x, y, density);
   return c.transferToImageBitmap();
 }
 
