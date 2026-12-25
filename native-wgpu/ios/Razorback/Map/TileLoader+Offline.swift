@@ -106,9 +106,13 @@ extension TileLoader {
     }
     /// A region of several maps: [bases] (imagery and/or NZ Topo); [labels]: names, tracks and huts over the imagery.
     func regionEstimate(_ b: GeoBounds, _ maxZoom: Int, _ bases: [MapSettings.Base], _ labels: Bool) throws -> RegionEstimate {
+        if !bases.contains(where: { $0 != .TOPO }) { return try regionEstimate(b, maxZoom, .TOPO, false) }
+        return estimate(try regionTiles(b, maxZoom), bases, labels)
+    }
+    /// The estimate of several maps over an explicit tile list (a region's, or a painted area's).
+    func estimate(_ tiles: [TileId], _ bases: [MapSettings.Base], _ labels: Bool) -> RegionEstimate {
         let imagery = bases.filter { $0 != .TOPO }
-        if imagery.isEmpty { return try regionEstimate(b, maxZoom, .TOPO, false) }
-        let tiles = try regionTiles(b, maxZoom)
+        if imagery.isEmpty { return estimate(tiles, .TOPO, false) }
         let vectors = labels ? tiles.filter { $0.z >= 7 && $0.z <= 15 }.count : 0
         let topo = bases.contains(.TOPO) ? tiles.filter { $0.z <= TOPO_MAX_ZOOM }.count : 0
         let dem = TileLoader.demCount(tiles)
@@ -116,7 +120,7 @@ extension TileLoader {
         return RegionEstimate(images: tiles.count * imagery.count, files: tiles.count * imagery.count + vectors + topo + dem,
                               mib: (Double(tiles.count) * kb + Double(vectors) * 18 + Double(topo) * 22 + Double(dem) * 40) / 1024 * TileLoader.sizeFactor)
     }
-    /// The estimate for an explicit tile list (a painted area).
+    /// The estimate for an explicit tile list, of one map.
     func estimate(_ tiles: [TileId], _ base: MapSettings.Base, _ includeTopo: Bool) -> RegionEstimate {
         let e = rawEstimate(tiles, base, includeTopo)
         return RegionEstimate(images: e.images, files: e.files, mib: e.mib * TileLoader.sizeFactor)

@@ -20,11 +20,67 @@ final class OfflineUi: NSObject {
     /// that region (what is already on the phone is reused) and then replaces it.
     private struct Editing {
         let id: String; let name: String; let base: MapSettings.Base; let overlays: Bool; let draft: [Int: Int]
-        /// A rectangular region: it opens on the Region tab with its own bounds, maps, detail
+        /// The maps it saves, as it was saved until changed.
+        var maps: [MapSettings.Base] = []
+        /// A rectangular region: it opens on the Region tab with its own bounds, detail
         /// and labels (the Region tab's own choices come back when the edit ends).
-        var rect: GeoBounds? = nil; var maps: [MapSettings.Base] = []; var zoomBefore = 0; var labelsBefore = true
+        var rect: GeoBounds? = nil; var zoomBefore = 0; var labelsBefore = true
     }
     private var editing: Editing?
+    // The Paint tab's Maps row: what a painted area saves (PaintMaps). Until the user picks, it
+    // follows the map on show; picking NZ Topo alone switches the map to it, and closing the page
+    // brings back the map there was.
+    private var paintChoice: [MapSettings.Base]?
+    /// The map before the Paint tab switched it, and what it switched it to.
+    private var paintSwitch: (from: MapSettings.Base, to: MapSettings.Base)?
+    private func paintMaps() -> [MapSettings.Base] {
+        if let e = editing { return e.maps }
+        return paintChoice ?? PaintMaps.following(loader.settings.base, prefs.object(forKey: "paintTopo") as? Bool ?? true)
+    }
+    /// The base map a painted download is saved as (an old satellite region stays one).
+    private func paintBase(_ maps: [MapSettings.Base]) -> MapSettings.Base {
+        if !maps.contains(.LINZ) { return .TOPO }
+        if let b = editing?.base, b != .TOPO { return b }
+        return .LINZ
+    }
+    /// Names, tracks and huts are saved with the photos, unless the region being edited has none.
+    private var paintLabels: Bool { editing.map { $0.base == .TOPO || $0.overlays } ?? true }
+    private func setMap(_ base: MapSettings.Base) { loader.mapSettings.change { var s = $0; s.base = base; return s } }
+    private func showPaintMap(_ base: MapSettings.Base) {
+        let now = loader.settings.base
+        if now == base { return }
+        let from = paintSwitch.flatMap { $0.to == now ? $0.from : nil } ?? now
+        paintSwitch = (from, base)
+        setMap(base)
+    }
+    private func pickPaintMaps(_ maps: [MapSettings.Base]) {
+        let before = paintMaps()
+        if editing != nil { editing?.maps = maps } else {
+            paintChoice = maps
+            if maps.contains(.LINZ) { prefs.set(maps.contains(.TOPO), forKey: "paintTopo") }
+        }
+        showPaintMap(PaintMaps.show(loader.settings.base, before, maps))
+        refreshPaintMaps()
+    }
+    private weak var paintMapsValue: UILabel?
+    private weak var paintMapsRow: UIView?
+    private var paintMapsShown: [MapSettings.Base]?
+    /// Keeps the Maps row and the size with the maps chosen (the map can also be changed in Layers).
+    private func refreshPaintMaps() {
+        // A new painting saves the map it is painted on: one put on in Layers joins those picked.
+        if editing == nil, draftId == nil, let c = paintChoice { paintChoice = PaintMaps.with(c, loader.settings.base) }
+        let maps = paintMaps(), name = PaintMaps.name(maps)
+        if paintMapsValue?.text != name { paintMapsValue?.text = name; paintMapsRow?.accessibilityValue = name }
+        if maps != paintMapsShown { paintMapsShown = maps; if !area.isEmpty() { scheduleEstimate() } }
+    }
+    /// The Paint tab is done with: its choice is forgotten and the map is as it was before it.
+    private func paintMapBack() {
+        let s = paintSwitch
+        paintSwitch = nil; paintChoice = nil
+        if let s = s, loader.settings.base == s.to { setMap(s.from) }
+    }
+    /// What is painted and the maps it saves, to tell whether an opened painting was changed.
+    private func paintState() -> String { area.encode() + "|" + PaintMaps.encode(paintMaps()) }
     private var topoTab = false
 
     init(_ root: UIView, _ mapHost: UIView, _ terrain: TerrainView) {
@@ -84,13 +140,13 @@ final class OfflineUi: NSObject {
         b.action = action
         return b
     }
-    private func field(_ placeholder: String, _ text: String) -> UITextField {
+    private func field(_ placeholder: String, _ text: String, height: CGFloat = 44) -> UITextField {
         let f = UITextField(); f.text = text; f.font = NativeUi.font(14); f.textColor = NativeUi.ink
         f.attributedPlaceholder = NSAttributedString(string: placeholder, attributes: [.foregroundColor: NativeUi.hint])
         f.borderStyle = .none; f.returnKeyType = .done; f.delegate = self; f.autocorrectionType = .no
         let underline = UIView(); underline.backgroundColor = NativeUi.line
         f.pin(underline, leading: 0, bottom: 2, trailing: 0, height: 1)
-        f.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        f.heightAnchor.constraint(equalToConstant: height).isActive = true
         return f
     }
     private func pair(_ a: UIView, _ b: UIView, spacing: CGFloat = 8) -> UIStackView {
@@ -136,7 +192,7 @@ final class OfflineUi: NSObject {
     /// Closing the Paint and Region page: with a painting not yet downloaded or saved, asks first.
     private func closeRegion() {
         // Nothing painted, or a draft or saved painting left as it was opened: closes without asking.
-        if area.isEmpty() || (unchanged != nil && area.encode() == unchanged) { closeBar(); discardDraft(); return }
+        if area.isEmpty() || (unchanged != nil && paintState() == unchanged) { closeBar(); discardDraft(); return }
         if let e = editing {
             _ = Popups.dialog("Discard your changes?", message: "Your changes to \(e.name) have not been saved.", buttons: [
                 Popups.Button("Keep editing"), Popups.Button("Discard", .danger) { [weak self] in self?.closeBar(); self?.discardDraft() }])
@@ -173,7 +229,7 @@ final class OfflineUi: NSObject {
     /// What a page put away kept, dropped (its bar went another way).
     func dropParked() {
         guard parked != nil, bar == nil else { return }
-        parked = nil; endEditing(); discardDraft(); regionName = ""; nameField = nil
+        parked = nil; endEditing(); paintMapBack(); discardDraft(); regionName = ""; nameField = nil
     }
     /// Closing the offline page drops what was painted and not downloaded: it does not come
     /// back the next time the page opens.
@@ -185,7 +241,11 @@ final class OfflineUi: NSObject {
     }
 
     // ---- Drafts: a painting saved to finish later (Save draft on the Paint tab) ----
-    private struct Draft: Codable { let id: String; var name: String; let cells: String; let saved: Int64 }
+    private struct Draft: Codable {
+        let id: String; var name: String; let cells: String; let saved: Int64
+        /// The maps it is to save (nil: a draft from before the choice).
+        var maps: String?
+    }
     private let draftPrefs = UserDefaults(suiteName: "offline-drafts") ?? .standard
     /// The draft the Paint tab is showing (saved again in its place), or nil.
     private var draftId: String?
@@ -204,8 +264,8 @@ final class OfflineUi: NSObject {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let f = DateFormatter(); f.dateFormat = "d MMM"
         let title = !trimmed.isEmpty ? trimmed : all.first { $0.id == id }?.name ?? "Draft " + f.string(from: Date())
-        storeDrafts([Draft(id: id, name: title, cells: area.encode(), saved: Int64(Date().timeIntervalSince1970 * 1000))] + all.filter { $0.id != id })
-        draftId = id; regionName = trimmed; unchanged = area.encode()
+        storeDrafts([Draft(id: id, name: title, cells: area.encode(), saved: Int64(Date().timeIntervalSince1970 * 1000), maps: PaintMaps.encode(paintMaps()))] + all.filter { $0.id != id })
+        paintChoice = paintMaps(); draftId = id; regionName = trimmed; unchanged = paintState()
         toast("Draft saved: \(title)", long: false)
         refreshRegions()
     }
@@ -216,8 +276,8 @@ final class OfflineUi: NSObject {
         // The painting in place before the page opens (as editing a saved region does), so the
         // map shows it and no "hold to paint" hint covers it.
         area.replace(cells); forgetLines(); topoTab = false; regionName = d.name
-        startRegion(); draftId = d.id
-        showBrush(); areaChanged(true); unchanged = area.encode()
+        paintChoice = PaintMaps.decode(d.maps); draftId = d.id; startRegion()
+        showBrush(); areaChanged(true); unchanged = paintState()
         if let b = PaintedArea.boundsOf(cells) { terrain.focus([Coordinate(b.west, b.south), Coordinate(b.east, b.north)], maximumZoom: 17, animate: true, glide: true) }
     }
     private func dropDraft(_ id: String) { storeDrafts(drafts().filter { $0.id != id }); if draftId == id { draftId = nil }; refreshRegions() }
@@ -231,7 +291,7 @@ final class OfflineUi: NSObject {
         image.widthAnchor.constraint(equalToConstant: 50).isActive = true; image.heightAnchor.constraint(equalToConstant: 42).isActive = true
         // As a saved region's: the map with the painted cells on top.
         if let cells = PaintedArea.decode(d.cells), let b = PaintedArea.boundsOf(cells) {
-            let base = loader.settings.base
+            let base = PaintMaps.decode(d.maps)?.first ?? loader.settings.base
             mapThumbnail("draft:\(d.id):\(d.saved)", b, base, loader.printMaxZoom(base), cells) { image.image = $0 }
         }
         line.addArrangedSubview(image)
@@ -271,7 +331,7 @@ final class OfflineUi: NSObject {
     private func closeBar(endEdit: Bool = true) {
         if !reopening { dropParked() }
         reopen = nil
-        if endEdit { endEditing(); discardDraft() }
+        if endEdit { endEditing(); paintMapBack(); discardDraft() }
         // A closed page forgets its name: the next download starts without one.
         if endEdit { regionName = ""; nameField = nil }
         stopPainting(); removeFrame(); hintView?.removeFromSuperview(); hintView = nil; mapKey?.removeFromSuperview(); mapKey = nil
@@ -361,7 +421,7 @@ final class OfflineUi: NSObject {
         select(topoTab)
         tick = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
             guard let self = self, self.bar === panel else { return }
-            if self.topoTab { self.refreshTopoInfo() } else { self.refreshOverlay(false) }
+            if self.topoTab { self.refreshTopoInfo() } else { self.refreshPaintMaps(); self.refreshOverlay(false) }
         }
         loader.storedCoverage { [weak self] c in self?.stored = c; self?.refreshOverlay(true) }
         // The saved regions tune the size estimate to what downloads really come to.
@@ -998,11 +1058,11 @@ final class OfflineUi: NSObject {
         let wrap = UIView(); wrap.pin(row, top: 6, leading: 2, bottom: 4, trailing: 0)
         return wrap
     }
-    private static let CARD_NAME = 7401
+    private static let CARD_NAME = 7401, CARD_MARK = 7402
     /// A detail choice: its colour, name and zoom; the chosen one outlined.
     private func detailCard(_ d: Int, _ tap: @escaping () -> Void) -> TapRow {
         let c = TapRow(tap)
-        let dot = UIView(); dot.backgroundColor = OfflineUi.color(PaintedArea.COLORS[d]); dot.layer.cornerRadius = 8
+        let dot = DetailMark(OfflineUi.color(PaintedArea.COLORS[d])); dot.tag = OfflineUi.CARD_MARK
         dot.widthAnchor.constraint(equalToConstant: 16).isActive = true; dot.heightAnchor.constraint(equalToConstant: 16).isActive = true
         let name = NativeUi.text(PaintedArea.NAMES[d], 11.5); name.textAlignment = .center; name.numberOfLines = 1; name.adjustsFontSizeToFitWidth = true; name.minimumScaleFactor = 0.75; name.tag = OfflineUi.CARD_NAME
         let stack = NativeUi.column(spacing: 3); stack.alignment = .center; stack.isUserInteractionEnabled = false
@@ -1013,7 +1073,9 @@ final class OfflineUi: NSObject {
         c.accessibilityLabel = "\(PaintedArea.NAMES[d]) detail"
         return c
     }
-    private func styleCard(_ card: UIView, _ on: Bool) {
+    /// [brush]: a brush dipped in the card's colour in place of its dot (what a finger paints with now).
+    private func styleCard(_ card: UIView, _ on: Bool, brush: Bool = false) {
+        (card.viewWithTag(OfflineUi.CARD_MARK) as? DetailMark)?.brush = on && brush
         card.layer.borderWidth = on ? 2.5 : 1.5; card.layer.borderColor = (on ? NativeUi.ink : NativeUi.line).cgColor
         (card.viewWithTag(OfflineUi.CARD_NAME) as? UILabel)?.font = NativeUi.font(11.5, bold: on)
         card.accessibilityTraits = on ? [.button, .selected] : .button
@@ -1451,12 +1513,11 @@ final class OfflineUi: NSObject {
         if cells.isEmpty && meta.cells != nil { toast("This region cannot be edited.", long: false); return }
         closeBar()
         editing = Editing(id: region.id, name: region.name, base: MapSettings.Base(rawValue: meta.basemap) ?? .LINZ, overlays: meta.overlays, draft: area.snapshot())
-        area.replace(cells); forgetLines(); topoTab = false; unchanged = meta.cells != nil ? area.encode() : nil
+        if let base = editing?.base { editing?.maps = PaintMaps.of(base, meta.topo ?? meta.overlays) }
+        area.replace(cells); forgetLines(); topoTab = false; unchanged = meta.cells != nil ? paintState() : nil
         // A rectangle opens on the Region tab (Paint and Te Araroa a tab away), as it was made.
         if meta.cells == nil, var e = editing {
-            let base = e.base
             e.rect = meta.bounds; e.zoomBefore = zoomChoice; e.labelsBefore = regionOverlays
-            e.maps = base == .TOPO ? [.TOPO] : regionBases.filter { $0 == base || meta.also.contains($0.rawValue) || ($0 == .TOPO && (meta.topo ?? meta.overlays)) }
             editing = e
             zoomChoice = zooms.firstIndex { $0 >= meta.zoom } ?? zooms.count - 1; regionOverlays = meta.overlays
             topoTab = true
@@ -1484,7 +1545,7 @@ final class OfflineUi: NSObject {
     /// Ends an edit without saving (or after Save changes started): the user's own painting returns.
     private func endEditing() {
         guard let e = editing else { return }
-        editing = nil; unchanged = nil
+        editing = nil; unchanged = nil; paintMapBack()
         if e.rect != nil { zoomChoice = e.zoomBefore; regionOverlays = e.labelsBefore }
         area.replace(e.draft); forgetLines(); undoButton?.isEnabled = area.canUndo(); undoButton?.alpha = area.canUndo() ? 1 : 0.45
         scheduleEstimate(); refreshOverlay(true)
@@ -1667,7 +1728,6 @@ final class OfflineUi: NSObject {
     private var lineCells = Set<Int>()
     private var lineMode = false
     private var lineDetail = 1
-    private weak var detailHeading: UILabel?
     private weak var lineToggle: SegmentBox?
     private func forgetLines() { lineCells.removeAll(); lineMode = false }
     /// A brush over a track's line only raises its detail: a lower (or the same) detail leaves the line as it is.
@@ -1703,7 +1763,7 @@ final class OfflineUi: NSObject {
         // The paint controls, and in their place while choosing one, the routes to paint along.
         let controls = NativeUi.column(); paintControls = controls
         let routesTab = NativeUi.column(); routesTab.isHidden = true; routesPane = routesTab
-        // The brush: a card per detail colour.
+        // A card per detail colour (the brush), under the maps saved.
         let cards = NativeUi.row(spacing: 6); cards.alignment = .fill; cards.distribution = .fillEqually
         swatches = PaintedArea.NAMES.indices.map { i in
             detailCard(i) { [weak self] in
@@ -1717,17 +1777,36 @@ final class OfflineUi: NSObject {
         for v in swatches { cards.addArrangedSubview(v) }
         // Line | Brush, once a track or route is painted: Line recolours the whole line.
         // Small, and centred between the tabs above and the cards below (equal space each side).
-        let heading = NativeUi.row(spacing: 0)
-        let headingText = UILabel(); detailHeading = headingText
-        headingText.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        heading.addArrangedSubview(headingText)
-        let toggle = segmented(["Line", "Brush"], { [weak self] in self?.lineMode == true ? 0 : 1 }, height: 24, size: 12) { [weak self] i in
+        let heading = NativeUi.row(spacing: 8)
+        let mapsRow = TapRow { [weak self] in
+            guard let self = self else { return }
+            let now = self.paintMaps()
+            self.checklist("Maps to download", ["LINZ aerial", "NZ Topo"], ["Photos of the ground, with 3D and labels", "The Topo50 map, smallest to save"],
+                           PaintMaps.ALL.map { now.contains($0) }) { [weak self] ticked in
+                let chosen = PaintMaps.ALL.indices.filter { ticked[$0] }.map { PaintMaps.ALL[$0] }
+                if !chosen.isEmpty { self?.pickPaintMaps(chosen) }
+            }
+        }
+        mapsRow.isAccessibilityElement = true; mapsRow.accessibilityTraits = .button; mapsRow.accessibilityLabel = "Maps to download"
+        let mapsTitle = NativeUi.text("Maps", 14.5), mapsValue = NativeUi.text("", 14, color: NativeUi.muted), mapsArrow = NativeUi.text("›", 18, color: NativeUi.hint)
+        paintMapsValue = mapsValue; paintMapsRow = mapsRow
+        for l in [mapsTitle, mapsValue, mapsArrow] { l.numberOfLines = 1; l.setContentHuggingPriority(.required, for: .horizontal) }
+        mapsValue.lineBreakMode = .byTruncatingTail; mapsValue.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let mapsLine = NativeUi.row(spacing: 7); mapsLine.isUserInteractionEnabled = false
+        mapsLine.addArrangedSubview(mapsTitle); mapsLine.setCustomSpacing(11, after: mapsTitle); mapsLine.addArrangedSubview(mapsValue); mapsLine.addArrangedSubview(mapsArrow)
+        mapsRow.pin(mapsLine, leading: 0)
+        mapsLine.centerYAnchor.constraint(equalTo: mapsRow.centerYAnchor).isActive = true
+        mapsLine.trailingAnchor.constraint(lessThanOrEqualTo: mapsRow.trailingAnchor).isActive = true
+        mapsRow.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        mapsRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        heading.addArrangedSubview(mapsRow)
+        let toggle = segmented(["Line", "Brush"], { [weak self] in self?.lineMode == true ? 0 : 1 }, height: 22, size: 12) { [weak self] i in
             guard let self = self else { return }
             self.lineMode = i == 0; if self.lineMode { self.erasing = false }; self.showBrush()
         }
         toggle.widthAnchor.constraint(equalToConstant: 118).isActive = true; lineToggle = toggle
         heading.addArrangedSubview(toggle)
-        let headingWrap = UIView(); headingWrap.pin(heading, top: 5, leading: 2, bottom: 5, trailing: 0)
+        let headingWrap = UIView(); headingWrap.pin(heading, top: -4, leading: 0, bottom: 0, trailing: 0) // no taller than the small heading that was here
         controls.addArrangedSubview(headingWrap); controls.addArrangedSubview(cards)
         // Tools: Undo, the eraser (on or off), Clear, and painting along a route.
         let undo = smallButton("Undo", height: 40) { [weak self] in
@@ -1753,15 +1832,21 @@ final class OfflineUi: NSObject {
         // Four columns, as the detail cards above.
         route.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true
         let toolsWrap = UIView(); toolsWrap.pin(tools, top: 6, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(toolsWrap)
-        let name = field("Name (optional)", editing?.name ?? regionName); nameField = name
-        let nameWrap = UIView(); nameWrap.pin(name, top: 2, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(nameWrap)
+        let name = field("Name (optional)", editing?.name ?? regionName, height: 40); nameField = name
+        let nameWrap = UIView(); nameWrap.pin(name, top: 0, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(nameWrap)
         // The size and Download, at the bottom.
         let line = NativeUi.text("", 12.5); line.numberOfLines = 3; info = line
         onTap(line) { [weak self, weak line] in
             guard let self = self, let l = line else { return }
-            let base = self.editing?.base ?? self.loader.settings.base
-            self.infoCard(l, "Saved with the painted area", base == .TOPO ? ["NZ Topo50 at each colour’s detail", "DOC tracks you can tap, with their profiles"]
-                : ["\(self.photoName(base)) photos at each colour’s detail", "NZ Topo50", "DOC tracks you can tap, with their profiles", "Labels and huts", "Elevation for 3D and profiles"])
+            let maps = self.paintMaps(), base = self.paintBase(maps)
+            var items = [base == .TOPO ? "NZ Topo50 at each colour’s detail" : "\(self.photoName(base)) photos at each colour’s detail"]
+            if base != .TOPO && maps.contains(.TOPO) { items.append("NZ Topo50") }
+            items.append("DOC tracks you can tap, with their profiles")
+            if base == .TOPO { items.append("No photos or 3D: tick LINZ aerial in Maps for those") } else {
+                if self.paintLabels { items.append("Labels and huts") }
+                items.append("Elevation for 3D and profiles")
+            }
+            self.infoCard(l, "Saved with the painted area", items)
         }
         line.setContentHuggingPriority(.defaultLow, for: .horizontal); line.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let download = smallButton(editing != nil ? "Save changes" : "Download", primary: true, height: 46) { [weak self] in self?.downloadPainted(name.text ?? "") }
@@ -1775,14 +1860,12 @@ final class OfflineUi: NSObject {
         }
         let footerWrap = UIView(); footerWrap.pin(footer(line, download, extra), top: 2, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(footerWrap)
         pane.addArrangedSubview(controls); pane.addArrangedSubview(routesTab)
-        showBrush(); updatePaintInfo()
+        showBrush(); updatePaintInfo(); refreshPaintMaps()
         return pane
     }
     private func showBrush() {
         if lineCells.isEmpty { lineMode = false }
-        for (i, v) in swatches.enumerated() { styleCard(v, lineMode ? i == lineDetail : !erasing && i == brush) }
-        detailHeading?.attributedText = NSAttributedString(string: (lineMode ? "Line detail" : "Brush detail").uppercased(),
-                                                           attributes: [.kern: 0.4, .font: NativeUi.font(11.5, bold: true), .foregroundColor: NativeUi.muted])
+        for (i, v) in swatches.enumerated() { styleCard(v, lineMode ? i == lineDetail : !erasing && i == brush, brush: !lineMode) }
         lineToggle?.isHidden = lineCells.isEmpty; lineToggle?.restyle()
         eraseChip?.backgroundColor = erasing ? NativeUi.ink : NativeUi.surface
         eraseChip?.setTitleColor(erasing ? NativeUi.onInk : NativeUi.ink, for: .normal)
@@ -1793,6 +1876,8 @@ final class OfflineUi: NSObject {
         UIColor(red: CGFloat(argb >> 16 & 255) / 255, green: CGFloat(argb >> 8 & 255) / 255, blue: CGFloat(argb & 255) / 255, alpha: alpha)
     }
     private func startPainting() {
+        // The map shows one of those being saved (the Region tab may have changed it).
+        if editing != nil || paintChoice != nil { let maps = paintMaps(); showPaintMap(PaintMaps.show(loader.settings.base, maps, maps)) }
         // "Hold, then drag to paint" only for a fresh painting, never over a download.
         if area.isEmpty() && !downloading { paintHint() }
         if cursor == nil { let c = BrushCursor(); cursor = c; addOverMap(c); showBrush() }
@@ -1859,10 +1944,10 @@ final class OfflineUi: NSObject {
     private var estimateRevision: Int64 = -1
     private func scheduleEstimate() {
         let loader = self.loader
-        let revision = area.revision, cells = area.snapshot(), base = editing?.base ?? loader.settings.base, topo = editing?.overlays ?? true
+        let revision = area.revision, cells = area.snapshot(), maps = paintMaps(), labels = paintLabels
         estimator.async { [weak self] in
             let tiles = PaintedArea.tilesOf(cells)
-            let e = tiles.count <= TileLoader.MAX_PAINTED_TILES ? loader.estimate(tiles, base, topo) : nil
+            let e = tiles.count <= TileLoader.MAX_PAINTED_TILES ? loader.estimate(tiles, maps, labels) : nil
             DispatchQueue.main.async {
                 guard let self = self, self.area.revision == revision else { return }
                 self.estimate = e; self.estimateTiles = tiles.count; self.estimateRevision = revision; self.updatePaintInfo()
@@ -1889,14 +1974,14 @@ final class OfflineUi: NSObject {
         if justFinished { return }
         let cells = area.snapshot()
         guard let bounds = PaintedArea.boundsOf(cells), let top = cells.values.max() else { toast("Paint the area you want first.", long: false); return }
-        let edit = editing
+        let edit = editing, maps = paintMaps(), base = paintBase(maps)
         if edit == nil { regionName = name }
         let f = DateFormatter(); f.dateFormat = "d MMM"
         let title = name.isBlank ? (edit?.name ?? "Painted area " + f.string(from: Date())) : name
         do {
             downloading = true; downloadTitle = title; progressText = "Preparing…"; currentReplaces = edit?.id; showProgress()
-            try loader.downloadRegion(title, bounds, PaintedArea.DETAILS[top], base: edit?.base ?? loader.settings.base, includeTopo: edit?.overlays ?? true, painted: cells,
-                                      replaces: edit?.id, line: lineCells.filter { cells[$0] != nil },
+            try loader.downloadRegion(title, bounds, PaintedArea.DETAILS[top], base: base, includeTopo: maps.contains(.TOPO), painted: cells,
+                                      replaces: edit?.id, labels: base == .TOPO ? nil : paintLabels, line: lineCells.filter { cells[$0] != nil },
                                       progress: { [weak self] p in self?.progressText = p; self?.showProgress() }) { [weak self] in self?.downloadDone() }
             if let edit = edit {
                 // The edit is saving: back to the painting the user had before it.
@@ -2738,5 +2823,44 @@ private extension UIView {
         if isFirstResponder { return self }
         for v in subviews { if let r = v.firstResponderView() { return r } }
         return nil
+    }
+}
+
+/// A detail card's mark: its colour as a dot, or as the brush loaded with it. The brush is
+/// larger than the view and drawn over its edges, so cards keep their size.
+private final class DetailMark: UIView {
+    private let dot = CAShapeLayer(), art = CALayer(), handle = CAShapeLayer()
+    var brush = false { didSet { update() } }
+    init(_ colour: UIColor) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
+        isUserInteractionEnabled = false
+        dot.path = UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 16, height: 16)).cgPath; dot.fillColor = colour.cgColor
+        // Along x: the bristles' tip at -15, the handle's end at 13.
+        let stick = UIBezierPath()
+        stick.move(to: CGPoint(x: 1.3, y: -2.3)); stick.addLine(to: CGPoint(x: 12.7, y: -1.7))
+        stick.addArc(withCenter: CGPoint(x: 12.7, y: 0), radius: 1.7, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: true)
+        stick.addLine(to: CGPoint(x: 1.3, y: 2.3)); stick.close()
+        handle.path = stick.cgPath
+        let band = CAShapeLayer(), ferrule = UIBezierPath()
+        ferrule.move(to: CGPoint(x: -2.7, y: -3.7)); ferrule.addLine(to: CGPoint(x: 2, y: -2.7)); ferrule.addLine(to: CGPoint(x: 2, y: 2.7)); ferrule.addLine(to: CGPoint(x: -2.7, y: 3.7)); ferrule.close()
+        band.path = ferrule.cgPath; band.fillColor = UIColor(red: 140 / 255, green: 145 / 255, blue: 152 / 255, alpha: 1).cgColor
+        let bristles = CAShapeLayer(), tip = UIBezierPath()
+        tip.move(to: CGPoint(x: -2.7, y: -4))
+        tip.addCurve(to: CGPoint(x: -12, y: -2.4), controlPoint1: CGPoint(x: -6, y: -6.4), controlPoint2: CGPoint(x: -9.5, y: -5))
+        tip.addQuadCurve(to: CGPoint(x: -15.3, y: -0.6), controlPoint: CGPoint(x: -13.2, y: -1))
+        tip.addQuadCurve(to: CGPoint(x: -9, y: 4.6), controlPoint: CGPoint(x: -12.6, y: 3.6))
+        tip.addQuadCurve(to: CGPoint(x: -2.7, y: 4), controlPoint: CGPoint(x: -5.4, y: 5.6)); tip.close()
+        bristles.path = tip.cgPath; bristles.fillColor = colour.cgColor
+        art.position = CGPoint(x: 8, y: 8); art.transform = CATransform3DMakeRotation(-.pi / 4, 0, 0, 1)
+        for l in [handle, band, bristles] { art.addSublayer(l) }
+        layer.addSublayer(dot); layer.addSublayer(art)
+        for l in [dot, handle, band, bristles] { l.contentsScale = UIScreen.main.scale }
+        update()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    private func update() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        dot.isHidden = brush; art.isHidden = !brush; handle.fillColor = NativeUi.ink.cgColor
+        CATransaction.commit()
     }
 }

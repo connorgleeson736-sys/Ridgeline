@@ -66,15 +66,55 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private var progressText=""
     private val pageNames=RegionFrame.PAPER.keys.toList()+CUSTOM
     private val prefs=activity.getSharedPreferences("offline-paint",0)
-    /** Painted areas download the imagery shown on the map, with NZ Topo and overlays. */
-    private val paintBase get()=loader.mapSettings.state.base
+    // The Paint tab's Maps row: what a painted area saves (PaintMaps). Until the user picks, it
+    // follows the map on show; picking NZ Topo alone switches the map to it, and closing the page
+    // brings back the map there was.
+    private var paintChoice:List<MapSettings.Base>?=null
+    /** The map before the Paint tab switched it, and what it switched it to. */
+    private var paintSwitch:Pair<MapSettings.Base,MapSettings.Base>?=null
+    private fun paintMaps():List<MapSettings.Base> =editing?.maps?:paintChoice?:PaintMaps.following(loader.mapSettings.state.base,prefs.getBoolean("paintTopo",true))
+    /** The base map a painted download is saved as (an old satellite region stays one). */
+    private fun paintBase(maps:List<MapSettings.Base> =paintMaps())=if(MapSettings.Base.LINZ !in maps)MapSettings.Base.TOPO
+        else editing?.base?.takeIf{it!=MapSettings.Base.TOPO}?:MapSettings.Base.LINZ
+    /** Names, tracks and huts are saved with the photos, unless the region being edited has none. */
+    private val paintLabels get()=editing?.let{it.base==MapSettings.Base.TOPO||it.overlays}?:true
+    private fun showPaintMap(base:MapSettings.Base){
+        val now=loader.mapSettings.state.base;if(now==base)return
+        paintSwitch=(paintSwitch?.takeIf{it.second==now}?.first?:now) to base
+        loader.mapSettings.change{it.copy(base=base)}
+    }
+    private fun pickPaintMaps(maps:List<MapSettings.Base>){
+        val before=paintMaps();val e=editing
+        if(e!=null)e.maps=maps else{paintChoice=maps
+            if(MapSettings.Base.LINZ in maps)prefs.edit().putBoolean("paintTopo",MapSettings.Base.TOPO in maps).apply()}
+        showPaintMap(PaintMaps.show(loader.mapSettings.state.base,before,maps))
+        refreshPaintMaps()
+    }
+    private var paintMapsShown:List<MapSettings.Base>?=null
+    /** Keeps the Maps row and the size with the maps chosen (the map can also be changed in Layers). */
+    private fun refreshPaintMaps(){
+        val now=loader.mapSettings.state.base
+        // A new painting saves the map it is painted on: one put on in Layers joins those picked.
+        if(editing==null&&draftId==null)paintChoice?.let{paintChoice=PaintMaps.with(it,now)}
+        val maps=paintMaps();PaintMaps.name(maps).let{n->paintMapsValue?.apply{if(text.toString()!=n){text=n;(parent as? View)?.contentDescription="Maps to download: $n"}}}
+        if(maps!=paintMapsShown){paintMapsShown=maps;if(!area.isEmpty())scheduleEstimate()}
+    }
+    /** The Paint tab is done with: its choice is forgotten and the map is as it was before it. */
+    private fun paintMapBack(){
+        val s=paintSwitch;paintSwitch=null;paintChoice=null
+        if(s!=null&&loader.mapSettings.state.base==s.second)loader.mapSettings.change{it.copy(base=s.first)}
+    }
+    /** What is painted and the maps it saves, to tell whether an opened painting was changed. */
+    private fun paintState()=area.encode()+"|"+PaintMaps.encode(paintMaps())
     private var regionName=""
     /** A saved region open for editing on the Paint tab: Save changes downloads the new area
      * as that region (what is already on the phone is reused) and then replaces it. */
     private class Editing(val id:String,val name:String,val base:MapSettings.Base,val overlays:Boolean,val draft:Map<Int,Int>){
-        /** A rectangular region: it opens on the Region tab with its own bounds, maps, detail
+        /** The maps it saves, as it was saved until changed. */
+        var maps:List<MapSettings.Base> = emptyList()
+        /** A rectangular region: it opens on the Region tab with its own bounds, detail
          * and labels (the Region tab's own choices come back when the edit ends). */
-        var rect:TileLoader.Bounds?=null;var maps:List<MapSettings.Base> = emptyList()
+        var rect:TileLoader.Bounds?=null
         var zoomBefore=0;var labelsBefore=true
     }
     private var editing:Editing?=null
@@ -100,7 +140,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Closing the Paint and Region page: with a painting not yet downloaded or saved, asks first. */
     private fun closeRegion(){
         // Nothing painted, or a draft or saved painting left as it was opened: closes without asking.
-        if(area.isEmpty()||(unchanged!=null&&area.encode()==unchanged)){closeBar();discardDraft();return}
+        if(area.isEmpty()||(unchanged!=null&&paintState()==unchanged)){closeBar();discardDraft();return}
         val e=editing
         if(e!=null)Popups.dialog(activity,"Discard your changes?","Your changes to ${e.name} have not been saved.",buttons=listOf(
             Popups.Button("Keep editing"),Popups.Button("Discard",Popups.Kind.DANGER){closeBar();discardDraft()}))
@@ -127,7 +167,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         return {if(parked===again){reopening=true;try{again()}finally{reopening=false;parked=null};root.post{terrain.glideTo(view)}}}
     }
     /** What a page put away kept, dropped (its bar went another way). */
-    fun dropParked(){if(parked!=null&&bar==null){parked=null;endEditing();discardDraft();regionName="";paintName=null}}
+    fun dropParked(){if(parked!=null&&bar==null){parked=null;endEditing();paintMapBack();discardDraft();regionName="";paintName=null}}
     /** Closing the offline page drops what was painted and not downloaded: it does not come
      * back the next time the page opens. */
     private fun discardDraft(){
@@ -138,7 +178,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
 
     // ---- Drafts: a painting saved to finish later (Save draft on the Paint tab) ----
-    private class Draft(val id:String,val name:String,val cells:String,val saved:Long)
+    private class Draft(val id:String,val name:String,val cells:String,val saved:Long,/** The maps it is to save (null: a draft from before the choice). */ val maps:List<MapSettings.Base>?)
     private val draftPrefs=activity.getSharedPreferences("offline-drafts",0)
     /** The draft the Paint tab is showing (saved again in its place), or null. */
     private var draftId:String?=null
@@ -147,11 +187,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private var unchanged:String?=null
     private fun drafts():List<Draft> = runCatching{
         val a=org.json.JSONArray(draftPrefs.getString("list","[]"))
-        (0 until a.length()).map{val o=a.getJSONObject(it);Draft(o.getString("id"),o.getString("name"),o.getString("cells"),o.getLong("saved"))}
+        (0 until a.length()).map{val o=a.getJSONObject(it);Draft(o.getString("id"),o.getString("name"),o.getString("cells"),o.getLong("saved"),PaintMaps.decode(o.optString("maps")))}
     }.getOrDefault(emptyList()).sortedByDescending{it.saved}
     private fun storeDrafts(list:List<Draft>){
         val a=org.json.JSONArray()
-        for(d in list)a.put(org.json.JSONObject().put("id",d.id).put("name",d.name).put("cells",d.cells).put("saved",d.saved))
+        for(d in list)a.put(org.json.JSONObject().put("id",d.id).put("name",d.name).put("cells",d.cells).put("saved",d.saved).apply{d.maps?.let{put("maps",PaintMaps.encode(it))}})
         draftPrefs.edit().putString("list",a.toString()).apply()
     }
     /** Keeps what is painted (and its name) as a draft, in the menu under Drafts. */
@@ -159,8 +199,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(area.isEmpty()){Popups.toast(activity,"Paint the area you want first.",false);return}
         val all=drafts();val id=draftId?:java.util.UUID.randomUUID().toString()
         val title=name.trim().ifBlank{all.firstOrNull{it.id==id}?.name?:("Draft "+java.text.SimpleDateFormat("d MMM",java.util.Locale.getDefault()).format(java.util.Date()))}
-        storeDrafts(listOf(Draft(id,title,area.encode(),System.currentTimeMillis()))+all.filter{it.id!=id})
-        draftId=id;regionName=name.trim();unchanged=area.encode()
+        storeDrafts(listOf(Draft(id,title,area.encode(),System.currentTimeMillis(),paintMaps()))+all.filter{it.id!=id})
+        paintChoice=paintMaps();draftId=id;regionName=name.trim();unchanged=paintState()
         Popups.toast(activity,"Draft saved: $title",false)
         refreshRegions()
     }
@@ -171,10 +211,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // The painting in place before the page opens (as editing a saved region does), so the
         // map shows it and no "hold to paint" hint covers it.
         area.replace(cells);forgetLines();topoTab=false;regionName=d.name
-        startRegion();draftId=d.id
-        showBrush();areaChanged(true);unchanged=area.encode()
+        paintChoice=d.maps;draftId=d.id;startRegion()
+        showBrush();areaChanged(true);unchanged=paintState()
         PaintedArea.boundsOf(cells)?.let{b->terrain.focus(listOf(Coordinate(b.west,b.south),Coordinate(b.east,b.north)),17.0,animate=true,glide=true)}
     }
+    private fun draftBase(d:Draft)=d.maps?.first()?:loader.mapSettings.state.base
     private fun dropDraft(id:String){storeDrafts(drafts().filter{it.id!=id});if(draftId==id)draftId=null;refreshRegions()}
     /** A draft in the menu: its painted shape, name and when it was saved; tap to paint on, ⋯ for the rest. */
     private fun draftCard(d:Draft,close:()->Unit):View{
@@ -183,7 +224,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val image=ImageView(activity).apply{scaleType=ImageView.ScaleType.CENTER_CROP;clipToOutline=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO;background=NativeUi.background(activity,NativeUi.chip,8,true)}
         // As a saved region's: the map with the painted cells on top.
         PaintedArea.decode(d.cells)?.let{cells->PaintedArea.boundsOf(cells)?.let{b->
-            mapThumbnail("draft:${d.id}:${d.saved}",b,paintBase,loader.printMaxZoom(paintBase),cells){image.setImageBitmap(it)}}}
+            mapThumbnail("draft:${d.id}:${d.saved}",b,draftBase(d),loader.printMaxZoom(draftBase(d)),cells){image.setImageBitmap(it)}}}
         row.addView(image,LinearLayout.LayoutParams(dp(50),dp(42)))
         val details=NativeUi.column(activity)
         details.addView(NativeUi.text(activity,d.name,13.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
@@ -191,7 +232,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         row.addView(details,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(10)})
         row.addView(TextView(activity).apply{text="⋯";textSize=19f;gravity=Gravity.CENTER;setTextColor(NativeUi.muted);isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="More for ${d.name}"
             setOnClickListener{Popups.menu(this,listOf(
-                Popups.Item("Rename"){Popups.input(activity,"Rename draft",d.name,60){name->storeDrafts(drafts().map{if(it.id==d.id)Draft(it.id,name,it.cells,it.saved) else it});refreshRegions()}},
+                Popups.Item("Rename"){Popups.input(activity,"Rename draft",d.name,60){name->storeDrafts(drafts().map{if(it.id==d.id)Draft(it.id,name,it.cells,it.saved,it.maps) else it});refreshRegions()}},
                 Popups.Item("Delete",danger=true){Popups.confirm(activity,"Delete the draft ${d.name}?","Delete",danger=true){dropDraft(d.id)}}))}},LinearLayout.LayoutParams(dp(36),dp(36)))
         val view=NativeUi.column(activity);view.addView(row);view.addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
         return view
@@ -210,7 +251,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         regionBar=null
         if(!reopening)dropParked()
         reopen=null
-        if(endEdit){endEditing();discardDraft()}
+        if(endEdit){endEditing();paintMapBack();discardDraft()}
         // A closed page forgets its name: the next download starts without one.
         if(endEdit){regionName="";paintName=null}
         stopPainting();removeFrame();root.removeCallbacks(hideHint);hintView?.let{detach(it)};hintView=null;mapKey?.let{detach(it)};mapKey=null
@@ -480,7 +521,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));bar=panel;regionBar=panel;reopen={startRegion()}
         loader.coverageOverride=true
         select(topoTab)
-        val poll=object:Runnable{override fun run(){if(bar!==panel)return;if(topoTab)refreshTopoInfo()else refreshOverlay(false);root.postDelayed(this,300)}}
+        val poll=object:Runnable{override fun run(){if(bar!==panel)return;if(topoTab)refreshTopoInfo()else{refreshPaintMaps();refreshOverlay(false)};root.postDelayed(this,300)}}
         tick=poll;root.postDelayed(poll,300)
         loader.storedCoverage{stored=it;refreshOverlay(true)}
         // The saved regions tune the size estimate to what downloads really come to.
@@ -572,11 +613,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         closeBar()
         val base=runCatching{MapSettings.Base.valueOf(meta.basemap)}.getOrDefault(MapSettings.Base.LINZ)
         editing=Editing(region.id,region.name,base,meta.overlays,area.snapshot())
-        area.replace(cells);forgetLines();topoTab=false;unchanged=if(meta.cells!=null)area.encode() else null
+        editing?.maps=PaintMaps.of(base,meta.topo?:meta.overlays)
+        area.replace(cells);forgetLines();topoTab=false;unchanged=if(meta.cells!=null)paintState() else null
         // A rectangle opens on the Region tab (Paint and Te Araroa a tab away), as it was made.
         if(meta.cells==null)editing?.let{e->
             e.rect=meta.bounds;e.zoomBefore=zoomChoice;e.labelsBefore=regionOverlays
-            e.maps=if(base==MapSettings.Base.TOPO)listOf(MapSettings.Base.TOPO) else regionBases.filter{it==base||it.name in meta.also||(it==MapSettings.Base.TOPO&&(meta.topo?:meta.overlays))}
             zoomChoice=zooms.indexOfFirst{it>=meta.zoom}.let{if(it<0)zooms.lastIndex else it};regionOverlays=meta.overlays
             topoTab=true}
         // Painted along a track or route: opens in Line mode, its cards recolouring the line.
@@ -599,7 +640,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     /** Ends an edit without saving (or after Save changes started): the user's own painting returns. */
     private fun endEditing(){
-        val e=editing?:return;editing=null;unchanged=null
+        val e=editing?:return;editing=null;unchanged=null;paintMapBack()
         if(e.rect!=null){zoomChoice=e.zoomBefore;regionOverlays=e.labelsBefore}
         area.replace(e.draft);forgetLines();undoButton?.let{it.isEnabled=area.canUndo();it.alpha=if(it.isEnabled)1f else .45f};scheduleEstimate();refreshOverlay(true)
     }
@@ -1050,7 +1091,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                 return true}})
         return panel
     }
-    /** A small heading above a group (BRUSH DETAIL), with optional links on the right. */
+    /** A small heading above a group (LEGS BETWEEN FOOD STOPS), with optional links on the right. */
     private fun label(text:String,vararg links:Pair<String,()->Unit>):LinearLayout{
         val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(2),dp(6),0,dp(4))}
         row.addView(NativeUi.text(activity,text.uppercase(),11.5f).apply{setTextColor(NativeUi.muted);setTypeface(null,android.graphics.Typeface.BOLD);letterSpacing=.03f},LinearLayout.LayoutParams(0,-2,1f))
@@ -1061,10 +1102,13 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun detailCard(d:Int)=LinearLayout(activity).apply{
         orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;isClickable=true;setPadding(dp(2),dp(9),dp(2),dp(8))
         contentDescription="${PaintedArea.NAMES[d]} detail"
-        addView(View(activity).apply{background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(PaintedArea.COLORS[d])}},LinearLayout.LayoutParams(dp(16),dp(16)))
+        clipChildren=false
+        addView(DetailMark(activity,PaintedArea.COLORS[d]).apply{tag="mark"},LinearLayout.LayoutParams(dp(16),dp(16)))
         addView(NativeUi.text(activity,PaintedArea.NAMES[d],11.5f).apply{gravity=Gravity.CENTER;setPadding(0,dp(4),0,0);tag="name"})
     }
-    private fun styleCard(card:View,on:Boolean){
+    /** [brush]: a brush dipped in the card's colour in place of its dot (what a finger paints with now). */
+    private fun styleCard(card:View,on:Boolean,brush:Boolean=false){
+        card.findViewWithTag<DetailMark>("mark")?.brush=on&&brush
         card.background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(11).toFloat();setColor(NativeUi.surface);setStroke(if(on)dp(2)+dp(1)/2 else dp(1)+dp(1)/2,if(on)NativeUi.ink else NativeUi.line)}
         (card.findViewWithTag<View>("name") as? TextView)?.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
     }
@@ -1155,7 +1199,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private val lineCells=HashSet<Int>()
     private var lineMode=false
     private var lineDetail=1
-    private var detailHeading:TextView?=null;private var lineToggle:LinearLayout?=null
+    private var paintMapsValue:TextView?=null;private var lineToggle:LinearLayout?=null
     private fun forgetLines(){lineCells.clear();lineMode=false}
     /** Paints along [points] at the line detail (or erases along it) and starts Line mode. */
     private fun addLine(points:List<Coordinate>,erase:Boolean){
@@ -1179,15 +1223,22 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // The paint controls, and in their place while choosing one, the routes to paint along.
         val controls=NativeUi.column(activity);paintControls=controls
         val routesTab=NativeUi.column(activity).apply{visibility=View.GONE};routesPane=routesTab
-        // The brush: a card per detail colour, under a small DETAIL heading.
+        // The maps saved, over a card per detail colour (the brush).
         // Line | Brush, once a track or route is painted: Line recolours the whole line.
-        val heading=label("Brush detail")
-        detailHeading=(0 until heading.childCount).map{heading.getChildAt(it)}.filterIsInstance<TextView>().firstOrNull()
-        // Small, and centred between the tabs above and the cards below (equal space each side).
-        val toggle=segmented(listOf("Line","Brush"),{if(lineMode)0 else 1},height=24,size=12f){i->lineMode=i==0;if(lineMode)erasing=false;showBrush()}
+        val heading=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
+        val value=NativeUi.text(activity,"",14f).apply{setTextColor(NativeUi.muted);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END};paintMapsValue=value
+        heading.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="Maps to download"
+            addView(NativeUi.text(activity,"Maps",14.5f).apply{maxLines=1})
+            addView(value,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(11)})
+            addView(NativeUi.text(activity,"›",18f).apply{setTextColor(NativeUi.hint);includeFontPadding=false},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(6)})
+            setOnClickListener{val now=paintMaps()
+                Popups.tick(activity,"Maps to download",PaintMaps.ALL.map(::regionMapName),listOf("Photos of the ground, with 3D and labels","The Topo50 map, smallest to save"),BooleanArray(PaintMaps.ALL.size){PaintMaps.ALL[it] in now}){on->
+                    val chosen=PaintMaps.ALL.filterIndexed{i,_->on[i]};if(chosen.isNotEmpty())pickPaintMaps(chosen)}}
+        },LinearLayout.LayoutParams(0,-1,1f))
+        val toggle=segmented(listOf("Line","Brush"),{if(lineMode)0 else 1},height=22,size=12f){i->lineMode=i==0;if(lineMode)erasing=false;showBrush()}
         lineToggle=toggle;heading.addView(toggle,LinearLayout.LayoutParams(dp(118),-2))
-        heading.setPadding(dp(2),dp(5),0,dp(5))
-        controls.addView(heading)
+        // As much room as the small heading that was here: the bar covers no more of the map.
+        controls.addView(heading,LinearLayout.LayoutParams(-1,dp(35)).apply{topMargin=-dp(3)})
         val cards=LinearLayout(activity).apply{isBaselineAligned=false}
         swatches=PaintedArea.NAMES.indices.map{i->detailCard(i).also{v->v.setOnClickListener{
             if(lineMode&&lineCells.isNotEmpty()){lineDetail=i
@@ -1206,32 +1257,33 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         controls.addView(LinearLayout(activity).apply{
             for((i,v)in listOf(undo,erase,clear,route).withIndex())addView(v.apply{minimumHeight=0;minHeight=0;textSize=13f;setPadding(0,0,0,0)},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})},
             LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
-        val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setTextColor(NativeUi.ink);setHintTextColor(NativeUi.muted);setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))};paintName=name
-        controls.addView(name,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+        val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setTextColor(NativeUi.ink);setHintTextColor(NativeUi.muted);setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60));setPadding(paddingLeft,(paddingTop-dp(5)).coerceAtLeast(0),paddingRight,paddingBottom)};paintName=name
+        controls.addView(name,LinearLayout.LayoutParams(-1,-2))
         // The size and Download, at the bottom.
         val line=NativeUi.text(activity,"",12.5f).apply{maxLines=3};info=line
-        line.setOnClickListener{val base=editing?.base?:paintBase
-            infoCard(line,"Saved with the painted area",if(base==MapSettings.Base.TOPO)listOf("NZ Topo50 at each colour’s detail","DOC tracks you can tap, with their profiles")
-                else listOf("${photoName(base)} photos at each colour’s detail","NZ Topo50","DOC tracks you can tap, with their profiles","Labels and huts","Elevation for 3D and profiles"))}
+        line.setOnClickListener{val maps=paintMaps();val base=paintBase(maps)
+            infoCard(line,"Saved with the painted area",if(base==MapSettings.Base.TOPO)listOf("NZ Topo50 at each colour’s detail","DOC tracks you can tap, with their profiles","No photos or 3D: tick LINZ aerial in Maps for those")
+                else listOfNotNull("${photoName(base)} photos at each colour’s detail",if(MapSettings.Base.TOPO in maps)"NZ Topo50" else null,"DOC tracks you can tap, with their profiles",if(paintLabels)"Labels and huts" else null,"Elevation for 3D and profiles"))}
         val download=NativeUi.button(activity,if(editing!=null)"Save changes" else "Download",true){downloadPainted(name.text.toString())}.apply{textSize=14f;setTypeface(null,android.graphics.Typeface.BOLD)};paintDownload=download
         // Save draft beside Download: what is painted kept to finish later (not while a saved
         // region is being edited: Save changes is its save).
         val extra=if(editing!=null)emptyArray() else arrayOf<Pair<View,Int>>(NativeUi.button(activity,"Save draft"){saveDraft(name.text.toString())}.apply{textSize=13f;minimumHeight=0;minHeight=0;setPadding(0,0,0,0);contentDescription="Save draft"} to 96)
         controls.addView(footer(line,download,*extra),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
         pane.addView(controls);pane.addView(routesTab)
-        showBrush();updatePaintInfo()
+        showBrush();updatePaintInfo();refreshPaintMaps()
         return pane
     }
     private var paintDownload:Button?=null
     private fun showBrush(){
         if(lineCells.isEmpty())lineMode=false
-        for((i,v)in swatches.withIndex())styleCard(v,if(lineMode)i==lineDetail else !erasing&&i==brush)
-        detailHeading?.text=(if(lineMode)"Line detail" else "Brush detail").uppercase()
+        for((i,v)in swatches.withIndex())styleCard(v,if(lineMode)i==lineDetail else !erasing&&i==brush,brush=!lineMode)
         lineToggle?.let{it.visibility=if(lineCells.isEmpty())View.GONE else View.VISIBLE;(it.tag as? Runnable)?.run()}
         eraseChip?.apply{setTextColor(if(erasing)NativeUi.onInk else NativeUi.ink);background=NativeUi.pressable(activity,NativeUi.background(activity,if(erasing)NativeUi.ink else NativeUi.surface,7,true))}
         cursor?.color=if(erasing)android.graphics.Color.WHITE else PaintedArea.COLORS[brush]
     }
     private fun startPainting(){
+        // The map shows one of those being saved (the Region tab may have changed it).
+        if(editing!=null||paintChoice!=null){val maps=paintMaps();showPaintMap(PaintMaps.show(loader.mapSettings.state.base,maps,maps))}
         // "Hold, then drag to paint" only for a fresh painting, never over a download.
         if(cursor==null){val c=BrushCursor(activity);cursor=c;addOverMap(c);showBrush()}
         if(area.isEmpty()&&!downloading)paintHint()
@@ -1293,10 +1345,10 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private val estimator=java.util.concurrent.Executors.newSingleThreadExecutor()
     private var estimate:TileLoader.RegionEstimate?=null;private var estimateTiles=0;private var estimateRevision=-1L
     private fun scheduleEstimate(){
-        val revision=area.revision;val cells=area.snapshot();val base=editing?.base?:paintBase;val topo=editing?.overlays?:true
+        val revision=area.revision;val cells=area.snapshot();val maps=paintMaps();val labels=paintLabels
         runCatching{estimator.execute{
             val tiles=PaintedArea.tilesOf(cells)
-            val e=if(tiles.size<=TileLoader.MAX_PAINTED_TILES)loader.estimateTiles(tiles,base,topo)else null
+            val e=if(tiles.size<=TileLoader.MAX_PAINTED_TILES)loader.estimateTiles(tiles,maps,labels)else null
             root.post{if(area.revision==revision){estimate=e;estimateTiles=tiles.size;estimateRevision=revision;updatePaintInfo()}}
         }}
     }
@@ -1320,12 +1372,12 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(justFinished)return
         val cells=area.snapshot();val bounds=PaintedArea.boundsOf(cells)
         if(bounds==null){Popups.toast(activity,"Paint the area you want first.",false);return}
-        val edit=editing
+        val edit=editing;val maps=paintMaps();val base=paintBase(maps)
         if(edit==null)regionName=name
         val title=name.ifBlank{edit?.name?:("Painted area "+java.text.SimpleDateFormat("d MMM",java.util.Locale.getDefault()).format(java.util.Date()))}
         try{
             downloading=true;downloadTitle=title;progressText="Preparing…";currentReplaces=edit?.id;showProgress()
-            loader.downloadRegion(title,bounds,cells.values.maxOf{PaintedArea.DETAILS[it]},edit?.base?:paintBase,edit?.overlays?:true,painted=cells,replaces=edit?.id,line=lineCells.filter{it in cells}.toSet(),progress={progressText=it;showProgress()}){downloadDone()}
+            loader.downloadRegion(title,bounds,cells.values.maxOf{PaintedArea.DETAILS[it]},base,MapSettings.Base.TOPO in maps,painted=cells,labels=if(base==MapSettings.Base.TOPO)null else paintLabels,replaces=edit?.id,line=lineCells.filter{it in cells}.toSet(),progress={progressText=it;showProgress()}){downloadDone()}
             if(edit!=null){
                 // The edit is saving: back to the painting the user had before it.
                 endEditing();tabsAfterEdit()
@@ -1677,4 +1729,24 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         const val CUSTOM="Custom"
         /** Half the width of a corridor painted along a route. */
         const val ROUTE_HALF_WIDTH=500.0}
+}
+
+/** A detail card's mark: its colour as a dot, or as the brush loaded with it. The brush is
+ * larger than the view and drawn over its edges (the card does not clip), so cards keep their size. */
+private class DetailMark(context:android.content.Context,private val colour:Int):View(context){
+    var brush=false;set(on){if(field!=on){field=on;invalidate()}}
+    private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val path=android.graphics.Path()
+    override fun onDraw(canvas:android.graphics.Canvas){
+        val cx=width/2f;val cy=height/2f
+        if(!brush){paint.color=colour;canvas.drawCircle(cx,cy,min(cx,cy),paint);return}
+        val d=resources.displayMetrics.density
+        canvas.save();canvas.translate(cx,cy);canvas.rotate(-45f);canvas.scale(d,d)
+        // Along x: the bristles' tip at -15, the handle's end at 13.
+        paint.color=NativeUi.ink;path.rewind();path.moveTo(1.3f,-2.3f);path.lineTo(12.7f,-1.7f);path.lineTo(12.7f,1.7f);path.lineTo(1.3f,2.3f);path.close();canvas.drawPath(path,paint);canvas.drawCircle(12.7f,0f,1.7f,paint)
+        paint.color=0xff8c9198.toInt();path.rewind();path.moveTo(-2.7f,-3.7f);path.lineTo(2f,-2.7f);path.lineTo(2f,2.7f);path.lineTo(-2.7f,3.7f);path.close();canvas.drawPath(path,paint)
+        paint.color=colour;path.rewind();path.moveTo(-2.7f,-4f);path.cubicTo(-6f,-6.4f,-9.5f,-5f,-12f,-2.4f);path.quadTo(-13.2f,-1f,-15.3f,-.6f)
+        path.quadTo(-12.6f,3.6f,-9f,4.6f);path.quadTo(-5.4f,5.6f,-2.7f,4f);path.close();canvas.drawPath(path,paint)
+        canvas.restore()
+    }
 }

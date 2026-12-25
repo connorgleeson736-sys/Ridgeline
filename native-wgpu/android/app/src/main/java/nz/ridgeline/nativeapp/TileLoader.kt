@@ -1005,17 +1005,22 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         estimateIds(regionTiles(bounds,if(base==MapSettings.Base.TOPO)minOf(maxZoom,TOPO_MAX_ZOOM)else maxZoom),base,includeTopo)
     /** A region of several maps: [bases] (imagery and/or NZ Topo), [labels]: names, tracks and huts over the imagery. */
     internal fun regionEstimate(bounds:Bounds,maxZoom:Int,bases:List<MapSettings.Base>,labels:Boolean):RegionEstimate{
+        if(bases.all{it==MapSettings.Base.TOPO})return regionEstimate(bounds,maxZoom,MapSettings.Base.TOPO,false)
+        return estimateBases(regionTiles(bounds,maxZoom),bases,labels)
+    }
+    private fun estimateBases(tiles:List<Id>,bases:List<MapSettings.Base>,labels:Boolean):RegionEstimate{
         val imagery=bases.filter{it!=MapSettings.Base.TOPO};val topo=MapSettings.Base.TOPO in bases
-        if(imagery.isEmpty())return regionEstimate(bounds,maxZoom,MapSettings.Base.TOPO,false)
-        val tiles=regionTiles(bounds,maxZoom)
         val vectors=if(labels)tiles.count{it.z in 7..15}else 0
         val topoTiles=if(topo)tiles.count{it.z<=TOPO_MAX_ZOOM}else 0
         val dem=demCount(tiles)
         val kb=imagery.sumOf{if(it==MapSettings.Base.SATELLITE)28.0 else 34.0}
         return RegionEstimate(tiles.size*imagery.size,tiles.size*imagery.size+vectors+topoTiles+dem,(tiles.size*kb+vectors*18.0+topoTiles*22.0+dem*40.0)/1024*sizeFactor)
     }
-    /** Estimate for an explicit tile list (a painted area). */
+    /** Estimate for an explicit tile list, of one map (Te Araroa legs). */
     internal fun estimateTiles(tiles:List<GpuUploadQueue.Id>,base:MapSettings.Base,includeTopo:Boolean)=estimateIds(tiles.map{Id(it.z,it.x,it.y)},base,includeTopo)
+    /** The same for a painted area's [bases]. */
+    internal fun estimateTiles(tiles:List<GpuUploadQueue.Id>,bases:List<MapSettings.Base>,labels:Boolean)=tiles.map{Id(it.z,it.x,it.y)}.let{
+        if(bases.all{b->b==MapSettings.Base.TOPO})estimateIds(it,MapSettings.Base.TOPO,false) else estimateBases(it,bases,labels)}
     private fun estimateIds(tiles:List<Id>,base:MapSettings.Base,includeTopo:Boolean)=rawEstimate(tiles,base,includeTopo).let{RegionEstimate(it.images,it.files,it.mib*sizeFactor)}
     /** The size from typical file sizes, before [sizeFactor]. Elevation as the download takes
      * it: the 3 × 3 tiles around each map tile, each once. */

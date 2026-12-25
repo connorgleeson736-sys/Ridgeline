@@ -345,6 +345,31 @@ final class ScreenshotTests: XCTestCase {
         keep("66-saved-graph", app)
         let chart = element(app, "BEGINSWITH", "Route elevation profile")
         if chart.waitForExistence(timeout: 3) { chart.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap(); sleep(2); keep("67-saved-graph-touched", app) }
+        paintMaps(app)
+    }
+    /// The Paint tab's maps: painted, the Maps list, NZ Topo alone (the map switches to it), then
+    /// along the saved recording for Line | Brush; closed, the map is as it was.
+    private func paintMaps(_ app: XCUIApplication) {
+        guard openOffline(app) else { return XCTFail("The offline page did not open") }
+        keep("68-paint-fresh", app)
+        let map = app.otherElements["map"]
+        map.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).press(forDuration: 0.6, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.4)))
+        sleep(4); keep("69-paint-maps-both", app)
+        let maps = app.buttons["Maps to download"]
+        XCTAssertTrue(maps.waitForExistence(timeout: 5))
+        XCTAssertEqual(maps.value as? String, "Aerial + Topo")
+        maps.tap(); sleep(2); keep("70-paint-maps-list", app)
+        element(app, "BEGINSWITH", "LINZ aerial").tap(); app.buttons["Done"].firstMatch.tap(); sleep(10)
+        keep("71-paint-topo-only", app)
+        XCTAssertEqual(app.buttons["Maps to download"].value as? String, "NZ Topo")
+        app.buttons["Paint along a route"].tap(); sleep(3)
+        let along = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label != %@", "Paint along ", "Paint along a route")).firstMatch
+        if along.waitForExistence(timeout: 3) {
+            along.tap(); sleep(8); keep("72-paint-line", app)
+            let brush = app.buttons["Brush"]; if brush.exists { brush.tap(); sleep(1); keep("73-paint-line-brush", app) }
+        }
+        app.buttons["Close offline maps"].tap(); sleep(2)
+        app.buttons["Discard"].firstMatch.tap(); sleep(8); keep("74-paint-closed", app)
     }
     /// The kea menu's Routes tab, then Create new (its list of things to make).
     private func openCreate(_ app: XCUIApplication) {

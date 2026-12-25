@@ -9,14 +9,15 @@ W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1); H=$(ad
 shot(){ adb exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; }
 dump(){ adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/.ui.xml" >/dev/null 2>&1; }
 # find MODE VALUE [box]: centre "x y" (or with box, its bounds "x1 y1 x2 y2") of the first node
-# whose text or content-desc matches (MODE: eq, starts, ends, contains; field: an empty
+# whose text or content-desc matches (MODE: eq, starts, ends, contains; along: starts with it, but not its own heading; field: an empty
 # text field by its hint), or nothing.
 find(){ dump; python3 -I - "$OUT/.ui.xml" "$1" "$2" "${3:-}" <<'EOF'
 import sys,re,xml.etree.ElementTree as T
 path,mode,want,box=sys.argv[1:5]
 try: root=T.parse(path).getroot()
 except Exception: sys.exit(0)
-ok={'eq':lambda s:s==want,'starts':lambda s:s.startswith(want),'ends':lambda s:s.endswith(want),'contains':lambda s:want in s,'field':lambda s:s==want}[mode]
+ok={'eq':lambda s:s==want,'starts':lambda s:s.startswith(want),'ends':lambda s:s.endswith(want),'contains':lambda s:want in s,'field':lambda s:s==want,
+    'along':lambda s:s.startswith(want) and s!=want+'a route'}[mode]
 for n in root.iter('node'):
     edit=(n.get('class') or '').endswith('EditText')  # a field's typed text is not a target
     if mode=='field': texts=(n.get('hint') or '',n.get('text') or '') if edit else ()
@@ -37,7 +38,7 @@ gripdown(){ local p x y; unstick; p=$(find starts "$1"); [ -z "$p" ] && { echo "
 type_text(){ adb shell input text "$(printf %s "$1" | sed 's/ /%s/g')"; }
 
 # Only some groups of screens (faster previews): SCREENS="drafts route" (first, route, offline,
-# drafts, hut, weather, field, tips, paywall, dark), or "[screens: drafts route]" in the commit message. All by default.
+# drafts, hut, weather, field, paint, tips, paywall, dark), or "[screens: drafts route]" in the commit message. All by default.
 [ -z "${SCREENS:-}" ] && SCREENS=$(printf %s "${COMMIT_MESSAGE:-}" | grep -o '\[screens: [a-z ]*\]' | head -1 | sed 's/^\[screens: //;s/\]$//')
 want(){ [ -z "${SCREENS:-}" ] || [[ " $SCREENS " == *" $1 "* ]]; }
 [ -n "${SCREENS:-}" ] && echo "Screens: $SCREENS"
@@ -279,6 +280,20 @@ if tapon eq "Record a GPS track"; then sleep 3
     tapon eq "Stop & save" && { sleep 2; tapon eq "Discard" && { sleep 1; tapon eq "Discard"; sleep 4; }; }
     adb shell pidof "$PKG" >/dev/null && echo "running after discarding a recording" || echo "::error::the app closed after discarding a recording"
   fi
+fi
+if want paint; then
+# The Paint tab's maps: painted, the Maps list, NZ Topo alone (the map switches to it), then
+# along a saved route (after "field", whose recording is one) for Line | Brush; closed, the map is back.
+if open_offline; then
+  tapon eq "Paint"; sleep 3; shot 46-paint-fresh
+  read px py <<<"$(at 40 32)"
+  adb shell input motionevent DOWN $px $py; sleep 0.8
+  for i in 1 2 3 4 5 6 7 8 9 10; do adb shell input motionevent MOVE $(( px + i*W/40 )) $(( py + i*H/120 )); done
+  adb shell input motionevent UP $(( px + W/4 )) $(( py + H/12 )); sleep 4; shot 46b-paint-maps-both
+  tapon starts "Maps to download" && { sleep 2; shot 46c-paint-maps-list; tapon eq "LINZ aerial"; sleep 1; tapon eq "Done"; sleep 15; shot 46d-paint-topo-only; }
+  if tapon eq "Paint along a route"; then sleep 3; tapon along "Paint along " && { sleep 12; shot 46e-paint-line; tapon eq "Brush"; sleep 2; shot 46f-paint-line-brush; }; fi
+  adb shell input keyevent 4; sleep 2; tapon eq "Discard"; sleep 12; shot 46g-paint-closed
+fi
 fi
 fi
 if want tips; then
