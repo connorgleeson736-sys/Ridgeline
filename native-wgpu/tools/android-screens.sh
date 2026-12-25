@@ -281,9 +281,10 @@ if tapon eq "Record a GPS track"; then sleep 3
     adb shell pidof "$PKG" >/dev/null && echo "running after discarding a recording" || echo "::error::the app closed after discarding a recording"
   fi
 fi
+fi
 if want paint; then
 # The Paint tab's maps: painted, the Maps list, NZ Topo alone (the map switches to it), then
-# along a saved route (after "field", whose recording is one) for Line | Brush; closed, the map is back.
+# along a saved route (after "route", which draws one) for Line | Brush; closed, the map is back.
 if open_offline; then
   tapon eq "Paint"; sleep 3; shot 46-paint-fresh
   read px py <<<"$(at 40 32)"
@@ -293,7 +294,6 @@ if open_offline; then
   tapon starts "Maps to download" && { sleep 2; shot 46c-paint-maps-list; tapon eq "LINZ aerial"; sleep 1; tapon eq "Done"; sleep 15; shot 46d-paint-topo-only; }
   if tapon eq "Paint along a route"; then sleep 3; tapon along "Paint along " && { sleep 12; shot 46e-paint-line; tapon eq "Brush"; sleep 2; shot 46f-paint-line-brush; }; fi
   adb shell input keyevent 4; sleep 2; tapon eq "Discard"; sleep 12; shot 46g-paint-closed
-fi
 fi
 fi
 if want tips; then
