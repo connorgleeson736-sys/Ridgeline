@@ -509,10 +509,10 @@ function treesSwitch(map, busy, redraw) {
     if (value && !m.trees.count) {
       busy('Finding the trees along the route…'); box.disabled = true;
       let problem = '';
-      try { if (!await m.trees.load(path)) problem = 'No tree heights along this route yet, so it stays as the photo.'; } catch (e) { console.warn('Trees', e); problem = 'The trees couldn’t load. Try again in a moment.'; }
+      try { if (!await m.trees.load(path)) problem = 'No tree heights along this route yet, so 3D trees can’t be turned on here.'; } catch (e) { console.warn('Trees', e); problem = 'The trees couldn’t load. Try again in a moment.'; }
       if (m !== map()) return;
       busy(''); box.disabled = false;
-      if (problem) { value = box.checked = false; toast(problem, 5000); }
+      if (problem) { value = box.checked = false; toast(problem, 8000); }
     }
     m.trees.set(value); redraw();
   }
