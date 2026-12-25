@@ -307,7 +307,7 @@ final class ScreenshotTests: XCTestCase {
             let latitude: Double = -43.72 - t * 0.00035 + 0.0004 * cos(t / 3), longitude: Double = 170.10 + t * 0.00055 + 0.0006 * sin(t / 2.5)
             let height: Double = 900 + 90 * sin(t / 7) + t * 5
             let at = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-            XCUIDevice.shared.location = XCUILocation(location: CLLocation(coordinate: at, altitude: height, horizontalAccuracy: 5, verticalAccuracy: 4, timestamp: Date()))
+            if #available(iOS 16.4, *) { XCUIDevice.shared.location = XCUILocation(location: CLLocation(coordinate: at, altitude: height, horizontalAccuracy: 5, verticalAccuracy: 4, timestamp: Date())) }
         }
         stand(0)
         app.launch()
