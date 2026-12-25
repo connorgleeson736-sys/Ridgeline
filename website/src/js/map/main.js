@@ -74,7 +74,7 @@ const dark = matchMedia('(prefers-color-scheme: dark)');
 /** A finger (touch) or a mouse: tap targets are sized for it. */
 const coarse = matchMedia('(pointer: coarse)').matches;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULTS = { base: 'aerial', natural: true, threeD: true, relief: 1, names: true, peaks: true, roads: true, tracks: true, huts: true, contours: false, hunting: false, teAraroa: false };
+const DEFAULTS = { base: 'aerial', natural: true, trees: false, threeD: true, relief: 1, names: true, peaks: true, roads: true, tracks: true, huts: true, contours: false, hunting: false, teAraroa: false };
 const settings = { ...DEFAULTS, ...store.get('settings', {}) };
 // Te Araroa was on by default (saved with the rest of the settings): off, once, for everyone.
 if (!store.get('taDefaultOff')) { settings.teAraroa = false; store.set('taDefaultOff', 1); if (store.get('settings')) store.set('settings', settings); }
@@ -809,6 +809,21 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
   map.on('zoomend', () => { if (!switchBox.hidden && !panel.hidden) showTopoSwitch(); });
   // The app's "Natural imagery colour": its overview imagery and colour grade, on by default.
   const naturalInput = el('input', { type: 'checkbox', checked: settings.natural, onchange: (e) => setNatural(e.target.checked) });
+  // 3D trees (forest.js), on the aerial map only. ?trees turns them on, with a count of frames a second.
+  let wood = null;
+  const testing = /[?&]trees\b/.test(location.search);
+  const treesInput = el('input', { type: 'checkbox', checked: settings.trees || testing, onchange: (e) => { settings.trees = e.target.checked; saveSettings(); showTrees(); } });
+  const treesBox = el('label', { class: 'check' }, el('span', {}, '3D trees (zoom in and tilt)'), treesInput);
+  async function showTrees() {
+    const want = () => treesInput.checked && settings.base === 'aerial' && settings.threeD;
+    if (!wood && !want()) return;
+    if (!wood) {
+      const { forest, counter } = await import('./forest.js');
+      if (!wood) { const order = map.getStyle().layers.map((l) => l.id); wood = forest(map, { before: order[order.indexOf('topo50') + 1] }); if (testing) counter(map, wood); }
+    }
+    wood.set(want());
+  }
+  if (treesInput.checked) { if (map.style?._loaded) showTrees(); else map.once('style.load', showTrees); }
   const naturalBox = el('label', { class: 'check' }, el('span', {}, 'Natural imagery colour'), naturalInput);
   function setNatural(on) {
     settings.natural = on; saveSettings();
@@ -820,6 +835,7 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     el('div', { class: 'heading' }, el('h2', {}, 'Map layers'), el('button', { class: 'icon-button', type: 'button', 'aria-label': 'Close layers', onclick: () => close() }, '✕')),
     el('div', { class: 'bases' }, base('aerial', 'LINZ aerial'), base('topo', 'NZ Topo · 2D')),
     naturalBox,
+    treesBox,
     el('h3', {}, 'Topographic overlays'),
     topoNote,
     ...toggles.map(([key, label, keyClass]) => el('label', { class: 'check' }, el('span', {}, keyClass ? el('i', { class: `key ${keyClass}`, 'aria-hidden': 'true' }) : null, label), el('input', { type: 'checkbox', 'data-toggle': key, checked: settings[key], onchange: (e) => setGroup(key, e.target.checked) }))),
@@ -835,6 +851,7 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     map.setLayoutProperty('topo50', 'visibility', id === 'topo' ? 'visible' : 'none');
     applyAll(); overlays.refresh(); sync(); resize();
     setThreeD(id !== 'topo');
+    showTrees();
   }
   function setGroup(key, on) {
     settings[key] = on; saveSettings();
@@ -847,6 +864,7 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     relief.disabled = !settings.threeD;
     const topo = settings.base === 'topo';
     naturalInput.disabled = topo; naturalBox.classList.toggle('disabled', topo);
+    const bare = settings.base !== 'aerial'; treesInput.disabled = bare; treesBox.classList.toggle('disabled', bare);
     for (const input of panel.querySelectorAll('[data-toggle]')) { const off = topo && input.dataset.toggle !== 'hunting'; input.disabled = off; input.closest('label').classList.toggle('disabled', off); }
     topoNote.hidden = !topo;
     switchBox.hidden = !topo;

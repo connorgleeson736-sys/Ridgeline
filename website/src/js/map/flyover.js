@@ -729,11 +729,20 @@ export async function openFlyover(ctx, { name, line }) {
   const nameBox = el('input', { type: 'checkbox', checked: true, onchange: (e) => { showName = e.target.checked; draw(); } });
   const statsBox = el('input', { type: 'checkbox', checked: true, onchange: (e) => { showStats = e.target.checked; draw(); } });
   const light = sunsetSwitch(() => map, sunsetChoice.get(), () => { if (flight) seek(t); });
+  // 3D trees as it plays (forest.js): off in Sunset's light, which they don't have yet.
+  let wood = null, treesOn = store.get('flyLiveTrees', false);
+  const treesBox = el('input', { type: 'checkbox', checked: treesOn, onchange: (e) => { treesOn = e.target.checked; store.set('flyLiveTrees', treesOn); showTrees(); } });
+  async function showTrees() {
+    const m = map;
+    if (!m || !ready || (!treesOn && !wood)) return;
+    if (!wood) { const { forest } = await import('./forest.js'); if (m !== map || wood) return; wood = forest(m, { before: 'fly-route' }); }
+    wood.set(treesOn);
+  }
   const exportButton = el('button', { class: 'btn primary fly-export', type: 'button', disabled: true, onclick: () => toStudio() }, 'Export / share');
   const close = el('button', { class: 'fly-close', type: 'button', 'aria-label': 'Close flyover', onclick: () => shut() }, '✕');
   const bar = el('div', { class: 'fly-live-bar' },
     el('div', { class: 'fly-transport' }, close, playButton, scrub, clock),
-    el('div', { class: 'fly-options' }, speed, light.label, el('label', { class: 'fly-toggle' }, nameBox, el('span', { class: 'fly-long' }, 'Show '), 'name'), el('label', { class: 'fly-toggle' }, statsBox, el('span', { class: 'fly-long' }, 'Show '), 'stats'), exportButton));
+    el('div', { class: 'fly-options' }, speed, light.label, el('label', { class: 'fly-toggle' }, treesBox, el('span', { class: 'fly-long' }, '3D '), 'trees'), el('label', { class: 'fly-toggle' }, nameBox, el('span', { class: 'fly-long' }, 'Show '), 'name'), el('label', { class: 'fly-toggle' }, statsBox, el('span', { class: 'fly-long' }, 'Show '), 'stats'), exportButton));
   // The name at the top: a tap renames it (for this flyover and its video).
   const rename = el('button', { class: 'fly-rename', type: 'button', hidden: true, 'aria-label': 'Rename', title: 'Rename', onclick: async () => {
     const was = playing; pause();
@@ -823,7 +832,7 @@ export async function openFlyover(ctx, { name, line }) {
       if (closed) return;
       update = addRouteLayers(map, path);
       flight = makeFlight(path, map, PACES[pace][1], leadFactor());
-      ready = true;
+      ready = true; showTrees();
       finerMesh(map, 256);
       seek(at * flight.T);
       // The route's ground, whole before it moves; on a slow connection it eases in when it comes.
@@ -845,7 +854,7 @@ export async function openFlyover(ctx, { name, line }) {
     if (!flight) return;
     pause();
     const at = t / flight.T;
-    map.sunset?.remove(); map.ground?.remove(); map.remove(); map = null; ready = false;
+    wood?.remove(); wood = null; map.sunset?.remove(); map.ground?.remove(); map.remove(); map = null; ready = false;
     viewer.hidden = true;
     openStudio(ctx, { name, path, pace, showStats, showName, dusk: light.value, at, onClose: (st) => {
       if (closed) return;

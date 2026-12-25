@@ -641,6 +641,9 @@ body.promo .app-cta { display: none !important; }
 .near-mark[hidden] { display: none; }
 body.promo .near-marks { display: none; }
 
+.tree-count { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 6px); transform: translateX(-50%); z-index: 1200; display: flex; gap: 8px; align-items: center; padding: 4px 6px 4px 12px; border-radius: 999px; background: rgb(14 16 19 / 78%); color: #fff; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tree-count button { border: 0; border-radius: 999px; padding: 6px 12px; background: rgb(255 201 74); color: #16181c; font: inherit; font-weight: 600; cursor: pointer; }
+
 /* ---- Flyover (js/map/flyover.js): a full-screen player over the map ---- */
 body.fly-open { overflow: hidden; }
 .flyover { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: rgb(14 16 19); color: #fff; padding: max(10px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom)); }

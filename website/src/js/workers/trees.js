@@ -53,47 +53,15 @@ function relieved(tiles, relief, n, origin, unit) {
   return { low, columns, rows, top, x: (x / n - origin[0]) / unit, y: (y / n - origin[1]) / unit, cell: 1 / n / unit / G };
 }
 
-async function trees({ points, km, z, most, origin, unit, relief }) {
-  let tiles = corridor(points, km, z, mercX, mercY);
-  const cut = tiles.length > most;
-  if (cut) tiles = tiles.slice(0, most); // the nearest to the route
-  const PATCHES = z > 15 ? 4 : 8;
-  const n = 2 ** z, got = new Map(), photos = new Map(), tally = new Float64Array(10);
-  let missing = 0;
-  const where = grid();
-  where.catch(() => {}); // awaited below
-  await each(tiles, 16, async (t) => {
-    const q = `${z}/${t.x}/${t.y}`;
-    const [top, base] = await Promise.all([pixels(`${LINZ}/elevation-dsm/WebMercatorQuad/${q}.png?pipeline=terrain-rgb&api=${key}`), pixels(`${LINZ}/elevation/WebMercatorQuad/${q}.png?pipeline=terrain-rgb&api=${key}`)]);
-    if (!top?.same || !base?.same) { missing++; return; }
-    const a = heights(top), g = heights(base), c = new Float32Array(S * S);
-    let known = 0;
-    // Where LINZ has no surface yet its tiles read 0 m or less: no trees are known there.
-    for (let i = 0; i < c.length; i++) { const v = a[i] - g[i]; if (v > -30) known++; c[i] = v > 0 && v < 60 ? v : 0; }
-    if (known < c.length * 0.02) { missing++; return; }
-    got.set(`${t.x}/${t.y}`, { ...t, c, g });
-  });
-  if (!got.size) return { count: 0, missing, tiles: tiles.length, cut };
-  // The photo a zoom coarser: a pixel is about half a crown.
-  const wanted = new Set([...got.values()].map((t) => `${t.x >> 1}/${t.y >> 1}`));
-  await each([...wanted], 16, async (q) => { photos.set(q, (await pixels(`${LINZ}/aerial/WebMercatorQuad/${z - 1}/${q}.webp?api=${key}`))?.d); });
-  await where;
-  const w = S + PAD * 2, cell = 1 / n / S / unit, chunks = [];
-  const reach = (km * 1000), way = points.map((p) => [(mercX(p[0]) - origin[0]) / unit, (mercY(p[1]) - origin[1]) / unit]).filter((p, i, a) => !i || i === a.length - 1 || i % Math.max(1, Math.floor(a.length / 220)) === 0);
-  let count = 0;
-  const land = relieved([...got.values()], relief, n, origin, unit);
-  for (const t of got.values()) {
-    const pad = new Float32Array(w * w);
-    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
-      const o = got.get(`${t.x + i}/${t.y + j}`);
-      if (!o) continue;
-      const x0 = i < 0 ? S - PAD : 0, x1 = i > 0 ? PAD : S, y0 = j < 0 ? S - PAD : 0, y1 = j > 0 ? PAD : S;
-      for (let y = y0; y < y1; y++) pad.set(o.c.subarray(y * S + x0, y * S + x1), (PAD + j * S + y) * w + PAD + i * S + x0);
-    }
-    const photo = photos.get(`${t.x >> 1}/${t.y >> 1}`), rnd = random(t.x * 7919 + t.y), found = treetops(pad, w, w, cell, PAD), open = crowns(pad, w, w, cell, PAD, found);
+/** One tile's trees, in patches: `t` the tile with its ground (`g`), `pad` its canopy with a border
+ * from the tiles about it, `photo` the aerial tile it is a quarter of. `way`: the route, beyond which
+ * the forest thins out by `reach` metres. `coloured`: each tree also carries its colour in the photo. */
+function plant(t, { pad, photo, n, origin, unit, relief, patchesAcross: PATCHES, way = [], reach = 1e6, tally, coloured = false }) {
+    const STRIDE = coloured ? 13 : 11, w = S + PAD * 2, cell = 1 / n / S / unit, chunks = [];
+    const rnd = random(t.x * 7919 + t.y), found = treetops(pad, w, w, cell, PAD), open = crowns(pad, w, w, cell, PAD, found);
     // How near this tile comes to the route: further off the trees can stand a little wider.
     const mx = ((t.x + 0.5) / n - origin[0]) / unit, my = ((t.y + 0.5) / n - origin[1]) / unit, half = S * cell * 0.71;
-    let off = Infinity;
+    let off = way.length ? Infinity : 0;
     for (const p of way) off = Math.min(off, Math.hypot(p[0] - mx, p[1] - my));
     const inside = off + half < reach * 0.85;
     for (const v of fill(pad, w, w, cell, PAD, [], rnd, 1 + 0.4 * Math.min(1, off / reach), open.taken)) found.push(v);
@@ -154,10 +122,16 @@ async function trees({ points, km, z, most, origin, unit, relief }) {
       data[o] = x; data[o + 1] = ground * relief - 0.6; data[o + 2] = y; data[o + 3] = (rnd() < 0.5 ? Math.PI : 0) - each[e + 4];
       data[o + 4] = height + 0.6; data[o + 5] = long * Math.sqrt(edge); data[o + 6] = Math.min(0.95, shaded / Math.max(1, height)); data[o + 7] = kind; data[o + 8] = short * Math.sqrt(edge); data[o + 9] = FOOT[kind] * Math.max(0.4, 1.1 - 1.6 * drop);
       data[o + 10] = Math.min(1.3, around / Math.max(1, height / edge));
+      if (coloured) {
+        // Its own colour in the photo, and that of what stands about it (some 40 m across).
+        let ar = 0, ag = 0, ab = 0, am = 0;
+        if (photo) { const cx = ((t.x & 1) * S + px) >> 1, cy = ((t.y & 1) * S + py) >> 1; for (let v = -6; v <= 6; v += 3) for (let u = -6; u <= 6; u += 3) { const qx = cx + u, qy = cy + v; if (qx < 0 || qy < 0 || qx >= S || qy >= S) continue; const q = (qy * S + qx) * 4; ar += photo[q]; ag += photo[q + 1]; ab += photo[q + 2]; am++; } }
+        data[o + 11] = Math.round(r) + Math.round(g) * 256 + Math.round(b) * 65536;
+        data[o + 12] = am ? Math.round(ar / am) + Math.round(ag / am) * 256 + Math.round(ab / am) * 65536 : data[o + 11];
+      }
       k++;
     }
-    if (!k) continue;
-    count += k;
+    if (!k) return { k, chunks };
     // Largest first (roughly): from far off, only the first of them are drawn (map/trees.js).
     const size = Float32Array.from({ length: k }, (_, i) => data[i * STRIDE + 5] * data[i * STRIDE + 8] * (0.35 + rnd()));
     // In patches about 110 m across, so that what is out of view or behind a hill can be left out.
@@ -175,6 +149,48 @@ async function trees({ points, km, z, most, origin, unit, relief }) {
       const half = patch / 2 + wide * 1.2;
       chunks.push({ data: sorted, count: order.length, at: [x0 + ((q % PATCHES) + 0.5) * patch, (lo + hi) / 2, y0 + (Math.floor(q / PATCHES) + 0.5) * patch], half, high: hi, radius: Math.hypot(half * 1.415, (hi - lo) / 2) });
     });
+  return { k, chunks };
+}
+
+async function trees({ points, km, z, most, origin, unit, relief }) {
+  let tiles = corridor(points, km, z, mercX, mercY);
+  const cut = tiles.length > most;
+  if (cut) tiles = tiles.slice(0, most); // the nearest to the route
+  const PATCHES = z > 15 ? 4 : 8;
+  const n = 2 ** z, got = new Map(), photos = new Map(), tally = new Float64Array(10);
+  let missing = 0;
+  const where = grid();
+  where.catch(() => {}); // awaited below
+  await each(tiles, 16, async (t) => {
+    const q = `${z}/${t.x}/${t.y}`;
+    const [top, base] = await Promise.all([pixels(`${LINZ}/elevation-dsm/WebMercatorQuad/${q}.png?pipeline=terrain-rgb&api=${key}`), pixels(`${LINZ}/elevation/WebMercatorQuad/${q}.png?pipeline=terrain-rgb&api=${key}`)]);
+    if (!top?.same || !base?.same) { missing++; return; }
+    const a = heights(top), g = heights(base), c = new Float32Array(S * S);
+    let known = 0;
+    // Where LINZ has no surface yet its tiles read 0 m or less: no trees are known there.
+    for (let i = 0; i < c.length; i++) { const v = a[i] - g[i]; if (v > -30) known++; c[i] = v > 0 && v < 60 ? v : 0; }
+    if (known < c.length * 0.02) { missing++; return; }
+    got.set(`${t.x}/${t.y}`, { ...t, c, g });
+  });
+  if (!got.size) return { count: 0, missing, tiles: tiles.length, cut };
+  // The photo a zoom coarser: a pixel is about half a crown.
+  const wanted = new Set([...got.values()].map((t) => `${t.x >> 1}/${t.y >> 1}`));
+  await each([...wanted], 16, async (q) => { photos.set(q, (await pixels(`${LINZ}/aerial/WebMercatorQuad/${z - 1}/${q}.webp?api=${key}`))?.d); });
+  await where;
+  const w = S + PAD * 2, chunks = [];
+  const reach = (km * 1000), way = points.map((p) => [(mercX(p[0]) - origin[0]) / unit, (mercY(p[1]) - origin[1]) / unit]).filter((p, i, a) => !i || i === a.length - 1 || i % Math.max(1, Math.floor(a.length / 220)) === 0);
+  let count = 0;
+  const land = relieved([...got.values()], relief, n, origin, unit);
+  for (const t of got.values()) {
+    const pad = new Float32Array(w * w);
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const o = got.get(`${t.x + i}/${t.y + j}`);
+      if (!o) continue;
+      const x0 = i < 0 ? S - PAD : 0, x1 = i > 0 ? PAD : S, y0 = j < 0 ? S - PAD : 0, y1 = j > 0 ? PAD : S;
+      for (let y = y0; y < y1; y++) pad.set(o.c.subarray(y * S + x0, y * S + x1), (PAD + j * S + y) * w + PAD + i * S + x0);
+    }
+    const { k, chunks: patches } = plant(t, { pad, photo: photos.get(`${t.x >> 1}/${t.y >> 1}`), n, origin, unit, relief, patchesAcross: PATCHES, way, reach, tally });
+    count += k; chunks.push(...patches);
   }
   // Only the commonest kinds are drawn, as each needs its own pictures: a rare one gives way to its like.
   const kinds = [...tally.keys()].filter((i) => tally[i] > count * 0.002).sort((a, b) => tally[b] - tally[a]).slice(0, MOST), slot = [];
@@ -183,8 +199,37 @@ async function trees({ points, km, z, most, origin, unit, relief }) {
   return { count, chunks, missing, tiles: tiles.length, cut, kinds, land, tally: [...tally] };
 }
 
+/** The trees on one zoom-16 tile, for the 3D map: metres east, up and south of its north-west corner,
+ * the ground not yet raised by the map's relief. `patches: []` where LINZ has no treetop heights. */
+async function tile({ x, y }) {
+  const z = 16, n = 2 ** z, q = `${z}/${x}/${y}`;
+  const [top, base, photo] = await Promise.all([pixels(`${LINZ}/elevation-dsm/WebMercatorQuad/${q}.png?pipeline=terrain-rgb&api=${key}`), pixels(`${LINZ}/elevation/WebMercatorQuad/${q}.png?pipeline=terrain-rgb&api=${key}`), picture(`${x >> 1}/${y >> 1}`), grid()]);
+  if (!top?.same || !base?.same) return { patches: [], count: 0 };
+  const a = heights(top), g = heights(base), w = S + PAD * 2, pad = new Float32Array(w * w);
+  let known = 0;
+  for (let i = 0; i < a.length; i++) { const v = a[i] - g[i]; if (v > -30) known++; a[i] = v > 0 && v < 60 ? v : 0; }
+  if (known < a.length * 0.02) return { patches: [], count: 0 };
+  // Its border is its own edge again, so that a tile is the same whichever others are here.
+  const at = (v) => Math.max(0, Math.min(S - 1, v - PAD));
+  for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) pad[j * w + i] = a[at(j) * S + at(i)];
+  const lat = Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / n))), unit = 1 / (40_075_016.686 * Math.cos(lat)), tally = new Float64Array(10);
+  const { k, chunks } = plant({ x, y, g }, { pad, photo, n, origin: [x / n, y / n], unit, relief: 1, patchesAcross: 4, tally, coloured: true });
+  let low = Infinity;
+  for (const v of g) if (v < low) low = v;
+  return { patches: chunks, count: k, low, tally: [...tally] };
+}
+const recent = new Map(); // the last few aerial tiles: four tiles of trees share each
+function picture(q) {
+  if (!recent.has(q)) { recent.set(q, pixels(`${LINZ}/aerial/WebMercatorQuad/15/${q}.webp?api=${key}`).then((p) => p?.d)); if (recent.size > 8) recent.delete(recent.keys().next().value); }
+  return recent.get(q);
+}
+
 self.onmessage = async ({ data: m }) => {
   if (m.type === 'key') { key = encodeURIComponent(m.key); return; }
+  if (m.type === 'tile') {
+    try { const result = await tile(m); postMessage({ id: m.id, result }, result.patches.map((c) => c.data.buffer)); } catch (error) { postMessage({ id: m.id, error: String(error?.message || error) }); }
+    return;
+  }
   if (m.type !== 'trees') return;
   try { const result = await trees(m); postMessage({ id: m.id, result }, [...(result.chunks || []).map((c) => c.data.buffer), ...(result.land ? [result.land.low.buffer] : [])]); } catch (error) { postMessage({ id: m.id, error: String(error?.message || error) }); }
 };

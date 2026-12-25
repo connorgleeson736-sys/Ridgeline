@@ -9,13 +9,28 @@ import { trees as worker } from './workers.js';
 import { clamp, mercX, mercY, rad } from '../core/light.js';
 import HULLS from './tree-hulls.js';
 
-const N = 8, REACH = 1.52, STRIDE = 44;
+export const N = 8;
+const REACH = 1.52, STRIDE = 44;
 // A middling crown (4 m from its trunk) this many pixels wide or more: every tree is drawn. Smaller: fewer, down to LEAST.
 const FULL = 3, LEAST = 0.3;
-const VERTEX = `#version 300 es
+const LIVE_CARD = `  float turn = 6.2831853 / float(u_sides), a = float(gl_VertexID) * turn; vec2 m = vec2(cos(a), sin(a)), m2 = vec2(cos(a + turn), sin(a + turn));
+  float spare = 1.5 * length(o) / (u_scale * min(ws.y, min(ws.x, ws.z))), grow = 1.03 + .4 / length(co);
+  float h = widest(r * m.x + u * m.y) * grow + spare, k = widest(r * m2.x + u * m2.y) * grow + spare;
+  vec2 corner = m * h + vec2(-m.y, m.x) * (k - h * cos(turn)) / sin(turn);
+`, CORE_CARD = `  float a = float(gl_VertexID) * .7853982, size_ = 4. * u_scale / length(o); vec2 m = vec2(cos(a), sin(a));
+  float far = smoothstep(9., 5., size_) * 10.;
+  vec2 corner = m * solid(r * m.x + u * m.y, far);
+  if (corner == vec2(0.)) { gl_Position = vec4(0., 0., 2., 1.); return; }
+`;
+/** The drawing program's two halves. `live`: the 3D map's (forest.js), where every frame counts: a
+ * tree's colour comes with it, not from the map just drawn, and `core` draws only its solid middle. */
+export const vertex = ({ live = false, core = false } = {}) => `#version 300 es
 precision highp float; precision highp sampler2D;
 in vec4 A, B; in vec3 C;
+${live ? `in vec2 E; uniform vec4 u_grade; uniform vec3 u_look; uniform int u_sides; uniform float u_layer[10];
+vec3 photo(float v) { vec3 c = vec3(mod(v, 256.), mod(floor(v / 256.), 256.), floor(v / 65536.)) / 255.; c += (dot(c, vec3(1. / 3.)) - c) * u_grade.x; c = (c - .5) * u_grade.y + .5; return pow(clamp(mix(vec3(u_grade.z), vec3(u_grade.w), c), 0., 1.), vec3(2.2)); }` : ''}
 uniform mat4 u_matrix; uniform vec3 u_eye; uniform vec2 u_part; uniform float u_scale; uniform sampler2D u_ground, u_hull;
+// u_look (live): the map's relief, how far this patch has grown in, and how far off the trees end.
 out vec3 co, q, wc, ws; flat out vec2 cs; flat out vec4 f0, f1; flat out vec3 wt, tint; flat out float shaded, kind, around, low, fine;
 const vec3 GREY = vec3(.3, .6, .1);
 // Fitted to the photo with the trees off. EVEN: how much of the photo's own shade stays. APART: how unlike its neighbours a tree is. SHARP: how far the nearest picture outweighs the others.
@@ -25,14 +40,21 @@ vec3 facing(vec2 c) { vec2 e = c / ${N - 1}. * 2. - 1.; vec3 d = vec3((e.x + e.y
 float reach(vec3 e, vec2 c) {
   vec3 d = facing(c), r = normalize(cross(d.y > .999 ? vec3(0., 0., -1.) : vec3(0., 1., 0.), d)), u = cross(d, r);
   vec2 z = vec2(dot(e, r), dot(e, u)); int i = int(floor(atan(z.y, z.x) / .7853982)); vec2 m = vec2(cos(float(i) * .7853982), sin(float(i) * .7853982)), n = vec2(cos(float(i + 1) * .7853982), sin(float(i + 1) * .7853982));
-  int cell = int(c.y + .5) * ${N} + int(c.x + .5), k = int(kind + .5); ivec2 g = ivec2(i + 8, i + 9) & 7;
+  int cell = int(c.y + .5) * ${N} + int(c.x + .5), k = int(B.w + .5); ivec2 g = ivec2(i + 8, i + 9) & 7;
   vec4 h0 = texelFetch(u_hull, ivec2(cell * 2 + (g.x >> 2), k), 0), h1 = texelFetch(u_hull, ivec2(cell * 2 + (g.y >> 2), k), 0);
   return (h0[g.x & 3] * (z.x * n.y - z.y * n.x) + h1[g.y & 3] * (m.x * z.y - m.y * z.x)) * 2.2 / .70710678;
 }
 float widest(vec3 e) { float h = 0.; if (wt.x > 0.) h = reach(e, f0.xy); if (wt.y > 0.) h = max(h, reach(e, f0.zw)); if (wt.z > 0.) h = max(h, reach(e, f1.xy)); return h; }
+${core ? `// How far the tree is solid that way, in every picture used: a little inside the line between its measured points.
+float inner(vec3 e, vec2 c, float far) {
+  vec3 d = facing(c), r = normalize(cross(d.y > .999 ? vec3(0., 0., -1.) : vec3(0., 1., 0.), d)), u = cross(d, r);
+  int i = int(floor(atan(dot(e, u), dot(e, r)) / .7853982)), cell = int(c.y + .5) * ${N} + int(c.x + .5), k = 10 + int(B.w + .5) + int(far); ivec2 g = ivec2(i + 8, i + 9) & 7;
+  return min(texelFetch(u_hull, ivec2(cell * 2 + (g.x >> 2), k), 0)[g.x & 3], texelFetch(u_hull, ivec2(cell * 2 + (g.y >> 2), k), 0)[g.y & 3]) * 2.2 * .93;
+}
+float solid(vec3 e, float far) { far = far > 5. ? 10. : 0.; float h = 9.; if (wt.x > 0.) h = inner(e, f0.xy, far); if (wt.y > 0.) h = min(h, inner(e, f0.zw, far)); if (wt.z > 0.) h = min(h, inner(e, f1.xy, far)); return h; }` : ''}
 void main() {
-  float base = C.y, c = cos(A.w), s = sin(A.w), own = fract(sin(dot(A.xz, vec2(12.9898, 78.233))) * 43758.5453), foot = A.y + .6;
-  kind = B.w; cs = vec2(c, s); shaded = B.z; around = C.z; low = C.y;
+  float base = C.y, c = cos(A.w), s = sin(A.w), own = fract(sin(dot(A.xz, vec2(12.9898, 78.233))) * 43758.5453), rise = ${live ? 'A.y * u_look.x' : 'A.y'}, foot = rise + .6;
+  kind = ${live ? 'u_layer[int(B.w + .5)]' : 'B.w'}; cs = vec2(c, s); shaded = B.z; around = C.z; low = C.y;
   // The sharpest leaves go to the trees most seen, those standing clear and in the light. One down
   // among its neighbours shows little, and there fine leaves would only shimmer.
   fine = mix(32., 53., max(smoothstep(.8, 1.1, around), smoothstep(.3, .8, shaded)));
@@ -42,37 +64,42 @@ void main() {
   float part = u_part.x, last = part < 1. ? clamp((part - float(gl_InstanceID) / u_part.y) / (part * .15), 0., 1.) : 1.;
   if (last <= 0.) { gl_Position = vec4(0., 0., 2., 1.); return; }
   ws.xz *= last / sqrt(mix(part, 1., .15)); ws.y *= last;
-  wc = A.xyz + vec3(0., B.x * (1. + base) * .5, 0.);
+  float up = 1.;
+${live ? `  // None stands in the camera's way, and the last of them are low, so the forest has no wall at its end.
+  float away = distance(u_eye, vec3(A.x, foot + B.x * .5, A.z));
+  up = u_look.y * smoothstep(8., 30., away) * smoothstep(1., .8, away / u_look.z); if (up < .02) { gl_Position = vec4(0., 0., 2., 1.); return; } ws *= up;` : ''}
+  wc = vec3(A.x, rise + B.x * (1. + base) * .5 * up, A.z);
   vec3 o = u_eye - wc; co = vec3(c * o.x - s * o.z, o.y, s * o.x + c * o.z) / ws;
   vec3 d = normalize(co), r = normalize(cross(abs(d.y) > .999 ? vec3(0., 0., -1.) : vec3(0., 1., 0.), d)), u = cross(d, r), dir = d;
   // Which three of the stored pictures are nearest, and how much of each.
   dir.y = max(dir.y, .03); dir /= abs(dir.x) + abs(dir.y) + abs(dir.z);
   vec2 g = clamp(vec2(dir.x + dir.z, dir.x - dir.z) * .5 + .5, 0., .99999) * ${N - 1}., i = floor(g), f = g - i, mid = f.x > f.y ? vec2(1., 0.) : vec2(0., 1.);
   f0 = vec4(i, i + mid); f1 = vec4(i + 1., 0., 0.); wt = pow(vec3(1. - max(f.x, f.y), abs(f.x - f.y), min(f.x, f.y)), vec3(SHARP));
-  wt /= wt.x + wt.y + wt.z; wt = max(wt - .04, 0.); wt /= wt.x + wt.y + wt.z;
+  wt /= wt.x + wt.y + wt.z; wt = max(wt - ${live ? '.12' : '.04'}, 0.); wt /= wt.x + wt.y + wt.z;
   // The card is cut to the tree: an eight-sided shape that just holds it, and a pixel or two over.
-  float a = float(gl_VertexID) * .7853982; vec2 m = vec2(cos(a), sin(a));
+${core ? CORE_CARD : live ? LIVE_CARD : `  float a = float(gl_VertexID) * .7853982; vec2 m = vec2(cos(a), sin(a));
   float spare = 1.5 * length(o) / (u_scale * min(ws.y, min(ws.x, ws.z))), grow = 1.03 + .4 / length(co);
   float h = widest(r * m.x + u * m.y) * grow + spare, k = widest((r * (m.x - m.y) + u * (m.x + m.y)) * .70710678) * grow + spare;
   vec2 corner = m * h + vec2(-m.y, m.x) * (k * 1.41421356 - h);
-  q = r * corner.x + u * corner.y;
+`}  q = r * corner.x + u * corner.y;
   vec3 v = q * ws; v = vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
   gl_Position = u_matrix * vec4(wc + v, 1.);
+${live && !core ? '  gl_Position.z += gl_Position.w * 4e-6; // just behind its own solid middle' : ''}
   // The photo gives only the colour of the leaves, one for the whole tree: the average about its
   // trunk, with most of the photo's own light and shade taken out. All the light on it is worked
   // out here, or the tree would look painted with a picture of a forest.
-  vec4 p = u_matrix * vec4(wc.x, foot, wc.z, 1.), e = u_matrix * vec4(wc.x, foot + (ws.x + ws.z) * .5, wc.z, 1.); vec2 at = p.xy / p.w * .5 + .5;
+${live ? '  vec3 crown = photo(E.x), area = photo(E.y);' : `  vec4 p = u_matrix * vec4(wc.x, foot, wc.z, 1.), e = u_matrix * vec4(wc.x, foot + (ws.x + ws.z) * .5, wc.z, 1.); vec2 at = p.xy / p.w * .5 + .5;
   // Just past the picture's edge there is none: mirrored, as a stretched edge would show as streaks.
   at = clamp(1. - abs(1. - abs(at)), .004, .996);
   float size = log2(max(1., length((e.xy / e.w - p.xy / p.w) * .5 * vec2(textureSize(u_ground, 0)))));
-  vec3 crown = pow(textureLod(u_ground, at, clamp(size - .3, 0., 6.)).rgb, vec3(2.2)), area = pow(textureLod(u_ground, at, clamp(size + 2.5, 3., 7.)).rgb, vec3(2.2));
+  vec3 crown = pow(textureLod(u_ground, at, clamp(size - .3, 0., 6.)).rgb, vec3(2.2)), area = pow(textureLod(u_ground, at, clamp(size + 2.5, 3., 7.)).rgb, vec3(2.2));`}
   float lc = dot(crown, GREY) + 1e-4, la = dot(area, GREY) + 1e-4;
   // Beside a river or a road what lies about it is far brighter than the tree: that must not bleach it.
   float beside = min(la, lc * 1.25);
   tint = mix(crown / lc, area / la, .4 * smoothstep(1.8, 1.1, la / lc)) * beside * pow(clamp(lc / beside, .25, 3.), EVEN) * (1. + APART * (own - .5));
   tint = mix(vec3(dot(tint, GREY)), tint, SAT);
 }`;
-const FRAGMENT = `#version 300 es
+export const fragment = ({ live = false, core = false } = {}) => `#version 300 es
 precision highp float; precision highp sampler2DArray;
 uniform sampler2DArray u_leaves, u_shape; uniform vec3 u_dir;
 in vec3 co, q, wc, ws; flat in vec2 cs; flat in vec4 f0, f1; flat in vec3 wt, tint; flat in float shaded, kind, around, low, fine;
@@ -93,16 +120,16 @@ void view(vec2 cell, float w) {
   vec3 r = normalize(cross(d.y > .999 ? vec3(0., 0., -1.) : vec3(0., 1., 0.), d)), u = cross(d, r); float vd = min(dot(V, d), -.2), off = dot(q, d), h = 0.;
   vec3 p = q - V * (off / vd); vec2 z = vec2(dot(p, r), dot(p, u)) / ${REACH} * .5 + .5;
   if (max(abs(z.x - .5), abs(z.y - .5)) > .497) return;
-  if (lod < 4.) { h = (textureLod(u_shape, vec3((cell + z) / ${N}., kind), 1.).b * 2. - 1.) * ${REACH}; p = q - V * ((off - h) / vd); z = clamp(vec2(dot(p, r), dot(p, u)) / ${REACH} * .5 + .5, .004, .996); }
+  if (lod < ${live ? '1.5' : '4.'}) { h = (textureLod(u_shape, vec3((cell + z) / ${N}., kind), 1.).b * 2. - 1.) * ${REACH}; p = q - V * ((off - h) / vd); z = clamp(vec2(dot(p, r), dot(p, u)) / ${REACH} * .5 + .5, .004, .996); }
   vec3 at = vec3((cell + z) / ${N}., kind); vec4 c = textureLod(u_leaves, at, lod), s = textureLod(u_shape, at, max(0., lod - 1.)); float a = c.a * w;
   leaves += c.rgb * w; shape += vec3(s.rg, 0.) * a; al += a; depth += a * (((s.b * 2. - 1.) * ${REACH} - off) / vd);
 }
 void main() {
   V = normalize(q - co); leaves = shape = vec3(0.); al = depth = 0.;
-  lod = clamp(log2(max(length(fwidth(q)) / ${REACH} * fine, 1e-4)), 0., 5.);
+  lod = clamp(log2(max(length(fwidth(q)) / ${REACH} * fine${live ? ' * .5' : ''}, 1e-4)), 0., 5.);
   view(f0.xy, wt.x); view(f0.zw, wt.y); view(f1.xy, wt.z);
   float cut = mix(.42, .24, clamp(lod / 4., 0., 1.));
-  if (al < cut * .55) discard;
+${core ? '  al = max(al, .02);' : live ? '  if (al < cut) discard;' : '  if (al < cut * .55) discard;'}
   vec3 k = pow(leaves / al, vec3(2.2)), n; shape /= al;
   n.xz = shape.xy * 2. - 1.; n.y = sqrt(max(.05, 1. - dot(n.xz, n.xz))); n = normalize(vec3(cs.x * n.x + cs.y * n.z, n.y, -cs.y * n.x + cs.x * n.z));
   vec3 L = (q + V * (depth / al)) * ws;
@@ -126,9 +153,9 @@ void main() {
   // Towards the crown's edge, and more so lower down, its neighbours close in.
   light *= 1. - CREASE * smoothstep(.4, 1., length(L.xz / ws.xz)) * (1. - .6 * smoothstep(.5, 1., up));
   vec3 o = own * light * mix(1., leaf, FLECK) * BRIGHT; o = pow(o, vec3(1. / 2.2));
-  color = vec4(o, clamp((al - cut) / max(fwidth(al), .02) + .5, 0., 1.));
+  color = vec4(o, ${live ? '1.' : 'clamp((al - cut) / max(fwidth(al), .02) + .5, 0., 1.)'});
 }`;
-const DAY = [0.30, 0.72, -0.63]; // the sun, as when most of the photos were taken: north, high (east, up, south)
+export const DAY = [0.30, 0.72, -0.63]; // the sun, as when most of the photos were taken: north, high (east, up, south)
 
 const pictures = new Map(); // each kind's two stored pictures, fetched once
 // A phone gets them at half size: it has the memory for that many trees, but not at full size.
@@ -209,7 +236,7 @@ export function trees(map) {
   function compile() {
     const make = (type, source) => { const s = gl.createShader(type); gl.shaderSource(s, source); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`Trees: ${gl.getShaderInfoLog(s)}`); return s; };
     const p = gl.createProgram();
-    gl.attachShader(p, make(gl.VERTEX_SHADER, VERTEX)); gl.attachShader(p, make(gl.FRAGMENT_SHADER, FRAGMENT));
+    gl.attachShader(p, make(gl.VERTEX_SHADER, vertex())); gl.attachShader(p, make(gl.FRAGMENT_SHADER, fragment()));
     ['A', 'B', 'C'].forEach((n, i) => gl.bindAttribLocation(p, i, n));
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`Trees: ${gl.getProgramInfoLog(p)}`);

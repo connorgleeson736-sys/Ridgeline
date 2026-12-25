@@ -62,8 +62,8 @@ function client(url, { key = false } = {}) {
  * by neighbouring tiles); other calls go to the least busy thread. Threads start
  * as they are first needed.
  */
-function pool(url, size, affinity) {
-  const threads = Array.from({ length: size }, () => client(url));
+function pool(url, size, affinity, options) {
+  const threads = Array.from({ length: size }, () => client(url, options));
   const pick = (message) => {
     const key = affinity?.(message);
     if (key) {
@@ -92,4 +92,6 @@ const shadeBlock = (m) => {
   }
   return null;
 };
+// The 3D map's trees, a tile at a time: two threads, four tiles in a block (they share an aerial tile) to one.
+export const forest = pool('../workers/trees.js', Math.min(2, threads), (m) => `${m.x >> 1}/${m.y >> 1}`, { key: true });
 export const imagery = pool('../workers/imagery.js', threads, shadeBlock);
