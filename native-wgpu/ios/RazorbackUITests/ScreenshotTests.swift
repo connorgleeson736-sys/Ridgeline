@@ -320,6 +320,8 @@ final class ScreenshotTests: XCTestCase {
         app.tap()
         let discard = app.buttons["Discard recording"]
         XCTAssertTrue(discard.waitForExistence(timeout: 10))
+        // The map on the walk, so its line shows.
+        for name in ["Show my location", "Centre on my location"] where element(app, "BEGINSWITH", name).exists { element(app, "BEGINSWITH", name).tap(); sleep(5) }
         for i in 0..<24 { stand(i); sleep(2) }
         keep("60-recording-bar", app)
         let bar = discard.frame, full = app.frame
