@@ -1240,10 +1240,11 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setTextColor(NativeUi.ink);setHintTextColor(NativeUi.muted);setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))};paintName=name
         // The maps saved, to the right of the name.
         val value=NativeUi.text(activity,"",14f).apply{setTextColor(NativeUi.muted);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END};paintMapsValue=value
-        val mapsRow=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;baselineAlignedChildIndex=0;setPadding(0,dp(11),0,dp(11));isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="Maps to download"
+        val mapsRow=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(11),0,dp(11));isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="Maps to download"
             addView(NativeUi.text(activity,"Maps",14.5f).apply{maxLines=1})
             addView(value,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(11)})
             addView(NativeUi.text(activity,"›",18f).apply{setTextColor(NativeUi.hint);includeFontPadding=false},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(6)})
+            baselineAlignedChildIndex=0 // only once it has children; its words sit level with the name
             setOnClickListener{val now=paintMaps()
                 Popups.tick(activity,"Maps to download",PaintMaps.ALL.map(::regionMapName),listOf("Photos of the ground, with 3D and labels","The Topo50 map, smallest to save"),BooleanArray(PaintMaps.ALL.size){PaintMaps.ALL[it] in now}){on->
                     val chosen=PaintMaps.ALL.filterIndexed{i,_->on[i]};if(chosen.isNotEmpty())pickPaintMaps(chosen)}}
