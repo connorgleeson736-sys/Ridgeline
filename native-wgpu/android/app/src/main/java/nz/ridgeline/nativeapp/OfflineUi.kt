@@ -1114,13 +1114,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Segmented choice (tabs, Line / Brush): the chosen one filled ([from] is unused: the
      * tabs no longer slide a pill, as in the builds before 0.1.118). */
     @Suppress("UNUSED_PARAMETER")
-    private fun segmented(labels:List<String>,selected:()->Int,height:Int=34,size:Float=13f,from:Int?=null,choose:(Int)->Unit):LinearLayout{
-        val row=LinearLayout(activity).apply{background=NativeUi.background(activity,NativeUi.chip,if(height<34)9 else 11);setPadding(dp(3),dp(3),dp(3),dp(3))}
-        val views=labels.map{l->TextView(activity).apply{text=l;textSize=size;gravity=Gravity.CENTER;isClickable=true;maxLines=1}}
-        fun style(){for((i,v)in views.withIndex()){val on=i==selected();v.setTextColor(if(on)NativeUi.onInk else NativeUi.ink);v.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL);v.background=if(on)NativeUi.background(activity,NativeUi.ink,8)else NativeUi.pressable(activity,null)}}
-        for((i,v)in views.withIndex()){v.setOnClickListener{choose(i);style()};row.addView(v,LinearLayout.LayoutParams(0,dp(height),1f))}
-        style();row.tag=Runnable{style()};return row
-    }
+    private fun segmented(labels:List<String>,selected:()->Int,height:Int=34,size:Float=13f,from:Int?=null,choose:(Int)->Unit)=NativeUi.segmented(activity,labels,selected,height,size,choose)
     /** Bold first line (the size), plain second (files, legs). */
     private fun twoLines(view:TextView,head:String,sub:String){
         val text=android.text.SpannableStringBuilder(head)

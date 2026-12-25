@@ -12,7 +12,8 @@ data class Coordinate(val longitude:Double,val latitude:Double) {
 }
 object NativeGeo {
     /** [time]: when a recording was there (epoch ms), for a recorded line's profile. */
-    data class ProfilePoint(val point:Coordinate,val distance:Double,val height:Double?=null,val time:Long?=null)
+    /** [speed]: how fast it was going there, metres a second. */
+    data class ProfilePoint(val point:Coordinate,val distance:Double,val height:Double?=null,val time:Long?=null,val speed:Double?=null)
     data class Totals(val ascent:Double,val descent:Double,val high:Double?,val complete:Boolean)
     data class Section(val start:Double,val end:Double,val distance:Double,val ascent:Double,val descent:Double,val complete:Boolean)
     fun profileAt(samples:List<ProfilePoint>,distance:Double):ProfilePoint?{
@@ -22,7 +23,8 @@ object NativeGeo {
         val b=samples[lo];if(lo==0||b.distance==d)return b
         val a=samples[lo-1];val t=(d-a.distance)/(b.distance-a.distance)
         return ProfilePoint(Coordinate(a.point.longitude+(b.point.longitude-a.point.longitude)*t,a.point.latitude+(b.point.latitude-a.point.latitude)*t),d,if(a.height!=null&&b.height!=null)a.height+(b.height-a.height)*t else null,
-            if(a.time!=null&&b.time!=null)a.time+((b.time-a.time)*t).toLong() else null)
+            if(a.time!=null&&b.time!=null)a.time+((b.time-a.time)*t).toLong() else null,
+            if(a.speed!=null&&b.speed!=null)a.speed+(b.speed-a.speed)*t else null)
     }
     fun grade(samples:List<ProfilePoint>,distance:Double):Double?{
         if(samples.size<2||!distance.isFinite())return null

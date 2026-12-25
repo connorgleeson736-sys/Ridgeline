@@ -42,14 +42,18 @@ internal class ProfileIndex(private val samples:List<NativeGeo.ProfilePoint>){
         }
         return NativeGeo.Section(start,end,end-start,ascent,descent,complete)
     }
-    fun grade(distance:Double):Double?{
+    /** Per cent, over [reach] metres either way. */
+    fun grade(distance:Double,reach:Double=10.0):Double?{
         if(samples.size<2||!distance.isFinite())return null
-        val lo=max(distances.first(),distance-10);val hi=min(distances.last(),distance+10);if(hi<=lo)return null
+        val lo=max(distances.first(),distance-reach);val hi=min(distances.last(),distance+reach);if(hi<=lo)return null
         if(nulls[atLeast(hi)]-nulls[after(lo)]>0)return null
         val a=NativeGeo.profileAt(samples,lo)?.height?:return null;val b=NativeGeo.profileAt(samples,hi)?.height?:return null
         return (b-a)/(hi-lo)*100
     }
 }
+
+/** What the graph shows. Speed needs a recording's times. */
+internal enum class ProfileMetric(val label:String,val axis:String){ELEVATION("Elevation","Elevation (m)"),SPEED("Speed","Speed (km/h)"),SLOPE("Steepness","Steepness (%)")}
 
 /** Capacitor chart semantics: inspect a point, drag a section (A to B),
  * preserve missing gaps. The static chart is cached as a bitmap, so a drag
@@ -58,6 +62,18 @@ class ElevationProfileView(context:Context):View(context){
     private var samples=emptyList<NativeGeo.ProfilePoint>()
     private var index=ProfileIndex(samples)
     private var measured=false
+    /** What is drawn: [samples] with the shown figure (elevation, speed, steepness) as the height. */
+    private var plotted=samples
+    internal var metric=ProfileMetric.ELEVATION;set(value){if(field!=value){field=value;plot()}}
+    /** The line's colour (a recorded route's is red, as on the map). */
+    var tint=END;set(value){if(field!=value){field=value;dirty=true;invalidate()}}
+    private fun plot(){
+        plotted=when(metric){
+            ProfileMetric.ELEVATION->samples
+            ProfileMetric.SPEED->samples.map{it.copy(height=it.speed?.let{v->v*3.6})}
+            ProfileMetric.SLOPE->samples.map{it.copy(height=index.grade(it.distance,SLOPE_REACH))}}
+        measured=plotted.count{it.height!=null}>=2;dirty=true;invalidate()
+    }
     private val path=Path();private val fill=Path();private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
     private val text=Paint(Paint.ANTI_ALIAS_FLAG)
     private var low=0.0;private var high=1.0;private var cursor:NativeGeo.ProfilePoint?=null
@@ -116,7 +132,7 @@ class ElevationProfileView(context:Context):View(context){
     /** [grown]: the same line with more on its end (a recording under way), so what is being looked at stays. */
     fun data(value:List<NativeGeo.ProfilePoint>,grown:Boolean=false){
         val sameGeometry=grown||samples.size==value.size&&samples.indices.all{samples[it].point==value[it].point&&samples[it].distance==value[it].distance}
-        val distance=cursor?.distance;samples=value;index=ProfileIndex(value);measured=value.count{it.height!=null}>=2
+        val distance=cursor?.distance;samples=value;index=ProfileIndex(value);plot()
         if(sameGeometry){cursor=distance?.let{NativeGeo.profileAt(value,it)};section=range?.let{directed(it.first,it.second)}}
         else{cursor=null;range=null;start=null;section=null;v0=0.0;v1=0.0;picked=-1;bands=emptyList()}
         dirty=true;invalidate()
@@ -130,43 +146,48 @@ class ElevationProfileView(context:Context):View(context){
         dirty=false
         if(width<=0||height<=0)return
         // Only the zoomed window (and one sample either side, for the edges).
-        val first=(samples.indexOfFirst{it.distance>=lo}-1).coerceAtLeast(0)
-        val last=(samples.indexOfLast{it.distance<=hi}+1).coerceAtMost(samples.size-1)
-        val visible=if(samples.isEmpty()||last<first)samples else samples.subList(first,last+1)
+        val first=(plotted.indexOfFirst{it.distance>=lo}-1).coerceAtLeast(0)
+        val last=(plotted.indexOfLast{it.distance<=hi}+1).coerceAtMost(plotted.size-1)
+        val visible=if(plotted.isEmpty()||last<first)plotted else plotted.subList(first,last+1)
         val hs=visible.filter{it.distance in lo..hi}.mapNotNull{it.height}.ifEmpty{visible.mapNotNull{it.height}};val min=hs.minOrNull()?:0.0;val max=hs.maxOrNull()?:1.0
-        val pad=max(15.0,(max-min)*.08);val hStep=Axis.step(max-min+2*pad,3)
-        low=floor((min-pad)/hStep)*hStep;high=ceil((max+pad)/hStep)*hStep
-        if(high<=low)high=low+30
+        val hStep:Double
+        if(metric==ProfileMetric.SPEED){hStep=Axis.step(max(2.0,max*1.08),3);low=0.0;high=ceil(max(2.0,max*1.08)/hStep)*hStep}
+        else{val slope=metric==ProfileMetric.SLOPE;val a=if(slope)min(min,0.0)else min;val z=if(slope)max(max,0.0)else max
+            val pad=max(if(slope)2.0 else 15.0,(z-a)*.08);hStep=Axis.step(z-a+2*pad,3)
+            low=floor((a-pad)/hStep)*hStep;high=ceil((z+pad)/hStep)*hStep;if(high<=low)high=low+30}
+        // Steepness is filled from level ground: uphill above it, downhill below.
+        val floorY=if(metric==ProfileMetric.SLOPE)y(0.0)else bottom
         path.reset();fill.reset();var pen=false;var lastX=0f
         // Draw at most four samples per chart column; analysis uses every sample.
         for(p in RouteProfile.chartSamples(visible)){val h=p.height
-            if(h==null){if(pen){fill.lineTo(lastX,bottom);fill.close()};pen=false;continue}
+            if(h==null){if(pen){fill.lineTo(lastX,floorY);fill.close()};pen=false;continue}
             val px=x(p.distance);val py=y(h)
-            if(pen){path.lineTo(px,py);fill.lineTo(px,py)}else{path.moveTo(px,py);fill.moveTo(px,bottom);fill.lineTo(px,py)}
+            if(pen){path.lineTo(px,py);fill.lineTo(px,py)}else{path.moveTo(px,py);fill.moveTo(px,floorY);fill.lineTo(px,py)}
             lastX=px;pen=true
-        };if(pen){fill.lineTo(lastX,bottom);fill.close()}
+        };if(pen){fill.lineTo(lastX,floorY);fill.close()}
         val b=base?.takeIf{it.width==width&&it.height==height}?:Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888).also{base?.recycle();base=it}
         val canvas=Canvas(b);canvas.drawColor(NativeUi.paper)
         text.textSize=10*scaled;text.color=NativeUi.muted;text.textAlign=Paint.Align.LEFT
-        canvas.drawText("Elevation (m)",left,13*density,text)
+        canvas.drawText(metric.axis,left,13*density,text)
         if(measured&&note.isNotEmpty()){text.textAlign=Paint.Align.RIGHT;canvas.drawText(note,right,13*density,text)}
         val total=this.total
         text.textAlign=Paint.Align.CENTER
         canvas.drawText(if(total>=1000)"Distance (km)"else"Distance (m)",(left+right)/2,height-3*density,text)
-        if(!measured){text.textSize=12*scaled;canvas.drawText(message,width/2f,height/2f,text);return}
+        if(!measured){text.textSize=12*scaled;canvas.drawText(if(metric==ProfileMetric.ELEVATION||samples.isEmpty())message else metric.label+" unavailable",width/2f,height/2f,text);return}
         paint.style=Paint.Style.STROKE;paint.strokeWidth=density*.7f;paint.pathEffect=DashPathEffect(floatArrayOf(3*density,4*density),0f)
         text.textAlign=Paint.Align.RIGHT
-        for(h in Axis.ticks(low,high,((high-low)/hStep).roundToInt().coerceAtLeast(1))){val yy=y(h);paint.color=NativeUi.line;canvas.drawLine(left,yy,right,yy,paint);canvas.drawText(String.format(java.util.Locale.ROOT,"%,d",h.roundToInt()),left-6*density,yy+3.5f*density,text)}
+        for(h in Axis.ticks(low,high,((high-low)/hStep).roundToInt().coerceAtLeast(1))){val yy=y(h);paint.color=NativeUi.line;canvas.drawLine(left,yy,right,yy,paint);canvas.drawText(if(hStep<1)String.format(java.util.Locale.ROOT,"%.1f",h)else String.format(java.util.Locale.ROOT,"%,d",h.roundToInt()).replace('-','−'),left-6*density,yy+3.5f*density,text)}
         paint.pathEffect=null
         text.textAlign=Paint.Align.CENTER
         val span=hi-lo
         val dStep=Axis.step(span,max(2,min(5,((right-left)/(70*density)).toInt())))
         for(d in Axis.ticks(lo,hi,(span/dStep).roundToInt().coerceAtLeast(1)))canvas.drawText(if(total>=1000)Axis.kilometres(d,dStep) else "${d.roundToInt()}",x(d),bottom+16*density,text)
         paint.color=Color.rgb(167,178,168);canvas.drawLine(left,bottom,right,bottom,paint);canvas.drawLine(left,top,left,bottom,paint)
+        if(metric==ProfileMetric.SLOPE)canvas.drawLine(left,floorY,right,floorY,paint)
         canvas.save();canvas.clipRect(left,0f,right,bottom)
         paint.style=Paint.Style.FILL;paint.color=0x1F587d62;for((a,b) in bands)canvas.drawRect(x(a),top,x(b),bottom,paint)
-        paint.color=0x22e87944;canvas.drawPath(fill,paint)
-        paint.style=Paint.Style.STROKE;paint.strokeWidth=2*density;paint.color=Color.rgb(186,99,53);paint.strokeJoin=Paint.Join.ROUND;canvas.drawPath(path,paint)
+        paint.color=if(tint==END)0x22e87944 else (tint and 0xffffff) or 0x22000000;canvas.drawPath(fill,paint)
+        paint.style=Paint.Style.STROKE;paint.strokeWidth=2*density;paint.color=tint;paint.strokeJoin=Paint.Join.ROUND;canvas.drawPath(path,paint)
         canvas.restore()
         // The selected-section fill, cut to the range at draw time.
         val h=highlight?.takeIf{it.width==width&&it.height==height}?:Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888).also{highlight?.recycle();highlight=it}
@@ -177,7 +198,7 @@ class ElevationProfileView(context:Context):View(context){
     private val at=PointF()
     private fun markerAt(i:Int):PointF?{
         val m=marks.getOrNull(i)?:return null;val d=m.d;if(d<lo||d>hi)return null
-        val h=NativeGeo.profileAt(samples,d)?.height?:return null
+        val h=NativeGeo.profileAt(plotted,d)?.height?:return null
         at.set(x(d),y(h)-(if(m.kind>=0)10 else 7)*density);return at
     }
     private val hut=Path()
@@ -224,7 +245,7 @@ class ElevationProfileView(context:Context):View(context){
         val p=cursor
         if(p!=null&&selected==null){
             paint.style=Paint.Style.STROKE;paint.strokeWidth=density;paint.color=NativeUi.ink;canvas.drawLine(x(p.distance),top,x(p.distance),bottom,paint)
-            p.height?.let{h->paint.style=Paint.Style.FILL;paint.color=END;canvas.drawCircle(x(p.distance),y(h),4*density,paint)}
+            NativeGeo.profileAt(plotted,p.distance)?.height?.let{h->paint.style=Paint.Style.FILL;paint.color=tint;canvas.drawCircle(x(p.distance),y(h),4*density,paint)}
         }
         tooltip(canvas,p,selected)
     }
@@ -233,14 +254,22 @@ class ElevationProfileView(context:Context):View(context){
     private fun tooltip(canvas:Canvas,p:NativeGeo.ProfilePoint?,selected:Pair<Double,Double>?){
         val lines:List<Pair<String,Int>> = if(selected!=null){val s=section?:return
             // Between two places on a recording: how long it took.
-            val took=NativeGeo.profileAt(samples,s.start)?.time?.let{a->NativeGeo.profileAt(samples,s.end)?.time?.let{b->"Time "+TrackLog.time(b-a) to NativeUi.ink}}
-            listOfNotNull("Distance "+distance(s.distance) to NativeUi.ink,took,
+            val ms=NativeGeo.profileAt(samples,s.start)?.time?.let{a->NativeGeo.profileAt(samples,s.end)?.time?.let{b->b-a}}
+            val took=ms?.let{"Time "+TrackLog.time(it) to NativeUi.ink}
+            if(metric==ProfileMetric.SPEED)listOfNotNull("Distance "+distance(s.distance) to NativeUi.ink,took,
+                (if(ms!=null&&ms>0)"Avg "+FieldGeo.speed(s.distance/(ms/1000.0))+" with stops" else "Speed unavailable") to NativeUi.ink)
+            else listOfNotNull("Distance "+distance(s.distance) to NativeUi.ink,took,
                 "↑ Ascent "+(if(s.complete)"${s.ascent.roundToInt()} m" else "unavailable") to (if(NativeUi.dark)Color.rgb(126,196,146)else Color.rgb(60,120,83)),
                 "↓ Descent "+(if(s.complete)"${s.descent.roundToInt()} m" else "unavailable") to END)
         }else{if(p==null)return;val grade=index.grade(p.distance)
-            listOf((p.height?.let{String.format(java.util.Locale.ROOT,"%,d m",it.roundToInt())}?:"Elevation unavailable") to NativeUi.ink,
+            fun percent(g:Double)=(if(g>=.5)"+" else if(g<=-.5)"−" else "")+"${abs(g).roundToInt()}%"
+            val head=when(metric){
+                ProfileMetric.ELEVATION->p.height?.let{String.format(java.util.Locale.ROOT,"%,d m",it.roundToInt())}?:"Elevation unavailable"
+                ProfileMetric.SPEED->p.speed?.let(FieldGeo::speed)?:"Speed unavailable"
+                ProfileMetric.SLOPE->NativeGeo.profileAt(plotted,p.distance)?.height?.let{percent(it)+if(it>=.5)" uphill" else if(it<=-.5)" downhill" else ""}?:"Steepness unavailable"}
+            listOf(head to NativeUi.ink,
                 distance(p.distance)+" from start" to NativeUi.muted,
-                p.time?.let{t->TrackLog.clock(t)+" · "+TrackLog.time(t-(samples.first().time?:t))+" in" to NativeUi.muted}?:(if(grade==null)"Grade unavailable" else "Grade "+(if(grade>=.5)"+" else if(grade<=-.5)"−" else "")+"${abs(grade).roundToInt()}%") to NativeUi.muted)}
+                p.time?.let{t->TrackLog.clock(t)+" · "+TrackLog.time(t-(samples.first().time?:t))+" in" to NativeUi.muted}?:(if(grade==null)"Grade unavailable" else "Grade "+percent(grade)) to NativeUi.muted)}
         text.textSize=11*scaled;text.textAlign=Paint.Align.LEFT
         val w=lines.maxOf{text.measureText(it.first)}+16*density;val line=15*density;val h=lines.size*line+8*density
         // Beside the bar being moved, never over it: outside the section if it fits, else inside, else the roomier side.
@@ -326,5 +355,7 @@ class ElevationProfileView(context:Context):View(context){
     override fun onDetachedFromWindow(){super.onDetachedFromWindow();base?.recycle();base=null;highlight?.recycle();highlight=null;dirty=true}
     internal companion object{val START=Color.rgb(72,115,88);val END=Color.rgb(186,99,53)
         /** Narrowest zoomed window, in metres. */
-        const val MIN_SPAN=60.0}
+        const val MIN_SPAN=60.0
+        /** Steepness is taken over this far either way: closer, it is mostly the GPS heights wandering. */
+        private const val SLOPE_REACH=40.0}
 }

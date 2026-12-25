@@ -36,6 +36,14 @@ internal object NativeUi {
     fun background(context:Context,color:Int=paper,radius:Int=10,stroke:Boolean=false)=GradientDrawable().apply{
         setColor(color);cornerRadius=dp(context,radius).toFloat();if(stroke)setStroke(dp(context,1),line)
     }
+    /** Segmented choice: the chosen one filled. The view's tag (a Runnable) shows the choice again. */
+    fun segmented(activity:Context,labels:List<String>,selected:()->Int,height:Int=34,size:Float=13f,choose:(Int)->Unit):LinearLayout{
+        val row=LinearLayout(activity).apply{background=NativeUi.background(activity,chip,if(height<34)9 else 11);setPadding(dp(activity,3),dp(activity,3),dp(activity,3),dp(activity,3))}
+        val views=labels.map{l->TextView(activity).apply{text=l;textSize=size;gravity=android.view.Gravity.CENTER;isClickable=true;maxLines=1}}
+        fun style(){for((i,v)in views.withIndex()){val on=i==selected();v.setTextColor(if(on)onInk else ink);v.setTypeface(null,if(on)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL);v.background=if(on)NativeUi.background(activity,ink,8)else NativeUi.pressable(activity,null)}}
+        for((i,v)in views.withIndex()){v.setOnClickListener{choose(i);style()};row.addView(v,LinearLayout.LayoutParams(0,dp(activity,height),1f))}
+        style();row.tag=Runnable{style()};return row
+    }
     fun text(context:Context,value:String,size:Float=13f)=TextView(context).apply{text=value;textSize=size;setTextColor(ink)}
     fun heading(context:Context,value:String)=text(context,value,19f).apply{setTypeface(null,Typeface.BOLD);setPadding(0,dp(context,12),0,dp(context,10))}
     fun button(context:Context,value:String,primary:Boolean=false,action:()->Unit)=Button(context).apply{

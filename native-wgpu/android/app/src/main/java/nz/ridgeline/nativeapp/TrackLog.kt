@@ -105,12 +105,28 @@ internal class TrackLog(val started:Long,val elapsed:Long,val fixes:List<TrackFi
                 if(i>0){val a=fixes[i-1];d[i]=d[i-1]+if(length==null&&(f.gap||jump(a,f)))0.0 else FieldGeo.meters(a.point,f.point)}
                 sum[i+1]=sum[i]+(f.altitude?:0.0);count[i+1]=count[i]+if(f.altitude==null)0 else 1}
             val fit=if(length!=null&&n>0&&d[n-1]>0)length/d[n-1] else 1.0
-            var lo=0;var hi=0
+            val speed=speeds(fixes);var lo=0;var hi=0
             return List(n){i->
                 while(d[i]-d[lo]>EVEN)lo++;while(hi<n&&d[hi]-d[i]<=EVEN)hi++
                 // As far either way, so that a steady slope stays itself right to its ends.
                 val reach=min(i-lo,hi-1-i);val from=i-reach;val to=i+reach+1
-                NativeGeo.ProfilePoint(fixes[i].point,d[i]*fit,if(fixes[i].altitude==null)null else (sum[to]-sum[from])/(count[to]-count[from]),fixes[i].time)}
+                NativeGeo.ProfilePoint(fixes[i].point,d[i]*fit,if(fixes[i].altitude==null)null else (sum[to]-sum[from])/(count[to]-count[from]),fixes[i].time,speed[i])}
+        }
+        /** Speed is taken over this long either side of a fix (or to the fixes beside it when they
+         * are further apart): from one fix to the next it is mostly the GPS wandering. */
+        private const val SPEED_MILLIS=20_000L
+        /** Metres a second at each fix, never across a pause; null where there is nothing to go by. */
+        fun speeds(fixes:List<TrackFix>):List<Double?>{
+            val n=fixes.size;val d=DoubleArray(n);val run=IntArray(n)
+            for(i in 1 until n){val broken=fixes[i].gap||jump(fixes[i-1],fixes[i])
+                run[i]=run[i-1]+if(broken)1 else 0;d[i]=d[i-1]+if(broken)0.0 else FieldGeo.meters(fixes[i-1].point,fixes[i].point)}
+            var lo=0;var hi=0
+            return List(n){i->
+                while(lo<i&&(run[lo]!=run[i]||fixes[i].time-fixes[lo].time>SPEED_MILLIS))lo++
+                hi=max(hi,i);while(hi+1<n&&run[hi+1]==run[i]&&fixes[hi+1].time-fixes[i].time<=SPEED_MILLIS)hi++
+                val a=if(lo==i&&i>0&&run[i-1]==run[i])i-1 else lo;val b=if(hi==i&&i+1<n&&run[i+1]==run[i])i+1 else hi
+                val t=fixes[b].time-fixes[a].time
+                if(t>0)(d[b]-d[a])/(t/1000.0) else null}
         }
         /** "14:05". */
         fun clock(t:Long):String=java.text.SimpleDateFormat("HH:mm",java.util.Locale.ROOT).format(java.util.Date(t))
