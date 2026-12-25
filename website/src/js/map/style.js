@@ -51,7 +51,7 @@ export const GROUPS = {
   names: ['nz-places', 'nz-lakes-overview', 'nz-lakes', 'nz-rivers', 'nz-river-polygons'],
   peaks: ['nz-peaks', 'nz-peaks-secondary'],
   roads: ['nz-roads-local-halo', 'nz-roads-local', 'nz-roads-highway-halo', 'nz-roads-highway', 'nz-roads-vehicle-tracks', 'nz-roads-highway-label', 'nz-roads-local-label'],
-  tracks: ['nz-tracks-halo', 'nz-tracks', 'nz-tracks-label', 'doc-walks-halo', 'doc-walks', 'doc-walk-names'],
+  tracks: ['nz-tracks-halo', 'nz-tracks', 'nz-tracks-label', 'doc-walks-halo', 'doc-walks-line', 'doc-walks', 'doc-walk-names'],
   huts: ['nz-huts-dot', 'nz-huts-label'],
   contours: ['nz-contours-minor', 'nz-contours-index', 'nz-contours-label'],
   hunting: ['hunting-fill', 'hunting-line', 'hunting-names'],
@@ -157,6 +157,8 @@ function buildStyle({ topography, settings, dark, fine = false, topoSize = 256, 
       'ridgeline-tracks': { type: 'vector', tiles: ['bushline-vt://{z}/{x}/{y}'], minzoom: 12, maxzoom: 14, bounds: [165, -48, 179, -34] },
       // Cut no finer than 12: finer tiles draw nothing from it (see doc-walks).
       'doc-walks': { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0.6, buffer: 32, maxzoom: 12, attribution: DOC_ATTRIBUTION },
+      // The same, a path that walks share only once (overlays.js): the dashes drawn.
+      'doc-walks-drawn': { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0.6, buffer: 32, maxzoom: 12 },
       'te-araroa': { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0.4, buffer: 32, maxzoom: 14, attribution: TA_ATTRIBUTION },
       'te-araroa-places': { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 14 },
       'te-araroa-food': { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 14 },
@@ -192,9 +194,12 @@ function buildStyle({ topography, settings, dark, fine = false, topoSize = 256, 
       // tracks), its distant ones coarser (DOC's lines), so every part of the view has
       // one or the other at every zoom. Zoom-12 tiles carry both, DOC's over the map's
       // own line for the same track, so nothing goes blank while the map's zoom-12
-      // tiles arrive; from 13 the map shows its zoom-12 tiles until finer ones load.
-      { id: 'doc-walks-halo', type: 'line', source: 'doc-walks', minzoom: 9, filter: ['<', ['zoom'], 13], layout: { visibility: visible(shown('doc-walks', settings)), 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': 'rgba(15,30,31,.8)', 'line-width': 2.6 } },
-      { id: 'doc-walks', type: 'line', source: 'doc-walks', minzoom: 9, filter: ['<', ['zoom'], 13], layout: { visibility: visible(shown('doc-walks', settings)), 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#f6db94', 'line-width': 1.2, 'line-dasharray': [3, 2] } },
+      // tiles arrive (then DOC's go from them: overlays.js, or the two, a little apart,
+      // fill each other's gaps); from 13 the map shows its zoom-12 tiles until finer ones load.
+      { id: 'doc-walks-halo', type: 'line', source: 'doc-walks-drawn', minzoom: 9, filter: ['<', ['zoom'], 13], layout: { visibility: visible(shown('doc-walks', settings)), 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': 'rgba(15,30,31,.8)', 'line-width': 2.6 } },
+      { id: 'doc-walks-line', type: 'line', source: 'doc-walks-drawn', minzoom: 9, filter: ['<', ['zoom'], 13], layout: { visibility: visible(shown('doc-walks', settings)), 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#f6db94', 'line-width': 1.2, 'line-dasharray': [3, 2] } },
+      // Every walk's whole line, not drawn: what a tap finds.
+      { id: 'doc-walks', type: 'line', source: 'doc-walks', minzoom: 9, filter: ['<', ['zoom'], 13], layout: { visibility: visible(shown('doc-walks', settings)), 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-width': 1.2, 'line-opacity': 0 } },
       // Te Araroa, the length of the country: red over the tracks it follows.
       { id: 'te-araroa-halo', type: 'line', source: 'te-araroa', filter: ['==', ['get', 'kind'], 'main'], layout: { visibility: visible(shown('te-araroa', settings)), 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': 'rgba(40,10,16,.75)', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 2.6, 12, 4.4, 16, 6] } },
       // The options beside it (bypasses, water and ferry legs): dashed.

@@ -888,7 +888,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
             for(id in docWanted){val index=docTiles[id]?:continue
                 groups.add(farGroups.getOrPut(id){
                     val b=id.bounds;val lines=ArrayList<TopographyStyle.Line>()
-                    for(line in index.lines)for(path in line.paths)for(part in clip(path,b))if(part.size>=2){
+                    for(part in SharedLines.drawnOnce(index.lines){clip(it,b)})if(part.size>=2){
                         lines.add(TopographyStyle.Line(part,TRACK_HALO,2.6f,0f,0f,7))
                         lines.add(TopographyStyle.Line(part,TRACK_LINE,1.2f,3.6f,2.4f,8))}
                     group(id.z+192,id.x,id.y,b,lines)

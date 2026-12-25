@@ -990,10 +990,10 @@ final class MapLayers {
                 let b = id.bounds
                 if farGroups[id] == nil {
                     var lines: [TopographyStyle.Line] = []
-                    for line in index.lines { for path in line.paths { for part in BoundaryIndex.clip(path, b) where part.count >= 2 {
+                    for part in SharedLines.drawnOnce(index.lines, { BoundaryIndex.clip($0, b) }) where part.count >= 2 {
                         lines.append(TopographyStyle.Line(points: part, color: R.TRACK_HALO, width: 2.6, dash: 0, gap: 0, order: 7))
                         lines.append(TopographyStyle.Line(points: part, color: R.TRACK_LINE, width: 1.2, dash: 3.6, gap: 2.4, order: 8))
-                    } } }
+                    }
                     farGroups[id] = group(id.z + 192, id.x, id.y, b, lines)
                 }
                 if let g = farGroups[id] { groups.append(g) }

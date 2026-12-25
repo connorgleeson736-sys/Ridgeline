@@ -8,6 +8,7 @@ import { large } from '../core/walks.js';
 import * as doc from './doc.js';
 import { decodePolyline } from '../core/share.js';
 import { length } from '../core/geo.js';
+import { drawer } from '../core/shared-lines.js';
 import { dataUrl } from './data-url.js';
 
 const WALK_ZOOM = 10, WALK_MIN = 9, WALK_TILES = 240;
@@ -107,20 +108,23 @@ const anchorOf = (geometry) => {
 export function attach(map, settings) {
   let infos = {};
   const syncWalks = syncer(map, 'doc-walks', (a, b) => a.geometry.coordinates === b.geometry.coordinates && sameProps(a.properties, b.properties));
+  // What is drawn of them: a path several walks share once, so its dashes stay dashes.
+  const syncDrawn = syncer(map, 'doc-walks-drawn', (a, b) => a.geometry.coordinates === b.geometry.coordinates), draw = drawer();
   const syncHunting = syncer(map, 'hunting', sameFeature);
   let walkDirty = false, huntDirty = false, frame = 0, huntZ = 8, lastHuntZ = null, shownHuntZ = 8;
   const flush = () => {
     frame = 0;
     if (walkDirty) {
       walkDirty = false;
-      const seen = new Set(), features = [];
+      const seen = new Set(), features = [], shown = [];
       for (const lines of walkSet.current()) for (const l of lines) {
         if (seen.has(l.guid)) continue;
-        seen.add(l.guid);
+        seen.add(l.guid); shown.push(l);
         const info = infos[l.guid];
         features.push({ type: 'Feature', id: l.guid, properties: { guid: l.guid, name: info?.name || '', large: !!(info && large(info)) }, geometry: { type: 'MultiLineString', coordinates: l.paths } });
       }
       syncWalks(features);
+      syncDrawn([...draw(shown)].filter(([, paths]) => paths.length).map(([guid, paths]) => ({ type: 'Feature', id: guid, properties: {}, geometry: { type: 'MultiLineString', coordinates: paths } })));
     }
     if (huntDirty) {
       huntDirty = false;
@@ -164,6 +168,13 @@ export function attach(map, settings) {
   map.on('moveend', later);
   // While moving: at most every 120 ms.
   map.on('move', () => { if (!timer) later(); });
+  // Zoom-12 tiles carry DOC's lines and the map's own (style.js): once the map's are in,
+  // DOC's leave them, until the view is too far out to have any.
+  let until = 13;
+  const handOver = (z) => { if (z === until) return; until = z; for (const id of ['doc-walks-halo', 'doc-walks-line']) if (map.getLayer(id)) map.setFilter(id, ['<', ['zoom'], z]); };
+  const close = () => map.getZoom() >= 12 || (map.getZoom() >= 11 && map.getPitch() >= 40);
+  map.on('idle', () => { if (close()) handOver(12); });
+  map.on('move', () => { if (!close()) handOver(13); });
   update();
   return {
     refresh: () => { walkDirty = true; huntDirty = true; schedule(); update(); },
