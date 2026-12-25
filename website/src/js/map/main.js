@@ -809,10 +809,10 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
   map.on('zoomend', () => { if (!switchBox.hidden && !panel.hidden) showTopoSwitch(); });
   // The app's "Natural imagery colour": its overview imagery and colour grade, on by default.
   const naturalInput = el('input', { type: 'checkbox', checked: settings.natural, onchange: (e) => setNatural(e.target.checked) });
-  // 3D trees (forest.js), on the aerial map only. ?trees turns them on, with a count of frames a second.
+  // 3D trees (forest.js), on the aerial map only: a prototype, offered only at ?trees, with a count of frames a second.
   let wood = null;
   const testing = /[?&]trees\b/.test(location.search);
-  const treesInput = el('input', { type: 'checkbox', checked: settings.trees || testing, onchange: (e) => { settings.trees = e.target.checked; saveSettings(); showTrees(); } });
+  const treesInput = el('input', { type: 'checkbox', checked: testing, onchange: (e) => { settings.trees = e.target.checked; saveSettings(); showTrees(); } });
   const treesBox = el('label', { class: 'check' }, el('span', {}, '3D trees (zoom in and tilt)'), treesInput);
   async function showTrees() {
     const want = () => treesInput.checked && settings.base === 'aerial' && settings.threeD;
@@ -835,7 +835,7 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     el('div', { class: 'heading' }, el('h2', {}, 'Map layers'), el('button', { class: 'icon-button', type: 'button', 'aria-label': 'Close layers', onclick: () => close() }, '✕')),
     el('div', { class: 'bases' }, base('aerial', 'LINZ aerial'), base('topo', 'NZ Topo · 2D')),
     naturalBox,
-    treesBox,
+    ...(testing ? [treesBox] : []),
     el('h3', {}, 'Topographic overlays'),
     topoNote,
     ...toggles.map(([key, label, keyClass]) => el('label', { class: 'check' }, el('span', {}, keyClass ? el('i', { class: `key ${keyClass}`, 'aria-hidden': 'true' }) : null, label), el('input', { type: 'checkbox', 'data-toggle': key, checked: settings[key], onchange: (e) => setGroup(key, e.target.checked) }))),
