@@ -1225,7 +1225,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         swatches=PaintedArea.NAMES.indices.map{i->detailCard(i).also{v->v.setOnClickListener{
             brush=i;erasing=false;prefs.edit().putInt("brush",i).apply();showBrush()}}}
         for((i,v)in swatches.withIndex())cards.addView(v,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(6)})
-        controls.addView(cards,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+        controls.addView(cards,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14)})
         // Tools: Undo, the eraser (on or off), and painting along a route.
         val undo=NativeUi.button(activity,"Undo"){if(area.undo()){lineCells.removeAll{area.detailAt(it)<0};showBrush();areaChanged(true)}};undoButton=undo
         // A drawn undo arrow at icon size, centred on the word without changing its line.
@@ -1236,12 +1236,12 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // Four columns, as the detail cards above.
         controls.addView(LinearLayout(activity).apply{
             for((i,v)in listOf(undo,erase,clear,route).withIndex())addView(v.apply{minimumHeight=0;minHeight=0;textSize=13f;setPadding(0,0,0,0)},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})},
-            LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+            LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setTextColor(NativeUi.ink);setHintTextColor(NativeUi.muted);setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))};paintName=name
         // The maps saved, to the right of the name.
         val value=NativeUi.text(activity,"",14f).apply{setTextColor(NativeUi.muted);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END};paintMapsValue=value
-        val mapsRow=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(11),0,dp(11));isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="Maps to download"
-            addView(NativeUi.text(activity,"Maps",14.5f).apply{maxLines=1})
+        val mapsRow=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="Maps to download"
+            addView(NativeUi.text(activity,"Maps",14.5f).apply{maxLines=1;setPadding(0,dp(11),0,dp(11))}) // the row's height to tap: a row's own padding is left out of its baseline
             addView(value,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(11)})
             addView(NativeUi.text(activity,"›",18f).apply{setTextColor(NativeUi.hint);includeFontPadding=false},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(6)})
             baselineAlignedChildIndex=0 // only once it has children; its words sit level with the name
@@ -1249,7 +1249,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
                 Popups.tick(activity,"Maps to download",PaintMaps.ALL.map(::regionMapName),listOf("Photos of the ground, with 3D and labels","The Topo50 map, smallest to save"),BooleanArray(PaintMaps.ALL.size){PaintMaps.ALL[it] in now}){on->
                     val chosen=PaintMaps.ALL.filterIndexed{i,_->on[i]};if(chosen.isNotEmpty())pickPaintMaps(chosen)}}
         }
-        controls.addView(LinearLayout(activity).apply{addView(name,LinearLayout.LayoutParams(0,-2,1f));addView(mapsRow,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(16)})},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+        controls.addView(LinearLayout(activity).apply{addView(name,LinearLayout.LayoutParams(0,-2,1f));addView(mapsRow,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(16)})},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         // The size and Download, at the bottom.
         val line=NativeUi.text(activity,"",12.5f).apply{maxLines=3};info=line
         line.setOnClickListener{val maps=paintMaps();val base=paintBase(maps)
@@ -1259,7 +1259,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // Save draft beside Download: what is painted kept to finish later (not while a saved
         // region is being edited: Save changes is its save).
         val extra=if(editing!=null)emptyArray() else arrayOf<Pair<View,Int>>(NativeUi.button(activity,"Save draft"){saveDraft(name.text.toString())}.apply{textSize=13f;minimumHeight=0;minHeight=0;setPadding(0,0,0,0);contentDescription="Save draft"} to 96)
-        controls.addView(footer(line,download,*extra),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        controls.addView(footer(line,download,*extra),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         pane.addView(controls);pane.addView(routesTab)
         showBrush();updatePaintInfo();refreshPaintMaps()
         return pane
