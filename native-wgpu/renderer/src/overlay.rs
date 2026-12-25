@@ -101,62 +101,69 @@ fn covers(a: TileId, b: TileId) -> bool {
 }
 /// The texture tiles for [lined] (visible image tiles with lines, finest and nearest
 /// first) when the pool holds [capacity]: each tile its own while they fit, else
-/// groups of neighbours share a texture painted for their ancestor. Each merge is
-/// the one whose nearest member comes latest in the order (then the one taking in
-/// most), so sharing (coarser lines) falls on the furthest tiles. Returns the
+/// groups of neighbours share a texture painted for their ancestor, one level up at a
+/// time: the least loss of detail first, and among equals the group whose nearest member
+/// comes latest in the order, so coarser lines fall on the furthest tiles. Returns the
 /// texture tiles in order (each at its nearest member's place) and each tile's.
 pub(crate) fn share(lined: &[TileId], capacity: usize) -> (Vec<TileId>, HashMap<TileId, TileId>) {
     let mut keys: Vec<TileId> = lined.to_vec();
     let mut key_of: HashMap<TileId, TileId> = lined.iter().map(|t| (*t, *t)).collect();
+    // The finest tile each texture serves: how much coarser its lines would get.
+    let mut finest: HashMap<TileId, u8> = lined.iter().map(|t| (*t, t.z)).collect();
     let parent = |t: TileId| TileId { z: t.z - 1, x: t.x / 2, y: t.y / 2 };
     let mut guard = 0;
     while keys.len() > capacity && guard < 4096 {
         guard += 1;
-        // (target, positions taken in) for the best merge.
-        let mut best: Option<(TileId, Vec<usize>)> = None;
-        for i in 0..keys.len() {
-            if keys[i].z == 0 {
+        // Every ancestor one level up that two or more textures would share: (levels
+        // lost, its members' places). Only ever one level at a time: a coarse tile in
+        // the view (a photo standing in while finer ones load, as the map moves) used
+        // to take in every tile beneath it at once, and the roads there went blurry.
+        let mut merges: Vec<(u8, Vec<usize>, TileId)> = Vec::new();
+        let mut tried = HashSet::new();
+        for key in keys.iter().filter(|k| k.z > 0) {
+            let p = parent(*key);
+            if !tried.insert(p) {
                 continue;
             }
-            let p = parent(keys[i]);
-            // An existing key covering the parent takes it in; else the parent.
-            let target = keys.iter().copied().find(|k| covers(*k, p)).unwrap_or(p);
-            let absorbed: Vec<usize> = (0..keys.len()).filter(|&j| covers(target, keys[j])).collect();
-            if absorbed.len() < 2 {
-                continue;
-            }
-            let better = match &best {
-                None => true,
-                Some((_, b)) => absorbed[0] > b[0] || absorbed[0] == b[0] && absorbed.len() > b.len(),
-            };
-            if better {
-                best = Some((target, absorbed));
+            let members: Vec<usize> = (0..keys.len()).filter(|&j| covers(p, keys[j])).collect();
+            if members.len() > 1 {
+                let lost = members.iter().map(|&j| finest[&keys[j]]).max().unwrap() - p.z;
+                merges.push((lost, members, p));
             }
         }
-        // No two keys share a parent yet: the last one moves up a level.
-        let (target, absorbed) = match best {
-            Some(b) => b,
-            None => match (0..keys.len()).rev().find(|&i| keys[i].z > 0) {
-                Some(i) => (parent(keys[i]), vec![i]),
-                None => break,
-            },
-        };
-        let at = absorbed[0];
-        let gone: HashSet<TileId> = absorbed.iter().map(|&j| keys[j]).collect();
+        // The least loss first, the furthest first among equals.
+        merges.sort_by(|a, b| a.0.cmp(&b.0).then(b.1[0].cmp(&a.1[0])).then(b.1.len().cmp(&a.1.len())));
+        // None share a parent yet: the furthest of the finest moves up a level.
+        if merges.is_empty() {
+            let Some(top) = keys.iter().map(|k| k.z).max().filter(|z| *z > 0) else { break };
+            let i = keys.iter().rposition(|k| k.z == top).unwrap();
+            merges.push((0, vec![i], parent(keys[i])));
+        }
+        let least = merges[0].0;
+        let mut count = keys.len();
+        let mut into: HashMap<TileId, TileId> = HashMap::new();
+        let mut place: HashMap<usize, TileId> = HashMap::new();
+        for (lost, members, target) in merges {
+            if count <= capacity || lost != least {
+                break;
+            }
+            if members.iter().any(|&j| into.contains_key(&keys[j])) {
+                continue;
+            }
+            let fine = members.iter().map(|&j| finest[&keys[j]]).max().unwrap();
+            for &j in &members {
+                into.insert(keys[j], target);
+            }
+            finest.insert(target, fine);
+            place.insert(members[0], target);
+            count -= members.len() - 1;
+        }
         for k in key_of.values_mut() {
-            if gone.contains(k) {
-                *k = target;
+            if let Some(target) = into.get(k) {
+                *k = *target;
             }
         }
-        let mut next = Vec::with_capacity(keys.len());
-        for (j, k) in keys.iter().enumerate() {
-            if j == at {
-                next.push(target);
-            } else if !gone.contains(k) {
-                next.push(*k);
-            }
-        }
-        keys = next;
+        keys = keys.iter().enumerate().filter_map(|(j, k)| place.get(&j).copied().or_else(|| (!into.contains_key(k)).then_some(*k))).collect();
     }
     (keys, key_of)
 }
@@ -959,6 +966,27 @@ mod packet_tests {
 mod share_tests {
     use super::{covers, share};
     use crate::TileId;
+    /// While moving, a coarse photo stands in where finer ones are still loading. It
+    /// must not take in every tile beneath it: the roads there went blurry.
+    #[test]
+    fn a_coarse_stand_in_does_not_take_in_the_tiles_beneath_it() {
+        let mut tiles: Vec<TileId> = (0..14u32).flat_map(|y| (0..10u32).map(move |x| TileId { z: 15, x: 32000 + x, y: 20800 + y })).collect();
+        tiles.push(TileId { z: 11, x: 2000, y: 1300 });
+        let (keys, of) = share(&tiles, 81);
+        assert!(keys.len() <= 81);
+        let worst = tiles.iter().map(|t| t.z - of[t].z).max().unwrap();
+        assert!(worst <= 2, "lines {worst} levels coarser than their tile");
+    }
+    #[test]
+    #[ignore] // a timing: cargo test --release share_timing -- --ignored --nocapture
+    fn share_timing() {
+        for (w, h) in [(10u32, 14u32), (13, 16)] {
+            let tiles: Vec<TileId> = (0..h).flat_map(|y| (0..w).map(move |x| TileId { z: 15, x: 32001 + x, y: 20801 + y })).collect();
+            let at = std::time::Instant::now();
+            for _ in 0..50 { std::hint::black_box(share(&tiles, 81)); }
+            println!("{} tiles: {:?} each", tiles.len(), at.elapsed() / 50);
+        }
+    }
     #[test]
     fn shares_only_when_short_and_only_the_furthest() {
         // A 10 x 8 block of zoom-14 tiles, nearest first (row-major from the top left).

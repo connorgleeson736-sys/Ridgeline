@@ -604,6 +604,22 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
     private var huntingWanted=emptyList<GpuUploadQueue.Id>()
     private val huntingGroups=HashMap<GpuUploadQueue.Id,LineGroup>()
     private val farGroups=HashMap<GpuUploadQueue.Id,LineGroup>()
+    /** DOC's lines of a data tile with shared paths once (SharedLines), worked out on a thread
+     * of its own: on this one, the roads and names of new ground waited behind it. */
+    private val farDrawn=object:LinkedHashMap<GpuUploadQueue.Id,Pair<DocWalks.Index,List<List<VectorTile.Point>>>>(16,.75f,true){override fun removeEldestEntry(e:MutableMap.MutableEntry<GpuUploadQueue.Id,Pair<DocWalks.Index,List<List<VectorTile.Point>>>>)=size>40}
+    private val farJobs=HashMap<GpuUploadQueue.Id,DocWalks.Index>()
+    private val farWorker=Executors.newSingleThreadExecutor{Thread(it,"RidgelineFarTracks").apply{isDaemon=true;priority=Thread.MIN_PRIORITY+1}}
+    /** Those of [id], or null while they are being worked out (they are published when done). */
+    private fun farLines(id:GpuUploadQueue.Id,index:DocWalks.Index):List<List<VectorTile.Point>>?{
+        farDrawn[id]?.let{if(it.first===index)return it.second}
+        if(farJobs[id]===index)return null
+        farJobs[id]=index;val b=id.bounds
+        runCatching{farWorker.execute{
+            val parts=runCatching{SharedLines.drawnOnce(index.lines){clip(it,b)}}.getOrElse{index.lines.flatMap{l->l.paths.flatMap{p->clip(p,b)}}}
+            runCatching{worker.execute{if(farJobs[id]===index){farJobs.remove(id);farDrawn[id]=index to parts;lastKey=null;schedulePublication()}}}
+        }}.onFailure{farJobs.remove(id)}
+        return null
+    }
     private var huntingRevision=0L;private var huntingFailures=0L
     private fun releaseHunting(){for((_,owned)in huntingLeases)owned.release(true);huntingLeases.clear()}
     /** The data tiles covering the visible [view] tiles: a finer view tile's parent at
@@ -886,13 +902,14 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
             farGroups.keys.retainAll(docWanted.toSet())
             val all=if(zoom>=FAR_NAMES_ZOOM)infos()else emptyMap()
             for(id in docWanted){val index=docTiles[id]?:continue
-                groups.add(farGroups.getOrPut(id){
+                if(id !in farGroups)farLines(id,index)?.let{parts->farGroups[id]=run{
                     val b=id.bounds;val lines=ArrayList<TopographyStyle.Line>()
-                    for(part in SharedLines.drawnOnce(index.lines){clip(it,b)})if(part.size>=2){
+                    for(part in parts)if(part.size>=2){
                         lines.add(TopographyStyle.Line(part,TRACK_HALO,2.6f,0f,0f,7))
                         lines.add(TopographyStyle.Line(part,TRACK_LINE,1.2f,3.6f,2.4f,8))}
                     group(id.z+192,id.x,id.y,b,lines)
-                })
+                }}
+                farGroups[id]?.let{groups.add(it)}
                 if(all.isEmpty())continue
                 val b=id.bounds
                 fun inside(p:VectorTile.Point)=p.x>=b[0]&&p.x<b[2]&&p.y>=b[1]&&p.y<b[3]
@@ -980,5 +997,5 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
     }
     private fun group(z:Int,x:Int,y:Int,clip:DoubleArray,lines:List<TopographyStyle.Line>)=LineGroup.pack(z,x,y,clip,lines)
     private fun clip(path:List<VectorTile.Point>,box:DoubleArray)=BoundaryIndex.clip(path,box)
-    override fun close(){closed=true;spriteWorker.shutdownNow();routeJobs.shutdownNow();timer?.cancel(false);publication?.cancel(false);retryWake?.cancel(false);releaseAll();worker.shutdownNow();view.onLayerProjection={_,_->}}
+    override fun close(){closed=true;spriteWorker.shutdownNow();farWorker.shutdownNow();routeJobs.shutdownNow();timer?.cancel(false);publication?.cancel(false);retryWake?.cancel(false);releaseAll();worker.shutdownNow();view.onLayerProjection={_,_->}}
 }

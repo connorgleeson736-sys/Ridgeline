@@ -9,7 +9,7 @@ fn main() {
 }
 const W: u32 = 512;
 const H: u32 = 512;
-async fn draw(pool: usize) -> (Vec<u8>, usize, usize, usize) {
+async fn draw(pool: usize, stand_in: bool) -> (Vec<u8>, usize, usize, usize) {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = wgpu::Backends::VULKAN;
     let instance = wgpu::Instance::new(descriptor);
@@ -20,8 +20,16 @@ async fn draw(pool: usize) -> (Vec<u8>, usize, usize, usize) {
     let tile = |c: u32, row: u32| TileId { z: 14, x: x0 + c, y: y0 + row };
     for c in 0..10 {
         for row in 0..8 {
+            if stand_in && (c, row) == (9, 7) {
+                continue;
+            }
             r.upload(tile(c, row), &vec![500.; 129 * 129], &[120u8, 120, 120, 255].repeat(256 * 256)).unwrap();
         }
+    }
+    // One photo still loading, its place held by a coarse one covering most of the view.
+    if stand_in {
+        r.upload(TileId { z: 11, x: 1991, y: 1300 }, &vec![500.; 129 * 129], &[120u8, 120, 120, 255].repeat(256 * 256)).unwrap();
+        r.upload(TileId { z: 11, x: 1992, y: 1300 }, &vec![500.; 129 * 129], &[120u8, 120, 120, 255].repeat(256 * 256)).unwrap();
     }
     let (a, b) = (tile(0, 0).bounds(), tile(9, 7).bounds());
     // Diagonal lines (any misplacement shows) across every tile, one dashed.
@@ -69,8 +77,17 @@ async fn draw(pool: usize) -> (Vec<u8>, usize, usize, usize) {
     (pixels, shown, missing, shared)
 }
 async fn run() {
-    let (small, shown_s, missing_s, shared) = draw(12).await;
-    let (big, shown_b, missing_b, _) = draw(64).await;
+    check(false).await;
+    check(true).await;
+}
+async fn check(stand_in: bool) {
+    println!("{}", if stand_in { "with a coarse photo standing in:" } else { "every photo loaded:" });
+    let (small, shown_s, missing_s, shared) = draw(12, stand_in).await;
+    let (big, shown_b, missing_b, _) = draw(64, stand_in).await;
+    if let Ok(path) = std::env::var("SHARE_PNG") {
+        std::fs::write(format!("{path}-{stand_in}-12.rgba"), &small).unwrap();
+        std::fs::write(format!("{path}-{stand_in}-64.rgba"), &big).unwrap();
+    }
     let green = |p: &[u8], i: usize| p[i * 4 + 1] as i32 - p[i * 4] as i32 > 40;
     let n = (W * H) as usize;
     let lit_big = (0..n).filter(|&i| green(&big, i)).count();

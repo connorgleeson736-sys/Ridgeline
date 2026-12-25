@@ -646,6 +646,30 @@ final class MapLayers {
     private var huntingWanted: [TileId] = []
     private var huntingGroups: [TileId: LineGroup] = [:]
     private var farGroups: [TileId: LineGroup] = [:]
+    /// DOC's lines of a data tile with shared paths once (SharedLines), worked out on a queue
+    /// of its own: on the worker, the roads and names of new ground waited behind it.
+    private var farDrawn: [TileId: (index: DocWalks.Index, parts: [[VectorTile.Point]])] = [:]
+    private var farJobs: [TileId: DocWalks.Index] = [:]
+    private let farQueue = DispatchQueue(label: "RazorbackFarTracks", qos: .utility)
+    /// Those of [id], or nil while they are being worked out (they are published when done).
+    private func farLines(_ id: TileId, _ index: DocWalks.Index) -> [[VectorTile.Point]]? {
+        if let d = farDrawn[id], d.index === index { return d.parts }
+        if let j = farJobs[id], j === index { return nil }
+        farJobs[id] = index
+        let b = id.bounds, lines = index.lines
+        farQueue.async { [weak self] in
+            let parts = SharedLines.drawnOnce(lines, { BoundaryIndex.clip($0, b) })
+            guard let self = self else { return }
+            self.worker.async {
+                guard !self.closed, let j = self.farJobs[id], j === index else { return }
+                self.farJobs[id] = nil
+                if self.farDrawn.count >= 40 { self.farDrawn = self.farDrawn.filter { self.docWanted.contains($0.key) } }
+                self.farDrawn[id] = (index, parts)
+                self.lastKey = nil; self.schedulePublication()
+            }
+        }
+        return nil
+    }
     private var huntingRevision: Int64 = 0, huntingFailures = 0
     private func releaseHunting() { for (_, c) in huntingLeases { c() }; huntingLeases.removeAll() }
     /// The data tiles covering the visible [view] tiles: a finer view tile's parent at
@@ -988,9 +1012,9 @@ final class MapLayers {
             for id in docWanted {
                 guard let index = docTiles.peek(id) else { continue }
                 let b = id.bounds
-                if farGroups[id] == nil {
+                if farGroups[id] == nil, let parts = farLines(id, index) {
                     var lines: [TopographyStyle.Line] = []
-                    for part in SharedLines.drawnOnce(index.lines, { BoundaryIndex.clip($0, b) }) where part.count >= 2 {
+                    for part in parts where part.count >= 2 {
                         lines.append(TopographyStyle.Line(points: part, color: R.TRACK_HALO, width: 2.6, dash: 0, gap: 0, order: 7))
                         lines.append(TopographyStyle.Line(points: part, color: R.TRACK_LINE, width: 1.2, dash: 3.6, gap: 2.4, order: 8))
                     }

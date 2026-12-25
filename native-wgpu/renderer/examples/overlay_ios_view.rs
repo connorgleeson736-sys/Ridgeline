@@ -104,6 +104,7 @@ async fn run() {
         }
     }
     let _ = first_shown;
+    println!("textures painted: {}", r.cartography_jobs());
     println!(
         "pool {pool} MiB, imagery detail {detail}, pitch {pitch}: frames with tiles missing lines {frames_missing}/{} · worst {worst} · average {:.1} · textures lost while planned {lost_events}",
         frames - 5,
