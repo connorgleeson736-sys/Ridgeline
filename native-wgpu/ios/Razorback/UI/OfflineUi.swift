@@ -236,7 +236,7 @@ final class OfflineUi: NSObject {
     private func discardDraft() {
         draftWork?.cancel(); draftWork = nil
         if !area.isEmpty() { area.replace([:]) }
-        forgetLines(); draftId = nil; unchanged = nil
+        forgetLines(); draftId = nil; unchanged = nil; brush = (prefs.object(forKey: "brush") as? Int ?? 2).coerceIn(0, 3)
         prefs.removeObject(forKey: "cells")
     }
 
@@ -1522,11 +1522,9 @@ final class OfflineUi: NSObject {
             zoomChoice = zooms.firstIndex { $0 >= meta.zoom } ?? zooms.count - 1; regionOverlays = meta.overlays
             topoTab = true
         }
-        // Painted along a track or route: opens in Line mode, its cards recolouring the line.
+        // Painted along a track or route: the line stays one a lower brush leaves alone.
         if let line = meta.line.flatMap({ PaintedArea.decode($0) })?.keys.filter({ cells[$0] != nil }), !line.isEmpty {
-            lineCells.formUnion(line); lineMode = true; erasing = false
-            var tally: [Int: Int] = [:]; for k in line { tally[cells[k]!, default: 0] += 1 }
-            lineDetail = tally.max { $0.value < $1.value }!.key
+            lineCells.formUnion(line)
         }
         startRegion(); scheduleEstimate()
         terrain.focus([Coordinate(meta.bounds.west, meta.bounds.south), Coordinate(meta.bounds.east, meta.bounds.north)], maximumZoom: 17, animate: true, glide: true)
@@ -1723,13 +1721,10 @@ final class OfflineUi: NSObject {
     private let area = PaintedArea()
     private var brush = 2
     private var erasing = false
-    /// Cells painted along tracks and routes, which the cards recolour in Line mode; a
-    /// brush stroke over one makes it the brush's, so the line keeps what was added.
+    /// Cells painted along tracks and routes, which a lower brush leaves as they are; a
+    /// brush stroke that raises one makes it the brush's.
     private var lineCells = Set<Int>()
-    private var lineMode = false
-    private var lineDetail = 1
-    private weak var lineToggle: SegmentBox?
-    private func forgetLines() { lineCells.removeAll(); lineMode = false }
+    private func forgetLines() { lineCells.removeAll() }
     /// A brush over a track's line only raises its detail: a lower (or the same) detail leaves the line as it is.
     private func protectLines() {
         area.keep = { [weak self] key, detail, current in
@@ -1737,13 +1732,13 @@ final class OfflineUi: NSObject {
             return detail <= current && self.lineCells.contains(key)
         }
     }
-    /// Paints along [points] at the line detail (or erases along it) and starts Line mode.
+    /// Paints along [points] at the brush's detail (or erases along it).
     private func addLine(_ points: [Coordinate], _ erase: Bool) {
         let keys = PaintedArea.corridorKeys(points, OfflineUi.ROUTE_HALF_WIDTH)
-        // A new line starts at Standard detail (its cards then recolour it).
-        if !erase && lineCells.isEmpty { lineDetail = 1 }
-        area.corridor(points, OfflineUi.ROUTE_HALF_WIDTH, erase ? -1 : lineDetail)
-        if erase { lineCells.subtract(keys) } else { lineCells.formUnion(keys); lineMode = true; erasing = false }
+        // Painted again in another colour, a route takes it (even a lower one).
+        lineCells.subtract(keys)
+        area.corridor(points, OfflineUi.ROUTE_HALF_WIDTH, erase ? -1 : brush)
+        if !erase { lineCells.formUnion(keys); erasing = false }
         showBrush(); areaChanged(true)
     }
     private var stored: CacheCoverage?
@@ -1763,21 +1758,42 @@ final class OfflineUi: NSObject {
         // The paint controls, and in their place while choosing one, the routes to paint along.
         let controls = NativeUi.column(); paintControls = controls
         let routesTab = NativeUi.column(); routesTab.isHidden = true; routesPane = routesTab
-        // A card per detail colour (the brush), under the maps saved.
+        // A card per detail colour (the brush).
         let cards = NativeUi.row(spacing: 6); cards.alignment = .fill; cards.distribution = .fillEqually
         swatches = PaintedArea.NAMES.indices.map { i in
             detailCard(i) { [weak self] in
                 guard let self = self else { return }
-                if self.lineMode && !self.lineCells.isEmpty {
-                    self.lineDetail = i
-                    self.area.recolor(self.lineCells.filter { self.area.detailAt($0) >= 0 }, i); self.areaChanged(true); self.showBrush()
-                } else { self.brush = i; self.erasing = false; self.prefs.set(i, forKey: "brush"); self.showBrush() }
+                self.brush = i; self.erasing = false; self.prefs.set(i, forKey: "brush"); self.showBrush()
             }
         }
         for v in swatches { cards.addArrangedSubview(v) }
-        // Line | Brush, once a track or route is painted: Line recolours the whole line.
-        // Small, and centred between the tabs above and the cards below (equal space each side).
-        let heading = NativeUi.row(spacing: 8)
+        let cardsWrap = UIView(); cardsWrap.pin(cards, top: 12, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(cardsWrap)
+        // Tools: Undo, the eraser (on or off), Clear, and painting along a route.
+        let undo = smallButton("Undo", height: 40) { [weak self] in
+            guard let self = self, self.area.undo() else { return }
+            self.lineCells = self.lineCells.filter { self.area.detailAt($0) >= 0 }; self.showBrush(); self.areaChanged(true)
+        }
+        undoButton = undo
+        let erase = smallButton("Erase", height: 40) { [weak self] in guard let self = self else { return }; self.erasing.toggle(); self.showBrush() }
+        erase.accessibilityLabel = "Eraser"; eraseChip = erase
+        let clear = smallButton("Clear", height: 40) { [weak self] in
+            guard let self = self, !self.area.isEmpty() else { return }
+            self.confirm("Clear the painted area?", "Clear", destructive: true) { self.area.clear(); self.showBrush(); self.areaChanged(true) }
+        }
+        let route = smallButton("Route…", height: 40) { [weak self] in self?.paintRoute() }
+        route.accessibilityLabel = "Paint along a route"
+        for b in [undo, erase, clear, route] { b.titleLabel?.font = NativeUi.buttonFont(13); b.contentEdgeInsets = .zero }
+        // A drawn undo arrow at icon size beside the word, both centred.
+        undo.setImage(UIImage(systemName: "arrow.uturn.backward", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)), for: .normal)
+        undo.tintColor = NativeUi.ink; undo.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: -5); undo.accessibilityLabel = "Undo"
+        let tools = NativeUi.row(spacing: 6); tools.alignment = .fill
+        tools.addArrangedSubview(undo); tools.addArrangedSubview(erase); tools.addArrangedSubview(clear); tools.addArrangedSubview(route)
+        erase.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true; clear.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true
+        // Four columns, as the detail cards above.
+        route.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true
+        let toolsWrap = UIView(); toolsWrap.pin(tools, top: 8, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(toolsWrap)
+        let name = field("Name (optional)", editing?.name ?? regionName, height: 40); nameField = name
+        // The maps saved, to the right of the name.
         let mapsRow = TapRow { [weak self] in
             guard let self = self else { return }
             let now = self.paintMaps()
@@ -1796,44 +1812,12 @@ final class OfflineUi: NSObject {
         mapsLine.addArrangedSubview(mapsTitle); mapsLine.setCustomSpacing(11, after: mapsTitle); mapsLine.addArrangedSubview(mapsValue); mapsLine.addArrangedSubview(mapsArrow)
         mapsRow.pin(mapsLine, leading: 0)
         mapsLine.centerYAnchor.constraint(equalTo: mapsRow.centerYAnchor).isActive = true
-        mapsLine.trailingAnchor.constraint(lessThanOrEqualTo: mapsRow.trailingAnchor).isActive = true
-        mapsRow.heightAnchor.constraint(equalToConstant: 34).isActive = true
-        mapsRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        heading.addArrangedSubview(mapsRow)
-        let toggle = segmented(["Line", "Brush"], { [weak self] in self?.lineMode == true ? 0 : 1 }, height: 22, size: 12) { [weak self] i in
-            guard let self = self else { return }
-            self.lineMode = i == 0; if self.lineMode { self.erasing = false }; self.showBrush()
-        }
-        toggle.widthAnchor.constraint(equalToConstant: 118).isActive = true; lineToggle = toggle
-        heading.addArrangedSubview(toggle)
-        let headingWrap = UIView(); headingWrap.pin(heading, top: -4, leading: 0, bottom: 0, trailing: 0) // no taller than the small heading that was here
-        controls.addArrangedSubview(headingWrap); controls.addArrangedSubview(cards)
-        // Tools: Undo, the eraser (on or off), Clear, and painting along a route.
-        let undo = smallButton("Undo", height: 40) { [weak self] in
-            guard let self = self, self.area.undo() else { return }
-            self.lineCells = self.lineCells.filter { self.area.detailAt($0) >= 0 }; self.showBrush(); self.areaChanged(true)
-        }
-        undoButton = undo
-        let erase = smallButton("Erase", height: 40) { [weak self] in guard let self = self else { return }; self.erasing.toggle(); if self.erasing { self.lineMode = false }; self.showBrush() }
-        erase.accessibilityLabel = "Eraser"; eraseChip = erase
-        let clear = smallButton("Clear", height: 40) { [weak self] in
-            guard let self = self, !self.area.isEmpty() else { return }
-            self.confirm("Clear the painted area?", "Clear", destructive: true) { self.area.clear(); self.showBrush(); self.areaChanged(true) }
-        }
-        let route = smallButton("Route…", height: 40) { [weak self] in self?.paintRoute() }
-        route.accessibilityLabel = "Paint along a route"
-        for b in [undo, erase, clear, route] { b.titleLabel?.font = NativeUi.buttonFont(13); b.contentEdgeInsets = .zero }
-        // A drawn undo arrow at icon size beside the word, both centred.
-        undo.setImage(UIImage(systemName: "arrow.uturn.backward", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)), for: .normal)
-        undo.tintColor = NativeUi.ink; undo.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: -5); undo.accessibilityLabel = "Undo"
-        let tools = NativeUi.row(spacing: 6); tools.alignment = .fill
-        tools.addArrangedSubview(undo); tools.addArrangedSubview(erase); tools.addArrangedSubview(clear); tools.addArrangedSubview(route)
-        erase.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true; clear.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true
-        // Four columns, as the detail cards above.
-        route.widthAnchor.constraint(equalTo: undo.widthAnchor).isActive = true
-        let toolsWrap = UIView(); toolsWrap.pin(tools, top: 6, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(toolsWrap)
-        let name = field("Name (optional)", editing?.name ?? regionName, height: 40); nameField = name
-        let nameWrap = UIView(); nameWrap.pin(name, top: 0, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(nameWrap)
+        mapsLine.trailingAnchor.constraint(equalTo: mapsRow.trailingAnchor).isActive = true
+        mapsRow.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        mapsRow.setContentHuggingPriority(.required, for: .horizontal)
+        name.setContentHuggingPriority(.defaultLow, for: .horizontal); name.setContentCompressionResistancePriority(.init(200), for: .horizontal)
+        let nameRow = NativeUi.row(spacing: 16); nameRow.addArrangedSubview(name); nameRow.addArrangedSubview(mapsRow)
+        let nameWrap = UIView(); nameWrap.pin(nameRow, top: 8, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(nameWrap)
         // The size and Download, at the bottom.
         let line = NativeUi.text("", 12.5); line.numberOfLines = 3; info = line
         onTap(line) { [weak self, weak line] in
@@ -1858,15 +1842,13 @@ final class OfflineUi: NSObject {
             let save = smallButton("Save draft", height: 46) { [weak self] in self?.saveDraft(self?.nameField?.text ?? "") }
             save.titleLabel?.font = NativeUi.buttonFont(13); extra = [(save, 96)]
         }
-        let footerWrap = UIView(); footerWrap.pin(footer(line, download, extra), top: 2, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(footerWrap)
+        let footerWrap = UIView(); footerWrap.pin(footer(line, download, extra), top: 10, leading: 0, bottom: 0, trailing: 0); controls.addArrangedSubview(footerWrap)
         pane.addArrangedSubview(controls); pane.addArrangedSubview(routesTab)
         showBrush(); updatePaintInfo(); refreshPaintMaps()
         return pane
     }
     private func showBrush() {
-        if lineCells.isEmpty { lineMode = false }
-        for (i, v) in swatches.enumerated() { styleCard(v, lineMode ? i == lineDetail : !erasing && i == brush, brush: !lineMode) }
-        lineToggle?.isHidden = lineCells.isEmpty; lineToggle?.restyle()
+        for (i, v) in swatches.enumerated() { styleCard(v, !erasing && i == brush, brush: true) }
         eraseChip?.backgroundColor = erasing ? NativeUi.ink : NativeUi.surface
         eraseChip?.setTitleColor(erasing ? NativeUi.onInk : NativeUi.ink, for: .normal)
         eraseChip?.accessibilityTraits = erasing ? [.button, .selected] : .button
@@ -1902,7 +1884,6 @@ final class OfflineUi: NSObject {
         switch phase {
         case TerrainView.PAINT_START:
             if paintHintView != nil { paintHintHide?.perform() }
-            if lineMode { lineMode = false; showBrush(); toast((erasing ? "Erasing" : "Painting \(PaintedArea.NAMES[brush])") + " over the line", long: false) }
             if strokeActive { area.end() }
             area.begin(); strokeActive = true; lastGround = nil
             cursor?.show(point, CGFloat(brushPt)); pick(x, y)
@@ -1998,7 +1979,7 @@ final class OfflineUi: NSObject {
             info?.textColor = NativeUi.orange; info?.text = "\(error)"
         }
     }
-    /// The offline page's Paint tab, painted along a track at the line detail and named after it.
+    /// The offline page's Paint tab, painted along a track at Standard detail and named after it.
     func paintTrack(_ line: [Coordinate], _ title: String) {
         if line.count < 2 { return }
         // A track's download is its own: what was painted before (a draft left on the Paint
@@ -2006,7 +1987,8 @@ final class OfflineUi: NSObject {
         endEditing()
         topoTab = false; startRegion()
         if !area.isEmpty() { area.clear(); forgetLines() }
-        addLine(line, false)
+        // A track's download starts at Standard, whatever the brush was last (kept for next time).
+        brush = 1; addLine(line, false)
         nameField?.text = title; regionName = title
         terrain.focus(line, maximumZoom: 15, animate: true)
     }
@@ -2036,7 +2018,7 @@ final class OfflineUi: NSObject {
         heading.addArrangedSubview(NativeUi.text(erasing ? "Erase along a route" : "Paint along a route", 16, bold: true))
         heading.addArrangedSubview(UIView())
         pane.addArrangedSubview(heading)
-        pane.addArrangedSubview(label(erasing ? "Eraser" : "Line detail: \(PaintedArea.NAMES[lineDetail])"))
+        pane.addArrangedSubview(label(erasing ? "Eraser" : "Detail: \(PaintedArea.NAMES[brush])"))
         let list = NativeUi.column()
         func km(_ m: Double) -> String { m >= 10_000 ? String(format: "%.0f km", m / 1000) : String(format: "%.1f km", m / 1000) }
         func row(_ name: String, _ detail: String, _ choose: @escaping () -> Void) -> (([Coordinate]) -> Void) {

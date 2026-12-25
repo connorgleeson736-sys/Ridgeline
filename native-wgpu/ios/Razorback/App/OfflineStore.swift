@@ -15,7 +15,7 @@ final class OfflineStore {
         var topo: Bool? = nil
         /// When it was saved (or its edit made), ms since 1970; nil for regions saved before dates were kept.
         var saved: Int64? = nil
-        /// The cells painted along a track or route (PaintedArea.encode), so an edit opens in Line mode.
+        /// The cells painted along a track or route (PaintedArea.encode), so an edit still knows the line.
         var line: String? = nil
         /// The saved region this one is an edit of: it takes that one's place once complete
         /// (kept so a stopped edit, resumed later, still replaces it).

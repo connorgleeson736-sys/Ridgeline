@@ -21,7 +21,7 @@ class OfflineStore(context:Context,name:String="offline-v1.sqlite"):SQLiteOpenHe
         val topo:Boolean?=null,
         /** When it was saved (or its edit made), ms since 1970; null for regions saved before dates were kept. */
         val saved:Long?=null,
-        /** The cells painted along a track or route ([PaintedArea.encode]), so an edit opens in Line mode. */
+        /** The cells painted along a track or route ([PaintedArea.encode]), so an edit still knows the line. */
         val line:String?=null,
         /** The saved region this one is an edit of: it takes that one's place once complete
          * (kept so a stopped edit, resumed later, still replaces it). */

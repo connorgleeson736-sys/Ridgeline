@@ -173,7 +173,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun discardDraft(){
         root.removeCallbacks(draftRun)
         if(!area.isEmpty())area.replace(emptyMap())
-        forgetLines();draftId=null;unchanged=null
+        forgetLines();draftId=null;unchanged=null;brush=prefs.getInt("brush",2).coerceIn(0,3)
         runCatching{draftWriter.execute{prefs.edit().remove("cells").apply()}}
     }
 
@@ -620,10 +620,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             e.rect=meta.bounds;e.zoomBefore=zoomChoice;e.labelsBefore=regionOverlays
             zoomChoice=zooms.indexOfFirst{it>=meta.zoom}.let{if(it<0)zooms.lastIndex else it};regionOverlays=meta.overlays
             topoTab=true}
-        // Painted along a track or route: opens in Line mode, its cards recolouring the line.
+        // Painted along a track or route: the line stays one a lower brush leaves alone.
         meta.line?.let{PaintedArea.decode(it)}?.keys?.filter{it in cells}?.takeIf{it.isNotEmpty()}?.let{line->
-            lineCells+=line;lineMode=true;erasing=false
-            lineDetail=line.groupingBy{cells[it]!!}.eachCount().maxByOrNull{it.value}!!.key}
+            lineCells+=line}
         startRegion();scheduleEstimate()
         terrain.focus(listOf(Coordinate(meta.bounds.west,meta.bounds.south),Coordinate(meta.bounds.east,meta.bounds.north)),17.0,animate=true,glide=true)
     }
@@ -1194,20 +1193,18 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         it.keep={key,detail->key in lineCells&&detail<=it.detailAt(key)}}
     private var brush=prefs.getInt("brush",2).coerceIn(0,3)
     private var erasing=false
-    /** Cells painted along tracks and routes, which the cards recolour in Line mode; a
-     * brush stroke over one makes it the brush's, so the line keeps what was added. */
+    /** Cells painted along tracks and routes, which a lower brush leaves as they are; a
+     * brush stroke that raises one makes it the brush's. */
     private val lineCells=HashSet<Int>()
-    private var lineMode=false
-    private var lineDetail=1
-    private var paintMapsValue:TextView?=null;private var lineToggle:LinearLayout?=null
-    private fun forgetLines(){lineCells.clear();lineMode=false}
-    /** Paints along [points] at the line detail (or erases along it) and starts Line mode. */
+    private var paintMapsValue:TextView?=null
+    private fun forgetLines(){lineCells.clear()}
+    /** Paints along [points] at the brush's detail (or erases along it). */
     private fun addLine(points:List<Coordinate>,erase:Boolean){
         val keys=PaintedArea.corridorKeys(points,ROUTE_HALF_WIDTH)
-        // A new line starts at Standard detail (its cards then recolour it).
-        if(!erase&&lineCells.isEmpty())lineDetail=1
-        area.corridor(points,ROUTE_HALF_WIDTH,if(erase)-1 else lineDetail)
-        if(erase)lineCells-=keys else{lineCells+=keys;lineMode=true;erasing=false}
+        // Painted again in another colour, a route takes it (even a lower one).
+        lineCells-=keys
+        area.corridor(points,ROUTE_HALF_WIDTH,if(erase)-1 else brush)
+        if(!erase){lineCells+=keys;erasing=false}
         showBrush();areaChanged(true)
     }
     private var stored:CacheCoverage?=null
@@ -1223,42 +1220,35 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // The paint controls, and in their place while choosing one, the routes to paint along.
         val controls=NativeUi.column(activity);paintControls=controls
         val routesTab=NativeUi.column(activity).apply{visibility=View.GONE};routesPane=routesTab
-        // The maps saved, over a card per detail colour (the brush).
-        // Line | Brush, once a track or route is painted: Line recolours the whole line.
-        val heading=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
+        // A card per detail colour (the brush).
+        val cards=LinearLayout(activity).apply{isBaselineAligned=false}
+        swatches=PaintedArea.NAMES.indices.map{i->detailCard(i).also{v->v.setOnClickListener{
+            brush=i;erasing=false;prefs.edit().putInt("brush",i).apply();showBrush()}}}
+        for((i,v)in swatches.withIndex())cards.addView(v,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(6)})
+        controls.addView(cards,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+        // Tools: Undo, the eraser (on or off), and painting along a route.
+        val undo=NativeUi.button(activity,"Undo"){if(area.undo()){lineCells.removeAll{area.detailAt(it)<0};showBrush();areaChanged(true)}};undoButton=undo
+        // A drawn undo arrow at icon size, centred on the word without changing its line.
+        undo.text=android.text.SpannableString("\u200b  Undo").apply{setSpan(CentredIconSpan(LineIcon(activity,NativeUi.ink,LineIcon.UNDO,18f)),0,1,0)}
+        val erase=NativeUi.button(activity,"Erase"){erasing=!erasing;showBrush()}.apply{contentDescription="Eraser"};eraseChip=erase
+        val clear=NativeUi.button(activity,"Clear"){if(!area.isEmpty())Popups.confirm(activity,"Clear the painted area?","Clear",danger=true){area.clear();showBrush();areaChanged(true)}}
+        val route=NativeUi.button(activity,"Route…"){paintRoute()}.apply{contentDescription="Paint along a route"}
+        // Four columns, as the detail cards above.
+        controls.addView(LinearLayout(activity).apply{
+            for((i,v)in listOf(undo,erase,clear,route).withIndex())addView(v.apply{minimumHeight=0;minHeight=0;textSize=13f;setPadding(0,0,0,0)},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})},
+            LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setTextColor(NativeUi.ink);setHintTextColor(NativeUi.muted);setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60))};paintName=name
+        // The maps saved, to the right of the name.
         val value=NativeUi.text(activity,"",14f).apply{setTextColor(NativeUi.muted);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END};paintMapsValue=value
-        heading.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="Maps to download"
+        val mapsRow=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;baselineAlignedChildIndex=0;setPadding(0,dp(11),0,dp(11));isClickable=true;background=NativeUi.pressable(activity,null);contentDescription="Maps to download"
             addView(NativeUi.text(activity,"Maps",14.5f).apply{maxLines=1})
             addView(value,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(11)})
             addView(NativeUi.text(activity,"›",18f).apply{setTextColor(NativeUi.hint);includeFontPadding=false},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(6)})
             setOnClickListener{val now=paintMaps()
                 Popups.tick(activity,"Maps to download",PaintMaps.ALL.map(::regionMapName),listOf("Photos of the ground, with 3D and labels","The Topo50 map, smallest to save"),BooleanArray(PaintMaps.ALL.size){PaintMaps.ALL[it] in now}){on->
                     val chosen=PaintMaps.ALL.filterIndexed{i,_->on[i]};if(chosen.isNotEmpty())pickPaintMaps(chosen)}}
-        },LinearLayout.LayoutParams(0,-1,1f))
-        val toggle=segmented(listOf("Line","Brush"),{if(lineMode)0 else 1},height=22,size=12f){i->lineMode=i==0;if(lineMode)erasing=false;showBrush()}
-        lineToggle=toggle;heading.addView(toggle,LinearLayout.LayoutParams(dp(118),-2))
-        // As much room as the small heading that was here: the bar covers no more of the map.
-        controls.addView(heading,LinearLayout.LayoutParams(-1,dp(35)).apply{topMargin=-dp(3)})
-        val cards=LinearLayout(activity).apply{isBaselineAligned=false}
-        swatches=PaintedArea.NAMES.indices.map{i->detailCard(i).also{v->v.setOnClickListener{
-            if(lineMode&&lineCells.isNotEmpty()){lineDetail=i
-                area.recolor(lineCells.filter{area.detailAt(it)>=0},i);areaChanged(true);showBrush()}
-            else{brush=i;erasing=false;prefs.edit().putInt("brush",i).apply();showBrush()}}}}
-        for((i,v)in swatches.withIndex())cards.addView(v,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(6)})
-        controls.addView(cards)
-        // Tools: Undo, the eraser (on or off), and painting along a route.
-        val undo=NativeUi.button(activity,"Undo"){if(area.undo()){lineCells.removeAll{area.detailAt(it)<0};showBrush();areaChanged(true)}};undoButton=undo
-        // A drawn undo arrow at icon size, centred on the word without changing its line.
-        undo.text=android.text.SpannableString("\u200b  Undo").apply{setSpan(CentredIconSpan(LineIcon(activity,NativeUi.ink,LineIcon.UNDO,18f)),0,1,0)}
-        val erase=NativeUi.button(activity,"Erase"){erasing=!erasing;if(erasing)lineMode=false;showBrush()}.apply{contentDescription="Eraser"};eraseChip=erase
-        val clear=NativeUi.button(activity,"Clear"){if(!area.isEmpty())Popups.confirm(activity,"Clear the painted area?","Clear",danger=true){area.clear();showBrush();areaChanged(true)}}
-        val route=NativeUi.button(activity,"Route…"){paintRoute()}.apply{contentDescription="Paint along a route"}
-        // Four columns, as the detail cards above.
-        controls.addView(LinearLayout(activity).apply{
-            for((i,v)in listOf(undo,erase,clear,route).withIndex())addView(v.apply{minimumHeight=0;minHeight=0;textSize=13f;setPadding(0,0,0,0)},LinearLayout.LayoutParams(0,dp(40),1f).apply{if(i>0)marginStart=dp(6)})},
-            LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
-        val name=EditText(activity).apply{setSingleLine();hint="Name (optional)";setTextColor(NativeUi.ink);setHintTextColor(NativeUi.muted);setText(editing?.name?:regionName);textSize=14f;filters=arrayOf(android.text.InputFilter.LengthFilter(60));setPadding(paddingLeft,(paddingTop-dp(5)).coerceAtLeast(0),paddingRight,paddingBottom)};paintName=name
-        controls.addView(name,LinearLayout.LayoutParams(-1,-2))
+        }
+        controls.addView(LinearLayout(activity).apply{addView(name,LinearLayout.LayoutParams(0,-2,1f));addView(mapsRow,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(16)})},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
         // The size and Download, at the bottom.
         val line=NativeUi.text(activity,"",12.5f).apply{maxLines=3};info=line
         line.setOnClickListener{val maps=paintMaps();val base=paintBase(maps)
@@ -1268,16 +1258,14 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // Save draft beside Download: what is painted kept to finish later (not while a saved
         // region is being edited: Save changes is its save).
         val extra=if(editing!=null)emptyArray() else arrayOf<Pair<View,Int>>(NativeUi.button(activity,"Save draft"){saveDraft(name.text.toString())}.apply{textSize=13f;minimumHeight=0;minHeight=0;setPadding(0,0,0,0);contentDescription="Save draft"} to 96)
-        controls.addView(footer(line,download,*extra),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+        controls.addView(footer(line,download,*extra),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         pane.addView(controls);pane.addView(routesTab)
         showBrush();updatePaintInfo();refreshPaintMaps()
         return pane
     }
     private var paintDownload:Button?=null
     private fun showBrush(){
-        if(lineCells.isEmpty())lineMode=false
-        for((i,v)in swatches.withIndex())styleCard(v,if(lineMode)i==lineDetail else !erasing&&i==brush,brush=!lineMode)
-        lineToggle?.let{it.visibility=if(lineCells.isEmpty())View.GONE else View.VISIBLE;(it.tag as? Runnable)?.run()}
+        for((i,v)in swatches.withIndex())styleCard(v,!erasing&&i==brush,brush=true)
         eraseChip?.apply{setTextColor(if(erasing)NativeUi.onInk else NativeUi.ink);background=NativeUi.pressable(activity,NativeUi.background(activity,if(erasing)NativeUi.ink else NativeUi.surface,7,true))}
         cursor?.color=if(erasing)android.graphics.Color.WHITE else PaintedArea.COLORS[brush]
     }
@@ -1303,7 +1291,6 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun paintTouch(phase:Int,x:Float,y:Float){
         when(phase){
             TerrainView.PAINT_START->{if(paintHintView!=null)hidePaintHint.run()
-                if(lineMode){lineMode=false;showBrush();Popups.toast(activity,(if(erasing)"Erasing" else "Painting ${PaintedArea.NAMES[brush]}")+" over the line",false)}
                 if(strokeActive){area.end();strokeActive=false};stroke++;area.begin();strokeActive=true;pending=0;closing=null;lastGround=null
                 strokeStart=android.os.SystemClock.uptimeMillis();strokeTravel=0f;lastX=x;lastY=y;pick(x,y);cursor?.show(x,y-terrain.topExtra,brushDp*activity.resources.displayMetrics.density)}
             TerrainView.PAINT_MOVE->{strokeTravel+=hypot(x-lastX,y-lastY);lastX=x;lastY=y;cursor?.show(x,y-terrain.topExtra,brushDp*activity.resources.displayMetrics.density)
@@ -1398,7 +1385,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         endEditing()
         topoTab=false;startRegion()
         if(!area.isEmpty()){area.clear();forgetLines()}
-        addLine(line,false)
+        // A track's download starts at Standard, whatever the brush was last (kept for next time).
+        brush=1;addLine(line,false)
         paintName?.setText(title);regionName=title
         terrain.focus(line,15.0,animate=true)
     }
@@ -1422,7 +1410,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         heading.addView(NativeUi.backLabel(activity,""){back()}.apply{contentDescription="Back to Paint";setPadding(dp(2),0,dp(6),0)},LinearLayout.LayoutParams(-2,dp(40)))
         heading.addView(NativeUi.text(activity,if(erasing)"Erase along a route" else "Paint along a route",16f).apply{setTypeface(null,android.graphics.Typeface.BOLD)},LinearLayout.LayoutParams(0,-2,1f))
         pane.addView(heading)
-        pane.addView(label(if(erasing)"Eraser" else "Line detail: ${PaintedArea.NAMES[lineDetail]}"))
+        pane.addView(label(if(erasing)"Eraser" else "Detail: ${PaintedArea.NAMES[brush]}"))
         val list=NativeUi.column(activity)
         fun row(name:String,detail:String,points:List<Coordinate>?,choose:()->Unit){
             val r=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(6),0,dp(6));isClickable=true;isFocusable=true;background=NativeUi.pressable(activity,null);setOnClickListener{choose()};contentDescription="Paint along $name"}

@@ -365,8 +365,8 @@ final class ScreenshotTests: XCTestCase {
         app.buttons["Paint along a route"].tap(); sleep(3)
         let along = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label != %@", "Paint along ", "Paint along a route")).firstMatch
         if along.waitForExistence(timeout: 3) {
-            along.tap(); sleep(8); keep("72-paint-line", app)
-            let brush = app.buttons["Brush"]; if brush.exists { brush.tap(); sleep(1); keep("73-paint-line-brush", app) }
+            along.tap(); sleep(8); keep("72-paint-route", app)
+            XCTAssertFalse(app.buttons["Brush"].exists)
         }
         app.buttons["Close offline maps"].tap(); sleep(2)
         app.buttons["Discard"].firstMatch.tap(); sleep(8); keep("74-paint-closed", app)

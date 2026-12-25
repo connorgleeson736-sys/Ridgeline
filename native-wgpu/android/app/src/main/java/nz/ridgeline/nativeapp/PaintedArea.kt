@@ -77,8 +77,6 @@ internal class PaintedArea {
     }
     /** Cells the open stroke has changed so far. */
     fun openKeys():Set<Int> = open?.keys?.toSet()?:emptySet()
-    /** Sets the painted cells among [keys] to [detail], as one stroke. */
-    fun recolor(keys:Collection<Int>,detail:Int){begin();for(k in keys)if(cells.containsKey(k))set(k,detail);end()}
     fun clear(){if(cells.isEmpty())return;begin();for(k in cells.keys.toList())set(k,-1);end()}
     fun replace(values:Map<Int,Int>){cells.clear();cells.putAll(values);strokes.clear();open=null;revision++}
 
