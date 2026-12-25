@@ -38,7 +38,7 @@ gripdown(){ local p x y; unstick; p=$(find starts "$1"); [ -z "$p" ] && { echo "
 type_text(){ adb shell input text "$(printf %s "$1" | sed 's/ /%s/g')"; }
 
 # Only some groups of screens (faster previews): SCREENS="drafts route" (first, route, offline,
-# drafts, hut, weather, field, paint, tips, paywall, dark), or "[screens: drafts route]" in the commit message. All by default.
+# drafts, hut, weather, field, paint, far, tips, paywall, dark), or "[screens: drafts route]" in the commit message. All by default.
 [ -z "${SCREENS:-}" ] && SCREENS=$(printf %s "${COMMIT_MESSAGE:-}" | grep -o '\[screens: [a-z ]*\]' | head -1 | sed 's/^\[screens: //;s/\]$//')
 want(){ [ -z "${SCREENS:-}" ] || [[ " $SCREENS " == *" $1 "* ]]; }
 [ -n "${SCREENS:-}" ] && echo "Screens: $SCREENS"
@@ -294,6 +294,13 @@ if open_offline; then
   tapon starts "Maps to download" && { sleep 2; shot 46c-paint-maps-list; tapon eq "LINZ aerial"; sleep 1; tapon eq "Done"; sleep 15; shot 46d-paint-topo-only; }
   if tapon eq "Paint along a route"; then sleep 3; tapon along "Paint along " && { sleep 12; shot 46e-paint-route; tapon starts "Maximum"; sleep 2; shot 46f-paint-route-maximum; }; fi
   adb shell input keyevent 4; sleep 2; tapon eq "Discard"; sleep 12; shot 46g-paint-closed
+fi
+fi
+if want far; then
+# DOC's walks from further out (zoom 9 to 12), where several share a path: a long circuit, fitted, its bar closed.
+tapon ends "open planner"; sleep 2
+if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Travers-Sabine Circuit"; sleep 8; adb shell input keyevent 111; sleep 1
+  tapon starts "Travers-Sabine Circuit" && { sleep 20; shot 60-far-walk; tapon eq "Close track summary"; sleep 12; shot 61-far-tracks; }
 fi
 fi
 if want tips; then
