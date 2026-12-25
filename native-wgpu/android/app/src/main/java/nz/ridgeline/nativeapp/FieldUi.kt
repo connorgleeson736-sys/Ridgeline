@@ -190,7 +190,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private val ruler=ArrayList<Coordinate>()
     private var rulerHeights:Pair<Double,Double>?=null
     // ---- Recording ----
-    private val tick=object:Runnable{override fun run(){Recorder.settle();warnSaver();if(mode==Mode.RECORD)fillRecording();updateRecordButton();if(Recorder.state!=Recorder.State.IDLE)main.postDelayed(this,1000)}}
+    private val tick=object:Runnable{override fun run(){Recorder.settle();warnSaver();drawRecording();if(mode==Mode.RECORD)fillRecording();updateRecordButton();if(Recorder.state!=Recorder.State.IDLE)main.postDelayed(this,1000)}}
     private var recordingLineAt=0L
     private val recordedLine=RecordedLine()
     /** The fixes on the map now, and whether the app is in front (behind another app or with the
@@ -664,6 +664,10 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         updateRecordButton()
         main.removeCallbacks(tick);if(!front)return;if(Recorder.state!=Recorder.State.IDLE)main.post(tick)
         if(mode==Mode.RECORD)fillRecording()
+        drawRecording()
+    }
+    /** The line and dot, at most every 2 s; the tick catches up when several fixes came at once. */
+    private fun drawRecording(){
         val now=android.os.SystemClock.uptimeMillis()
         val count=if(Recorder.state==Recorder.State.IDLE)0 else Recorder.fixes.size
         if(count!=recordingDrawn&&(now-recordingLineAt>=2000||count==0)){recordingLineAt=now;recordingDrawn=count;overlays();rebuildPins()}

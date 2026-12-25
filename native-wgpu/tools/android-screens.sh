@@ -266,7 +266,7 @@ if tapon eq "Record a GPS track"; then sleep 3
   if tapon eq "Waypoint"; then sleep 2; tapon eq "Save" && sleep 2; shot 38d-after-waypoint; fi
   { tapon eq "Stop & save" || adb shell input tap $(at 88 96); } && { sleep 2; shot 39-recording-save; tapon eq "Save" && { sleep 6; shot 39b-recording-saved; }; }
   # The saved recording's sheet, pulled up: its graph, times and heights as recorded; a touch on it.
-  { tapon starts "Resize route panel" || adb shell input swipe $(at 50 84) $(at 50 40) 500; } && { sleep 4; shot 39c-saved-graph
+  { tapon contains "Resize route panel" || adb shell input swipe $(at 50 84) $(at 50 40) 500; } && { sleep 4; shot 39c-saved-graph
     read x1 y1 x2 y2 <<<"$(find starts "Route elevation profile" box)"
     [ -n "${x2:-}" ] && { adb shell input tap $(( x1 + (x2-x1)*6/10 )) $(( (y1+y2)/2 )); sleep 2; shot 39d-saved-graph-touched; }; }
   adb shell pidof "$PKG" >/dev/null && echo "running after saving a recording" || { echo "::error::the app closed after saving a recording"; echo "The app closed after saving a recording" >> "$OUT/../failed.txt"; }

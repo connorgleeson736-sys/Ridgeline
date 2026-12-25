@@ -303,8 +303,11 @@ final class ScreenshotTests: XCTestCase {
             return false
         }
         func stand(_ i: Int) {
-            let t = Double(i), at = CLLocationCoordinate2D(latitude: -43.72 - t * 0.00035 + 0.0004 * cos(t / 3), longitude: 170.10 + t * 0.00055 + 0.0006 * sin(t / 2.5))
-            XCUIDevice.shared.location = XCUILocation(location: CLLocation(coordinate: at, altitude: 900 + 90 * sin(t / 7) + t * 5, horizontalAccuracy: 5, verticalAccuracy: 4, timestamp: Date()))
+            let t = Double(i)
+            let latitude: Double = -43.72 - t * 0.00035 + 0.0004 * cos(t / 3), longitude: Double = 170.10 + t * 0.00055 + 0.0006 * sin(t / 2.5)
+            let height: Double = 900 + 90 * sin(t / 7) + t * 5
+            let at = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+            XCUIDevice.shared.location = XCUILocation(location: CLLocation(coordinate: at, altitude: height, horizontalAccuracy: 5, verticalAccuracy: 4, timestamp: Date()))
         }
         stand(0)
         app.launch()
@@ -334,7 +337,7 @@ final class ScreenshotTests: XCTestCase {
         app.buttons["Stop & save"].tap(); sleep(2)
         app.buttons["Save"].firstMatch.tap(); sleep(6)
         keep("65-recording-saved", app)
-        let grip = element(app, "BEGINSWITH", "Resize route panel")
+        let grip = element(app, "CONTAINS", "Resize route panel")
         if grip.waitForExistence(timeout: 3) { grip.tap() }
         sleep(4)
         keep("66-saved-graph", app)

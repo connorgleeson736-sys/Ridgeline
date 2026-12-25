@@ -725,6 +725,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
                     guard let self = self else { return }
                     self.recorder.settle()
                     if !self.inSight { return }
+                    self.drawRecording()
                     if self.mode == .record { self.fillRecording() }
                     self.updateRecordLabel()
                 }
@@ -732,6 +733,10 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
             }
         } else { tick?.invalidate(); tick = nil }
         if mode == .record { fillRecording() }
+        drawRecording()
+    }
+    /// The line and dot, at most every 2 s; the tick catches up when several fixes came at once.
+    private func drawRecording() {
         let now = CACurrentMediaTime()
         let count = recorder.state == .IDLE ? 0 : recorder.fixes.count
         if count != recordingDrawn && (now - recordingLineAt >= 2 || count == 0) { recordingLineAt = now; recordingDrawn = count; overlays(); rebuildPins() }

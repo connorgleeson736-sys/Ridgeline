@@ -66,7 +66,11 @@ final class RecordingTests: XCTestCase {
     }
     func testHeightsAreEvenedOutButASlopeStaysOne() {
         // 2 m a fix, climbing 1 in 5, the GPS a metre out either way.
-        let fixes = (0...200).map { i in TrackFix(point: Coordinate(170.1, -43.7 + Double(i) * 0.000018), altitude: 500 + Double(i) * 0.4 + (i % 2 == 0 ? 1 : -1), time: Int64(1000 * i), accuracy: 5) }
+        let fixes: [TrackFix] = (0...200).map { (i: Int) -> TrackFix in
+            let latitude: Double = -43.7 + Double(i) * 0.000018, wander: Double = i % 2 == 0 ? 1 : -1
+            let height: Double = 500 + Double(i) * 0.4 + wander
+            return TrackFix(point: Coordinate(170.1, latitude), altitude: height, time: Int64(1000 * i), accuracy: 5, gap: false)
+        }
         let p = TrackLog.profile(fixes)
         XCTAssertEqual(501, p.first!.height!, accuracy: 0.01)
         for i in 20...180 { XCTAssertEqual(500 + Double(i) * 0.4, p[i].height!, accuracy: 0.2) }
