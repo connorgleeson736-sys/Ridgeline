@@ -300,8 +300,15 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             DispatchQueue.main.async { guard let self = self, !self.closed, self.controller.state.id == id else { return }; self.log = read; self.showLog() }
         }
     }
+    /// Its elevation as recorded, while the line is as recorded: shown in place of the map's heights.
+    private var recorded: [NativeGeo.ProfilePoint]?
     private func showLog() {
-        let l = log.flatMap { $0.matches(controller.state.points) ? $0 : nil }
+        let points = controller.state.points
+        // The times stay with the route when its line is edited; the recorded graph needs the line walked.
+        let l = log
+        recorded = l.flatMap { $0.matches(points) ? $0.profile(NativeGeo.length(points)) : nil }
+        chart.note = recorded != nil ? l?.dates() ?? "" : ""
+        if recorded != nil && profilePoints == points && points.count >= 2 { loader.cancelProfile(); showRecorded(points) }
         if let l = l {
             let values: [String?] = [TrackLog.time(l.elapsed), TrackLog.time(l.moving), l.speed.map { FieldGeo.speed($0) }, l.speed.map { TrackLog.pace($0) }]
             for (s, v) in zip(timing, values) { s.value(v) }
@@ -311,14 +318,30 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             if !sheet.expanded() { DispatchQueue.main.async { [weak self] in self?.sheet.content.layoutIfNeeded(); self?.sheet.refresh() } }
         }
     }
+    private func showRecorded(_ points: [Coordinate]) {
+        guard let values = recorded, let l = log else { return }
+        chart.data(values); chart.pins = nearWaypoints(points)
+        stats[1].value(TrackSheet.metres(l.ascent)); stats[2].value(TrackSheet.metres(l.descent)); stats[3].value(l.highest.map(TrackSheet.metres))
+        chart.refreshInspection(); markHuts(points, values)
+    }
+    /// Huts on the route (at its ends, or passed on the way): marked on the profile.
+    private func markHuts(_ points: [Coordinate], _ values: [NativeGeo.ProfilePoint]) {
+        files.async { [weak self] in
+            guard let self = self else { return }
+            let search = self.placeSearch ?? PlaceSearch.get(self.loader.assets)
+            let huts = search.map { s in RouteHuts.along(values, { s.within($0) }) } ?? []
+            DispatchQueue.main.async { if !self.closed && self.profilePoints == points { self.placeSearch = search; self.chart.markers = huts } }
+        }
+    }
     private func focusBounds() -> RouteProfile.Bounds? {
         RouteProfile.focusBounds(terrain.pose, Int(terrain.bounds.width.rounded()), Int(terrain.bounds.height.rounded()))
     }
     private func requestProfile(_ points: [Coordinate], _ detail: Bool, _ previewFirst: Bool) {
         let focus = detail ? focusBounds() : nil
         profileDetail = detail; profileFocus = focus?.stamp() ?? "overview"
+        if recorded != nil { showRecorded(points); return }
         loader.profile(points, detail, focus, previewFirst) { [weak self] values, _ in
-            guard let self = self, !self.closed, self.profilePoints == points else { return }
+            guard let self = self, !self.closed, self.profilePoints == points, self.recorded == nil else { return }
             self.chart.data(values); self.chart.pins = self.nearWaypoints(points)
             let totals = NativeGeo.totals(values.map { $0.height })
             let measured = values.filter { $0.height != nil }.count >= 2
@@ -327,12 +350,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             self.stats[3].value(totals.high.map(TrackSheet.metres))
             if !measured { self.chart.message = "Elevation unavailable" }
             self.chart.refreshInspection()
-            // Huts on the route (at its ends, or passed on the way): marked on the profile.
-            self.files.async {
-                let search = self.placeSearch ?? PlaceSearch.get(self.loader.assets)
-                let huts = search.map { s in RouteHuts.along(values, { s.within($0) }) } ?? []
-                DispatchQueue.main.async { if !self.closed && self.profilePoints == points { self.placeSearch = search; self.chart.markers = huts } }
-            }
+            self.markHuts(points, values)
         }
     }
     private var settleWork: DispatchWorkItem?

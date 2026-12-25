@@ -108,8 +108,15 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         log=null;showLog();if(id==null)return
         files.execute{val read=TrackLog.read(activity,id);main.post{if(!closed&&controller.state.id==id){log=read;showLog()}}}
     }
+    /** Its elevation as recorded, while the line is as recorded: shown in place of the map's heights. */
+    private var recorded:List<NativeGeo.ProfilePoint>?=null
     private fun showLog(){
-        val l=log?.takeIf{it.matches(controller.state.points)};val v=if(l==null)View.GONE else View.VISIBLE
+        val points=controller.state.points
+        // The times stay with the route when its line is edited; the recorded graph needs the line walked.
+        val l=log;recorded=l?.takeIf{it.matches(points)}?.profile(NativeGeo.length(points))
+        chart.note=if(recorded!=null)l!!.dates() else ""
+        if(recorded!=null&&profilePoints==points&&points.size>=2){loader.cancelProfile();showRecorded(points)}
+        val v=if(l==null)View.GONE else View.VISIBLE
         if(l!=null)for((view,pair) in timing.zip(listOf("Total time" to TrackLog.time(l.elapsed),"Moving time" to TrackLog.time(l.moving),"Avg speed" to (l.speed?.let(FieldGeo::speed)?:"—"),"Avg pace" to (l.speed?.let(TrackLog::pace)?:"—"))))show(view,"${pair.first}\n${pair.second}")
         if(timingRow.visibility!=v){timingRow.visibility=v;if(!sheet.expanded())main.post{sheet.refresh()}}
     }
@@ -356,22 +363,30 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             if(drawer!=null)renderDrawer()
         }
     }
+    private fun showRecorded(points:List<Coordinate>){
+        val values=recorded?:return;val l=log?:return
+        profileValues=values;chart.data(values);chart.pins=nearWaypoints(points)
+        stats[1].text="Ascent\n"+metres(l.ascent);stats[2].text="Descent\n"+metres(l.descent);stats[3].text="Highest\n${l.highest?.let(::metres)?:"—"}"
+        chart.refreshInspection();markHuts(points,values)
+    }
+    private fun markHuts(points:List<Coordinate>,values:List<NativeGeo.ProfilePoint>)=files.execute{
+        val search=placeSearch?:PlaceSearch.get(activity.assets)?.also{placeSearch=it}
+        val huts=search?.let{s->RouteHuts.along(values,s::within)}.orEmpty()
+        main.post{if(!closed&&profilePoints==points)chart.markers=huts}
+    }
     private fun focusBounds()=RouteProfile.focusBounds(terrain.cameraPose,(terrain.width/terrain.pixelScale).roundToInt(),(terrain.height/terrain.pixelScale).roundToInt())
     private fun requestProfile(points:List<Coordinate>,detail:Boolean,previewFirst:Boolean){
         val focus=if(detail)focusBounds()else null
         profileDetail=detail;profileFocus=focus?.stamp()?:"overview"
+        if(recorded!=null){showRecorded(points);return}
         loader.profile(points,detail,focus,previewFirst){values,_->
-            if(closed||profilePoints!=points)return@profile
+            if(closed||profilePoints!=points||recorded!=null)return@profile
             profileValues=values;chart.data(values);chart.pins=nearWaypoints(points);val totals=NativeGeo.totals(values.map{it.height})
             val measured=values.count{it.height!=null}>=2
             stats[1].text="Ascent\n"+if(measured&&totals.complete)metres(totals.ascent)else"—";stats[2].text="Descent\n"+if(measured&&totals.complete)metres(totals.descent)else"—";stats[3].text="Highest\n${totals.high?.let(::metres)?:"—"}"
             if(values.count{it.height!=null}<2)chart.message="Elevation unavailable";chart.refreshInspection()
             // Huts on the route (at its start or end, or passed on the way): marked on the profile.
-            files.execute{
-                val search=placeSearch?:PlaceSearch.get(activity.assets)?.also{placeSearch=it}
-                val huts=search?.let{s->RouteHuts.along(values,s::within)}.orEmpty()
-                main.post{if(!closed&&profilePoints==points)chart.markers=huts}
-            }
+            markHuts(points,values)
         }
     }
     /** Camera moved: once it settles, refine the in-view part of the route at
@@ -381,7 +396,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         if(closed)return
         if(terrain.gestureInProgress){main.postDelayed(settle,400);return}
         val state=controller.state
-        if(state.drawing||state.dragging||state.points.size<2||state.points!=profilePoints||!profileDetail)return
+        if(state.drawing||state.dragging||state.points.size<2||state.points!=profilePoints||!profileDetail||recorded!=null)return
         val stamp=focusBounds()?.stamp()?:"overview"
         if(stamp!=profileFocus)requestProfile(state.points,true,false)
     }

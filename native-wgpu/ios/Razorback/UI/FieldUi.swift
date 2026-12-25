@@ -148,9 +148,12 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     private func lowerShift() -> CGFloat { max(0, panel.bounds.height - peek()) }
     @objc private func tapGrip() {
         if closing || panel.isHidden { return }
+        if graphOpen { graphOpen = false; slideGraph(); return }
         lowered = !lowered && lowerShift() > 1; SheetMotion.stripHeader(stripViews(), hidden: lowered); slideBar(lowered ? lowerShift() : 0)
     }
-    private var dragStart: CGFloat = 0
+    private var dragStart: CGFloat = 0, dragBase: CGFloat = 0
+    /// The stop a drag began at: 0 lowered, 1 open, 2 with the recording's graph.
+    private var level: Int { lowered ? 0 : graphOpen ? 2 : 1 }
     private let follower = SlideFollower()
     private func closeTapped() { let back = afterTrack ?? detour; hide(); back?() }
     private func drawnShift() -> CGFloat { (panel.layer.presentation() ?? panel.layer).affineTransform().ty }
@@ -169,20 +172,68 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         switch g.state {
         case .began:
             let drawn = drawnShift(); follower.stop(); panel.layer.removeAllAnimations()
-            panel.transform = CGAffineTransform(translationX: 0, y: drawn); dragStart = drawn
+            panel.transform = CGAffineTransform(translationX: 0, y: drawn); dragStart = graphHeight.constant - drawn; dragBase = panel.bounds.height - graphHeight.constant
         case .changed:
-            let ty = (dragStart + g.translation(in: root).y).coerceIn(0, lowerShift())
-            panel.transform = CGAffineTransform(translationX: 0, y: ty); reportCover(ty)
+            // Down lowers the bar; a recording's goes on up, into its elevation graph.
+            let at = (dragStart - g.translation(in: root).y).coerceIn(-max(0, dragBase - peek()), graphFull)
+            panel.transform = CGAffineTransform(translationX: 0, y: max(0, -at)); showGraph(max(0, at)); reportCover(max(0, -at))
         case .ended, .cancelled, .failed:
-            if g.state != .ended { slideBar(lowered ? lowerShift() : 0); return }
-            let h = panel.bounds.height
-            let i = SheetMotion.release([peek(), h], shown: h - panel.transform.ty, speed: -g.velocity(in: root).y,
-                                        moved: -g.translation(in: root).y, level: lowered ? 0 : 1, closable: false)
-            lowered = i == 0 && lowerShift() > 1
+            let down = max(0, dragBase - peek())
+            if g.state == .ended {
+                let i = SheetMotion.release([peek(), dragBase] + (graphFull > 0 ? [dragBase + graphFull] : []), shown: dragBase + graphHeight.constant - panel.transform.ty,
+                                            speed: -g.velocity(in: root).y, moved: -g.translation(in: root).y, level: level, closable: false)
+                lowered = i == 0 && down > 1; graphOpen = i == 2
+            }
             SheetMotion.stripHeader(stripViews(), hidden: lowered)
-            slideBar(lowered ? lowerShift() : 0)
+            slideGraph(); slideBar(lowered ? down : 0)
         default: break
         }
+    }
+    // ---- The walk's elevation so far: the recording bar pulled up ----
+    private static let GRAPH: CGFloat = 190
+    private lazy var graphView: ElevationProfileView = {
+        let v = ElevationProfileView(); v.message = "Your elevation graph starts as you move"
+        v.onInspect = { [weak self] p, _ in if self?.graphView.rangeEnds() == nil { self?.terrain.inspect(p.point) } }
+        v.onLeave = { [weak self] in self?.terrain.inspect(nil); self?.terrain.rangeMarkers([]) }
+        v.onRange = { [weak self] _ in
+            guard let self = self else { return }
+            if let ends = self.graphView.rangeEnds() { self.terrain.inspect(nil); self.terrain.rangeMarkers([ends.0, ends.1]) } else { self.terrain.rangeMarkers([]) }
+        }
+        return v
+    }()
+    /// Holds it at its full height, showing as much as the bar is pulled up.
+    private lazy var graphBox: UIView = {
+        let v = UIView(); v.clipsToBounds = true; v.isHidden = true
+        v.pin(graphView, top: 0, leading: 0, trailing: 0, height: FieldUi.GRAPH - 10); return v
+    }()
+    private lazy var graphHeight: NSLayoutConstraint = { let c = graphBox.heightAnchor.constraint(equalToConstant: 0); c.isActive = true; return c }()
+    private var graphOpen = false, graphCount = 0, graphOf: Int64 = 0, graphAt = 0.0
+    private var graphFull: CGFloat { mode == .record ? FieldUi.GRAPH : 0 }
+    private func showGraph(_ h: CGFloat) {
+        if h == graphHeight.constant { return }
+        if graphHeight.constant == 0 { feedGraph(now: true) }
+        if h == 0 { graphView.clearInspection() }
+        graphBox.isHidden = h == 0; graphHeight.constant = h
+    }
+    private func slideGraph() {
+        let h = graphOpen ? graphFull : 0
+        if h == graphHeight.constant { return }
+        if h > 0 { showGraph(max(1, graphHeight.constant)); root.layoutIfNeeded() }
+        SheetMotion.animate(SheetMotion.slideTime, { self.graphHeight.constant = h; self.root.layoutIfNeeded() }) { [weak self] _ in
+            guard let self = self, self.graphHeight.constant == 0 else { return }
+            self.graphView.clearInspection(); self.graphBox.isHidden = true
+        }
+    }
+    /// The graph with what has been recorded since, every few seconds while it shows.
+    private func feedGraph(now: Bool = false) {
+        let n = recorder.fixes.count, at = CACurrentMediaTime(), same = graphOf == recorder.started
+        if same && n == graphCount || !now && graphCount > 2 && at - graphAt < 3 { return }
+        graphView.data(TrackLog.profile(recorder.fixes), grown: same && graphCount >= 2 && n > graphCount)
+        graphOf = recorder.started; graphCount = n; graphAt = at
+    }
+    @objc private func toggleGraph() {
+        if closing || mode != .record { return }
+        graphOpen.toggle(); lowered = false; SheetMotion.stripHeader(stripViews(), hidden: false); slideGraph(); slideBar(0)
     }
     /// Typing in a box, the bar grows up from the screen's foot so its content sits just above
     /// the keyboard and its paper runs on behind it (no gap at the keyboard's rounded corners);
@@ -202,7 +253,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         // From closed (or closing), the bar slides up from below the screen; lowered, it comes back up.
         let rising = !wasOpen
         if closing { closing = false; panel.layer.removeAllAnimations() }
-        mode = next; panel.isHidden = false; onPlace = nil; lowered = false; SheetMotion.stripHeader(Array((gripView?.subviews ?? []).dropFirst()), hidden: false)
+        graphOpen = false; showGraph(0); mode = next; panel.isHidden = false; onPlace = nil; lowered = false; SheetMotion.stripHeader(Array((gripView?.subviews ?? []).dropFirst()), hidden: false)
         if rising {
             panel.transform = CGAffineTransform(translationX: 0, y: 600)
             DispatchQueue.main.async { [weak self] in
@@ -224,7 +275,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         if mode == .none && (panel.isHidden || closing) { return }
         if mode == .measure { endMeasure() }
         root.endEditing(true)
-        detour = nil; backArrow.isHidden = true
+        detour = nil; backArrow.isHidden = true; if graphHeight.constant > 0 { graphView.clearInspection() }
         mode = .none; returnToRecording = false; afterTrack = nil; onHidden(); dropped = nil; rebuildPins()
         // Slides down off the screen, then empties (a bar opening meanwhile keeps it).
         // The map follows it down (as the other bars'), not jumping back at once.
@@ -237,7 +288,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
             self.panel.transform = CGAffineTransform(translationX: 0, y: self.panel.bounds.height + 12)
         }) { [weak self] _ in
             guard let self = self, self.closing else { return }
-            self.closing = false; self.panel.isHidden = true; self.clear(); self.panel.transform = .identity; self.contentFoot.constant = -12; self.reportCover()
+            self.closing = false; self.graphOpen = false; self.showGraph(0); self.panel.isHidden = true; self.clear(); self.panel.transform = .identity; self.contentFoot.constant = -12; self.reportCover()
         }
     }
     var isShown: Bool { !panel.isHidden && !closing }
@@ -268,7 +319,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     }
     private func buttons(_ items: [UIButton]) -> UIStackView {
         let row = NativeUi.row(spacing: 8); row.distribution = .fillEqually; row.alignment = .fill
-        for b in items { row.addArrangedSubview(b) }
+        for b in items { row.addArrangedSubview(b); if items.count > 3 { b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 3, bottom: 0, right: 3) } }
         row.heightAnchor.constraint(equalToConstant: 38).isActive = true
         return row
     }
@@ -601,6 +652,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         let values = [FieldGeo.distance(recorder.distance), FieldGeo.height(recorder.ascent), paused ? "—" : FieldGeo.speed(recorder.speed), recorder.altitude.map(FieldGeo.height) ?? "—"]
         if let views = recordViews, recordPaused == paused, !content.arrangedSubviews.isEmpty, views[0].window != nil {
             views[0].text = headline; views[1].text = gps; for i in 0..<4 { views[i + 2].text = values[i] }
+            if graphHeight.constant > 0 { feedGraph() }
             return
         }
         clear(); recordPaused = paused
@@ -617,7 +669,13 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         for (label, value) in zip(["Distance", "Ascent", "Speed", "Elevation"], values) { let (v, l) = stat(label, value); row.addArrangedSubview(v); valueViews.append(l) }
         content.addArrangedSubview(padded(row, top: 8, bottom: 10))
         recordViews = [head, acc] + valueViews
+        // The Elevation figure opens and closes the graph too (as pulling the bar up does).
+        if let last = row.arrangedSubviews.last { last.isUserInteractionEnabled = true; last.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(toggleGraph))) }
+        content.addArrangedSubview(graphBox)
+        let discard = button("Discard") { [weak self] in self?.discardRecording() }
+        discard.setTitleColor(NativeUi.orange, for: .normal); discard.accessibilityLabel = "Discard recording"
         content.addArrangedSubview(buttons([
+            discard,
             button(paused ? "Resume" : "Pause") { [weak self] in guard let self = self else { return }; if paused { self.recorder.resume() } else { self.recorder.pause() } },
             button("Waypoint") { [weak self] in
                 guard let self = self else { return }
@@ -625,6 +683,12 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
                 self.returnToRecording = true; self.editWaypoint(nil, at.point, at.altitude)
             },
             button("Stop & save", primary: true) { [weak self] in self?.stopRecording() }]))
+    }
+    private func discardRecording() {
+        Popups.confirm("Discard this recording? It cannot be recovered.", "Discard", danger: true) { [weak self] in
+            guard let self = self else { return }
+            self.recorder.discard(); if self.mode == .record { self.hide() }
+        }
     }
     private func stopRecording() {
         let field = LimitedField(80)
@@ -634,9 +698,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         field.onReturn = { [weak field] in field?.resignFirstResponder() }
         let summary = "\(FieldGeo.distance(recorder.distance)) · \(FieldGeo.duration(recorder.elapsed())) · \(FieldGeo.height(recorder.ascent)) up"
         Popups.dialog("Save recording", message: summary, view: field, buttons: [
-            Popups.Button("Discard", .danger) { [weak self] in
-                Popups.confirm("Discard this recording? It cannot be recovered.", "Discard", danger: true) { self?.recorder.discard(); self?.hide() }
-            },
+            Popups.Button("Discard", .danger) { [weak self] in self?.discardRecording() },
             Popups.Button("Keep recording"),
             Popups.Button("Save", .primary) { [weak self] in
                 guard let self = self else { return }

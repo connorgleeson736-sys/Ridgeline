@@ -190,14 +190,14 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private val ruler=ArrayList<Coordinate>()
     private var rulerHeights:Pair<Double,Double>?=null
     // ---- Recording ----
-    private val tick=object:Runnable{override fun run(){Recorder.settle();if(mode==Mode.RECORD)fillRecording();updateRecordButton();if(Recorder.state!=Recorder.State.IDLE)main.postDelayed(this,1000)}}
+    private val tick=object:Runnable{override fun run(){Recorder.settle();warnSaver();if(mode==Mode.RECORD)fillRecording();updateRecordButton();if(Recorder.state!=Recorder.State.IDLE)main.postDelayed(this,1000)}}
     private var recordingLineAt=0L
     private val recordedLine=RecordedLine()
     /** The fixes on the map now, and whether the app is in front (behind another app or with the
      * screen off nothing is drawn; [resume] catches up). */
     private var recordingDrawn=-1;private var front=true
-    fun resume(){if(front)return;front=true;recordingLineAt=0;recordingChanged()}
-    fun pause(){front=false;main.removeCallbacks(tick)}
+    fun resume(){if(front)return;front=true;Recorder.inFront=true;if(saverLeft){saverLeft=false;saverTold=0};recordingLineAt=0;recordingChanged()}
+    fun pause(){front=false;Recorder.inFront=false;main.removeCallbacks(tick)}
     private val recorderChanged:()->Unit={recordingChanged()}
 
     init{
@@ -229,6 +229,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         terrain.onLongPress={x,y->terrain.pick(x,y){hit->if(hit!=null)longPress(Coordinate(hit[0],hit[1]))}}
         planner.interceptTap={x,y->tapped(x,y)}
         waypoints.onChange={rebuildPins();onWaypoints()}
+        Recorder.inFront=true
         Recorder.listen(recorderChanged)
         Recorder.restore(activity)
         if(Recorder.state!=Recorder.State.IDLE)RecordingService.start(activity)
@@ -244,21 +245,51 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     /** The keyboard's height over the bar while a box in it is typed in. */
     private var typing=0
     private var closing=false
-    private var dragStartY=0f;private var dragStartShift=0f;private var dragMoved=false
+    private var dragStartY=0f;private var dragStart=0f;private var dragMoved=false
+    /** The bar's height without its graph, and the stop a drag began at (0 lowered, 1 open, 2 with the graph). */
+    private var dragBase=0;private val level get()=if(lowered)0 else if(graphOpen)2 else 1
     private val tracker=SheetMotion.Tracker()
     private fun applyShift(){panel.translationY=shift-imeLift;reportCover()}
-    private fun beginDrag(rawY:Float){if(closing)return;slider?.cancel();panel.animate().cancel();dragStartY=rawY;dragStartShift=shift;dragMoved=false;tracker.clear();tracker.add(rawY)}
-    private fun dragTo(rawY:Float){if(closing)return;tracker.add(rawY);val dy=rawY-dragStartY;if(abs(dy)>dp(4))dragMoved=true;shift=(dragStartShift+dy).coerceIn(0f,(panel.height-peek()).toFloat().coerceAtLeast(0f));applyShift()}
+    private fun beginDrag(rawY:Float){if(closing)return;slider?.cancel();panel.animate().cancel();dragStartY=rawY;dragStart=graph-shift;dragBase=panel.height-graph.roundToInt();dragMoved=false;tracker.clear();tracker.add(rawY)}
+    private fun dragTo(rawY:Float){if(closing)return;tracker.add(rawY);val dy=rawY-dragStartY;if(abs(dy)>dp(4))dragMoved=true;
+        // Down lowers the bar; a recording's goes on up, into its elevation graph.
+        val at=(dragStart-dy).coerceIn(-(dragBase-peek()).toFloat().coerceAtLeast(0f),graphFull().toFloat())
+        shift=max(0f,-at);showGraph(max(0f,at));applyShift()}
     private fun endDrag(rawY:Float,cancel:Boolean){
         if(closing)return
         tracker.add(rawY)
         // A tap on the grip row raises or lowers it; a cancelled drag goes back.
-        val target=if(cancel)(if(lowered)0 else 1) else if(!dragMoved)(if(lowered)1 else 0)
-            else SheetMotion.release(intArrayOf(peek(),panel.height),panel.height-shift,tracker.speed(),dragStartY-rawY,if(lowered)0 else 1,dp(1).toFloat(),false)
-        lowered=target==0&&peek()<panel.height
+        val stops=if(graphFull()>0)intArrayOf(peek(),dragBase,dragBase+graphFull()) else intArrayOf(peek(),dragBase)
+        val target=if(cancel)level else if(!dragMoved)(if(level==1)0 else 1)
+            else SheetMotion.release(stops,dragBase-shift+graph,tracker.speed(),dragStartY-rawY,level,dp(1).toFloat(),false)
+        lowered=target==0&&peek()<dragBase;graphOpen=target==2
         SheetMotion.stripHeader(stripViews(),lowered)
-        slideTo(if(lowered)(panel.height-peek()).toFloat() else 0f)
+        slideTo(if(lowered)(dragBase-peek()).toFloat() else 0f)
     }
+    // ---- The walk's elevation so far: the recording bar pulled up ----
+    private val graphView by lazy{ElevationProfileView(activity).apply{message="Your elevation graph starts as you move"
+        onInspect={p,_->if(rangeEnds()==null)terrain.inspect(p.point)};onLeave={terrain.inspect(null);terrain.rangeMarkers(emptyList())}
+        onRange={_->val ends=rangeEnds();if(ends!=null){terrain.inspect(null);terrain.rangeMarkers(listOf(ends.first,ends.second))}else terrain.rangeMarkers(emptyList())}}}
+    /** Holds it at its full height, showing as much as the bar is pulled up. */
+    private val graphBox by lazy{FrameLayout(activity).apply{visibility=View.GONE;addView(graphView,FrameLayout.LayoutParams(-1,dp(GRAPH_DP-10)))}}
+    private var graph=0f;private var graphOpen=false
+    private var graphCount=0;private var graphOf=0L;private var graphAt=0L
+    private fun graphFull()=if(mode==Mode.RECORD)dp(GRAPH_DP) else 0
+    private fun showGraph(px:Float){
+        if(px==graph)return
+        if(graph==0f)feedGraph(true)
+        graph=px;if(px==0f)graphView.clearInspection()
+        graphBox.visibility=if(px>0f)View.VISIBLE else View.GONE
+        graphBox.layoutParams?.let{it.height=px.roundToInt();graphBox.layoutParams=it}
+    }
+    /** The graph with what has been recorded since, every few seconds while it shows. */
+    private fun feedGraph(now:Boolean=false){
+        val fixes=Recorder.fixes;val at=android.os.SystemClock.uptimeMillis();val same=graphOf==Recorder.started
+        if(same&&fixes.size==graphCount||!now&&graphCount>2&&at-graphAt<3000)return
+        graphView.data(TrackLog.profile(fixes),same&&graphCount>=2&&fixes.size>graphCount)
+        graphOf=Recorder.started;graphCount=fixes.size;graphAt=at
+    }
+    private fun toggleGraph(){if(closing||mode!=Mode.RECORD)return;graphOpen=!graphOpen;lowered=false;SheetMotion.stripHeader(stripViews(),false);slideTo(0f)}
     /** Lowered to its peek: only the grip and the top row show. */
     private var lowered=false
     /** Height shown at the peek: the grab handle only (× and the top row fade away). */
@@ -268,9 +299,9 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private var slider:android.animation.ValueAnimator?=null
     private fun slideTo(to:Float){
         slider?.cancel()
-        val from=shift
-        slider=android.animation.ValueAnimator.ofFloat(from,to).apply{duration=SheetMotion.SLIDE_MS;interpolator=SheetMotion.interpolator()
-            addUpdateListener{if(!closing){shift=it.animatedValue as Float;applyShift()}}}
+        val from=shift;val graphFrom=graph;val graphTo=if(graphOpen)graphFull().toFloat() else 0f
+        slider=android.animation.ValueAnimator.ofFloat(0f,1f).apply{duration=SheetMotion.SLIDE_MS;interpolator=SheetMotion.interpolator()
+            addUpdateListener{if(!closing){val t=it.animatedValue as Float;shift=from+(to-from)*t;showGraph(graphFrom+(graphTo-graphFrom)*t);applyShift()}}}
         slider?.start()
     }
     private fun open(next:Mode){
@@ -279,7 +310,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         // From closed (or closing), the bar slides up from below the screen.
         val rising=!wasOpen||closing
         if(closing){closing=false;panel.animate().cancel()};slider?.cancel()
-        mode=next;panel.visibility=View.VISIBLE;onPlace=null;lowered=false;SheetMotion.stripHeader(listOf(close),false)
+        graphOpen=false;showGraph(0f);mode=next;panel.visibility=View.VISIBLE;onPlace=null;lowered=false;SheetMotion.stripHeader(listOf(close),false)
         if(rising){shift=0f;panel.translationY=dp(400).toFloat();panel.post{if(!closing){shift=panel.height.toFloat();applyShift();slideTo(0f)}}}else if(shift!=0f)slideTo(0f)
         if(next!=Mode.WAYPOINT)detour=null
         backArrow.visibility=if(detour!=null)View.VISIBLE else View.GONE
@@ -292,14 +323,14 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         if(mode==Mode.NONE&&(panel.visibility!=View.VISIBLE||closing))return
         if(mode==Mode.MEASURE)endMeasure()
         if(mode==Mode.EDIT)hideKeyboard()
-        detour=null;backArrow.visibility=View.GONE
+        detour=null;backArrow.visibility=View.GONE;if(graph>0f)graphView.clearInspection()
         mode=Mode.NONE;returnToRecording=false;afterTrack=null;onHidden();dropped=null;rebuildPins()
         // Slides down off the screen, then empties (a bar opening meanwhile keeps it).
         // The map follows it down (as the other bars'), not jumping back at once.
         closing=true
         panel.animate().translationY(panel.height.toFloat()+dp(12)).setDuration(SheetMotion.CLOSE_MS).setInterpolator(SheetMotion.interpolator())
             .setUpdateListener{if(closing){val h=(panel.height-panel.translationY).toInt().coerceAtLeast(0);onCover(h);onInset(h)}}
-            .withEndAction{if(closing){closing=false;shift=0f;lowered=false;panel.visibility=View.GONE;content.removeAllViews();panel.translationY=0f;reportCover()}}.start()
+            .withEndAction{if(closing){closing=false;shift=0f;lowered=false;graphOpen=false;showGraph(0f);panel.visibility=View.GONE;content.removeAllViews();panel.translationY=0f;reportCover()}}.start()
     }
     fun back():Boolean{
         if(panel.visibility!=View.VISIBLE||closing)return false
@@ -315,7 +346,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private fun headRow(left:View,right:View?):LinearLayout=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
         addView(left,LinearLayout.LayoutParams(0,-2,1f));if(right!=null)addView(right,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})}
     private fun buttons(vararg items:View):LinearLayout=LinearLayout(activity).apply{isBaselineAligned=false
-        for((i,b) in items.withIndex())addView(b.apply{(this as? TextView)?.apply{maxLines=1;textSize=12.5f}},LinearLayout.LayoutParams(0,dp(38),1f).apply{if(i>0)marginStart=dp(8)})}
+        for((i,b) in items.withIndex())addView(b.apply{(this as? TextView)?.apply{maxLines=1;textSize=12.5f;if(items.size>3)setPadding(dp(3),0,dp(3),0)}},LinearLayout.LayoutParams(0,dp(38),1f).apply{if(i>0)marginStart=dp(8)})}
     private fun button(text:String,primary:Boolean=false,action:()->Unit)=NativeUi.button(activity,text,primary,action).apply{minimumHeight=0;minHeight=0}
     private fun stat(label:String,value:String)=NativeUi.column(activity).apply{gravity=Gravity.CENTER_HORIZONTAL
         addView(TextView(activity).apply{text=label;textSize=10.5f;setTextColor(NativeUi.muted);gravity=Gravity.CENTER})
@@ -543,6 +574,26 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         if(needed.isNotEmpty()&&!pendingStart){pendingStart=true;activity.requestPermissions(needed.toTypedArray(),PERMISSIONS);return}
         pendingStart=false
         if(activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){Popups.toast(activity,"Recording needs precise location.",true);return}
+        // Battery Saver first: on many phones it stops GPS as soon as the screen is off.
+        if(RecordingService.saving(activity)){saverDialog("Record anyway",{askUnrestricted()}){begin()};return}
+        askUnrestricted()
+    }
+    /** Battery Saver: the recording ([Recorder.started]) it was last warned about, and whether its
+     * settings were opened from here (still on when back, it is said once more). */
+    private var saverTold=0L;private var saverLeft=false
+    private fun saverDialog(carryOn:String,then:()->Unit,left:()->Unit){
+        Popups.dialog(activity,"Battery Saver is on","It can turn off GPS while the screen is off, which leaves gaps in your track. Turn it off while you record.",
+            buttons=listOf(Popups.Button(carryOn,action=then),Popups.Button("Open settings",Popups.Kind.PRIMARY){
+                left();saverLeft=true;runCatching{activity.startActivity(RecordingService.saverSettings)}}))
+    }
+    /** Turned on part way through (some phones do it by themselves on a low battery). */
+    private fun warnSaver(){
+        if(!front||Recorder.state!=Recorder.State.RECORDING)return
+        if(!RecordingService.saving(activity)){saverTold=0;return}
+        if(saverTold==Recorder.started)return
+        saverTold=Recorder.started;saverDialog("Not now",{}){}
+    }
+    private fun askUnrestricted(){
         val power=activity.getSystemService(android.os.PowerManager::class.java)
         val prefs=activity.getSharedPreferences("recording",0)
         if(power!=null&&!power.isIgnoringBatteryOptimizations(activity.packageName)&&!prefs.getBoolean("batteryAsked",false)){
@@ -554,7 +605,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         }
         begin()
     }
-    private fun begin(){Recorder.start(activity);showRecording();Popups.toast(activity,"Recording started")}
+    private fun begin(){Recorder.start(activity);if(RecordingService.saving(activity))saverTold=Recorder.started;showRecording();Popups.toast(activity,"Recording started")}
     fun permission(request:Int){if(request==PERMISSIONS&&pendingStart)startRecording()}
     fun permissionDenied(request:Int){if(request==PERMISSIONS){pendingStart=false;Popups.toast(activity,"Recording needs location permission.",true)}}
     // The bar is rebuilt (content.tag cleared): after the waypoint editor its views are not the recording's.
@@ -568,7 +619,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         val values=arrayOf(FieldGeo.distance(Recorder.distance),FieldGeo.height(Recorder.ascent),if(paused)"—" else FieldGeo.speed(Recorder.speed),Recorder.altitude?.let(FieldGeo::height)?:"—")
         val views=recordViews
         if(views!=null&&mode==Mode.RECORD&&content.childCount>0&&content.tag==paused){
-            views[0].text=headline;views[1].text=gps;for(i in 0..3)views[i+2].text=values[i];return}
+            views[0].text=headline;views[1].text=gps;for(i in 0..3)views[i+2].text=values[i];if(graph>0f)feedGraph();return}
         content.removeAllViews();content.tag=paused
         val dot=View(activity).apply{background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(if(paused)NativeUi.muted else NativeUi.orange)}}
         val head=TextView(activity).apply{text=headline;textSize=13.5f;setTextColor(if(paused)NativeUi.muted else NativeUi.orange);setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL))}
@@ -580,18 +631,22 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         content.addView(row,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(10)})
         val valueViews=(0 until 4).map{((row.getChildAt(it) as LinearLayout).getChildAt(1) as TextView)}
         recordViews=arrayOf(head,acc,*valueViews.toTypedArray())
+        row.getChildAt(3).apply{isClickable=true;background=NativeUi.pressable(activity,null);setOnClickListener{toggleGraph()}}
+        content.addView(graphBox,LinearLayout.LayoutParams(-1,graph.roundToInt()))
         content.addView(buttons(
+            button("Discard"){discardRecording()}.apply{setTextColor(NativeUi.orange);contentDescription="Discard recording"},
             button(if(paused)"Resume" else "Pause"){if(paused)Recorder.resume(activity)else Recorder.pause(activity)},
             button("Waypoint"){val at=Recorder.fixes.lastOrNull()
                 if(at==null)Popups.toast(activity,"Waiting for a GPS fix.")else{returnToRecording=true;editWaypoint(null,at.point,at.altitude);returnToRecording=true}},
             button("Stop & save",true){stopRecording()}))
     }
+    private fun discardRecording()=Popups.confirm(activity,"Discard this recording? It cannot be recovered.","Discard",danger=true){Recorder.discard(activity);if(mode==Mode.RECORD)hide()}
     private fun stopRecording(){
         val field=EditText(activity).apply{setSingleLine();setText(Recorder.defaultName());textSize=15f;setTextColor(NativeUi.ink);filters=arrayOf(android.text.InputFilter.LengthFilter(80))
             background=NativeUi.background(activity,NativeUi.surface,10);setPadding(dp(12),dp(10),dp(12),dp(10));selectAll()}
         val summary="${FieldGeo.distance(Recorder.distance)} · ${FieldGeo.duration(Recorder.elapsed())} · ${FieldGeo.height(Recorder.ascent)} up"
         val h=Popups.dialog(activity,"Save recording",summary,view=field,buttons=listOf(
-            Popups.Button("Discard",Popups.Kind.DANGER){Popups.confirm(activity,"Discard this recording? It cannot be recovered.","Discard",danger=true){Recorder.discard(activity);hide()}},
+            Popups.Button("Discard",Popups.Kind.DANGER){discardRecording()},
             Popups.Button("Keep recording"),
             Popups.Button("Save",Popups.Kind.PRIMARY){
                 val name=field.text.toString().trim().ifEmpty{Recorder.defaultName()}
@@ -750,6 +805,8 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     companion object{
         /** The top of the bar a vertical drag moves it from, as the offline bar's. */
         const val DRAG_ZONE_DP=114
+        /** The recording bar's graph, pulled right up. */
+        const val GRAPH_DP=190
         const val PERMISSIONS=4202
         const val EXPORT_WAYPOINTS=4301
         const val ICON_ROUTE=0;const val ICON_OFFLINE=1;const val ICON_IMPORT=2

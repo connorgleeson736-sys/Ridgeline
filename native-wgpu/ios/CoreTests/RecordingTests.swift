@@ -51,6 +51,37 @@ final class RecordingTests: XCTestCase {
         let back = try GpxCodec.decode(Data(text.utf8), "x.gpx")
         XCTAssertEqual("A & B", back.name); XCTAssertEqual(l.fixes.map { $0.point }, back.points)
     }
+    func testTheProfileKeepsTheRecordingsHeightsAndTimes() throws {
+        let step = FieldGeo.meters(at(0), at(1))
+        let l = log([fix(0, 0, height: 700), fix(1, 60, height: 701), fix(3, 600, height: 703, gap: true), fix(4, 660, height: 704)])
+        // While recording: what was walked, without the way across the pause.
+        let live = TrackLog.profile(l.fixes)
+        XCTAssertEqual(2 * step, live.last!.distance, accuracy: 0.5); XCTAssertEqual(704, live.last!.height!, accuracy: 0.01)
+        // Saved: along the route's own line, pause and all.
+        let saved = try XCTUnwrap(l.profile(1000))
+        XCTAssertEqual(1000, saved.last!.distance, accuracy: 0.001); XCTAssertEqual(l.fixes.map { $0.time }, saved.map { $0.time! })
+        let half = try XCTUnwrap(NativeGeo.profileAt(saved, saved[1].distance / 2))
+        XCTAssertEqual(Double(l.fixes[0].time + 30_000), Double(half.time!), accuracy: 2); XCTAssertEqual(700.5, half.height!, accuracy: 0.01)
+        XCTAssertNil(log([fix(0, 0, height: nil), fix(1, 60, height: nil), fix(2, 120)]).profile(100))
+    }
+    func testHeightsAreEvenedOutButASlopeStaysOne() {
+        // 2 m a fix, climbing 1 in 5, the GPS a metre out either way.
+        let fixes = (0...200).map { i in TrackFix(point: Coordinate(170.1, -43.7 + Double(i) * 0.000018), altitude: 500 + Double(i) * 0.4 + (i % 2 == 0 ? 1 : -1), time: Int64(1000 * i), accuracy: 5) }
+        let p = TrackLog.profile(fixes)
+        XCTAssertEqual(501, p.first!.height!, accuracy: 0.01)
+        for i in 20...180 { XCTAssertEqual(500 + Double(i) * 0.4, p[i].height!, accuracy: 0.2) }
+        XCTAssertEqual(80, TrackLog(started: 0, elapsed: 1, fixes: fixes, mark: 0).ascent, accuracy: 6)
+    }
+    func testClimbsCountOnceTheyAreReal() {
+        let l = log([fix(0, 0, height: 700), fix(1, 60, height: 703), fix(2, 120, height: 710), fix(3, 180, height: 708), fix(4, 240, height: 700)])
+        XCTAssertEqual(10, l.ascent, accuracy: 0.001); XCTAssertEqual(10, l.descent, accuracy: 0.001); XCTAssertEqual(710, l.highest)
+    }
+    func testAnEditedLineKeepsWhatWasRecordedThere() throws {
+        let l = log([fix(0, 0), fix(1, 60), fix(2, 120, height: 702)]), moved = Coordinate(170.1015, -43.701)
+        let text = String(decoding: try XCTUnwrap(l.gpx("Walk", [at(0), moved, at(2)])), as: UTF8.self)
+        XCTAssertEqual(3, text.components(separatedBy: "<time>").count); XCTAssertTrue(text.contains("<ele>702.0</ele><time>2023-11-14T22:15:20Z</time>"), text)
+        XCTAssertFalse(String(decoding: try XCTUnwrap(l.gpx("Back", [at(2), at(1), at(0)])), as: UTF8.self).contains("<time>")); XCTAssertNil(l.gpx("Elsewhere", [moved]))
+    }
     func testPaceReads() { XCTAssertEqual("12:30 /km", TrackLog.pace(1000 / 750.0)) }
     func testAxisNumbersAreRound() {
         XCTAssertEqual([0, 1000, 2000, 3000], Axis.ticks(0, 3940, 4)); XCTAssertEqual([2000, 2250, 2500], Axis.ticks(1900, 2510, 3).filter { $0 >= 2000 })

@@ -39,6 +39,32 @@ class RecordingTest{
         assertTrue(text.contains("<ele>700.0</ele><time>2023-11-14T22:13:20Z</time>"));assertEquals(3,text.split("<trkseg>").size);assertTrue(text.contains("A &amp; B"))
         val back=GpxCodec.decode(text.toByteArray(),"x.gpx");assertEquals("A & B",back.name);assertEquals(l.fixes.map{it.point},back.points)
     }
+    @Test fun theProfileKeepsTheRecordingsHeightsAndTimes(){
+        val step=FieldGeo.meters(at(0),at(1))
+        val l=log(listOf(fix(0,0),fix(1,60),fix(3,600,gap=true),fix(4,660)))
+        // While recording: what was walked, without the way across the pause.
+        val live=TrackLog.profile(l.fixes);assertEquals(2*step,live.last().distance,.5);assertEquals(704.0,live.last().height!!,.01)
+        // Saved: along the route's own line, pause and all.
+        val saved=l.profile(1000.0)!!;assertEquals(1000.0,saved.last().distance,.001);assertEquals(l.fixes.map{it.time},saved.map{it.time})
+        val half=NativeGeo.profileAt(saved,saved[1].distance/2)!!;assertEquals(l.fixes[0].time+30_000.0,half.time!!.toDouble(),2.0);assertEquals(700.5,half.height!!,.01)
+        assertNull(log(listOf(fix(0,0,null),fix(1,60,null),fix(2,120))).profile(100.0))
+    }
+    @Test fun heightsAreEvenedOutButASlopeStaysOne(){
+        // 2 m a fix, climbing 1 in 5, the GPS a metre out either way.
+        val fixes=(0..200).map{TrackFix(Coordinate(170.1,-43.7+it*.000018),500+it*.4+(if(it%2==0)1 else -1),1000L*it,5f)}
+        val p=TrackLog.profile(fixes);assertEquals(501.0,p.first().height!!,.01);for(i in 20..180)assertEquals(500+i*.4,p[i].height!!,.2)
+        assertEquals(80.0,TrackLog(0,1,fixes,0).ascent,6.0)
+    }
+    @Test fun climbsCountOnceTheyAreReal(){
+        val l=log(listOf(fix(0,0,700.0),fix(1,60,703.0),fix(2,120,710.0),fix(3,180,708.0),fix(4,240,700.0)))
+        assertEquals(10.0,l.ascent,.001);assertEquals(10.0,l.descent,.001);assertEquals(710.0,l.highest!!,.001)
+    }
+    @Test fun anEditedLineKeepsWhatWasRecordedThere(){
+        val l=log(listOf(fix(0,0),fix(1,60),fix(2,120)));val moved=Coordinate(170.1015,-43.701)
+        val text=String(l.gpx("Walk",listOf(at(0),moved,at(2)))!!,Charsets.UTF_8)
+        assertEquals(2,text.split("<time>").size-1);assertTrue(text.contains("<ele>702.0</ele><time>2023-11-14T22:15:20Z</time>"));assertEquals(3,GpxCodec.decode(text.toByteArray(),"x.gpx").points.size)
+        assertFalse(String(l.gpx("Back",listOf(at(2),at(1),at(0)))!!,Charsets.UTF_8).contains("<time>"));assertNull(l.gpx("Elsewhere",listOf(moved)))
+    }
     @Test fun paceReads(){assertEquals("12:30 /km",TrackLog.pace(1000/750.0))}
     @Test fun downloadsWaitOutWhatPasses(){
         assertEquals(30_000L,DownloadRetry.wait(TileHttpException(429),0));assertEquals(300_000L,DownloadRetry.wait(TileHttpException(429),9))

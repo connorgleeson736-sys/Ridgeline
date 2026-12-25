@@ -30,18 +30,18 @@ internal object Recorder {
     var started=0L;private set
     private var pausedAt=0L;private var pausedTotal=0L
     var distance=0.0;private set
-    var ascent=0.0;private set
-    var descent=0.0;private set
+    private var climb=Climb()
+    val ascent get()=climb.up
+    val descent get()=climb.down
     /** Speed now (m/s): GPS's own where it gives one, else over the last fixes. */
     var speed=0.0;private set
     var accuracy:Float?=null;private set
     var altitude:Double?=null;private set
-    /** Ascent counts a climb only once it passes this (GPS heights wander by metres). */
-    private const val CLIMB_STEP=4.0
-    private var climbBase:Double?=null
     /** The next fix is the first after a pause. */
     private var gap=false
     private var lastFixAt=0L
+    /** The app is in front (its own popup warns of Battery Saver, not the notification). */
+    var inFront=false
     private val listeners=ArrayList<()->Unit>()
     private val main=Handler(Looper.getMainLooper())
     fun listen(l:()->Unit){listeners.add(l)}
@@ -59,7 +59,7 @@ internal object Recorder {
         if(state!=State.IDLE)return
         val p=prefs(c);val s=p.getString("state","IDLE");if(s=="IDLE")return
         started=p.getLong("started",0);pausedTotal=p.getLong("pausedTotal",0);pausedAt=p.getLong("pausedAt",0)
-        fixes.clear();distance=0.0;ascent=0.0;descent=0.0;climbBase=null
+        fixes.clear();distance=0.0;climb=Climb()
         runCatching{file(c).forEachLine{line->TrackFix.parse(line)?.let{add(it,false)}}}
         state=if(s=="PAUSED")State.PAUSED else State.RECORDING
         changed()
@@ -67,13 +67,13 @@ internal object Recorder {
     private fun save(c:Context){prefs(c).edit().putString("state",state.name).putLong("started",started).putLong("pausedTotal",pausedTotal).putLong("pausedAt",pausedAt).apply()}
     fun start(c:Context){
         if(state!=State.IDLE)return
-        fixes.clear();distance=0.0;ascent=0.0;descent=0.0;speed=0.0;climbBase=null;accuracy=null;altitude=null
+        fixes.clear();distance=0.0;climb=Climb();speed=0.0;accuracy=null;altitude=null
         started=System.currentTimeMillis();pausedTotal=0;pausedAt=0;gap=false;state=State.RECORDING
         runCatching{file(c).writeText("")};save(c);changed()
         RecordingService.start(c)
     }
     fun pause(c:Context){if(state!=State.RECORDING)return;state=State.PAUSED;pausedAt=System.currentTimeMillis();speed=0.0;save(c);changed();RecordingService.refresh(c)}
-    fun resume(c:Context){if(state!=State.PAUSED)return;pausedTotal+=System.currentTimeMillis()-pausedAt;state=State.RECORDING;climbBase=null;gap=true;save(c);changed();RecordingService.start(c)}
+    fun resume(c:Context){if(state!=State.PAUSED)return;pausedTotal+=System.currentTimeMillis()-pausedAt;state=State.RECORDING;climb.rest();gap=true;save(c);changed();RecordingService.start(c)}
     /** The id its route is saved under: the same each time saving is tried, so a second try
      * never makes a second route. */
     fun routeId()=java.util.UUID.nameUUIDFromBytes("recording-$started".toByteArray()).toString()
@@ -88,7 +88,7 @@ internal object Recorder {
      * itself when it hears (never stopService: a start still on its way would then find it
      * gone before startForeground, and Android closes the app for that). */
     fun discard(c:Context){
-        state=State.IDLE;fixes.clear();distance=0.0;ascent=0.0;descent=0.0;speed=0.0
+        state=State.IDLE;fixes.clear();distance=0.0;climb=Climb();speed=0.0
         runCatching{file(c).delete()};save(c);changed()
     }
     /** A fix from the service; poor ones (over 50 m) and jitter under the accuracy are left out. */
@@ -114,16 +114,13 @@ internal object Recorder {
         if(last!=null&&TrackLog.jump(last,fix)){
             // An impossible move (a bad first fix, or the GPS finding itself again): not walked.
             // At the start, the fixes before it were the wrong place; later, a gap in the track.
-            if(fixes.size<=2){fixes.clear();distance=0.0;ascent=0.0;descent=0.0}
-            climbBase=null
-        }else if(fix.gap)climbBase=null
+            if(fixes.size<=2){fixes.clear();distance=0.0;climb=Climb()}
+            climb.rest()
+        }else if(fix.gap)climb.rest()
         else if(last!=null)distance+=FieldGeo.meters(last.point,fix.point)
         fixes.add(fix)
         val h=fix.altitude
-        if(h!=null){val base=climbBase
-            if(base==null)climbBase=h
-            else if(h-base>=CLIMB_STEP){ascent+=h-base;climbBase=h}
-            else if(base-h>=CLIMB_STEP){descent+=base-h;climbBase=h}}
+        if(h!=null)climb.add(h)
         if(!live)altitude=h
     }
     /** "Track 7 Dec 14:05". */
@@ -139,13 +136,29 @@ class RecordingService:Service(),LocationListener{
         internal fun start(c:Context){runCatching{c.startForegroundService(Intent(c,RecordingService::class.java))}}
         internal fun refresh(c:Context){if(running)start(c)}
         @Volatile private var running=false
+        private const val WARNING="recording-warning";private const val WARNING_ID=4302
+        fun saving(c:Context)=c.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode==true
+        val saverSettings get()=Intent(android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    /** Battery Saver turned on (by hand, or by itself on a low battery) with the app out of
+     * sight: many phones then stop GPS while the screen is off, so say so at once. */
+    private val saver=object:android.content.BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){warnSaver()}}
+    private fun warnSaver(){
+        val manager=getSystemService(NotificationManager::class.java)?:return
+        if(Recorder.state!=Recorder.State.RECORDING||!saving(this)){manager.cancel(WARNING_ID);return}
+        if(Recorder.inFront)return
+        manager.createNotificationChannel(NotificationChannel(WARNING,"Recording warnings",NotificationManager.IMPORTANCE_HIGH).apply{description="When something may stop a recording"})
+        runCatching{manager.notify(WARNING_ID,Notification.Builder(this,WARNING).setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle("Battery Saver may stop your recording").setContentText("It can turn off GPS while the screen is off. Tap to turn it off.")
+            .setAutoCancel(true).setContentIntent(PendingIntent.getActivity(this,2,saverSettings,PendingIntent.FLAG_IMMUTABLE)).build())}
     }
     private val main=Handler(Looper.getMainLooper())
     private var listening=false
     private val tick=object:Runnable{override fun run(){notifyNow();main.postDelayed(this,15_000)}}
     private val update:()->Unit={notifyNow()}
     override fun onBind(intent:Intent?):IBinder?=null
-    override fun onCreate(){super.onCreate();running=true;Recorder.restore(this);Recorder.listen(update)}
+    override fun onCreate(){super.onCreate();running=true;Recorder.restore(this);Recorder.listen(update)
+        registerReceiver(saver,android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))}
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
         when(intent?.action){PAUSE->Recorder.pause(this);RESUME->Recorder.resume(this)}
         // Every start must reach startForeground, even one that finds the recording already
@@ -193,5 +206,5 @@ class RecordingService:Service(),LocationListener{
             .addAction(Notification.Action.Builder(null,if(paused)"Resume" else "Pause",toggle).build())
             .build()
     }
-    override fun onDestroy(){running=false;main.removeCallbacks(tick);Recorder.unlisten(update);listen(false);super.onDestroy()}
+    override fun onDestroy(){running=false;runCatching{unregisterReceiver(saver)};getSystemService(NotificationManager::class.java)?.cancel(WARNING_ID);main.removeCallbacks(tick);Recorder.unlisten(update);listen(false);super.onDestroy()}
 }

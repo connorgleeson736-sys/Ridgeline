@@ -36,7 +36,8 @@ struct Coordinate: Hashable {
 
 /// Route geometry and profiles (RouteDomain.kt's NativeGeo).
 enum NativeGeo {
-    struct ProfilePoint: Equatable { let point: Coordinate; let distance: Double; var height: Double? = nil }
+    /// [time]: when a recording was there (epoch ms), for a recorded line's profile.
+    struct ProfilePoint: Equatable { let point: Coordinate; let distance: Double; var height: Double? = nil; var time: Int64? = nil }
     struct Totals: Equatable { let ascent: Double; let descent: Double; let high: Double?; let complete: Bool }
     struct Section: Equatable { let start: Double; let end: Double; let distance: Double; let ascent: Double; let descent: Double; let complete: Bool }
 
@@ -50,7 +51,9 @@ enum NativeGeo {
         let a = samples[lo - 1]
         let t = (d - a.distance) / (b.distance - a.distance)
         let height: Double? = (a.height != nil && b.height != nil) ? a.height! + (b.height! - a.height!) * t : nil
-        return ProfilePoint(point: Coordinate(a.point.longitude + (b.point.longitude - a.point.longitude) * t, a.point.latitude + (b.point.latitude - a.point.latitude) * t), distance: d, height: height)
+        var time: Int64?
+        if let from = a.time, let to = b.time { time = from + Int64(Double(to - from) * t) }
+        return ProfilePoint(point: Coordinate(a.point.longitude + (b.point.longitude - a.point.longitude) * t, a.point.latitude + (b.point.latitude - a.point.latitude) * t), distance: d, height: height, time: time)
     }
     static func grade(_ samples: [ProfilePoint], _ distance: Double) -> Double? {
         if samples.count < 2 || !distance.isFinite { return nil }

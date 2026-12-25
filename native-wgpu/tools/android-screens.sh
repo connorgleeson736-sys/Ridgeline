@@ -255,8 +255,20 @@ if tapon eq "Record a GPS track"; then sleep 3
     [ "$i" = 12 ] && shot 38c-recording-fixes; done
   adb shell input tap $(at 8 12); sleep 1; adb shell input tap $(at 8 12); sleep 6
   sleep 2; shot 38c2-recording-walked
+  # Pulled up: the elevation graph so far, a touch on it, then back down. Discard asks first.
+  adb shell input swipe $(at 50 85) $(at 50 60) 500; sleep 2; shot 38e-recording-graph
+  adb shell input tap $(at 62 78); sleep 1; shot 38f-recording-graph-touched
+  adb shell input swipe $(at 50 63) $(at 50 80) 500; sleep 2; shot 38g-recording-graph-closed
+  adb shell input tap $(at 14 95); sleep 2; shot 38h-recording-discard; adb shell input keyevent 4; sleep 1
+  # Battery Saver turned on part way through: the app says so.
+  adb shell dumpsys battery unplug; adb shell settings put global low_power 1; sleep 4; shot 38i-battery-saver
+  adb shell input keyevent 4; adb shell settings put global low_power 0; adb shell dumpsys battery reset; sleep 2
   if tapon eq "Waypoint"; then sleep 2; tapon eq "Save" && sleep 2; shot 38d-after-waypoint; fi
-  { tapon eq "Stop & save" || adb shell input tap $(at 81 96); } && { sleep 2; shot 39-recording-save; tapon eq "Save" && { sleep 6; shot 39b-recording-saved; }; }
+  { tapon eq "Stop & save" || adb shell input tap $(at 88 96); } && { sleep 2; shot 39-recording-save; tapon eq "Save" && { sleep 6; shot 39b-recording-saved; }; }
+  # The saved recording's sheet, pulled up: its graph, times and heights as recorded; a touch on it.
+  { tapon starts "Resize route panel" || adb shell input swipe $(at 50 84) $(at 50 40) 500; } && { sleep 4; shot 39c-saved-graph
+    read x1 y1 x2 y2 <<<"$(find starts "Route elevation profile" box)"
+    [ -n "${x2:-}" ] && { adb shell input tap $(( x1 + (x2-x1)*6/10 )) $(( (y1+y2)/2 )); sleep 2; shot 39d-saved-graph-touched; }; }
   adb shell pidof "$PKG" >/dev/null && echo "running after saving a recording" || { echo "::error::the app closed after saving a recording"; echo "The app closed after saving a recording" >> "$OUT/../failed.txt"; }
   adb logcat -d -b crash > "$OUT/../crash-record.txt" 2>/dev/null || true
   adb shell pidof "$PKG" >/dev/null || { adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 20; }

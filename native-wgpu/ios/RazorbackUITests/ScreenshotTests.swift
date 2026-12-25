@@ -1,3 +1,4 @@
+import CoreLocation
 import XCTest
 
 /// Drives the app in the Simulator and keeps screenshots (exported by the workflow).
@@ -292,6 +293,53 @@ final class ScreenshotTests: XCTestCase {
                 if app.buttons["Discard"].exists { app.buttons["Discard"].tap(); sleep(1); if app.buttons["Discard"].exists { app.buttons["Discard"].tap(); sleep(1) } }
             }
         }
+    }
+    /// A recorded walk (the Simulator's location moving, climbing): its bar, pulled up for the
+    /// graph so far, Discard's question, then saved, with its graph, times and heights.
+    func testRecording() {
+        let app = XCUIApplication()
+        addUIInterruptionMonitor(withDescription: "Location") { alert in
+            for name in ["Allow While Using App", "Allow Once", "OK"] where alert.buttons[name].exists { alert.buttons[name].tap(); return true }
+            return false
+        }
+        func stand(_ i: Int) {
+            let t = Double(i), at = CLLocationCoordinate2D(latitude: -43.72 - t * 0.00035 + 0.0004 * cos(t / 3), longitude: 170.10 + t * 0.00055 + 0.0006 * sin(t / 2.5))
+            XCUIDevice.shared.location = XCUILocation(location: CLLocation(coordinate: at, altitude: 900 + 90 * sin(t / 7) + t * 5, horizontalAccuracy: 5, verticalAccuracy: 4, timestamp: Date()))
+        }
+        stand(0)
+        app.launch()
+        XCTAssertTrue(app.otherElements["map"].waitForExistence(timeout: 20))
+        sleep(12)
+        app.buttons["Razorback Maps — open planner"].tap(); sleep(2)
+        openCreate(app)
+        let record = app.buttons["Record a GPS track"]
+        XCTAssertTrue(record.waitForExistence(timeout: 5)); record.tap(); sleep(3)
+        app.tap()
+        let discard = app.buttons["Discard recording"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 10))
+        for i in 0..<24 { stand(i); sleep(2) }
+        keep("60-recording-bar", app)
+        let bar = discard.frame, full = app.frame
+        func place(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: full.width * x, dy: y)) }
+        // From the bar's figures, 80 pt above its buttons, up.
+        place(0.4, bar.minY - 75).press(forDuration: 0.05, thenDragTo: place(0.4, bar.minY - 260)); sleep(2)
+        keep("61-recording-graph", app)
+        place(0.62, bar.minY - 90).tap(); sleep(1)
+        keep("62-recording-graph-touched", app)
+        place(0.4, bar.minY - 262).press(forDuration: 0.05, thenDragTo: place(0.4, bar.minY - 90)); sleep(2)
+        keep("63-recording-graph-closed", app)
+        discard.tap(); sleep(1)
+        keep("64-recording-discard", app)
+        app.buttons["Cancel"].firstMatch.tap(); sleep(1)
+        app.buttons["Stop & save"].tap(); sleep(2)
+        app.buttons["Save"].firstMatch.tap(); sleep(6)
+        keep("65-recording-saved", app)
+        let grip = element(app, "BEGINSWITH", "Resize route panel")
+        if grip.waitForExistence(timeout: 3) { grip.tap() }
+        sleep(4)
+        keep("66-saved-graph", app)
+        let chart = element(app, "BEGINSWITH", "Route elevation profile")
+        if chart.waitForExistence(timeout: 3) { chart.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap(); sleep(2); keep("67-saved-graph-touched", app) }
     }
     /// The kea menu's Routes tab, then Create new (its list of things to make).
     private func openCreate(_ app: XCUIApplication) {

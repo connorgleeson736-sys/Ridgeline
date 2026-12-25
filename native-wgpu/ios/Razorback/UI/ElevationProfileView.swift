@@ -70,8 +70,11 @@ final class ElevationProfileView: UIView {
     func showAll() { if bands.isEmpty && !zoomed { return }; bands = []; v0 = 0; v1 = 0; dirty = true; setNeedsDisplay() }
     func sectionStats(_ a: Double, _ b: Double) -> NativeGeo.Section? { index.section(a, b) }
     func highest(_ a: Double, _ b: Double) -> Double? { samples.filter { $0.distance >= a && $0.distance <= b }.compactMap { $0.height }.max() }
-    func data(_ value: [NativeGeo.ProfilePoint]) {
-        let same = samples.count == value.count && zip(samples, value).allSatisfy { $0.point == $1.point && $0.distance == $1.distance }
+    /// A few words at the top right (when a recording was made).
+    var note = "" { didSet { if note != oldValue { dirty = true; setNeedsDisplay() } } }
+    /// [grown]: the same line with more on its end (a recording under way), so what is being looked at stays.
+    func data(_ value: [NativeGeo.ProfilePoint], grown: Bool = false) {
+        let same = grown || samples.count == value.count && zip(samples, value).allSatisfy { $0.point == $1.point && $0.distance == $1.distance }
         let distance = cursor?.distance
         samples = value; index = ProfileIndex(value); measured = value.filter { $0.height != nil }.count >= 2
         if same { cursor = distance.flatMap { NativeGeo.profileAt(value, $0) }; section = range.flatMap { directed($0.0, $0.1) } }
@@ -123,6 +126,7 @@ final class ElevationProfileView: UIView {
             let c = r.cgContext
             NativeUi.paper.setFill(); c.fill(bounds)
             draw(label("Elevation (m)", 10, NativeUi.muted), x: left, baseline: 13, align: .left)
+            if measured && !note.isEmpty { draw(label(note, 10, NativeUi.muted), x: right, baseline: 13, align: .right) }
             let total = self.total
             draw(label(total >= 1000 ? "Distance (km)" : "Distance (m)", 10, NativeUi.muted), x: (left + right) / 2, baseline: bounds.height - 3, align: .center)
             if !measured { draw(label(message, 12, NativeUi.muted), x: bounds.width / 2, baseline: bounds.height / 2, align: .center); return }
@@ -215,11 +219,14 @@ final class ElevationProfileView: UIView {
             lines = [("Distance " + ElevationProfileView.distance(s.distance), NativeUi.ink),
                      ("↑ Ascent " + (s.complete ? "\(Int(s.ascent.rounded())) m" : "unavailable"), NativeUi.greenLink),
                      ("↓ Descent " + (s.complete ? "\(Int(s.descent.rounded())) m" : "unavailable"), ElevationProfileView.END)]
+            // Between two places on a recording: how long it took.
+            if let a = NativeGeo.profileAt(samples, s.start)?.time, let b = NativeGeo.profileAt(samples, s.end)?.time { lines.insert(("Time " + TrackLog.time(b - a), NativeUi.ink), at: 1) }
         } else {
             guard let p = p else { return }
             // Whole per cent: tenths suggest more than the terrain's heights can say.
             var slope = "Grade unavailable"
             if let g = index.grade(p.distance) { let n = Int(g.rounded()); slope = "Grade \(n > 0 ? "+" : n < 0 ? "−" : "")\(abs(n))%" }
+            if let t = p.time { slope = "\(TrackLog.clock(t)) · \(TrackLog.time(t - (samples.first?.time ?? t))) in" }
             lines = [(p.height.map { ElevationProfileView.grouped(Int($0.rounded())) + " m" } ?? "Elevation unavailable", NativeUi.ink),
                      (ElevationProfileView.distance(p.distance) + " from start", NativeUi.muted),
                      (slope, NativeUi.muted)]

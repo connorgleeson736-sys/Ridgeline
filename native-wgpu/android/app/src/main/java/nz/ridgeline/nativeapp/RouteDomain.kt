@@ -11,7 +11,8 @@ data class Coordinate(val longitude:Double,val latitude:Double) {
     fun rounded()=Coordinate(BigDecimal(longitude).setScale(6,RoundingMode.HALF_UP).toDouble(),BigDecimal(latitude).setScale(6,RoundingMode.HALF_UP).toDouble())
 }
 object NativeGeo {
-    data class ProfilePoint(val point:Coordinate,val distance:Double,val height:Double?=null)
+    /** [time]: when a recording was there (epoch ms), for a recorded line's profile. */
+    data class ProfilePoint(val point:Coordinate,val distance:Double,val height:Double?=null,val time:Long?=null)
     data class Totals(val ascent:Double,val descent:Double,val high:Double?,val complete:Boolean)
     data class Section(val start:Double,val end:Double,val distance:Double,val ascent:Double,val descent:Double,val complete:Boolean)
     fun profileAt(samples:List<ProfilePoint>,distance:Double):ProfilePoint?{
@@ -20,7 +21,8 @@ object NativeGeo {
         while(lo<hi){val mid=(lo+hi) ushr 1;if(samples[mid].distance<d)lo=mid+1 else hi=mid}
         val b=samples[lo];if(lo==0||b.distance==d)return b
         val a=samples[lo-1];val t=(d-a.distance)/(b.distance-a.distance)
-        return ProfilePoint(Coordinate(a.point.longitude+(b.point.longitude-a.point.longitude)*t,a.point.latitude+(b.point.latitude-a.point.latitude)*t),d,if(a.height!=null&&b.height!=null)a.height+(b.height-a.height)*t else null)
+        return ProfilePoint(Coordinate(a.point.longitude+(b.point.longitude-a.point.longitude)*t,a.point.latitude+(b.point.latitude-a.point.latitude)*t),d,if(a.height!=null&&b.height!=null)a.height+(b.height-a.height)*t else null,
+            if(a.time!=null&&b.time!=null)a.time+((b.time-a.time)*t).toLong() else null)
     }
     fun grade(samples:List<ProfilePoint>,distance:Double):Double?{
         if(samples.size<2||!distance.isFinite())return null

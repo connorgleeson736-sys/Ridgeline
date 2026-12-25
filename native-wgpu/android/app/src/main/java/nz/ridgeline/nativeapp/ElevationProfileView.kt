@@ -111,8 +111,11 @@ class ElevationProfileView(context:Context):View(context){
     var onRange:(NativeGeo.Section?)->Unit={}
     var onLeave:()->Unit={}
     init{isFocusable=true;contentDescription="Route elevation profile. Drag for section statistics, pinch to zoom, double-tap to show all; arrow keys inspect samples."}
-    fun data(value:List<NativeGeo.ProfilePoint>){
-        val sameGeometry=samples.size==value.size&&samples.indices.all{samples[it].point==value[it].point&&samples[it].distance==value[it].distance}
+    /** A few words at the top right (when a recording was made). */
+    var note="";set(value){if(field!=value){field=value;dirty=true;invalidate()}}
+    /** [grown]: the same line with more on its end (a recording under way), so what is being looked at stays. */
+    fun data(value:List<NativeGeo.ProfilePoint>,grown:Boolean=false){
+        val sameGeometry=grown||samples.size==value.size&&samples.indices.all{samples[it].point==value[it].point&&samples[it].distance==value[it].distance}
         val distance=cursor?.distance;samples=value;index=ProfileIndex(value);measured=value.count{it.height!=null}>=2
         if(sameGeometry){cursor=distance?.let{NativeGeo.profileAt(value,it)};section=range?.let{directed(it.first,it.second)}}
         else{cursor=null;range=null;start=null;section=null;v0=0.0;v1=0.0;picked=-1;bands=emptyList()}
@@ -146,6 +149,7 @@ class ElevationProfileView(context:Context):View(context){
         val canvas=Canvas(b);canvas.drawColor(NativeUi.paper)
         text.textSize=10*scaled;text.color=NativeUi.muted;text.textAlign=Paint.Align.LEFT
         canvas.drawText("Elevation (m)",left,13*density,text)
+        if(measured&&note.isNotEmpty()){text.textAlign=Paint.Align.RIGHT;canvas.drawText(note,right,13*density,text)}
         val total=this.total
         text.textAlign=Paint.Align.CENTER
         canvas.drawText(if(total>=1000)"Distance (km)"else"Distance (m)",(left+right)/2,height-3*density,text)
@@ -228,13 +232,15 @@ class ElevationProfileView(context:Context):View(context){
      * section's distance, ascent and descent while dragging. */
     private fun tooltip(canvas:Canvas,p:NativeGeo.ProfilePoint?,selected:Pair<Double,Double>?){
         val lines:List<Pair<String,Int>> = if(selected!=null){val s=section?:return
-            listOf("Distance "+distance(s.distance) to NativeUi.ink,
+            // Between two places on a recording: how long it took.
+            val took=NativeGeo.profileAt(samples,s.start)?.time?.let{a->NativeGeo.profileAt(samples,s.end)?.time?.let{b->"Time "+TrackLog.time(b-a) to NativeUi.ink}}
+            listOfNotNull("Distance "+distance(s.distance) to NativeUi.ink,took,
                 "↑ Ascent "+(if(s.complete)"${s.ascent.roundToInt()} m" else "unavailable") to (if(NativeUi.dark)Color.rgb(126,196,146)else Color.rgb(60,120,83)),
                 "↓ Descent "+(if(s.complete)"${s.descent.roundToInt()} m" else "unavailable") to END)
         }else{if(p==null)return;val grade=index.grade(p.distance)
             listOf((p.height?.let{String.format(java.util.Locale.ROOT,"%,d m",it.roundToInt())}?:"Elevation unavailable") to NativeUi.ink,
                 distance(p.distance)+" from start" to NativeUi.muted,
-                (if(grade==null)"Grade unavailable" else "Grade "+(if(grade>=.5)"+" else if(grade<=-.5)"−" else "")+"${abs(grade).roundToInt()}%") to NativeUi.muted)}
+                p.time?.let{t->TrackLog.clock(t)+" · "+TrackLog.time(t-(samples.first().time?:t))+" in" to NativeUi.muted}?:(if(grade==null)"Grade unavailable" else "Grade "+(if(grade>=.5)"+" else if(grade<=-.5)"−" else "")+"${abs(grade).roundToInt()}%") to NativeUi.muted)}
         text.textSize=11*scaled;text.textAlign=Paint.Align.LEFT
         val w=lines.maxOf{text.measureText(it.first)}+16*density;val line=15*density;val h=lines.size*line+8*density
         // Beside the bar being moved, never over it: outside the section if it fits, else inside, else the roomier side.
