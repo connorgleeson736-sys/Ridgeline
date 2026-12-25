@@ -39,10 +39,25 @@ function look(r, g, b, u) {
   return { pale: Math.max(0, c((lift - 1.35) * 1.6)) * Math.max(0, c((0.93 - green) * 8)), bronze: lift < 0.6 ? 0 : c((red - 1) * 5), fresh: lift < 0.6 ? 0 : c((lift - 1.1) * 1.5 + (green - 1) * 3) };
 }
 
+// The lowest ground in each square of a coarse grid (about 27 m) over all the tiles: what is
+// behind that is surely behind the hill. -1e9 where nothing is known.
+function relieved(tiles, relief, n, origin, unit) {
+  const xs = tiles.map((t) => t.x), ys = tiles.map((t) => t.y), x = Math.min(...xs), y = Math.min(...ys), G = 16, step = S / G;
+  const columns = (Math.max(...xs) - x + 1) * G, rows = (Math.max(...ys) - y + 1) * G, low = new Float32Array(columns * rows).fill(-1e9);
+  let top = -1e9;
+  for (const t of tiles) for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
+    let v = Infinity;
+    for (let b = j * step; b < (j + 1) * step; b += 2) for (let a = i * step; a < (i + 1) * step; a += 2) v = Math.min(v, t.g[b * S + a]);
+    low[((t.y - y) * G + j) * columns + (t.x - x) * G + i] = v * relief; top = Math.max(top, v * relief);
+  }
+  return { low, columns, rows, top, x: (x / n - origin[0]) / unit, y: (y / n - origin[1]) / unit, cell: 1 / n / unit / G };
+}
+
 async function trees({ points, km, z, most, origin, unit, relief }) {
   let tiles = corridor(points, km, z, mercX, mercY);
   const cut = tiles.length > most;
   if (cut) tiles = tiles.slice(0, most); // the nearest to the route
+  const PATCHES = z > 15 ? 4 : 8;
   const n = 2 ** z, got = new Map(), photos = new Map(), tally = new Float64Array(10);
   let missing = 0;
   const where = grid();
@@ -66,6 +81,7 @@ async function trees({ points, km, z, most, origin, unit, relief }) {
   const w = S + PAD * 2, cell = 1 / n / S / unit, chunks = [];
   const reach = (km * 1000), way = points.map((p) => [(mercX(p[0]) - origin[0]) / unit, (mercY(p[1]) - origin[1]) / unit]).filter((p, i, a) => !i || i === a.length - 1 || i % Math.max(1, Math.floor(a.length / 220)) === 0);
   let count = 0;
+  const land = relieved([...got.values()], relief, n, origin, unit);
   for (const t of got.values()) {
     const pad = new Float32Array(w * w);
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
@@ -92,7 +108,7 @@ async function trees({ points, km, z, most, origin, unit, relief }) {
     let ur = 0, ug = 0, ub = 0, um = 0;
     if (photo) for (let v = 0; v < S / 2; v += 3) for (let u = 0; u < S / 2; u += 3) { if (pad[(v * 2 + PAD) * w + u * 2 + PAD] < 4) continue; const q = (((t.y & 1) * S / 2 + v) * S + (t.x & 1) * S / 2 + u) * 4; ur += photo[q]; ug += photo[q + 1]; ub += photo[q + 2]; um++; }
     const usual = um > 200 ? { r: ur / um, g: ug / um, b: ub / um } : null;
-    let k = 0, low = Infinity, high = -Infinity;
+    let k = 0;
     for (let f = 0; f < found.length; f += 3) {
       const e = (f / 3) * 7, px = Math.max(0, Math.min(S - 0.01, each[e])), py = Math.max(0, Math.min(S - 0.01, each[e + 1]));
       let height = found[f + 2];
@@ -138,28 +154,37 @@ async function trees({ points, km, z, most, origin, unit, relief }) {
       data[o] = x; data[o + 1] = ground * relief - 0.6; data[o + 2] = y; data[o + 3] = (rnd() < 0.5 ? Math.PI : 0) - each[e + 4];
       data[o + 4] = height + 0.6; data[o + 5] = long * Math.sqrt(edge); data[o + 6] = Math.min(0.95, shaded / Math.max(1, height)); data[o + 7] = kind; data[o + 8] = short * Math.sqrt(edge); data[o + 9] = FOOT[kind] * Math.max(0.4, 1.1 - 1.6 * drop);
       data[o + 10] = Math.min(1.3, around / Math.max(1, height / edge));
-      low = Math.min(low, data[o + 1]); high = Math.max(high, data[o + 1] + height);
       k++;
     }
     if (!k) continue;
     count += k;
     // Largest first (roughly): from far off, only the first of them are drawn (map/trees.js).
-    const order = Array.from({ length: k }, (_, i) => i), size = order.map((i) => data[i * STRIDE + 5] * data[i * STRIDE + 8] * (0.35 + rnd()));
-    order.sort((a, b) => size[b] - size[a]);
-    const sorted = new Float32Array(k * STRIDE);
-    order.forEach((i, j) => sorted.set(data.subarray(i * STRIDE, (i + 1) * STRIDE), j * STRIDE));
-    const at = [((t.x + 0.5) / n - origin[0]) / unit, (low + high) / 2, ((t.y + 0.5) / n - origin[1]) / unit], wide = S * cell;
-    chunks.push({ data: sorted, count: k, at, radius: Math.hypot(wide * 0.71, (high - low) / 2) + 8 });
+    const size = Float32Array.from({ length: k }, (_, i) => data[i * STRIDE + 5] * data[i * STRIDE + 8] * (0.35 + rnd()));
+    // In patches about 110 m across, so that what is out of view or behind a hill can be left out.
+    const x0 = (t.x / n - origin[0]) / unit, y0 = (t.y / n - origin[1]) / unit, patch = (S * cell) / PATCHES, patches = Array.from({ length: PATCHES * PATCHES }, () => []), which = (v) => Math.max(0, Math.min(PATCHES - 1, Math.floor(v / patch)));
+    for (let i = 0; i < k; i++) patches[which(data[i * STRIDE + 2] - y0) * PATCHES + which(data[i * STRIDE] - x0)].push(i);
+    patches.forEach((order, q) => {
+      if (!order.length) return;
+      order.sort((a, b) => size[b] - size[a]);
+      const sorted = new Float32Array(order.length * STRIDE);
+      let lo = Infinity, hi = -Infinity, wide = 0;
+      order.forEach((i, j) => {
+        sorted.set(data.subarray(i * STRIDE, (i + 1) * STRIDE), j * STRIDE);
+        lo = Math.min(lo, data[i * STRIDE + 1]); hi = Math.max(hi, data[i * STRIDE + 1] + data[i * STRIDE + 4]); wide = Math.max(wide, data[i * STRIDE + 5], data[i * STRIDE + 8]);
+      });
+      const half = patch / 2 + wide * 1.2;
+      chunks.push({ data: sorted, count: order.length, at: [x0 + ((q % PATCHES) + 0.5) * patch, (lo + hi) / 2, y0 + (Math.floor(q / PATCHES) + 0.5) * patch], half, high: hi, radius: Math.hypot(half * 1.415, (hi - lo) / 2) });
+    });
   }
   // Only the commonest kinds are drawn, as each needs its own pictures: a rare one gives way to its like.
   const kinds = [...tally.keys()].filter((i) => tally[i] > count * 0.002).sort((a, b) => tally[b] - tally[a]).slice(0, MOST), slot = [];
   for (let i = 0; i < 10; i++) { let j = i; for (let k = 0; k < 4 && !kinds.includes(j); k++) j = ALIKE[j]; slot.push(Math.max(0, kinds.indexOf(j))); }
   for (const c of chunks) for (let i = 7; i < c.data.length; i += STRIDE) c.data[i] = slot[c.data[i]];
-  return { count, chunks, missing, tiles: tiles.length, cut, kinds, tally: [...tally] };
+  return { count, chunks, missing, tiles: tiles.length, cut, kinds, land, tally: [...tally] };
 }
 
 self.onmessage = async ({ data: m }) => {
   if (m.type === 'key') { key = encodeURIComponent(m.key); return; }
   if (m.type !== 'trees') return;
-  try { const result = await trees(m); postMessage({ id: m.id, result }, (result.chunks || []).map((c) => c.data.buffer)); } catch (error) { postMessage({ id: m.id, error: String(error?.message || error) }); }
+  try { const result = await trees(m); postMessage({ id: m.id, result }, [...(result.chunks || []).map((c) => c.data.buffer), ...(result.land ? [result.land.low.buffer] : [])]); } catch (error) { postMessage({ id: m.id, error: String(error?.message || error) }); }
 };

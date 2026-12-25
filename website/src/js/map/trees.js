@@ -1,92 +1,115 @@
 // The export's 3D trees: every tree along the route stood up where LINZ's laser survey found
-// it, at its height and with the crown it measured. Which kind of tree is chosen in the worker, from a map of what
-// grows where. Each takes its colour from the picture already drawn on the ground beneath it
-// (the full aerial photo, in whatever light is on), and is lit here as the solid thing it is. Each is one flat card that shows its
-// three nearest of 64 stored pictures of a tree of its kind, blended, so it turns smoothly as
-// the camera passes. The pictures were made once, ahead of time; no AI runs here.
+// it, at its height and with the crown it measured. Which kind of tree is chosen in the worker,
+// from a map of what grows where. Each takes its colour from the picture already drawn on the
+// ground beneath it (the full aerial photo, in whatever light is on), and is lit here as the
+// solid thing it is. Each is one flat card, cut close to the tree, that shows the nearest of 64 stored pictures of a tree of its kind, easing into the next as the camera
+// passes. The pictures were made once, ahead of time; no AI runs here.
 // A layer of its own over the map's imagery and terrain, which are untouched.
 import { trees as worker } from './workers.js';
 import { clamp, mercX, mercY, rad } from '../core/light.js';
+import HULLS from './tree-hulls.js';
 
 const N = 8, REACH = 1.52, STRIDE = 44;
 // A middling crown (4 m from its trunk) this many pixels wide or more: every tree is drawn. Smaller: fewer, down to LEAST.
 const FULL = 3, LEAST = 0.3;
 const VERTEX = `#version 300 es
-precision highp float;
-in vec2 corner; in vec4 A, B; in vec3 C;
-uniform mat4 u_matrix; uniform vec3 u_eye; uniform vec2 u_part;
-out vec3 co, q, wc, ws; flat out vec2 cs; flat out vec4 f0, f1; flat out vec3 wt; flat out float shaded, kind, foot, around, own, low;
+precision highp float; precision highp sampler2D;
+in vec4 A, B; in vec3 C;
+uniform mat4 u_matrix; uniform vec3 u_eye; uniform vec2 u_part; uniform float u_scale; uniform sampler2D u_ground, u_hull;
+out vec3 co, q, wc, ws; flat out vec2 cs; flat out vec4 f0, f1; flat out vec3 wt, tint; flat out float shaded, kind, around, low, fine;
+const vec3 GREY = vec3(.3, .6, .1);
+// Fitted to the photo with the trees off. EVEN: how much of the photo's own shade stays. APART: how unlike its neighbours a tree is. SHARP: how far the nearest picture outweighs the others.
+const float EVEN = .52, SAT = .97, APART = .45, SHARP = 7.;
+vec3 facing(vec2 c) { vec2 e = c / ${N - 1}. * 2. - 1.; vec3 d = vec3((e.x + e.y) * .5, 0., (e.x - e.y) * .5); d.y = max(0., 1. - abs(d.x) - abs(d.z)); return normalize(d); }
+// How far one stored picture reaches along e, from its reach in the two measured directions either side.
+float reach(vec3 e, vec2 c) {
+  vec3 d = facing(c), r = normalize(cross(d.y > .999 ? vec3(0., 0., -1.) : vec3(0., 1., 0.), d)), u = cross(d, r);
+  vec2 z = vec2(dot(e, r), dot(e, u)); int i = int(floor(atan(z.y, z.x) / .7853982)); vec2 m = vec2(cos(float(i) * .7853982), sin(float(i) * .7853982)), n = vec2(cos(float(i + 1) * .7853982), sin(float(i + 1) * .7853982));
+  int cell = int(c.y + .5) * ${N} + int(c.x + .5), k = int(kind + .5); ivec2 g = ivec2(i + 8, i + 9) & 7;
+  vec4 h0 = texelFetch(u_hull, ivec2(cell * 2 + (g.x >> 2), k), 0), h1 = texelFetch(u_hull, ivec2(cell * 2 + (g.y >> 2), k), 0);
+  return (h0[g.x & 3] * (z.x * n.y - z.y * n.x) + h1[g.y & 3] * (m.x * z.y - m.y * z.x)) * 2.2 / .70710678;
+}
+float widest(vec3 e) { float h = 0.; if (wt.x > 0.) h = reach(e, f0.xy); if (wt.y > 0.) h = max(h, reach(e, f0.zw)); if (wt.z > 0.) h = max(h, reach(e, f1.xy)); return h; }
 void main() {
-  float base = C.y, c = cos(A.w), s = sin(A.w);
-  kind = B.w; cs = vec2(c, s); shaded = B.z; around = C.z; low = C.y; own = fract(sin(dot(A.xz, vec2(12.9898, 78.233))) * 43758.5453); foot = A.y + .6;
+  float base = C.y, c = cos(A.w), s = sin(A.w), own = fract(sin(dot(A.xz, vec2(12.9898, 78.233))) * 43758.5453), foot = A.y + .6;
+  kind = B.w; cs = vec2(c, s); shaded = B.z; around = C.z; low = C.y;
+  // The sharpest leaves go to the trees most seen, those standing clear and in the light. One down
+  // among its neighbours shows little, and there fine leaves would only shimmer.
+  fine = mix(32., 53., max(smoothstep(.8, 1.1, around), smoothstep(.3, .8, shaded)));
   ws = vec3(B.y * 1.12, B.x * (1. - base) * .5, C.x * 1.12);
   // Far off, where a crown is a pixel or so, fewer are drawn and each a little wider, so the
   // forest stays as full. The last of them shrink away as the camera goes, none blinks out.
   float part = u_part.x, last = part < 1. ? clamp((part - float(gl_InstanceID) / u_part.y) / (part * .15), 0., 1.) : 1.;
+  if (last <= 0.) { gl_Position = vec4(0., 0., 2., 1.); return; }
   ws.xz *= last / sqrt(mix(part, 1., .15)); ws.y *= last;
   wc = A.xyz + vec3(0., B.x * (1. + base) * .5, 0.);
   vec3 o = u_eye - wc; co = vec3(c * o.x - s * o.z, o.y, s * o.x + c * o.z) / ws;
-  vec3 d = normalize(co), r = normalize(cross(abs(d.y) > .999 ? vec3(0., 0., -1.) : vec3(0., 1., 0.), d)), u = cross(d, r);
-  q = (r * corner.x + u * corner.y) * ${REACH};
-  vec3 v = q * ws; v = vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
+  vec3 d = normalize(co), r = normalize(cross(abs(d.y) > .999 ? vec3(0., 0., -1.) : vec3(0., 1., 0.), d)), u = cross(d, r), dir = d;
   // Which three of the stored pictures are nearest, and how much of each.
-  d.y = max(d.y, .03); d /= abs(d.x) + abs(d.y) + abs(d.z);
-  vec2 g = clamp(vec2(d.x + d.z, d.x - d.z) * .5 + .5, 0., .99999) * ${N - 1}., i = floor(g), f = g - i, mid = f.x > f.y ? vec2(1., 0.) : vec2(0., 1.);
-  f0 = vec4(i, i + mid); f1 = vec4(i + 1., 0., 0.); wt = vec3(1. - max(f.x, f.y), abs(f.x - f.y), min(f.x, f.y));
+  dir.y = max(dir.y, .03); dir /= abs(dir.x) + abs(dir.y) + abs(dir.z);
+  vec2 g = clamp(vec2(dir.x + dir.z, dir.x - dir.z) * .5 + .5, 0., .99999) * ${N - 1}., i = floor(g), f = g - i, mid = f.x > f.y ? vec2(1., 0.) : vec2(0., 1.);
+  f0 = vec4(i, i + mid); f1 = vec4(i + 1., 0., 0.); wt = pow(vec3(1. - max(f.x, f.y), abs(f.x - f.y), min(f.x, f.y)), vec3(SHARP));
+  wt /= wt.x + wt.y + wt.z; wt = max(wt - .04, 0.); wt /= wt.x + wt.y + wt.z;
+  // The card is cut to the tree: an eight-sided shape that just holds it, and a pixel or two over.
+  float a = float(gl_VertexID) * .7853982; vec2 m = vec2(cos(a), sin(a));
+  float spare = 1.5 * length(o) / (u_scale * min(ws.y, min(ws.x, ws.z))), grow = 1.03 + .4 / length(co);
+  float h = widest(r * m.x + u * m.y) * grow + spare, k = widest((r * (m.x - m.y) + u * (m.x + m.y)) * .70710678) * grow + spare;
+  vec2 corner = m * h + vec2(-m.y, m.x) * (k * 1.41421356 - h);
+  q = r * corner.x + u * corner.y;
+  vec3 v = q * ws; v = vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
   gl_Position = u_matrix * vec4(wc + v, 1.);
-}`;
-const FRAGMENT = `#version 300 es
-precision highp float; precision highp sampler2DArray;
-uniform sampler2DArray u_leaves, u_shape; uniform sampler2D u_ground; uniform mat4 u_matrix; uniform vec3 u_eye, u_dir;
-in vec3 co, q, wc, ws; flat in vec2 cs; flat in vec4 f0, f1; flat in vec3 wt; flat in float shaded, kind, foot, around, own, low;
-out vec4 color;
-vec3 V;
-const vec3 GREY = vec3(.3, .6, .1);
-// Skylight a little blue, sunlight a little warm; EVEN is how much of the photo's own shade stays.
-const vec3 SKY = vec3(.26, .31, .36), SUN = vec3(1.96, 1.82, 1.58);
-const vec3 BEECH = vec3(.95, 1.11, .49); // the three beeches' own mean hue
-// Fitted to the photo with the trees off.
-const float EVEN = .52, BRIGHT = .74, LEAF = 1.5, DEEP = 2., SAT = .97;
-// ROUND: the crown's own form over its leaves'. FLECK: how strongly leaves show. FLOOR: light left down in the gaps. APART: how unlike its neighbours a tree is. WRAP: how softly light turns to shade.
-// CREASE: the shade where one crown meets the next, which is what sets them apart with the sun behind the camera.
-const float CREASE = .75, ROUND = .55, FLECK = .8, FLOOR = .14, APART = .45, WRAP = .2;
-void frame(vec2 c, out vec2 uv, out vec3 d, out float inside) {
-  vec2 e = c / ${N - 1}. * 2. - 1.; d = vec3((e.x + e.y) * .5, 0., (e.x - e.y) * .5); d.y = max(0., 1. - abs(d.x) - abs(d.z)); d = normalize(d);
-  vec3 r = normalize(cross(d.y > .999 ? vec3(0., 0., -1.) : vec3(0., 1., 0.), d)), u = cross(d, r); float vd = min(dot(V, d), -.2);
-  vec3 p = q - V * (dot(q, d) / vd); vec2 z = vec2(dot(p, r), dot(p, u)) / ${REACH} * .5 + .5; uv = clamp(z, .004, .996);
-  inside = step(max(abs(z.x - .5), abs(z.y - .5)), .497);
-}
-void main() {
-  V = normalize(q - co);
-  vec2 a, b, c; vec3 da, db, dc, on; frame(f0.xy, a, da, on.x); frame(f0.zw, b, db, on.y); frame(f1.xy, c, dc, on.z);
-  float lod = clamp(log2(max(length(fwidth(q)) / ${REACH} * 70., 1e-4)), 0., 5.);
-  vec3 ga = vec3((f0.xy + a) / ${N}., kind), gb = vec3((f0.zw + b) / ${N}., kind), gc = vec3((f1.xy + c) / ${N}., kind);
-  vec4 ca = textureLod(u_leaves, ga, lod), cb = textureLod(u_leaves, gb, lod), cc = textureLod(u_leaves, gc, lod);
-  vec3 w = pow(wt, vec3(1.8)); w = w / (w.x + w.y + w.z) * on;
-  vec3 wa = w * vec3(ca.a, cb.a, cc.a); float al = wa.x + wa.y + wa.z, cut = mix(.42, .24, clamp(lod / 4., 0., 1.));
-  if (al < cut * .55) discard;
-  vec3 k = pow((ca.rgb * w.x + cb.rgb * w.y + cc.rgb * w.z) / al, vec3(2.2)), z = wa / al;
-  float nl = max(0., lod - 1.); vec4 na = textureLod(u_shape, ga, nl), nb = textureLod(u_shape, gb, nl), nc = textureLod(u_shape, gc, nl), m = na * z.x + nb * z.y + nc * z.z;
-  vec3 n; n.xz = m.rg * 2. - 1.; n.y = sqrt(max(.05, 1. - dot(n.xz, n.xz))); n = normalize(vec3(cs.x * n.x + cs.y * n.z, n.y, -cs.y * n.x + cs.x * n.z));
-  vec3 hh = (vec3(na.b, nb.b, nc.b) * 2. - 1.) * ${REACH};
-  float t = dot(z, vec3((hh.x - dot(q, da)) / min(dot(V, da), -.2), (hh.y - dot(q, db)) / min(dot(V, db), -.2), (hh.z - dot(q, dc)) / min(dot(V, dc), -.2)));
-  vec3 L = (q + V * t) * ws, W = vec3(cs.x * L.x + cs.y * L.z, L.y, -cs.y * L.x + cs.x * L.z) + wc;
   // The photo gives only the colour of the leaves, one for the whole tree: the average about its
   // trunk, with most of the photo's own light and shade taken out. All the light on it is worked
   // out here, or the tree would look painted with a picture of a forest.
-  float up = clamp(L.y / ws.y * .5 + .5, 0., 1.), whole = mix(low, 1., up);
-  vec4 g = u_matrix * vec4(wc.x, foot, wc.z, 1.); vec2 s = g.xy / g.w * .5 + .5;
+  vec4 p = u_matrix * vec4(wc.x, foot, wc.z, 1.), e = u_matrix * vec4(wc.x, foot + (ws.x + ws.z) * .5, wc.z, 1.); vec2 at = p.xy / p.w * .5 + .5;
   // Just past the picture's edge there is none: mirrored, as a stretched edge would show as streaks.
-  s = clamp(1. - abs(1. - abs(s)), .004, .996);
-  vec4 e = u_matrix * vec4(wc.x, foot + (ws.x + ws.z) * .5, wc.z, 1.); float size = log2(max(1., length((e.xy / e.w - g.xy / g.w) * .5 * vec2(textureSize(u_ground, 0)))));
-  vec3 crown = pow(textureLod(u_ground, s, clamp(size - .3, 0., 6.)).rgb, vec3(2.2)), area = pow(textureLod(u_ground, s, clamp(size + 2.5, 3., 7.)).rgb, vec3(2.2));
+  at = clamp(1. - abs(1. - abs(at)), .004, .996);
+  float size = log2(max(1., length((e.xy / e.w - p.xy / p.w) * .5 * vec2(textureSize(u_ground, 0)))));
+  vec3 crown = pow(textureLod(u_ground, at, clamp(size - .3, 0., 6.)).rgb, vec3(2.2)), area = pow(textureLod(u_ground, at, clamp(size + 2.5, 3., 7.)).rgb, vec3(2.2));
   float lc = dot(crown, GREY) + 1e-4, la = dot(area, GREY) + 1e-4;
   // Beside a river or a road what lies about it is far brighter than the tree: that must not bleach it.
-  float near_ = min(la, lc * 1.25); vec3 tint = mix(crown / lc, area / la, .4 * smoothstep(1.8, 1.1, la / lc)) * near_ * pow(clamp(lc / near_, .25, 3.), EVEN) * (1. + APART * (own - .5));
+  float beside = min(la, lc * 1.25);
+  tint = mix(crown / lc, area / la, .4 * smoothstep(1.8, 1.1, la / lc)) * beside * pow(clamp(lc / beside, .25, 3.), EVEN) * (1. + APART * (own - .5));
   tint = mix(vec3(dot(tint, GREY)), tint, SAT);
+}`;
+const FRAGMENT = `#version 300 es
+precision highp float; precision highp sampler2DArray;
+uniform sampler2DArray u_leaves, u_shape; uniform vec3 u_dir;
+in vec3 co, q, wc, ws; flat in vec2 cs; flat in vec4 f0, f1; flat in vec3 wt, tint; flat in float shaded, kind, around, low, fine;
+out vec4 color;
+const vec3 GREY = vec3(.3, .6, .1);
+// Skylight a little blue, sunlight a little warm.
+const vec3 SKY = vec3(.47, .56, .65), SUN = vec3(1.54, 1.43, 1.24);
+const vec3 BEECH = vec3(.95, 1.11, .49); // the three beeches' own mean hue
+// HUE: how much of the kind's own colour shows over the photo's. ROUND: the crown's own form over its leaves'. FLECK: how strongly leaves show. FLOOR: light left down in the gaps. WRAP: how softly light turns to shade.
+// CREASE: the shade where one crown meets the next, which is what sets them apart with the sun behind the camera.
+const float BRIGHT = .85, LEAF = 3., DEEP = 2., HUE = .8, CREASE = .75, ROUND = .55, FLECK = 1., FLOOR = .3, WRAP = .2, MATT = .5;
+vec3 V, leaves, shape; float al, depth, lod;
+// One stored picture's part in this pixel. Seen a little from the side, its leaves are first moved
+// by how far they stand from its plane, so that it and the next agree on where a branch is.
+void view(vec2 cell, float w) {
+  if (w <= 0.) return;
+  vec2 e = cell / ${N - 1}. * 2. - 1.; vec3 d = vec3((e.x + e.y) * .5, 0., (e.x - e.y) * .5); d.y = max(0., 1. - abs(d.x) - abs(d.z)); d = normalize(d);
+  vec3 r = normalize(cross(d.y > .999 ? vec3(0., 0., -1.) : vec3(0., 1., 0.), d)), u = cross(d, r); float vd = min(dot(V, d), -.2), off = dot(q, d), h = 0.;
+  vec3 p = q - V * (off / vd); vec2 z = vec2(dot(p, r), dot(p, u)) / ${REACH} * .5 + .5;
+  if (max(abs(z.x - .5), abs(z.y - .5)) > .497) return;
+  if (lod < 4.) { h = (textureLod(u_shape, vec3((cell + z) / ${N}., kind), 1.).b * 2. - 1.) * ${REACH}; p = q - V * ((off - h) / vd); z = clamp(vec2(dot(p, r), dot(p, u)) / ${REACH} * .5 + .5, .004, .996); }
+  vec3 at = vec3((cell + z) / ${N}., kind); vec4 c = textureLod(u_leaves, at, lod), s = textureLod(u_shape, at, max(0., lod - 1.)); float a = c.a * w;
+  leaves += c.rgb * w; shape += vec3(s.rg, 0.) * a; al += a; depth += a * (((s.b * 2. - 1.) * ${REACH} - off) / vd);
+}
+void main() {
+  V = normalize(q - co); leaves = shape = vec3(0.); al = depth = 0.;
+  lod = clamp(log2(max(length(fwidth(q)) / ${REACH} * fine, 1e-4)), 0., 5.);
+  view(f0.xy, wt.x); view(f0.zw, wt.y); view(f1.xy, wt.z);
+  float cut = mix(.42, .24, clamp(lod / 4., 0., 1.));
+  if (al < cut * .55) discard;
+  vec3 k = pow(leaves / al, vec3(2.2)), n; shape /= al;
+  n.xz = shape.xy * 2. - 1.; n.y = sqrt(max(.05, 1. - dot(n.xz, n.xz))); n = normalize(vec3(cs.x * n.x + cs.y * n.z, n.y, -cs.y * n.x + cs.x * n.z));
+  vec3 L = (q + V * (depth / al)) * ws;
+  float up = clamp(L.y / ws.y * .5 + .5, 0., 1.), whole = mix(low, 1., up);
   // Some of the kind's own colour: grey trunks and dead limbs, a rimu's bronze.
   float most = max(k.r, max(k.g, k.b)), bark = 1. - smoothstep(.12, .34, (most - min(k.r, min(k.g, k.b))) / (most + .001));
-  tint = mix(tint * mix(vec3(1.), clamp(k / (dot(k, GREY) + .003) / BEECH, .4, 2.2), .4), vec3(.97, 1.02, .95) * dot(tint, GREY) * 1.7, bark * .85);
+  vec3 own = mix(tint * mix(vec3(1.), clamp(k / (dot(k, GREY) + .003) / BEECH, .4, 2.2), HUE), vec3(.97, 1.02, .95) * dot(tint, GREY) * 1.7, bark * .85);
   // The crown's round form, roughened by its leaves.
   vec3 round_ = L / (ws * ws); round_ = normalize(vec3(cs.x * round_.x + cs.y * round_.z, round_.y, -cs.y * round_.x + cs.x * round_.z)); n = normalize(n * (1. - ROUND) + round_ * ROUND);
   // Down between its neighbours: less sky, then none.
@@ -94,13 +117,15 @@ void main() {
   float sunlit = smoothstep(shaded - .14, shaded + .08, whole) * smoothstep(around - .75, around - .1, whole);
   // A bare tree shades itself little.
   sky = mix(sky, 1., bark * .4);
-  float facing = max(0., (dot(n, u_dir) + WRAP) / (1. + WRAP)), leaf = dot(k, GREY) / .165;
+  float facing = max(0., (dot(n, u_dir) + WRAP) / (1. + WRAP)), leaf = pow(dot(k, GREY) / .165, LEAF);
+  // Leaves are matt: the brightest are held back, or the forest has a sheen.
+  leaf *= (1. + MATT) / (1. + MATT * leaf);
   // Leaves with the sun behind them glow a little.
-  float through = pow(max(0., dot(normalize(vec3(cs.x * V.x * ws.x + cs.y * V.z * ws.z, V.y * ws.y, -cs.y * V.x * ws.x + cs.x * V.z * ws.z)), u_dir)), 3.) * .35;
+  float through = pow(max(0., dot(normalize(vec3(cs.x * V.x * ws.x + cs.y * V.z * ws.z, V.y * ws.y, -cs.y * V.x * ws.x + cs.x * V.z * ws.z)), u_dir)), 3.) * .14;
   vec3 light = SKY * pow(sky, DEEP) + SUN * sunlit * (facing + through);
   // Towards the crown's edge, and more so lower down, its neighbours close in.
   light *= 1. - CREASE * smoothstep(.4, 1., length(L.xz / ws.xz)) * (1. - .6 * smoothstep(.5, 1., up));
-  vec3 o = tint * light * mix(1., pow(leaf, LEAF), FLECK) * BRIGHT; o = pow(o, vec3(1. / 2.2));
+  vec3 o = own * light * mix(1., leaf, FLECK) * BRIGHT; o = pow(o, vec3(1. / 2.2));
   color = vec4(o, clamp((al - cut) / max(fwidth(al), .02) + .5, 0., 1.));
 }`;
 const DAY = [0.30, 0.72, -0.63]; // the sun, as when most of the photos were taken: north, high (east, up, south)
@@ -117,8 +142,24 @@ const stored = (kinds) => Promise.all(kinds.map((k) => {
 /** The trees on one flyover map: `load(path)` finds and draws them → how many (0 where LINZ
  * has no treetop heights yet); `set(on)` shows or hides them; `remove()` when the map goes. */
 export function trees(map) {
-  let on = false, ready = false, gl = null, program = null, quad = null, ground = null, leaves = null, shape = null, chunks = [], removed = false;
+  let on = false, ready = false, gl = null, program = null, hull = null, land = null, ground = null, leaves = null, shape = null, chunks = [], removed = false;
   let origin = [0, 0], unit = 1, count = 0, info = null, size = [0, 0];
+  // Behind a hill: every line from the eye to the patch's treetops passes under the ground.
+  const hidden = (c, eye) => {
+    if (!land) return false;
+    const { low, columns, rows, top, x, y, cell } = land;
+    for (let j = 0; j < 9; j++) {
+      const k = (j + 4) % 9, tx = c.at[0] + ((k % 3) - 1) * c.half, tz = c.at[2] + (Math.floor(k / 3) - 1) * c.half, dx = eye[0] - tx, dy = eye[1] - c.high, dz = eye[2] - tz;
+      const n = Math.hypot(dx, dz) / cell, end = dy > 0 ? Math.min(n, ((top - c.high) / dy) * n) : n; // above the highest ground nothing is in the way
+      let blocked = false;
+      for (let i = 1.5; i < end; i++) {
+        const f = i / n, u = Math.floor((tx + dx * f - x) / cell), v = Math.floor((tz + dz * f - y) / cell);
+        if (u >= 0 && v >= 0 && u < columns && v < rows && low[v * columns + u] - 4 > c.high + dy * f) { blocked = true; break; }
+      }
+      if (!blocked) return false;
+    }
+    return true;
+  };
   const layer = {
     id: 'fly-trees', type: 'custom', renderingMode: '3d',
     onAdd() {},
@@ -135,6 +176,7 @@ export function trees(map) {
       const planes = [plane(1, 0), plane(-1, 0), plane(1, 1), plane(-1, 1)];
       for (const c of chunks) {
         if (planes.some((p) => p[0] * c.at[0] + p[1] * c.at[1] + p[2] * c.at[2] + p[3] < -c.radius)) continue;
+        if (hidden(c, eye)) continue;
         c.d = Math.hypot(c.at[0] - eye[0], c.at[1] - eye[1], c.at[2] - eye[2]) - c.radius; seen.push(c);
       }
       // Nearest first: what they hide is then skipped.
@@ -151,14 +193,16 @@ export function trees(map) {
       gl.useProgram(p.program);
       gl.uniformMatrix4fv(p.u_matrix, false, new Float32Array(T)); gl.uniform3fv(p.u_eye, eye);
       gl.uniform1i(p.u_leaves, 8); gl.uniform1i(p.u_shape, 9); gl.uniform1i(p.u_ground, 7); gl.uniform3fv(p.u_dir, sun);
+      gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, hull); gl.uniform1i(p.u_hull, 10);
       // How many pixels a metre spans, a metre off.
       const scale = Math.hypot(T[1], T[5], T[9]) / Math.hypot(T[3], T[7], T[11]) * height / 2;
+      gl.uniform1f(p.u_scale, scale);
       for (const c of seen) {
         const px = (4 * scale) / Math.max(1, c.d), part = clamp(px / FULL, LEAST, 1), n = Math.ceil(c.count * part);
         drawn += n;
         gl.uniform2f(p.u_part, part, c.count); gl.bindVertexArray(c.array); gl.drawArraysInstanced(gl.TRIANGLE_FAN, 0, 8, n);
       }
-      if (info) info.drawn = drawn;
+      if (info) { info.drawn = drawn; info.patches = seen.length; }
       gl.bindVertexArray(null); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.colorMask(true, true, true, true); gl.activeTexture(gl.TEXTURE0);
     },
   };
@@ -166,10 +210,10 @@ export function trees(map) {
     const make = (type, source) => { const s = gl.createShader(type); gl.shaderSource(s, source); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`Trees: ${gl.getShaderInfoLog(s)}`); return s; };
     const p = gl.createProgram();
     gl.attachShader(p, make(gl.VERTEX_SHADER, VERTEX)); gl.attachShader(p, make(gl.FRAGMENT_SHADER, FRAGMENT));
-    ['corner', 'A', 'B', 'C'].forEach((n, i) => gl.bindAttribLocation(p, i, n));
+    ['A', 'B', 'C'].forEach((n, i) => gl.bindAttribLocation(p, i, n));
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`Trees: ${gl.getProgramInfoLog(p)}`);
-    return Object.fromEntries([['program', p], ...['u_matrix', 'u_eye', 'u_part', 'u_leaves', 'u_shape', 'u_ground', 'u_dir'].map((n) => [n, gl.getUniformLocation(p, n)])]);
+    return Object.fromEntries([['program', p], ...['u_matrix', 'u_eye', 'u_part', 'u_scale', 'u_hull', 'u_leaves', 'u_shape', 'u_ground', 'u_dir'].map((n) => [n, gl.getUniformLocation(p, n)])]);
   }
   function texture(images) {
     const t = gl.createTexture(), size = images[0].width;
@@ -180,23 +224,23 @@ export function trees(map) {
     for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR]]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v);
     return t;
   }
-  function build(images, found) {
+  function build(images, found, kinds) {
     program = compile();
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.activeTexture(gl.TEXTURE8);
     leaves = texture(images.map((i) => i[0])); shape = texture(images.map((i) => i[1]));
     ground = gl.createTexture(); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, ground);
     for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-    // An eight-sided card: the corners of a square one would be empty.
-    quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-    const e = 1.02, f = 0.52; gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-f, -e, f, -e, e, -f, e, f, f, e, -f, e, -e, f, -e, -f]), gl.STATIC_DRAW);
+    // Each drawn kind's reach, two texels a picture (tree-hulls.js).
+    hull = gl.createTexture(); gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, hull);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, N * N * 2, kinds.length, 0, gl.RGBA, gl.UNSIGNED_BYTE, Uint8Array.from(kinds.map((k) => atob(HULLS[k])).join(''), (v) => v.charCodeAt(0)));
+    for (const v of [gl.TEXTURE_MAG_FILTER, gl.TEXTURE_MIN_FILTER]) gl.texParameteri(gl.TEXTURE_2D, v, gl.NEAREST);
     chunks = found.map((c) => {
       const array = gl.createVertexArray(), buffer = gl.createBuffer();
       gl.bindVertexArray(array);
-      gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, c.data, gl.STATIC_DRAW);
-      [[1, 4, 0], [2, 4, 16], [3, 3, 32]].forEach(([i, n, offset]) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, STRIDE, offset); gl.vertexAttribDivisor(i, 1); });
-      return { array, buffer, count: c.count, at: c.at, radius: c.radius };
+      [[0, 4, 0], [1, 4, 16], [2, 3, 32]].forEach(([i, n, offset]) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, STRIDE, offset); gl.vertexAttribDivisor(i, 1); });
+      return { array, buffer, count: c.count, at: c.at, half: c.half, high: c.high, radius: c.radius };
     });
     gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, null); gl.activeTexture(gl.TEXTURE0);
     map.painter.context.setDirty();
@@ -216,7 +260,7 @@ export function trees(map) {
       const images = await stored(found.kinds);
       if (removed) return 0;
       gl = map.painter.context.gl;
-      build(images, found.chunks); count = found.count; ready = true;
+      build(images, found.chunks, found.kinds); land = found.land; count = found.count; ready = true;
       map.addLayer(layer, map.getLayer('fly-route') ? 'fly-route' : undefined);
       map.triggerRepaint();
       return count;
