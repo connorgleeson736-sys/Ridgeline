@@ -1,0 +1,30 @@
+name: Website on iPhone
+# The live website in Safari on a simulated iPhone 12: how many pixels the map draws, which
+# tiles it asks for, and pictures of it. Reads only.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths: [.github/workflows/site-iphone.yml, website/tools/iphone-check.mjs]
+permissions: {contents: read}
+jobs:
+  safari:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: website/tools, fetch-depth: 1}
+      - name: A simulated iPhone 12
+        run: |
+          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['identifier']][-1])")
+          ID=$(xcrun simctl create "Check iPhone 12" com.apple.CoreSimulator.SimDeviceType.iPhone-12 "$RT")
+          echo "runtime $RT"; echo "ID=$ID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b | tail -1
+      - name: The website in its Safari
+        run: |
+          sudo safaridriver --enable
+          safaridriver -p 4444 & sleep 3
+          mkdir -p out; node website/tools/iphone-check.mjs out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: site-iphone, path: out, retention-days: 7}
