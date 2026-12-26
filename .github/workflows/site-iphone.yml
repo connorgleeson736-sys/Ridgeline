@@ -20,6 +20,10 @@ jobs:
           ID=$(xcrun simctl create "Check iPhone 12" com.apple.CoreSimulator.SimDeviceType.iPhone-12 "$RT")
           echo "runtime $RT"; echo "ID=$ID" >> "$GITHUB_ENV"
           xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b | tail -1
+          open -a Simulator --args -CurrentDeviceUDID "$ID"; sleep 45
+          # Pictures without the driver, whatever it does after.
+          mkdir -p out; xcrun simctl openurl "$ID" "https://razorbackmaps.co.nz/?v=plain#14.2/-44.7245/168.1735/20/60"
+          sleep 60; xcrun simctl io "$ID" screenshot out/plain-60.png
       - name: The website in its Safari
         run: |
           sudo safaridriver --enable

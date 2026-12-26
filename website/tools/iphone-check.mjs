@@ -8,7 +8,8 @@ async function call(method, path, body) {
   const r = await fetch(D + path, { method, body: body && JSON.stringify(body), headers: { 'content-type': 'application/json' } });
   const j = await r.json(); if (!r.ok) throw new Error(`${path}: ${JSON.stringify(j).slice(0, 400)}`); return j.value;
 }
-const s = await call('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceUDID': id } } });
+let s; // the simulator can be slow to answer the first time
+for (let i = 0; !s; i++) try { s = await call('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceUDID': id } } }); } catch (e) { console.log(e.message); if (i >= 4) throw e; await wait(15_000); }
 const S = `/session/${s.sessionId}`;
 const run = (script) => call('POST', `${S}/execute/sync`, { script, args: [] });
 const STATE = `const c=document.querySelector('.maplibregl-canvas'),z={};
