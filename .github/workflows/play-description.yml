@@ -13,8 +13,8 @@ jobs:
       PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
       PKG: nz.co.razorbackmaps
       LANG_TAG: en-AU
-      OLD: "• Your routes, recordings and location stay on your phone"
-      NEW: "• We never receive your routes, recordings or location"
+      OLD: "NZ$39.99 a year or NZ$6.99 a month"
+      NEW: "NZ$19.99 a year or NZ$3.49 a month"
       VIDEO: "https://www.youtube.com/watch?v=H-InaDOE4Dc"
       BANNER: docs/store/google-play/feature-graphic-1024x500.jpg
     steps:
