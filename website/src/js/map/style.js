@@ -105,12 +105,9 @@ export function build(options) {
   return style;
 }
 
-function buildStyle({ topography, settings, dark, fine = false, topoSize = 256, topoSwitch = 11.5, imageSize: forcedSize }) {
-  // Phones (small, dense screens): aerial and satellite imagery half a zoom finer.
-  // A raster source picks its tile zoom as round(zoom + log2(512 / tileSize)), so 180
-  // in place of 256 asks for the finer tile from the half-way point (about twice the
-  // tiles), which a 2–3× screen needs to look as sharp as a computer's.
-  const imageSize = forcedSize || (fine ? 180 : 256);
+function buildStyle({ topography, settings, dark, topoSize = 256, topoSwitch = 11.5, imageSize = 256 }) {
+  // A raster source picks its tile zoom as round(zoom + log2(512 / tileSize)): 128 in place of
+  // 256 asks for tiles a zoom finer (imageSize and topoSize, main.js).
   const visible = (on) => (on ? 'visible' : 'none');
   const topoLayers = topography.map((l) => {
     const layer = { ...l, layout: { ...(l.layout || {}), visibility: visible(shown(l.id, settings)) } };

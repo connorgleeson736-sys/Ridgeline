@@ -11,6 +11,7 @@
 // - Camera saved in an idle callback, not on every move.
 import config from './config.js';
 import { Map as MapLibre, setWorkerUrl, addProtocol, getVersion, setMaxParallelImageRequests, ScaleControl, AttributionControl, config as maplibreConfig } from '/vendor/maplibre-gl-6.16.0-p2/maplibre-gl.mjs';
+import { sharpGround } from './drape.js';
 import { build, GROUPS, sky, hatch, shown, grade, NZ_BOUNDS, COVER, aerialTiles } from './style.js';
 import { START as A_COLOUR, END as B_COLOUR } from './chart.js';
 import { install as installOverview, loadOverview, loadGapIndex } from './overview.js';
@@ -97,7 +98,7 @@ const promo = /[?&]promo\b/.test(location.search);
 if (promo) document.body.classList.add('promo');
 let sharp = false;
 // A phone: a small, dense screen. Its drawing buffer is small enough to draw at up to
-// 2.5× at every zoom, and its imagery is asked for half a zoom finer (style.js).
+// 3× at every zoom, and its imagery is asked for a zoom finer (below).
 const phone = !lowPower && (devicePixelRatio || 1) >= 2 && innerWidth * innerHeight <= 600_000;
 // A computer with a wide screen and the memory for it: NZ Topo, a printed map of fine lines, is
 // drawn at up to twice the pixels and shrunk to fit, from tiles never stretched past their own size.
@@ -115,7 +116,7 @@ function pixelRatio(zoom) {
     return want >= dpr * 1.25 && !topoSlow ? want : Math.max(1, Math.min(dpr, most));
   }
   if (settings.base === 'topo') return Math.max(1, Math.min(dpr, 3, Math.sqrt(8_000_000 / (w * h))));
-  if (phone) return Math.max(1, Math.min(dpr, 2.5, Math.sqrt(6_000_000 / (w * h))));
+  if (phone) return Math.max(1, Math.min(dpr, 3, Math.sqrt(6_000_000 / (w * h))));
   // A computer: the screen's density up to 2×, within a budget of drawn pixels (a
   // 1440×900 screen gets 2× at every zoom; a 2560×1440 one 1.5× zoomed out, 1.9× close in).
   return Math.max(1, Math.min(dpr, 2, Math.sqrt((sharp ? 14_000_000 : 8_000_000) / (w * h))));
@@ -145,12 +146,12 @@ async function main() {
   // default for "Topo50 from zoom" (a raster source asks for round(zoom + log2(512 / size))).
   autoTopoSwitch = Math.round((12.5 - Math.log2(512 / topoSize)) * 10) / 10;
   const promoSize = promo ? Math.max(64, Math.round(256 / Math.min(dpr, 4))) : undefined;
-  // Aerial imagery to match the screen too: a 2× computer screen asks for tiles a zoom
-  // finer than a 1× one (as NZ Topo does); phones half a zoom finer (style.js).
-  const imageSize = promoSize || (phone ? undefined : topoSize < 256 ? topoSize : undefined);
+  // Aerial imagery to match the screen too: a 2–3× screen, a phone's or a computer's, asks for
+  // tiles a zoom finer than a 1× one (as NZ Topo does).
+  const imageSize = promoSize || (topoSize < 256 ? topoSize : undefined);
   // On a wide screen, half a zoom finer again (after the lines above: the aerial imagery and the switch stay as they are).
   const fineSize = !wideTopo ? topoSize : dpr >= 1.3 ? 128 : 180;
-  const style = build({ topography, settings, dark: dark.matches, fine: phone, topoSize: promoSize || fineSize, topoSwitch: topoSwitch(), imageSize });
+  const style = build({ topography, settings, dark: dark.matches, topoSize: promoSize || fineSize, topoSwitch: topoSwitch(), imageSize });
   const map = new MapLibre({
     container: 'map',
     style,
@@ -166,7 +167,7 @@ async function main() {
     maxCanvasSize: [8192, 8192],
     // Tiles kept after they leave the view, per source, by the device's memory
     // (the app's RAM budget): panning back shows them at once.
-    maxTileCacheSize: promo ? 4000 : saveData ? 120 : memory <= 2 ? 160 : memory <= 4 ? 360 : imageSize ? 1600 : 640,
+    maxTileCacheSize: promo ? 4000 : saveData ? 120 : memory <= 2 ? 160 : memory <= 4 ? 360 : imageSize && !phone ? 1600 : 640,
     maxTileCacheZoomLevels: 8,
     cancelPendingTileRequestsWhileZooming: false,
     centerClampedToGround: true,
@@ -465,6 +466,9 @@ async function main() {
   let loadingTimer = 0;
   map.on('dataloading', () => { clearTimeout(loadingTimer); loadingTimer = setTimeout(() => document.body.classList.add('loading'), 400); });
   map.on('idle', () => { clearTimeout(loadingTimer); document.body.classList.remove('loading'); });
+
+  // The ground's own pictures as sharp as the screen (drape.js), in up to 180 MB on a phone.
+  if (!lowPower && !promo) sharpGround(map, phone || memory <= 4 ? 180e6 : 300e6);
 
   // ---- Drawing buffer: sized at the end of a gesture, never at its start ----
   let ratio = map.getPixelRatio();
