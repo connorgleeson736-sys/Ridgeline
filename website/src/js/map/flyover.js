@@ -11,7 +11,6 @@ import { data as worker } from './workers.js';
 import { length } from '../core/geo.js';
 import { sunset } from './sunset.js';
 import { ground, finerMesh } from './ground.js';
-import { trees } from './trees.js';
 
 const FORMATS = {
   story: { w: 1080, h: 1920, label: 'Story 9:16' },
@@ -473,7 +472,6 @@ function createMap(container, main, { pixelRatio, video = false }) {
   eagerTerrain(map);
   map.sunset = sunset(map);
   map.ground = ground(map);
-  if (video) map.trees = trees(map);
   map.once('style.load', () => { for (const [id, levels, ratio] of [['terrain', 8, 3.5], ['aerial', 6, 3.5]]) { try { map.setSourceTileLodParams(levels, ratio, id); } catch { /* older engines */ } } });
   return map;
 }
@@ -498,27 +496,6 @@ function sunsetSwitch(map, value, redraw) {
   return { label, get value() { return value; }, set(on) { value = box.checked = on; }, start(p) { path = p; label.hidden = !map()?.sunset; return apply(0); } };
 }
 
-/** The 3D trees switch, on the export screen: the trees are found when it is first turned on. */
-function treesSwitch(map, busy, redraw) {
-  let path = null, value = store.get('flyTrees', '') === 'on';
-  const box = el('input', { type: 'checkbox', checked: value, onchange: () => { value = box.checked; store.set('flyTrees', value ? 'on' : 'off'); apply(); } });
-  const label = el('label', { class: 'fly-toggle' }, box, '3D trees');
-  async function apply() {
-    const m = map();
-    if (!m?.trees || !path) return;
-    if (value && !m.trees.count) {
-      busy('Finding the trees along the route…'); box.disabled = true;
-      let problem = '';
-      try { if (!await m.trees.load(path)) problem = 'No tree heights along this route yet, so 3D trees can’t be turned on here.'; } catch (e) { console.warn('Trees', e); problem = 'The trees couldn’t load. Try again in a moment.'; }
-      if (m !== map()) return;
-      busy(''); box.disabled = false;
-      if (problem) { value = box.checked = false; toast(problem, 8000); }
-    }
-    m.trees.set(value); redraw();
-  }
-  return { label, start(p) { path = p; return apply(); } };
-}
-
 /** The export screen: the flight at the video's own shape and size, its name and
  * options, and the video made from it. Closing it returns to the viewer (onClose). */
 function openStudio(ctx, { name, path, pace, showStats, showName, dusk, at = 0, onClose }) {
@@ -538,7 +515,6 @@ function openStudio(ctx, { name, path, pace, showStats, showName, dusk, at = 0, 
   const statsToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: showStats, onchange: (e) => { showStats = e.target.checked; draw(); } }), 'Show stats');
   const nameToggle = el('label', { class: 'fly-toggle' }, el('input', { type: 'checkbox', checked: showName, onchange: (e) => { showName = e.target.checked; title.disabled = !showName; draw(); } }), 'Show name');
   const light = sunsetSwitch(() => map, dusk, () => { if (flight && !exporting) seek(t); });
-  const wood = treesSwitch(() => map, (text) => { status.textContent = text; status.hidden = !text; exportButton.disabled = Boolean(text) || !flight; }, () => { if (flight && !exporting) seek(t); });
   // The name on the video: theirs to change (the route itself keeps its own).
   const title = el('input', { class: 'fly-title', type: 'text', value: name, maxlength: 80, disabled: !showName, 'aria-label': 'Name on the video', placeholder: 'Name on the video', enterkeyhint: 'done',
     oninput: () => { name = title.value.trim(); nameLabel.textContent = name || 'Route'; draw(); },
@@ -556,7 +532,7 @@ function openStudio(ctx, { name, path, pace, showStats, showName, dusk, at = 0, 
       el('div', { class: 'fly-options' },
         chips(FORMATS, format, (k) => { format = k; layout(); }, 'Video shape', () => exporting),
         chips(PACES, pace, (k) => { pace = k; rebuild(); }, 'Speed', () => exporting),
-        el('div', { class: 'fly-toggles' }, light.label, wood.label, nameToggle, statsToggle)),
+        el('div', { class: 'fly-toggles' }, light.label, nameToggle, statsToggle)),
       el('div', { class: 'fly-naming' }, title, el('div', { class: 'fly-actions' }, exportButton, progress, result))));
   document.body.append(panel);
   document.body.classList.add('fly-open');
@@ -619,7 +595,7 @@ function openStudio(ctx, { name, path, pace, showStats, showName, dusk, at = 0, 
     if (exporting) exporting.cancelled = true;
     pause();
     removeEventListener('keydown', onKey); removeEventListener('resize', onResize);
-    map?.trees?.remove(); map?.sunset?.remove(); map?.ground?.remove(); map?.remove();
+    map?.sunset?.remove(); map?.ground?.remove(); map?.remove();
     panel.remove();
     document.body.classList.remove('fly-open');
     onClose?.({ name, pace, showStats, showName, dusk: light.value, at: flight ? t / flight.T : at });
@@ -698,7 +674,6 @@ function openStudio(ctx, { name, path, pace, showStats, showName, dusk, at = 0, 
     status.textContent = 'Loading the ground in full detail…';
     await Promise.all([light.start(path), map.ground?.load(path, { fine: true }).catch((e) => console.warn('Ground', e))]);
     if (closed) return;
-    await wood.start(path);
     if (closed) return;
     status.hidden = false; status.textContent = 'Loading the ground in full detail…';
     await settled(map, 12000);
