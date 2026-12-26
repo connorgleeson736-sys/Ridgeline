@@ -53,7 +53,9 @@ internal class PaywallUi(private val activity:Activity,private val root:FrameLay
     private val view:FrameLayout
 
     init{
-        hero.addView(ImageView(activity).apply{setImageResource(R.drawable.paywall_hero);scaleType=ImageView.ScaleType.CENTER_CROP;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},FrameLayout.LayoutParams(-1,-1))
+        hero.addView(ImageView(activity).apply{setImageResource(R.drawable.paywall_hero);scaleType=ImageView.ScaleType.CENTER_CROP;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},
+            // Ends just above the fade's own end: on some screen sizes the photo's last row showed as a dark line.
+            FrameLayout.LayoutParams(-1,-1).apply{bottomMargin=dp(1)})
         val paper=NativeUi.paper
         hero.addView(View(activity).apply{background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(Color.argb(50,0,0,0),Color.TRANSPARENT,Color.TRANSPARENT,
             Color.argb(150,Color.red(paper),Color.green(paper),Color.blue(paper)),paper))},FrameLayout.LayoutParams(-1,-1))

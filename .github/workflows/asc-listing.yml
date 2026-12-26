@@ -1,7 +1,7 @@
 # App Store Connect: the iOS store listing from docs/store/app-store (the Google Play text,
 # with Apple's changes): subtitle, description, keywords, promotional text, links, the
 # 6.9-inch iPhone screenshots, and the subscriptions' review screenshot (the paywall).
-# Version 1.0.0 is created if there is none to edit. Replaces the screenshots each run.
+# The version to edit is made first (asc-submit.yml, prepare). Replaces the screenshots each run.
 name: App Store listing
 on:
   workflow_dispatch:
@@ -39,13 +39,11 @@ jobs:
           L = json.load(open("docs/store/app-store/listing.json")); loc = L["locale"]
           app = call("GET", f"/v1/apps?filter[bundleId]={os.environ['BUNDLE']}")["data"][0]; app_id = app["id"]
 
-          # The version to edit (1.0.0 made if none).
+          # The version to edit.
           vs = call("GET", f"/v1/apps/{app_id}/appStoreVersions?filter[platform]=IOS&limit=20")["data"]
           editable = [v for v in vs if v["attributes"]["appStoreState"] in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED")]
           if editable: ver = editable[0]
-          else:
-              ver = call("POST", "/v1/appStoreVersions", {"data": {"type": "appStoreVersions", "attributes": {"platform": "IOS", "versionString": "1.0.0"},
-                         "relationships": {"app": {"data": {"type": "apps", "id": app_id}}}}}, label="create version 1.0.0")["data"]
+          else: sys.exit("No version to edit: run App Store submit (prepare) with the new build first")
           print("version:", ver["attributes"]["versionString"], ver["attributes"]["appStoreState"])
           vid = ver["id"]
 

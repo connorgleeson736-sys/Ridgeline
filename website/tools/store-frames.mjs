@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const at = (p) => fileURLToPath(new URL(`../../${p}`, import.meta.url));
 const uri = (f, t) => `data:${t};base64,${readFileSync(f).toString('base64')}`;
-const SHOTS = [['1-offline', 'Offline maps<br>you paint'], ['2-waypoints-earnslaw', 'Waypoints<br>on the way'], ['3-route-aspiring', 'Plan your<br>own routes'],
-  ['4-topo', 'Sharp NZ<br>Topo maps'], ['5-walk-gillespie', 'Every DOC<br>walk and hut'], ['6-region', 'Download or print<br>any area'], ['7-paywall', 'Everything in<br>one subscription']];
+const SHOTS = [['1-offline', 'Offline maps<br>you paint'], ['2-topo', 'Sharp NZ<br>Topo maps'], ['3-waypoints-earnslaw', 'Waypoints<br>on the way'],
+  ['4-route-aspiring', 'Plan your<br>own routes'], ['5-walk-gillespie', 'Every DOC<br>walk and hut'], ['6-region', 'Download or print<br>any area'], ['7-paywall', 'Everything in<br>one subscription']];
 // Sizes in CSS pixels: the page, the headline, the phone (its screen is the page's shape).
 const STORES = [
   { from: 'docs/store/google-play', to: 'docs/store/google-play/framed', w: 540, h: 1080, scale: 2, top: 44, font: 54, left: 62, y: 204, width: 398, height: 796, edge: 9, round: 46 },

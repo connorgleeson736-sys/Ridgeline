@@ -174,14 +174,16 @@ const PAINT_CSS = `
       .pp .grip{position:relative;height:28px}.pp .grip i{position:absolute;left:50%;top:12px;width:32px;height:4px;margin-left:-16px;border-radius:3px;background:#8d9198}
       .pp .grip b{position:absolute;right:0;top:0;width:46px;height:28px;display:flex;align-items:center;justify-content:center;font-size:21px;font-weight:400}
       .pp .seg{display:flex;background:#eceef1;border-radius:11px;padding:3px}.pp .seg span{flex:1;height:34px;display:flex;align-items:center;justify-content:center;font-size:13px;border-radius:8px}
-      .pp .seg span.on{background:#22252a;color:#fff;font-weight:700}.pp .tabs{margin:0 16px 6px}
+      .pp .seg span.on{background:#22252a;color:#fff;font-weight:700}.pp .tabs{margin:0 16px 14px}
       .pp .body{margin:0 16px}.pp .head{display:flex;align-items:center;padding:5px 0 5px 2px}.pp .head small{flex:1;font-size:11.5px;font-weight:700;color:#62676f;letter-spacing:.03em}
       .pp .mini{width:118px;border-radius:9px}.pp .mini span{height:24px;font-size:12px}
       .pp .cards{display:flex;gap:6px}.pp .card{flex:1;display:flex;flex-direction:column;align-items:center;padding:9px 2px 8px;background:#fff;border:1.5px solid #d8dbe0;border-radius:11px;font-size:11.5px}
       .pp .card i{width:16px;height:16px;border-radius:50%;margin-bottom:4px}.pp .card.on{border:2.5px solid #22252a;padding:8px 1px 7px;font-weight:700}
-      .pp .tools{display:flex;gap:6px;margin-top:6px}.pp .btn{flex:1;height:40px;display:flex;align-items:center;justify-content:center;gap:5px;background:#fff;border:1px solid #d8dbe0;border-radius:7px;font-size:13px;font-weight:500}
+      .pp .tools{display:flex;gap:6px;margin-top:10px}.pp .btn{flex:1;height:40px;display:flex;align-items:center;justify-content:center;gap:5px;background:#fff;border:1px solid #d8dbe0;border-radius:7px;font-size:13px;font-weight:500}
       .pp .name{margin-top:2px;padding:13px 2px 9px;border-bottom:1px solid #d8dbe0;font-size:14px}
-      .pp .foot{display:flex;align-items:center;margin-top:8px}.pp .info{flex:1;font-size:12.5px;color:#22252a;line-height:1.35}.pp .info b{font-size:14.75px}
+      .pp .card svg{height:20px;margin:-2px 0 2px}.pp .nm{display:flex;align-items:flex-end;margin-top:8px}.pp .nm .name{flex:1;margin:0 20px 0 3px;border-color:#62676f;padding:11px 0 6px}
+      .pp .nm span,.pp .nm em{padding-bottom:7px;font-size:14.5px;font-style:normal}.pp .nm em{margin-left:11px;color:#62676f}.pp .nm em i{font-style:normal;font-size:12px;margin-left:3px}
+      .pp .foot{display:flex;align-items:center;margin-top:14px}.pp .info{flex:1;font-size:12.5px;color:#22252a;line-height:1.35}.pp .info b{font-size:14.75px}
       .pp .info em{display:inline-flex;width:13px;height:13px;margin-left:7px;border:1.3px solid #62676f;border-radius:50%;color:#62676f;font:italic 700 9px/13px Georgia,serif;justify-content:center;vertical-align:1px}
       .pp .sd{flex:0 0 96px;height:46px;margin-left:8px;border-radius:7px;background:#fff;border:1px solid #d8dbe0;box-sizing:border-box;font-size:13px;font-weight:500;display:flex;align-items:center;justify-content:center}
       .pp .dl{flex:0 0 104px;height:46px;margin-left:8px;border-radius:7px;background:#22252a;color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center}`;
@@ -260,16 +262,17 @@ async function paintOffline(page, spec) {
     map.addLayer({ id: 'promo-paint', type: 'fill', source: 'promo-paint', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.59, 'fill-antialias': false } });
     const panel = document.createElement('div');
     // The app's Paint page as it is now (OfflineUi.paintPane, bottomPanel): the tabs, the
-    // brush's detail cards, the tools, the name, the size, Save draft and Download.
+    // detail cards (a brush on the chosen one), the tools, the name and the maps saved, the
+    // size, Save draft and Download.
+    const brush = (c) => `<svg width="24" height="20" viewBox="0 0 24 20"><path d="M14.6 6.6 21 .6h2.6l-5.6 8.6z" fill="#22252a"/><path d="m11.4 8.6 3.2-2 3.4 2.6-2 3z" fill="#8d9198"/><path d="M11.4 8.6 16 12.2c.3 4-3.300 7.200-14 7.400C4.200 17.600 3.300 9.800 11.400 8.600z" fill="${c}"/></svg>`;
     const undo = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#22252a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
     panel.innerHTML = `<style>${css}</style><div class="pp" data-promo-panel>
       <div class="grip"><i></i><b>×</b></div>
       <div class="seg tabs"><span class="on">Paint</span><span>Region</span><span>Te Araroa</span></div>
       <div class="body">
-        <div class="head"><small>BRUSH DETAIL</small></div>
-        <div class="cards">${names.map((n, i) => `<div class="card${i === 3 ? ' on' : ''}"><i style="background:${colors[i]}"></i><span>${n}</span></div>`).join('')}</div>
+        <div class="cards">${names.map((n, i) => `<div class="card${i === 3 ? ' on' : ''}">${i === 3 ? brush(colors[i]) : `<i style="background:${colors[i]}"></i>`}<span>${n}</span></div>`).join('')}</div>
         <div class="tools"><div class="btn">${undo}Undo</div><div class="btn">Erase</div><div class="btn">Clear</div><div class="btn">Route…</div></div>
-        <div class="name">${name}</div>
+        <div class="nm"><div class="name">${name}</div><span>Maps</span><em>Aerial <i>›</i></em></div>
         <div class="foot"><div class="info"><b>${info[0]}</b><em>i</em><br>${info[1]}</div><div class="sd">Save draft</div><div class="dl">Download</div></div>
       </div></div>`;
     document.body.append(panel);

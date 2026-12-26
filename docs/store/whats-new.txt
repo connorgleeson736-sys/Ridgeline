@@ -1,6 +1,6 @@
-• Fixed a crash when searching or using offline maps
-• Compare walks, tracks and routes on one elevation graph
-• Back up your routes, tracks and waypoints from your phone
-• New Save mobile data option
-• Recording a track is lighter and more reliable, and downloads keep going
-• Simpler map: tap the compass to face north, look straight down, then tilt back
+• Recorded tracks are red on the map, with new speed and steepness graphs
+• Swipe up while recording to see your climb so far
+• Saved recordings keep their times and heights
+• Paint an offline map in aerial photos, NZ Topo or both
+• Roads stay sharp and the map moves more smoothly
+• Tracks that share a path stay dotted
