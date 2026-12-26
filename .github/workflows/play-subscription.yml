@@ -1,13 +1,17 @@
 # Creates the app's subscription in Google Play through the Play Developer API (once: what
 # exists is left as it is), using PLAY_SERVICE_ACCOUNT_JSON. The product and plan ids are the
 # ones the app asks for (SubscriptionPlans.kt):
-#   razorback_maps: base plans yearly (NZ$39.99) and monthly (NZ$6.99), auto-renewing, with a
+#   razorback_maps: base plans yearly (NZ$19.99) and monthly (NZ$3.49), auto-renewing, with a
 #   grace period and account hold; a 7-day free trial on each, for new subscribers only (one trial per
 #   person: the offers are for people who have never had this subscription).
 # Prices in other countries: Google's conversion of the NZ price. Prints Google's answers only.
+# A plan at another price is listed, and changed only when run with apply = true (new
+# subscribers pay the new price; people already subscribed keep theirs).
 name: Play subscription
 on:
   workflow_dispatch:
+    inputs:
+      apply: {description: "Change the prices (false: only show them)", default: "false"}
   push:
     paths: [.github/workflows/play-subscription.yml]
 permissions: {contents: read}
@@ -18,6 +22,7 @@ jobs:
     env:
       PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
       PKG: nz.co.razorbackmaps
+      APPLY: ${{ inputs.apply || 'false' }}
     steps:
       - run: pip install -q google-auth requests
       - shell: python
@@ -63,14 +68,29 @@ jobs:
                       "listings": [{"languageCode": "en-AU", "title": "Razorback Maps",
                                     "description": "3D topo maps of NZ, offline maps, DOC tracks, huts and routes",
                                     "benefits": ["3D topo maps of all of NZ", "Offline maps for no signal", "Every DOC track, hut and route", "Mountain weather and Te Araroa"]}],
-                      "basePlans": [plan("yearly", "P1Y", 39, 990_000_000), plan("monthly", "P1M", 6, 990_000_000)]}
+                      "basePlans": [plan("yearly", "P1Y", 19, 990_000_000), plan("monthly", "P1M", 3, 490_000_000)]}
               sub = call("POST", f"{api}/subscriptions", "create subscription", params={"productId": PRODUCT, "regionsVersion.version": RV}, json=body)
           for bp in sub.get("basePlans", []):
               print(f"  base plan {bp['basePlanId']}: {bp.get('state')}, {len(bp.get('regionalConfigs', []))} countries")
               if bp.get("state") != "ACTIVE":
                   call("POST", f"{api}/subscriptions/{PRODUCT}/basePlans/{bp['basePlanId']}:activate", f"activate {bp['basePlanId']}", json={"packageName": pkg, "productId": PRODUCT, "basePlanId": bp["basePlanId"]})
+          # The prices: every country's own, converted from the NZ price.
+          def show(p): return f"{p.get('currencyCode')} {int(p.get('units', 0)) + p.get('nanos', 0) / 1e9:.2f}" if p else "none"
+          changed = False
+          for bp in sub.get("basePlans", []):
+              units, nanos = {"yearly": (19, 990_000_000), "monthly": (3, 490_000_000)}[bp["basePlanId"]]
+              new, other = regions(units, nanos); to = {r["regionCode"]: r["price"] for r in new}
+              have = {r["regionCode"]: r for r in bp.get("regionalConfigs", [])}
+              print(f"  {bp['basePlanId']}: " + "; ".join(f"{c} {show(have.get(c, {}).get('price'))} -> {show(to.get(c))}" for c in ("NZ", "AU", "US", "GB", "DE", "CA")))
+              print("   not converted:", sorted(set(have) - set(to)), "currency differs:", [c for c in have if c in to and have[c]["price"]["currencyCode"] != to[c]["currencyCode"]])
+              for c, r in have.items():
+                  if c in to and show(r["price"]) != show(to[c]): r["price"] = to[c]; changed = True
+              if other and bp.get("otherRegionsConfig"): bp["otherRegionsConfig"].update(usdPrice=other["usdPrice"], eurPrice=other["eurPrice"])
+          if changed and os.environ["APPLY"] == "true":
+              call("PATCH", f"{api}/subscriptions/{PRODUCT}", "change the prices", params={"updateMask": "basePlans", "regionsVersion.version": RV}, json=sub)
+          else: print("  prices already right" if not changed else "  shown only: nothing changed")
           # A 7-day free trial on each base plan (offer ids: trial on yearly, as first made; monthly-trial).
-          regions(6, 990_000_000)  # the current regions version (the base plans may use a newer one than RV)
+          regions(3, 490_000_000)  # the current regions version (the base plans may use a newer one than RV)
           for plan, oid in (("yearly", "trial"), ("monthly", "monthly-trial")):
               base = f"{api}/subscriptions/{PRODUCT}/basePlans/{plan}/offers"
               offer = call("GET", f"{base}/{oid}", f"read {oid} offer", ok404=True)

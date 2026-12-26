@@ -1,13 +1,15 @@
 # App Store Connect: checks the ASC_* API key, then sets up the iOS subscription to match
-# Google Play's: one group, Yearly (NZ$39.99) and Monthly (NZ$6.99), Apple's equivalent
+# Google Play's: one group, Yearly (NZ$19.99) and Monthly (NZ$3.49), Apple's equivalent
 # prices everywhere, available in every territory, and a 7-day free trial on both for new
 # subscribers (Apple allows one per person in the group). Only creates what is missing (safe to run again). Prints statuses and Apple's
-# error messages, never the key.
+# error messages, never the key. A plan at another price is listed, and changed only when
+# run with apply = true (Apple moves everyone to a lower price).
 name: App Store subscription
 on:
   workflow_dispatch:
     inputs:
       check_only: {description: "Only check the key (read-only)", default: "false"}
+      apply: {description: "Change the prices (false: only show them)", default: "false"}
   push:
     branches: [claude/youthful-hypatia-lrzouw]
     paths: [.github/workflows/asc-subscription.yml]
@@ -20,6 +22,7 @@ jobs:
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
       CHECK_ONLY: ${{ inputs.check_only || 'false' }}
+      APPLY: ${{ inputs.apply || 'false' }}
       BUNDLE: nz.razorbackmaps.app
     steps:
       - run: pip install -q "pyjwt[crypto]" requests
@@ -75,8 +78,8 @@ jobs:
           territories = [t["id"] for t in all_pages("/v1/territories?limit=200")]
           print("territories:", len(territories))
           existing = {s["attributes"]["productId"]: s for s in all_pages(f"/v1/subscriptionGroups/{gid}/subscriptions?limit=50")}
-          plans = [("razorback_maps_yearly", "Yearly", "ONE_YEAR", "39.99", "Razorback Maps Yearly", "All maps and features, billed yearly"),
-                   ("razorback_maps_monthly", "Monthly", "ONE_MONTH", "6.99", "Razorback Maps Monthly", "All maps and features, billed monthly")]
+          plans = [("razorback_maps_yearly", "Yearly", "ONE_YEAR", "19.99", "Razorback Maps Yearly", "All maps and features, billed yearly"),
+                   ("razorback_maps_monthly", "Monthly", "ONE_MONTH", "3.49", "Razorback Maps Monthly", "All maps and features, billed monthly")]
           for pid, name, period, nzd, display, desc in plans:
               print(f"== {pid}")
               sub = existing.get(pid)
@@ -113,7 +116,38 @@ jobs:
                       if r is None: failed += 1
                       else: made += 1
                   print(f"prices: {made} set, {failed} failed, {len(priced)} already set")
-              else: print(f"prices: all {len(priced)} set")
+              else:
+                  # The price now in each country (the latest to have started), against the new one.
+                  def current():
+                      out = {}; path = f"/v1/subscriptions/{sid}/prices?include=territory,subscriptionPricePoint&limit=200"
+                      while path:
+                          j = call("GET", path)
+                          if not j: break
+                          pts = {i["id"]: i["attributes"]["customerPrice"] for i in j.get("included", []) if i["type"] == "subscriptionPricePoints"}
+                          for p in j["data"]:
+                              t = p["relationships"]["territory"]["data"]["id"]; at = p["attributes"].get("startDate") or ""
+                              if at <= time.strftime("%Y-%m-%d") and (t not in out or at >= out[t][0]): out[t] = (at, pts.get(p["relationships"]["subscriptionPricePoint"]["data"]["id"]))
+                              elif at > time.strftime("%Y-%m-%d"): print("   already planned:", t, at)
+                          n = j.get("links", {}).get("next"); path = n.replace(API, "") if n else None
+                      return out
+                  points = all_pages(f"/v1/subscriptions/{sid}/pricePoints?filter[territory]=NZL&limit=200")
+                  nz = next((p for p in points if p["attributes"]["customerPrice"] == nzd), None)
+                  if not nz: print(f"no NZ price point at {nzd}"); continue
+                  eq = all_pages(f"/v1/subscriptionPricePoints/{nz['id']}/equalizations?include=territory&limit=200")
+                  to = {"NZL": (nz["id"], nzd)} | {p["relationships"]["territory"]["data"]["id"]: (p["id"], p["attributes"]["customerPrice"]) for p in eq}
+                  now = current(); todo = [t for t in to if t in now and now[t][1] is not None and float(now[t][1]) != float(to[t][1])]
+                  print("prices:", "; ".join(f"{t} {now.get(t, ('', None))[1]} -> {to.get(t, ('', None))[1]}" for t in ("NZL", "AUS", "USA", "GBR", "DEU", "CAN")))
+                  print(f"  {len(now)} countries, {len(todo)} to change, going up: {[t for t in todo if float(to[t][1]) > float(now[t][1])]}")
+                  if todo and os.environ["APPLY"] == "true":
+                      failed = 0
+                      for i, t in enumerate(sorted(todo, key=lambda t: t != "NZL")):
+                          r = call("POST", "/v1/subscriptionPrices", {"data": {"type": "subscriptionPrices", "attributes": {"preserveCurrentPrice": False},
+                                   "relationships": {"subscription": {"data": {"type": "subscriptions", "id": sid}}, "subscriptionPricePoint": {"data": {"type": "subscriptionPricePoints", "id": to[t][0]}},
+                                                     "territory": {"data": {"type": "territories", "id": t}}}}}, label=None)
+                          if r is None:
+                              failed += 1
+                              if i == 0: sys.exit("New Zealand's price was not accepted; stopped there")
+                      after = current(); print(f"  changed, {failed} failed; not at the new price: {[t for t in to if t in after and float(after[t][1]) != float(to[t][1])]}; NZL now {after['NZL']}")
               # The free trial: 7 days, new subscribers, every territory (both plans).
               if True:
                   offers = all_pages(f"/v1/subscriptions/{sid}/introductoryOffers?include=territory&limit=200")

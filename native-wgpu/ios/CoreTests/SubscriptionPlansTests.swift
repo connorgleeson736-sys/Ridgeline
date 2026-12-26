@@ -14,15 +14,15 @@ final class SubscriptionPlansTests: XCTestCase {
         let y = plans[0]
         XCTAssertEqual(y.trialDays, 7)
         XCTAssertEqual(y.detail, "7 days free")
-        XCTAssertEqual(y.price, "NZ$39.99/yr")
-        XCTAssertEqual(y.perMonth, "NZ$3.33/month")
+        XCTAssertEqual(y.price, "NZ$19.99/yr")
+        XCTAssertEqual(y.perMonth, "NZ$1.66/month")
         XCTAssertEqual(y.button, "Start 7-day free trial")
-        XCTAssertTrue(y.terms.hasPrefix("Free for 7 days, then NZ$39.99 per year. "))
+        XCTAssertTrue(y.terms.hasPrefix("Free for 7 days, then NZ$19.99 per year. "))
         let m = plans[1]
-        XCTAssertEqual(m.detail, "Billed monthly")
-        XCTAssertEqual(m.price, "NZ$6.99/mo")
+        XCTAssertEqual(m.detail, "7 days free")
+        XCTAssertEqual(m.price, "NZ$3.49/mo")
         XCTAssertNil(m.perMonth)
-        XCTAssertEqual(m.button, "Subscribe")
+        XCTAssertEqual(m.button, "Start 7-day free trial")
         XCTAssertEqual(SubscriptionPlans.saving(plans), 52)
     }
     func testIntroductoryPrice() {

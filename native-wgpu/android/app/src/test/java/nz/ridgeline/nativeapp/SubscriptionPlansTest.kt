@@ -12,21 +12,22 @@ class SubscriptionPlansTest {
     private val year=Phase(39_990_000,"NZ$39.99","NZD","P1Y",0)
     private val month=Phase(6_990_000,"NZ$6.99","NZD","P1M",0)
 
-    @Test fun yearlyTrialAndPlainMonthly() {
+    @Test fun aTrialOnBothPlans() {
         val plans=SubscriptionPlans.sample()
         assertEquals(listOf("yearly","monthly"),plans.map{it.basePlan})
         val y=plans[0];val m=plans[1]
         assertEquals("preview-trial",y.token);assertEquals(7,y.trialDays);assertEquals("7 days free",y.detail)
-        assertEquals("NZ$39.99/yr",y.price);assertEquals("NZ$3.33/month",y.perMonth)
+        assertEquals("NZ$19.99/yr",y.price);assertEquals("NZ$1.66/month",y.perMonth)
         assertEquals("Start 7-day free trial",y.button)
-        assertEquals("Free for 7 days, then NZ$39.99 per year. Renews automatically until cancelled. Cancel anytime in Google Play before the trial ends and you won't be charged.",y.terms)
-        assertEquals("NZ$6.99/mo",m.price);assertEquals("Billed monthly",m.detail);assertNull(m.perMonth);assertEquals("Subscribe",m.button)
-        assertEquals("NZ$6.99 per month. Renews automatically until cancelled. Cancel anytime in Google Play.",m.terms)
+        assertEquals("Free for 7 days, then NZ$19.99 per year. Renews automatically until cancelled. Cancel anytime in Google Play before the trial ends and you won't be charged.",y.terms)
+        assertEquals("NZ$3.49/mo",m.price);assertEquals("7 days free",m.detail);assertNull(m.perMonth);assertEquals("Start 7-day free trial",m.button)
+        assertEquals("Free for 7 days, then NZ$3.49 per month. Renews automatically until cancelled. Cancel anytime in Google Play before the trial ends and you won't be charged.",m.terms)
         assertEquals(52,SubscriptionPlans.saving(plans))
     }
     @Test fun noTrialOfferMeansTheBasePlan() {
         val plans=SubscriptionPlans.plans(listOf(Offer("monthly",null,"m",listOf(month)),Offer("yearly",null,"y",listOf(year))))
         assertEquals(listOf("y","m"),plans.map{it.token});assertEquals(0,plans[0].trialDays);assertEquals("Billed yearly",plans[0].detail);assertEquals("Subscribe",plans[0].button)
+        assertEquals("NZ$6.99 per month. Renews automatically until cancelled. Cancel anytime in Google Play.",plans[1].terms)
     }
     @Test fun introductoryPriceShown() {
         val intro=Offer("monthly","intro","i",listOf(Phase(2_990_000,"NZ$2.99","NZD","P1M",1),month))

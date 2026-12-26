@@ -107,9 +107,10 @@ enum SubscriptionPlans {
     /// The paywall's look in test builds (screenshots): the planned prices.
     static func sample() -> [Plan] {
         plans([
-            Product(id: yearly, displayPrice: "NZ$39.99", price: Decimal(string: "39.99")!, period: Period(1, .year),
+            Product(id: yearly, displayPrice: "NZ$19.99", price: Decimal(string: "19.99")!, period: Period(1, .year),
                     intro: Intro(price: 0, displayPrice: "Free", period: Period(1, .week), periods: 1)),
-            Product(id: monthly, displayPrice: "NZ$6.99", price: Decimal(string: "6.99")!, period: Period(1, .month), intro: nil),
+            Product(id: monthly, displayPrice: "NZ$3.49", price: Decimal(string: "3.49")!, period: Period(1, .month),
+                    intro: Intro(price: 0, displayPrice: "Free", period: Period(1, .week), periods: 1)),
         ])
     }
 }

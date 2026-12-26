@@ -125,9 +125,10 @@ internal object SubscriptionPlans {
 
     /** The paywall's look in test builds (screenshots): the planned prices. */
     fun sample()=plans(listOf(
-        Offer(YEARLY,null,"preview-yearly",listOf(Phase(39_990_000,"NZ$39.99","NZD","P1Y",0))),
-        Offer(YEARLY,"trial","preview-trial",listOf(Phase(0,"Free","NZD","P1W",1),Phase(39_990_000,"NZ$39.99","NZD","P1Y",0))),
-        Offer(MONTHLY,null,"preview-monthly",listOf(Phase(6_990_000,"NZ$6.99","NZD","P1M",0)))))
+        Offer(YEARLY,null,"preview-yearly",listOf(Phase(19_990_000,"NZ$19.99","NZD","P1Y",0))),
+        Offer(YEARLY,"trial","preview-trial",listOf(Phase(0,"Free","NZD","P1W",1),Phase(19_990_000,"NZ$19.99","NZD","P1Y",0))),
+        Offer(MONTHLY,null,"preview-monthly",listOf(Phase(3_490_000,"NZ$3.49","NZD","P1M",0))),
+        Offer(MONTHLY,"monthly-trial","preview-monthly-trial",listOf(Phase(0,"Free","NZD","P1W",1),Phase(3_490_000,"NZ$3.49","NZD","P1M",0)))))
 }
 
 /** Whether the app opens without asking Google Play: a subscription Google confirmed in the

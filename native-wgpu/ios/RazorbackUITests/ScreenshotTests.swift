@@ -34,7 +34,7 @@ final class ScreenshotTests: XCTestCase {
         keep("51-paywall-monthly", app)
         XCTAssertEqual(app.buttons["Restore purchase"].frame, restore)
         // Every button: the plan's button, the other plan, Restore, then the two links (Safari).
-        app.buttons["Subscribe"].tap()
+        app.buttons["Start 7-day free trial"].tap()
         XCTAssertTrue(app.staticTexts["Preview: Monthly purchase"].waitForExistence(timeout: 5))
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Yearly,'")).firstMatch.tap()
         XCTAssertTrue(app.buttons["Start 7-day free trial"].waitForExistence(timeout: 5))
