@@ -118,6 +118,7 @@ jobs:
                   print(f"prices: {made} set, {failed} failed, {len(priced)} already set")
               else:
                   # The price now in each country (the latest to have started), against the new one.
+                  planned = {}  # prices set to start later
                   def current():
                       out = {}; path = f"/v1/subscriptions/{sid}/prices?include=territory,subscriptionPricePoint&limit=200"
                       while path:
@@ -127,7 +128,7 @@ jobs:
                           for p in j["data"]:
                               t = p["relationships"]["territory"]["data"]["id"]; at = p["attributes"].get("startDate") or ""
                               if at <= time.strftime("%Y-%m-%d") and (t not in out or at >= out[t][0]): out[t] = (at, pts.get(p["relationships"]["subscriptionPricePoint"]["data"]["id"]))
-                              elif at > time.strftime("%Y-%m-%d"): print("   already planned:", t, at)
+                              elif at > time.strftime("%Y-%m-%d"): planned[t] = (at, pts.get(p["relationships"]["subscriptionPricePoint"]["data"]["id"]))
                           n = j.get("links", {}).get("next"); path = n.replace(API, "") if n else None
                       return out
                   points = all_pages(f"/v1/subscriptions/{sid}/pricePoints?filter[territory]=NZL&limit=200")
@@ -135,19 +136,22 @@ jobs:
                   if not nz: print(f"no NZ price point at {nzd}"); continue
                   eq = all_pages(f"/v1/subscriptionPricePoints/{nz['id']}/equalizations?include=territory&limit=200")
                   to = {"NZL": (nz["id"], nzd)} | {p["relationships"]["territory"]["data"]["id"]: (p["id"], p["attributes"]["customerPrice"]) for p in eq}
-                  now = current(); todo = [t for t in to if t in now and now[t][1] is not None and float(now[t][1]) != float(to[t][1])]
+                  now = current(); print("  already planned:", len(planned)); now |= planned; todo = [t for t in to if t in now and now[t][1] is not None and float(now[t][1]) != float(to[t][1])]
                   print("prices:", "; ".join(f"{t} {now.get(t, ('', None))[1]} -> {to.get(t, ('', None))[1]}" for t in ("NZL", "AUS", "USA", "GBR", "DEU", "CAN")))
                   print(f"  {len(now)} countries, {len(todo)} to change, going up: {[t for t in todo if float(to[t][1]) > float(now[t][1])]}")
                   if todo and os.environ["APPLY"] == "true":
-                      failed = 0
-                      for i, t in enumerate(sorted(todo, key=lambda t: t != "NZL")):
-                          r = call("POST", "/v1/subscriptionPrices", {"data": {"type": "subscriptionPrices", "attributes": {"preserveCurrentPrice": False},
+                      # An approved subscription's new price needs a start date: the earliest Apple takes.
+                      from concurrent.futures import ThreadPoolExecutor
+                      def put(t, day): return call("POST", "/v1/subscriptionPrices", {"data": {"type": "subscriptionPrices", "attributes": {"preserveCurrentPrice": False, "startDate": day},
                                    "relationships": {"subscription": {"data": {"type": "subscriptions", "id": sid}}, "subscriptionPricePoint": {"data": {"type": "subscriptionPricePoints", "id": to[t][0]}},
                                                      "territory": {"data": {"type": "territories", "id": t}}}}}, label=None)
-                          if r is None:
-                              failed += 1
-                              if i == 0: sys.exit("New Zealand's price was not accepted; stopped there")
-                      after = current(); print(f"  changed, {failed} failed; not at the new price: {[t for t in to if t in after and float(after[t][1]) != float(to[t][1])]}; NZL now {after['NZL']}")
+                      days = [time.strftime("%Y-%m-%d", time.gmtime(time.time() - 8 * 3600 + n * 86400)) for n in range(3)]
+                      day = next((d for d in days if put("NZL", d)), None)
+                      if not day: sys.exit("New Zealand's price was not accepted; stopped there")
+                      print("  start date:", day)
+                      with ThreadPoolExecutor(4) as pool: failed = [t for t, r in zip([t for t in todo if t != "NZL"], pool.map(lambda t: put(t, day), [t for t in todo if t != "NZL"])) if r is None]
+                      planned.clear(); after = current(); after |= planned
+                      print(f"  set, failed: {failed}; not at (or going to) the new price: {[t for t in to if t in after and float(after[t][1]) != float(to[t][1])]}; NZL {after['NZL']}")
               # The free trial: 7 days, new subscribers, every territory (both plans).
               if True:
                   offers = all_pages(f"/v1/subscriptions/{sid}/introductoryOffers?include=territory&limit=200")
