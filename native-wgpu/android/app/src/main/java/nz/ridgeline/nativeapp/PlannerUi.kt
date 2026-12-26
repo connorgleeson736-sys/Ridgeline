@@ -106,8 +106,17 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private var log:TrackLog?=null
     private fun loadLog(id:String?){
         log=null;showLog();if(id==null)return
-        files.execute{val read=TrackLog.read(activity,id);main.post{if(!closed&&controller.state.id==id){log=read;showLog()}}}
+        files.execute{val read=TrackLog.read(activity,id);main.post{if(!closed){
+            if(recordings.put(id,read!=null)!=(read!=null)){syncRoutes();if(drawer!=null)renderDrawer()}
+            if(controller.state.id==id){log=read;showLog()}}}}
     }
+    /** Which saved routes are recordings: drawn red, as while recording. */
+    private val recordings=HashMap<String,Boolean>()
+    private fun isRecording(id:String?)=id!=null&&recordings.getOrPut(id){TrackLog.file(activity,id).exists()}
+    // ---- Its graphs: elevation, speed or steepness, chosen above the graph ----
+    private var metric=ProfileMetric.ELEVATION
+    private val metrics=NativeUi.segmented(activity,ProfileMetric.values().map{it.label},{metric.ordinal},28,12.5f){metric=ProfileMetric.values()[it];chart.metric=metric}.apply{visibility=View.GONE}
+    private fun showMetrics(){val v=if(recorded!=null&&chart.visibility==View.VISIBLE)View.VISIBLE else View.GONE;if(metrics.visibility!=v)metrics.visibility=v}
     /** Its elevation as recorded, while the line is as recorded: shown in place of the map's heights. */
     private var recorded:List<NativeGeo.ProfilePoint>?=null
     private fun showLog(){
@@ -115,6 +124,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         // The times stay with the route when its line is edited; the recorded graph needs the line walked.
         val l=log;recorded=l?.takeIf{it.matches(points)}?.profile(NativeGeo.length(points))
         chart.note=if(recorded!=null)l!!.dates() else ""
+        chart.metric=if(recorded!=null)metric else ProfileMetric.ELEVATION;chart.tint=if(l!=null)FieldUi.RECORD_LINE else ElevationProfileView.END;showMetrics()
         if(recorded!=null&&profilePoints==points&&points.size>=2){loader.cancelProfile();showRecorded(points)}
         val v=if(l==null)View.GONE else View.VISIBLE
         if(l!=null)for((view,pair) in timing.zip(listOf("Total time" to TrackLog.time(l.elapsed),"Moving time" to TrackLog.time(l.moving),"Avg speed" to (l.speed?.let(FieldGeo::speed)?:"—"),"Avg pace" to (l.speed?.let(TrackLog::pace)?:"—"))))show(view,"${pair.first}\n${pair.second}")
@@ -263,6 +273,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         val statRow=LinearLayout(activity)
         panel.addView(statRow.apply{isBaselineAligned=false;for((i,v) in stats.withIndex())addView(v.apply{gravity=Gravity.CENTER;minHeight=dp(40);maxLines=2},LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(8)})})
         panel.addView(timingRow.apply{isBaselineAligned=false;for((i,v) in timing.withIndex())addView(v.apply{gravity=Gravity.CENTER;minHeight=dp(40);maxLines=2},LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(8)})})
+        panel.addView(metrics,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(2)})
         panel.addView(chart,LinearLayout.LayoutParams(-1,0,1f).apply{topMargin=dp(4)})
         val export=button("Export GPX"){exportGpx()}.apply{setOnLongClickListener{shareGpx();true};contentDescription="Export GPX. Long press to share."}
         delete.setTextColor(android.content.res.ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(Color.argb(110,186,99,53),Color.rgb(186,99,53))))
@@ -290,7 +301,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         statRow.addOnLayoutChangeListener(resize);timingRow.addOnLayoutChangeListener(resize);tools.addOnLayoutChangeListener(resize)
         sheet.onClose={controller.unload();onRouteClosed()}
         sheet.onCover={onMapCover(it)};sheet.onInset={onMapInset(it)}
-        sheet.onSnap={expanded->showSaveLabel();chart.visibility=if(expanded)View.VISIBLE else View.GONE;spacer.visibility=if(expanded)View.GONE else View.VISIBLE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded&&chart.rangeEnds()==null)chart.clearInspection();showWaypointButton()}
+        sheet.onSnap={expanded->showSaveLabel();chart.visibility=if(expanded)View.VISIBLE else View.GONE;showMetrics();spacer.visibility=if(expanded)View.GONE else View.VISIBLE;summary.visibility=if(expanded&&controller.state.drawing)View.VISIBLE else View.GONE;if(!expanded&&chart.rangeEnds()==null)chart.clearInspection();showWaypointButton()}
         for(badge in rangeBadges)mapHost.addView(badge,1,android.widget.FrameLayout.LayoutParams(dp(22),dp(22)))
         terrain.onRangeMarkers={points,positions->
             for((i,badge) in rangeBadges.withIndex()){
@@ -505,10 +516,10 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun syncRoutes(){
         val state=controller.state
         val paths=ArrayList<Triple<List<Coordinate>,Int,Int>>()
-        paths.add(Triple(state.points,Color.rgb(232,121,68),state.selected))
+        paths.add(Triple(state.points,if(isRecording(state.id))FieldUi.RECORD_LINE else Color.rgb(232,121,68),state.selected))
         for(key in state.opened)if(key!=state.id){
             val points=passive[key]
-            if(points!=null)paths.add(Triple(points,Color.argb(230,81,137,153),-1))
+            if(points!=null)paths.add(Triple(points,if(isRecording(key))Color.argb(230,190,78,66)else Color.argb(230,81,137,153),-1))
             else if(loading.add(key))controller.loadOther(key){route->loading.remove(key);if(!closed&&route!=null&&key in controller.state.opened){passive[key]=route.points;syncRoutes();if(fitOpenedPending)fitOpened()}}
         }
         // The map draws at most 2,000 points a line (a longer one is refused, and
@@ -649,6 +660,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             // Picking a route to combine with: the first one is left out, and no ⋯.
             card.view.visibility=if(row.id==from)View.GONE else View.VISIBLE;card.more.visibility=if(from==null)View.VISIBLE else View.GONE
             card.view.getChildAt(0).contentDescription="${row.name}, $summaryText. Opens the route."
+            card.thumb.tint=if(isRecording(row.id))FieldUi.RECORD_LINE else RouteThumbnailView.RUST
             passive[row.id]?.let{card.thumb.data(it)}?:run{if(loading.add(row.id))controller.loadOther(row.id){route->
                 loading.remove(row.id);if(!closed&&route!=null){val points=if(controller.state.id==row.id)controller.state.points else route.points;passive[row.id]=points;drawerCards[row.id]?.thumb?.data(points);syncRoutes();if(fitOpenedPending)fitOpened()}
             }}

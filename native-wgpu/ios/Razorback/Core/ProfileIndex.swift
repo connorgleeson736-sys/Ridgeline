@@ -40,9 +40,10 @@ final class ProfileIndex {
         }
         return NativeGeo.Section(start: start, end: end, distance: end - start, ascent: ascent, descent: descent, complete: complete)
     }
-    func grade(_ distance: Double) -> Double? {
+    /// Per cent, over [reach] metres either way.
+    func grade(_ distance: Double, _ reach: Double = 10) -> Double? {
         if samples.count < 2 || !distance.isFinite { return nil }
-        let lo = max(distances.first!, distance - 10), hi = min(distances.last!, distance + 10)
+        let lo = max(distances.first!, distance - reach), hi = min(distances.last!, distance + reach)
         if hi <= lo { return nil }
         if nulls[atLeast(hi)] - nulls[after(lo)] > 0 { return nil }
         guard let a = NativeGeo.profileAt(samples, lo)?.height, let b = NativeGeo.profileAt(samples, hi)?.height else { return nil }

@@ -1,5 +1,12 @@
 import UIKit
 
+/// What the graph shows. Speed needs a recording's times.
+enum ProfileMetric: Int, CaseIterable {
+    case elevation, speed, slope
+    var label: String { ["Elevation", "Speed", "Steepness"][rawValue] }
+    var axis: String { ["Elevation (m)", "Speed (km/h)", "Steepness (%)"][rawValue] }
+}
+
 /// The elevation chart (ElevationProfileView.kt): inspect a point, drag a section
 /// (A to B, its ends draggable), pinch to zoom the distance axis, double-tap for the
 /// whole line, hut marks above the profile; missing elevation stays a gap. The static
@@ -11,6 +18,24 @@ final class ElevationProfileView: UIView {
     private var samples: [NativeGeo.ProfilePoint] = []
     private var index = ProfileIndex([])
     private var measured = false
+    /// What is drawn: [samples] with the shown figure (elevation, speed, steepness) as the height.
+    private var plotted: [NativeGeo.ProfilePoint] = []
+    var metric = ProfileMetric.elevation { didSet { if metric != oldValue { plot() } } }
+    /// The line's colour (a recorded route's is red, as on the map).
+    var tint = ElevationProfileView.END { didSet { if tint != oldValue { dirty = true; setNeedsDisplay() } } }
+    /// Speed is drawn over the hills: the elevation in grey behind it, its scale on the right.
+    private var hills = false
+    /// Steepness is taken over this far either way: closer, it is mostly the GPS heights wandering.
+    private static let SLOPE_REACH = 40.0
+    private func plot() {
+        hills = metric == .speed && samples.filter { $0.height != nil }.count >= 2
+        switch metric {
+        case .elevation: plotted = samples
+        case .speed: plotted = samples.map { var p = $0; p.height = p.speed.map { $0 * 3.6 }; return p }
+        case .slope: plotted = samples.map { var p = $0; p.height = index.grade(p.distance, ElevationProfileView.SLOPE_REACH); return p }
+        }
+        measured = plotted.filter { $0.height != nil }.count >= 2; dirty = true; setNeedsDisplay()
+    }
     private var low = 0.0, high = 1.0
     private var cursor: NativeGeo.ProfilePoint?
     private var start: Double?, range: (Double, Double)?, downX: CGFloat = 0, moved = false
@@ -21,7 +46,7 @@ final class ElevationProfileView: UIView {
     private var base: UIImage?, highlight: UIImage?, dirty = true
     private var fillPath = UIBezierPath(), linePath = UIBezierPath()
     private var left: CGFloat { 38 }
-    private var right: CGFloat { max(left + 1, bounds.width - 12) }
+    private var right: CGFloat { max(left + 1, bounds.width - (hills ? 38 : 12)) }
     private var top: CGFloat { 22 }
     private var bottom: CGFloat { max(top + 1, bounds.height - 30) }
     /// Shown in place of the chart while there is no elevation to draw.
@@ -76,7 +101,7 @@ final class ElevationProfileView: UIView {
     func data(_ value: [NativeGeo.ProfilePoint], grown: Bool = false) {
         let same = grown || samples.count == value.count && zip(samples, value).allSatisfy { $0.point == $1.point && $0.distance == $1.distance }
         let distance = cursor?.distance
-        samples = value; index = ProfileIndex(value); measured = value.filter { $0.height != nil }.count >= 2
+        samples = value; index = ProfileIndex(value); plot()
         if same { cursor = distance.flatMap { NativeGeo.profileAt(value, $0) }; section = range.flatMap { directed($0.0, $0.1) } }
         else { cursor = nil; range = nil; start = nil; section = nil; v0 = 0; v1 = 0; picked = -1; bands = [] }
         dirty = true; setNeedsDisplay()
@@ -99,44 +124,58 @@ final class ElevationProfileView: UIView {
     private func rebuild() {
         dirty = false
         if bounds.width <= 0 || bounds.height <= 0 { return }
-        let first = max(0, (samples.firstIndex { $0.distance >= lo } ?? samples.count) - 1)
-        let last = min(samples.count - 1, (samples.lastIndex { $0.distance <= hi } ?? -1) + 1)
-        let visible = samples.isEmpty || last < first ? samples : Array(samples[first...last])
+        let first = max(0, (plotted.firstIndex { $0.distance >= lo } ?? plotted.count) - 1)
+        let last = min(plotted.count - 1, (plotted.lastIndex { $0.distance <= hi } ?? -1) + 1)
+        let visible = plotted.isEmpty || last < first ? plotted : Array(plotted[first...last])
         var hs = visible.filter { $0.distance >= lo && $0.distance <= hi }.compactMap { $0.height }
         if hs.isEmpty { hs = visible.compactMap { $0.height } }
         let mn = hs.min() ?? 0, mx = hs.max() ?? 1
         // Round heights (0, 500, 1,000), the graph starting and ending on one.
-        let pad = max(15.0, (mx - mn) * 0.08), hStep = Axis.step(mx - mn + 2 * pad, 3)
-        low = floor((mn - pad) / hStep) * hStep; high = ceil((mx + pad) / hStep) * hStep
-        if high <= low { high = low + 30 }
+        let hStep: Double
+        if metric == .speed {
+            let most = max(2.0, mx * 1.08)
+            hStep = Axis.step(most, 3); low = 0; high = ceil(most / hStep) * hStep
+        } else {
+            let slope = metric == .slope, a = slope ? min(mn, 0) : mn, z = slope ? max(mx, 0) : mx
+            let pad = max(slope ? 2.0 : 15.0, (z - a) * 0.08)
+            hStep = Axis.step(z - a + 2 * pad, 3)
+            low = floor((a - pad) / hStep) * hStep; high = ceil((z + pad) / hStep) * hStep
+            if high <= low { high = low + 30 }
+        }
+        // Steepness is filled from level ground: uphill above it, downhill below.
+        let floorY = metric == .slope ? y(0) : bottom
         let line = UIBezierPath(), fill = UIBezierPath()
         var pen = false, lastX: CGFloat = 0
         for p in RouteProfile.chartSamples(visible) {
-            guard let h = p.height else { if pen { fill.addLine(to: CGPoint(x: lastX, y: bottom)); fill.close() }; pen = false; continue }
+            guard let h = p.height else { if pen { fill.addLine(to: CGPoint(x: lastX, y: floorY)); fill.close() }; pen = false; continue }
             let px = x(p.distance), py = y(h)
             if pen { line.addLine(to: CGPoint(x: px, y: py)); fill.addLine(to: CGPoint(x: px, y: py)) }
-            else { line.move(to: CGPoint(x: px, y: py)); fill.move(to: CGPoint(x: px, y: bottom)); fill.addLine(to: CGPoint(x: px, y: py)) }
+            else { line.move(to: CGPoint(x: px, y: py)); fill.move(to: CGPoint(x: px, y: floorY)); fill.addLine(to: CGPoint(x: px, y: py)) }
             lastX = px; pen = true
         }
-        if pen { fill.addLine(to: CGPoint(x: lastX, y: bottom)); fill.close() }
+        if pen { fill.addLine(to: CGPoint(x: lastX, y: floorY)); fill.close() }
         linePath = line; fillPath = fill
         let format = UIGraphicsImageRendererFormat.default(); format.opaque = false
         let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
         base = renderer.image { r in
             let c = r.cgContext
             NativeUi.paper.setFill(); c.fill(bounds)
-            draw(label("Elevation (m)", 10, NativeUi.muted), x: left, baseline: 13, align: .left)
-            if measured && !note.isEmpty { draw(label(note, 10, NativeUi.muted), x: right, baseline: 13, align: .right) }
+            draw(label(metric.axis, 10, NativeUi.muted), x: left, baseline: 13, align: .left)
+            let behind = hills && measured
+            if behind { draw(label("Elevation (m)", 10, NativeUi.muted), x: bounds.width - 6, baseline: 13, align: .right) }
+            else if measured && !note.isEmpty { draw(label(note, 10, NativeUi.muted), x: right, baseline: 13, align: .right) }
             let total = self.total
             draw(label(total >= 1000 ? "Distance (km)" : "Distance (m)", 10, NativeUi.muted), x: (left + right) / 2, baseline: bounds.height - 3, align: .center)
-            if !measured { draw(label(message, 12, NativeUi.muted), x: bounds.width / 2, baseline: bounds.height / 2, align: .center); return }
+            if !measured { draw(label(metric == .elevation || samples.isEmpty ? message : metric.label + " unavailable", 12, NativeUi.muted), x: bounds.width / 2, baseline: bounds.height / 2, align: .center); return }
             c.setLineWidth(0.7); c.setLineDash(phase: 0, lengths: [3, 4]); c.setStrokeColor(NativeUi.line.cgColor)
             for h in Axis.ticks(low, high, max(1, Int(((high - low) / hStep).rounded()))) {
                 let yy = y(h)
                 c.move(to: CGPoint(x: left, y: yy)); c.addLine(to: CGPoint(x: right, y: yy)); c.strokePath()
-                draw(label(ElevationProfileView.grouped(Int(h.rounded())), 10, NativeUi.muted), x: left - 6, baseline: yy + 3.5, align: .right)
+                let tick = hStep < 1 ? String(format: "%.1f", h) : ElevationProfileView.grouped(Int(h.rounded())).replacingOccurrences(of: "-", with: "−")
+                draw(label(tick, 10, NativeUi.muted), x: left - 6, baseline: yy + 3.5, align: .right)
             }
             c.setLineDash(phase: 0, lengths: [])
+            if behind { drawHills(c, first, last) }
             let span = hi - lo
             let dStep = Axis.step(span, max(2, min(5, Int((right - left) / 70))))
             for d in span > 0 ? Axis.ticks(lo, hi, max(1, Int((span / dStep).rounded()))) : [] {
@@ -144,11 +183,13 @@ final class ElevationProfileView: UIView {
                 draw(label(text, 10, NativeUi.muted), x: x(d), baseline: bottom + 16, align: .center)
             }
             c.setStrokeColor(NativeUi.rgb(167, 178, 168).cgColor)
-            c.move(to: CGPoint(x: left, y: bottom)); c.addLine(to: CGPoint(x: right, y: bottom)); c.move(to: CGPoint(x: left, y: top)); c.addLine(to: CGPoint(x: left, y: bottom)); c.strokePath()
+            c.move(to: CGPoint(x: left, y: bottom)); c.addLine(to: CGPoint(x: right, y: bottom)); c.move(to: CGPoint(x: left, y: top)); c.addLine(to: CGPoint(x: left, y: bottom))
+            if metric == .slope { c.move(to: CGPoint(x: left, y: floorY)); c.addLine(to: CGPoint(x: right, y: floorY)) }
+            c.strokePath()
             c.saveGState(); c.clip(to: CGRect(x: left, y: 0, width: right - left, height: bottom))
             NativeUi.argb(0x1F587d62).setFill(); for (a, b) in bands { c.fill(CGRect(x: x(a), y: top, width: x(b) - x(a), height: bottom - top)) }
-            NativeUi.argb(0x22e87944).setFill(); fill.fill()
-            ElevationProfileView.END.setStroke(); line.lineWidth = 2; line.lineJoinStyle = .round; line.stroke()
+            if !behind { (tint == ElevationProfileView.END ? NativeUi.argb(0x22e87944) : tint.withAlphaComponent(0.13)).setFill(); fill.fill() }
+            tint.setStroke(); line.lineWidth = 2; line.lineJoinStyle = .round; line.stroke()
             c.restoreGState()
         }
         highlight = renderer.image { r in
@@ -156,8 +197,34 @@ final class ElevationProfileView: UIView {
             NativeUi.argb(0x52587d62).setFill(); fill.fill()
         }
     }
+    /// The elevation of samples [first]...[last] as a grey shape, its heights down the right.
+    private func drawHills(_ c: CGContext, _ first: Int, _ last: Int) {
+        if last < first { return }
+        let seen = Array(samples[first...last])
+        var hs = seen.filter { $0.distance >= lo && $0.distance <= hi }.compactMap { $0.height }
+        if hs.isEmpty { hs = seen.compactMap { $0.height } }
+        guard let a = hs.min(), let z = hs.max() else { return }
+        let pad = max(15.0, (z - a) * 0.08), step = Axis.step(z - a + 2 * pad, 3)
+        let from = floor((a - pad) / step) * step, to = max(from + step, ceil((z + pad) / step) * step)
+        func yy(_ h: Double) -> CGFloat { bottom - CGFloat((h - from) / (to - from)) * (bottom - top) }
+        let shape = UIBezierPath()
+        var pen = false, lastX: CGFloat = 0
+        for p in RouteProfile.chartSamples(seen) {
+            guard let h = p.height else { if pen { shape.addLine(to: CGPoint(x: lastX, y: bottom)); shape.close() }; pen = false; continue }
+            let px = x(p.distance)
+            if !pen { shape.move(to: CGPoint(x: px, y: bottom)); pen = true }
+            shape.addLine(to: CGPoint(x: px, y: yy(h))); lastX = px
+        }
+        if pen { shape.addLine(to: CGPoint(x: lastX, y: bottom)); shape.close() }
+        c.saveGState(); c.clip(to: CGRect(x: left, y: 0, width: right - left, height: bottom))
+        (traitCollection.userInterfaceStyle == .dark ? NativeUi.argb(0x40a8afb8) : NativeUi.argb(0x388d9198)).setFill(); shape.fill()
+        c.restoreGState()
+        for h in Axis.ticks(from, to, max(1, Int(((to - from) / step).rounded()))) {
+            draw(label(ElevationProfileView.grouped(Int(h.rounded())), 10, NativeUi.hint), x: right + 5, baseline: yy(h) + 3.5, align: .left)
+        }
+    }
     private func markerAt(_ i: Int) -> CGPoint? {
-        guard let m = marks.getOrNull(i), m.0 >= lo, m.0 <= hi, let h = NativeGeo.profileAt(samples, m.0)?.height else { return nil }
+        guard let m = marks.getOrNull(i), m.0 >= lo, m.0 <= hi, let h = NativeGeo.profileAt(plotted, m.0)?.height else { return nil }
         return CGPoint(x: x(m.0), y: y(h) - (m.2 >= 0 ? 10 : 7))
     }
     private func drawMarkers(_ c: CGContext) {
@@ -208,7 +275,7 @@ final class ElevationProfileView: UIView {
         drawMarkers(c)
         if let p = cursor, range == nil {
             NativeUi.ink.setStroke(); c.setLineWidth(1); c.move(to: CGPoint(x: x(p.distance), y: top)); c.addLine(to: CGPoint(x: x(p.distance), y: bottom)); c.strokePath()
-            if let h = p.height { ElevationProfileView.END.setFill(); c.fillEllipse(in: CGRect(x: x(p.distance) - 4, y: y(h) - 4, width: 8, height: 8)) }
+            if let h = NativeGeo.profileAt(plotted, p.distance)?.height { tint.setFill(); c.fillEllipse(in: CGRect(x: x(p.distance) - 4, y: y(h) - 4, width: 8, height: 8)) }
         }
         tooltip(c, cursor, range)
     }
@@ -220,14 +287,24 @@ final class ElevationProfileView: UIView {
                      ("↑ Ascent " + (s.complete ? "\(Int(s.ascent.rounded())) m" : "unavailable"), NativeUi.greenLink),
                      ("↓ Descent " + (s.complete ? "\(Int(s.descent.rounded())) m" : "unavailable"), ElevationProfileView.END)]
             // Between two places on a recording: how long it took.
-            if let a = NativeGeo.profileAt(samples, s.start)?.time, let b = NativeGeo.profileAt(samples, s.end)?.time { lines.insert(("Time " + TrackLog.time(b - a), NativeUi.ink), at: 1) }
+            if let a = NativeGeo.profileAt(samples, s.start)?.time, let b = NativeGeo.profileAt(samples, s.end)?.time {
+                lines.insert(("Time " + TrackLog.time(b - a), NativeUi.ink), at: 1)
+                if metric == .speed { lines = Array(lines.prefix(2)) + [(b > a ? "Avg " + FieldGeo.speed(s.distance / (Double(b - a) / 1000)) + " with stops" : "Speed unavailable", NativeUi.ink)] }
+            }
         } else {
             guard let p = p else { return }
             // Whole per cent: tenths suggest more than the terrain's heights can say.
             var slope = "Grade unavailable"
-            if let g = index.grade(p.distance) { let n = Int(g.rounded()); slope = "Grade \(n > 0 ? "+" : n < 0 ? "−" : "")\(abs(n))%" }
+            func percent(_ g: Double) -> String { let n = Int(g.rounded()); return "\(n > 0 ? "+" : n < 0 ? "−" : "")\(abs(n))%" }
+            if let g = index.grade(p.distance) { slope = "Grade " + percent(g) }
+            let head: String
+            switch metric {
+            case .elevation: head = p.height.map { ElevationProfileView.grouped(Int($0.rounded())) + " m" } ?? "Elevation unavailable"
+            case .speed: head = p.speed.map { FieldGeo.speed($0) } ?? "Speed unavailable"
+            case .slope: head = NativeGeo.profileAt(plotted, p.distance)?.height.map { percent($0) + ($0 >= 0.5 ? " uphill" : $0 <= -0.5 ? " downhill" : "") } ?? "Steepness unavailable"
+            }
             if let t = p.time { slope = "\(TrackLog.clock(t)) · \(TrackLog.time(t - (samples.first?.time ?? t))) in" }
-            lines = [(p.height.map { ElevationProfileView.grouped(Int($0.rounded())) + " m" } ?? "Elevation unavailable", NativeUi.ink),
+            lines = [(head, NativeUi.ink),
                      (ElevationProfileView.distance(p.distance) + " from start", NativeUi.muted),
                      (slope, NativeUi.muted)]
         }

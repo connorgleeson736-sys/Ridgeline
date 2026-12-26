@@ -31,6 +31,22 @@ final class RecordingTests: XCTestCase {
         XCTAssertEqual(180_000, l.moving); XCTAssertEqual(4 * FieldGeo.meters(at(0), at(1)), l.distance, accuracy: 0.5)
         XCTAssertEqual("1 h 01 min", TrackLog.time(3_660_000)); XCTAssertEqual("48 min", TrackLog.time(48 * 60_000))
     }
+    func testSpeedIsEvenAndNeverAcrossAPause() throws {
+        let step = FieldGeo.meters(at(0), at(1))
+        // 80 m a minute; a 20-minute rest over one step; a pause; then 80 m in 10 s.
+        let s = TrackLog.speeds([fix(0, 0), fix(1, 60), fix(2, 1260), fix(3, 1320), fix(9, 1400, gap: true), fix(10, 1410)])
+        let expected: [Double] = [step / 60, 2 * step / 1260, step / 10, step / 10]
+        for (i, want) in zip([0, 1, 4, 5], expected) { XCTAssertEqual(want, try XCTUnwrap(s[i]), accuracy: 0.01) }
+        XCTAssertNil(TrackLog.speeds([fix(0, 0), fix(1, 60, gap: true)])[1])
+        // A fix a second at 1.5 m/s, the GPS a little out along the way: still about 1.5.
+        let noisy: [TrackFix] = (0...300).map { (i: Int) -> TrackFix in
+            let along: Double = Double(i) * 1.5 + (i % 4 < 2 ? 0.3 : -0.3)
+            return TrackFix(point: Coordinate(170.1, -43.7 + along / 111_195), altitude: 700, time: Int64(i) * 1000, accuracy: 5)
+        }
+        for v in TrackLog.speeds(noisy)[20..<280] { XCTAssertEqual(1.5, try XCTUnwrap(v), accuracy: 0.12) }
+        let p = TrackLog.profile(noisy)
+        XCTAssertEqual(try XCTUnwrap(p[50].speed), try XCTUnwrap(NativeGeo.profileAt(p, p[50].distance)?.speed), accuracy: 0.001)
+    }
     func testThePauseIsNotWalked() {
         let l = log([fix(0, 0), fix(1, 60), fix(5, 90, gap: true), fix(6, 150)])
         XCTAssertEqual(120_000, l.moving); XCTAssertEqual(2 * FieldGeo.meters(at(0), at(1)), l.distance, accuracy: 0.5)

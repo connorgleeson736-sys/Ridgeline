@@ -80,6 +80,7 @@ final class TrackLog {
         }
         var fit = 1.0
         if let length = length, let last = d.last, last > 0 { fit = length / last }
+        let speed = speeds(fixes)
         var lo = 0, hi = 0, out: [NativeGeo.ProfilePoint] = []
         out.reserveCapacity(n)
         for i in 0..<n {
@@ -88,7 +89,32 @@ final class TrackLog {
             // As far either way, so that a steady slope stays itself right to its ends.
             let reach = min(i - lo, hi - 1 - i), from = i - reach, to = i + reach + 1
             let height: Double? = fixes[i].altitude == nil ? nil : (sum[to] - sum[from]) / Double(count[to] - count[from])
-            out.append(NativeGeo.ProfilePoint(point: fixes[i].point, distance: d[i] * fit, height: height, time: fixes[i].time))
+            out.append(NativeGeo.ProfilePoint(point: fixes[i].point, distance: d[i] * fit, height: height, time: fixes[i].time, speed: speed[i]))
+        }
+        return out
+    }
+    /// Speed is taken over this long either side of a fix (or to the fixes beside it when they
+    /// are further apart): from one fix to the next it is mostly the GPS wandering.
+    private static let speedMillis: Int64 = 20_000
+    /// Metres a second at each fix, never across a pause; nil where there is nothing to go by.
+    static func speeds(_ fixes: [TrackFix]) -> [Double?] {
+        let n = fixes.count
+        var d = [Double](repeating: 0, count: n), run = [Int](repeating: 0, count: n)
+        for i in 0..<n where i > 0 {
+            let broken = fixes[i].gap || jump(fixes[i - 1], fixes[i])
+            run[i] = run[i - 1] + (broken ? 1 : 0)
+            d[i] = d[i - 1] + (broken ? 0 : FieldGeo.meters(fixes[i - 1].point, fixes[i].point))
+        }
+        var lo = 0, hi = 0, out: [Double?] = []
+        out.reserveCapacity(n)
+        for i in 0..<n {
+            while lo < i && (run[lo] != run[i] || fixes[i].time - fixes[lo].time > speedMillis) { lo += 1 }
+            hi = max(hi, i)
+            while hi + 1 < n && run[hi + 1] == run[i] && fixes[hi + 1].time - fixes[i].time <= speedMillis { hi += 1 }
+            let a = lo == i && i > 0 && run[i - 1] == run[i] ? i - 1 : lo
+            let b = hi == i && i + 1 < n && run[i + 1] == run[i] ? i + 1 : hi
+            let t = fixes[b].time - fixes[a].time
+            out.append(t > 0 ? (d[b] - d[a]) / (Double(t) / 1000) : nil)
         }
         return out
     }

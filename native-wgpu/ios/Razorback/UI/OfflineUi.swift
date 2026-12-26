@@ -1082,6 +1082,9 @@ final class OfflineUi: NSObject {
     }
     /// Segmented choice (tabs; Whole trail / North / South): the chosen one filled.
     private func segmented(_ labels: [String], _ selected: @escaping () -> Int, height: CGFloat = 34, size: CGFloat = 13, from: Int? = nil, _ choose: @escaping (Int) -> Void) -> SegmentBox {
+        OfflineUi.segments(labels, selected, height: height, size: size, choose)
+    }
+    static func segments(_ labels: [String], _ selected: @escaping () -> Int, height: CGFloat = 34, size: CGFloat = 13, _ choose: @escaping (Int) -> Void) -> SegmentBox {
         let box = SegmentBox(); box.backgroundColor = NativeUi.chip; box.layer.cornerRadius = height < 34 ? 9 : 11
         // The chosen tab filled, as in the builds before the sliding pill (which could miss its place).
         let row = UIStackView(); row.axis = .horizontal; row.distribution = .fillEqually

@@ -55,6 +55,18 @@ class RecordingTest{
         val p=TrackLog.profile(fixes);assertEquals(501.0,p.first().height!!,.01);for(i in 20..180)assertEquals(500+i*.4,p[i].height!!,.2)
         assertEquals(80.0,TrackLog(0,1,fixes,0).ascent,6.0)
     }
+    @Test fun speedIsEvenAndNeverAcrossAPause(){
+        val step=FieldGeo.meters(at(0),at(1))
+        // 80 m a minute; a 20-minute rest over one step; a pause; then 80 m in 10 s.
+        val s=TrackLog.speeds(listOf(fix(0,0),fix(1,60),fix(2,1260),fix(3,1320),fix(9,1400,gap=true),fix(10,1410)))
+        assertEquals(step/60,s[0]!!,.01);assertEquals(2*step/1260,s[1]!!,.01);assertEquals(step/60,s[3]!!,.01)
+        assertEquals(step/10,s[4]!!,.01);assertEquals(step/10,s[5]!!,.01)
+        assertNull(TrackLog.speeds(listOf(fix(0,0),fix(1,60,gap=true)))[1])
+        // A fix a second at 1.5 m/s, the GPS 1 m out along the way: still about 1.5.
+        val noisy=(0..300).map{TrackFix(Coordinate(170.1,-43.7+(it*1.5+(if(it%4<2)1 else -1)*.3)/111_195),700.0,1000L*it,5f)}
+        for(v in TrackLog.speeds(noisy).drop(20).dropLast(20))assertEquals(1.5,v!!,.12)
+        val p=TrackLog.profile(noisy);assertEquals(p[50].speed!!,NativeGeo.profileAt(p,p[50].distance)!!.speed!!,.001)
+    }
     @Test fun climbsCountOnceTheyAreReal(){
         val l=log(listOf(fix(0,0,700.0),fix(1,60,703.0),fix(2,120,710.0),fix(3,180,708.0),fix(4,240,700.0)))
         assertEquals(10.0,l.ascent,.001);assertEquals(10.0,l.descent,.001);assertEquals(710.0,l.highest!!,.001)

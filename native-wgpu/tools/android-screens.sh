@@ -250,7 +250,7 @@ if tapon eq "Record a GPS track"; then sleep 3
   tapon eq "Close"; sleep 2; shot 38b-recording-chip; tapon starts "Recording"; sleep 2
   # GPS fixes along a short line (the emulator's location), a waypoint on the way, then Save.
   # A winding 1.5 km walk (24 fixes, climbing), so the track, its distance and its profile show.
-  for i in $(seq 0 23); do adb emu geo fix $(python3 -c "import math;i=$i;print(round(170.10+i*0.00055+0.0006*math.sin(i/2.5),6), round(-43.72-i*0.00035+0.0004*math.cos(i/3),6), 900+i*9)") >/dev/null 2>&1; sleep 3
+  for i in $(seq 0 23); do adb emu geo fix $(python3 -c "import math;i=$i;print(round(170.10+i*0.00055+0.0006*math.sin(i/2.5),6), round(-43.72-i*0.00035+0.0004*math.cos(i/3),6), round(900+130*math.sin(i/6)))") >/dev/null 2>&1; sleep $(( i%8<4 ? 2 : 5 ))
     # By position: while recording, the UI dump never settles, so names can't be found.
     [ "$i" = 1 ] && adb shell input tap $(at 8 12)
     [ "$i" = 12 ] && shot 38c-recording-fixes; done
@@ -269,7 +269,12 @@ if tapon eq "Record a GPS track"; then sleep 3
   # The saved recording's sheet, pulled up: its graph, times and heights as recorded; a touch on it.
   { tapon contains "Resize route panel" || adb shell input swipe $(at 50 84) $(at 50 40) 500; } && { sleep 4; shot 39c-saved-graph
     read x1 y1 x2 y2 <<<"$(find starts "Route elevation profile" box)"
-    [ -n "${x2:-}" ] && { adb shell input tap $(( x1 + (x2-x1)*6/10 )) $(( (y1+y2)/2 )); sleep 2; shot 39d-saved-graph-touched; }; }
+    [ -n "${x2:-}" ] && { adb shell input tap $(( x1 + (x2-x1)*6/10 )) $(( (y1+y2)/2 )); sleep 2; shot 39d-saved-graph-touched; }
+    # Its other graphs, a section dragged on the speed, and the red picture in the list.
+    tapon eq "Steepness" && { sleep 2; shot 39e-saved-steepness; }
+    tapon eq "Speed" && { sleep 2; shot 39f-saved-speed
+      [ -n "${x2:-}" ] && { adb shell input swipe $(( x1 + (x2-x1)*3/10 )) $(( (y1+y2)/2 )) $(( x1 + (x2-x1)*7/10 )) $(( (y1+y2)/2 )) 700; sleep 1; shot 39g-saved-speed-section; }; }
+    tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 2; shot 39h-recording-in-list; tapon eq "Close saved routes"; sleep 1; }; }
   adb shell pidof "$PKG" >/dev/null && echo "running after saving a recording" || { echo "::error::the app closed after saving a recording"; echo "The app closed after saving a recording" >> "$OUT/../failed.txt"; }
   adb logcat -d -b crash > "$OUT/../crash-record.txt" 2>/dev/null || true
   adb shell pidof "$PKG" >/dev/null || { adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 20; }

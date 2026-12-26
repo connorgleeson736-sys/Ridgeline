@@ -148,6 +148,12 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         timingRow.axis = .horizontal; timingRow.distribution = .fillEqually; timingRow.spacing = 8; timingRow.alignment = .top; timingRow.isHidden = true
         for s in timing { s.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true; timingRow.addArrangedSubview(s) }
         sheet.content.addArrangedSubview(timingRow)
+        let metrics = OfflineUi.segments(ProfileMetric.allCases.map { $0.label }, { [weak self] in self?.metric.rawValue ?? 0 }, height: 28, size: 12.5) { [weak self] i in
+            guard let self = self, let m = ProfileMetric(rawValue: i) else { return }
+            self.metric = m; self.chart.metric = m
+        }
+        metricsWrap.pin(metrics, top: 8, leading: 0, bottom: 2, trailing: 0); metricsWrap.isHidden = true
+        sheet.content.addArrangedSubview(metricsWrap)
         let chartWrap = UIView(); chartWrap.pin(chart, top: 4, leading: 0, bottom: 0, trailing: 0)
         chartWrap.setContentHuggingPriority(.defaultLow, for: .vertical); chart.heightAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
         sheet.content.addArrangedSubview(chartWrap)
@@ -187,7 +193,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         sheet.onSnap = { [weak self] expanded in
             self?.showSaveLabel()
             guard let self = self else { return }
-            chartWrap.isHidden = !expanded; self.spacer.isHidden = expanded
+            chartWrap.isHidden = !expanded; self.chartShown = expanded; self.showMetrics(); self.spacer.isHidden = expanded
             self.summary.isHidden = !(expanded && self.controller.state.drawing && !(self.summary.text ?? "").isEmpty)
             if !expanded && self.chart.rangeEnds() == nil { self.chart.clearInspection() }
             self.showWaypointButton()
@@ -297,9 +303,26 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         guard let id = id else { return }
         files.async { [weak self] in
             let read = TrackLog.read(id)
-            DispatchQueue.main.async { guard let self = self, !self.closed, self.controller.state.id == id else { return }; self.log = read; self.showLog() }
+            DispatchQueue.main.async {
+                guard let self = self, !self.closed else { return }
+                if self.recordings.updateValue(read != nil, forKey: id) != (read != nil) { self.syncRoutes(); if self.drawer != nil { self.renderDrawer() } }
+                if self.controller.state.id == id { self.log = read; self.showLog() }
+            }
         }
     }
+    /// Which saved routes are recordings: drawn red, as while recording.
+    private var recordings: [String: Bool] = [:]
+    private func isRecording(_ id: String?) -> Bool {
+        guard let id = id else { return false }
+        if let known = recordings[id] { return known }
+        let is_ = FileManager.default.fileExists(atPath: TrackLog.file(id).path)
+        recordings[id] = is_; return is_
+    }
+    // ---- Its graphs: elevation, speed or steepness, chosen above the graph ----
+    private var metric = ProfileMetric.elevation
+    private let metricsWrap = UIView()
+    private var chartShown = false
+    private func showMetrics() { let hide = recorded == nil || !chartShown; if metricsWrap.isHidden != hide { metricsWrap.isHidden = hide } }
     /// Its elevation as recorded, while the line is as recorded: shown in place of the map's heights.
     private var recorded: [NativeGeo.ProfilePoint]?
     private func showLog() {
@@ -308,6 +331,8 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         let l = log
         recorded = l.flatMap { $0.matches(points) ? $0.profile(NativeGeo.length(points)) : nil }
         chart.note = recorded != nil ? l?.dates() ?? "" : ""
+        chart.metric = recorded != nil ? metric : .elevation
+        chart.tint = l != nil ? NativeUi.argb(FieldUi.RECORD_LINE) : ElevationProfileView.END; showMetrics()
         if recorded != nil && profilePoints == points && points.count >= 2 { loader.cancelProfile(); showRecorded(points) }
         if let l = l {
             let values: [String?] = [TrackLog.time(l.elapsed), TrackLog.time(l.moving), l.speed.map { FieldGeo.speed($0) }, l.speed.map { TrackLog.pace($0) }]
@@ -499,9 +524,9 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     // ---- Lines on the map: this route, other open routes, a tapped track ----
     private func syncRoutes() {
         let state = controller.state
-        var paths: [([Coordinate], Int32, Int32)] = [(state.points, Int32(bitPattern: 0xFFE87944), Int32(state.selected))]
+        var paths: [([Coordinate], Int32, Int32)] = [(state.points, isRecording(state.id) ? FieldUi.RECORD_LINE : Int32(bitPattern: 0xFFE87944), Int32(state.selected))]
         for key in state.opened where key != state.id {
-            if let points = passive[key] { paths.append((points, Int32(bitPattern: 0xE6518999), -1)) }
+            if let points = passive[key] { paths.append((points, Int32(bitPattern: isRecording(key) ? 0xE6BE4E42 : 0xE6518999), -1)) }
             else if loading.insert(key).inserted {
                 controller.loadOther(key) { [weak self] route in
                     guard let self = self else { return }
@@ -745,7 +770,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         }
     }
     private func thumbnail() -> DrawnView {
-        var points: [Coordinate] = []
+        var points: [Coordinate] = [], red = false
         let view = DrawnView { c, b in
             guard !points.isEmpty else { return }
             let r = 0.017453292519943295
@@ -761,15 +786,16 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
                 if i == 0 { path.move(to: pt); first = pt } else { path.addLine(to: pt) }
                 last = pt
             }
-            NativeUi.rgb(196, 96, 45).setStroke(); path.lineWidth = 2; path.lineJoinStyle = .round; path.lineCapStyle = .round; path.stroke()
+            (red ? NativeUi.argb(FieldUi.RECORD_LINE) : NativeUi.rgb(196, 96, 45)).setStroke(); path.lineWidth = 2; path.lineJoinStyle = .round; path.lineCapStyle = .round; path.stroke()
             NativeUi.rgb(72, 115, 88).setFill(); c.fillEllipse(in: CGRect(x: first.x - 3, y: first.y - 3, width: 6, height: 6))
             NativeUi.rgb(232, 121, 68).setFill(); c.fillEllipse(in: CGRect(x: last.x - 3, y: last.y - 3, width: 6, height: 6))
         }
         view.accessibilityHint = ""
-        thumbData[ObjectIdentifier(view)] = { [weak view] in points = $0; view?.setNeedsDisplay() }
+        thumbData[ObjectIdentifier(view)] = { [weak view] in points = $0; red = $1; view?.setNeedsDisplay() }
         return view
     }
-    private var thumbData: [ObjectIdentifier: ([Coordinate]) -> Void] = [:]
+    /// Sets a route picture's line, and whether it is a recording (red).
+    private var thumbData: [ObjectIdentifier: ([Coordinate], Bool) -> Void] = [:]
     private func renderDrawer() {
         guard let list = drawerList else { return }
         let state = controller.state
@@ -791,7 +817,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             card.view.isHidden = row.id == from; card.more.isHidden = from != nil
             card.more.accessibilityLabel = "More for \(row.name)"
             card.row.accessibilityLabel = "\(row.name), \(summaryText). " + (from != nil ? "Combines with it." : "Opens the route.")
-            if let p = passive[row.id] { thumbData[ObjectIdentifier(card.thumb)]?(p) }
+            if let p = passive[row.id] { thumbData[ObjectIdentifier(card.thumb)]?(p, isRecording(row.id)) }
             else if loading.insert(row.id).inserted {
                 controller.loadOther(row.id) { [weak self] route in
                     guard let self = self else { return }
@@ -799,7 +825,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
                     if !self.closed, let r = route {
                         let points = self.controller.state.id == row.id ? self.controller.state.points : r.points
                         self.passive[row.id] = points
-                        if let c = self.drawerCards[row.id] { self.thumbData[ObjectIdentifier(c.thumb)]?(points) }
+                        if let c = self.drawerCards[row.id] { self.thumbData[ObjectIdentifier(c.thumb)]?(points, self.isRecording(row.id)) }
                         self.syncRoutes(); if self.fitOpenedPending { self.fitOpened() }
                     }
                 }

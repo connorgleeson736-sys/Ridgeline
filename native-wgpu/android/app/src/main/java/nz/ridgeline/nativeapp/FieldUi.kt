@@ -267,7 +267,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         slideTo(if(lowered)(dragBase-peek()).toFloat() else 0f)
     }
     // ---- The walk's elevation so far: the recording bar pulled up ----
-    private val graphView by lazy{ElevationProfileView(activity).apply{message="Your elevation graph starts as you move"
+    private val graphView by lazy{ElevationProfileView(activity).apply{tint=RECORD_LINE;message="Your elevation graph starts as you move"
         onInspect={p,_->if(rangeEnds()==null)terrain.inspect(p.point)};onLeave={terrain.inspect(null);terrain.rangeMarkers(emptyList())}
         onRange={_->val ends=rangeEnds();if(ends!=null){terrain.inspect(null);terrain.rangeMarkers(listOf(ends.first,ends.second))}else terrain.rangeMarkers(emptyList())}}}
     /** Holds it at its full height, showing as much as the bar is pulled up. */

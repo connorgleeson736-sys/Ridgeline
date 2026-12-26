@@ -322,7 +322,7 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(discard.waitForExistence(timeout: 10))
         // The map on the walk, so its line shows.
         for name in ["Show my location", "Centre on my location"] where element(app, "BEGINSWITH", name).exists { element(app, "BEGINSWITH", name).tap(); sleep(5) }
-        for i in 0..<24 { stand(i); sleep(2) }
+        for i in 0..<24 { stand(i); sleep(i % 8 < 4 ? 2 : 4) }
         keep("60-recording-bar", app)
         let bar = discard.frame, full = app.frame
         func place(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: full.width * x, dy: y)) }
@@ -345,6 +345,13 @@ final class ScreenshotTests: XCTestCase {
         keep("66-saved-graph", app)
         let chart = element(app, "BEGINSWITH", "Route elevation profile")
         if chart.waitForExistence(timeout: 3) { chart.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap(); sleep(2); keep("67-saved-graph-touched", app) }
+        for (name, shot) in [("Speed", "67b-saved-speed"), ("Steepness", "67c-saved-steepness")] {
+            let b = app.buttons[name].firstMatch
+            XCTAssertTrue(b.waitForExistence(timeout: 3)); b.tap(); sleep(2); keep(shot, app)
+        }
+        app.buttons["Speed"].firstMatch.tap(); sleep(1)
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.05, thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))); sleep(1)
+        keep("67d-saved-speed-section", app)
         paintMaps(app)
     }
     /// The Paint tab's maps: painted, the Maps list, NZ Topo alone (the map switches to it), then

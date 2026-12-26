@@ -192,7 +192,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     // ---- The walk's elevation so far: the recording bar pulled up ----
     private static let GRAPH: CGFloat = 190
     private lazy var graphView: ElevationProfileView = {
-        let v = ElevationProfileView(); v.message = "Your elevation graph starts as you move"
+        let v = ElevationProfileView(); v.tint = NativeUi.argb(FieldUi.RECORD_LINE); v.message = "Your elevation graph starts as you move"
         v.onInspect = { [weak self] p, _ in if self?.graphView.rangeEnds() == nil { self?.terrain.inspect(p.point) } }
         v.onLeave = { [weak self] in self?.terrain.inspect(nil); self?.terrain.rangeMarkers([]) }
         v.onRange = { [weak self] _ in

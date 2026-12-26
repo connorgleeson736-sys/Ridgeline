@@ -67,7 +67,10 @@ class ElevationProfileView(context:Context):View(context){
     internal var metric=ProfileMetric.ELEVATION;set(value){if(field!=value){field=value;plot()}}
     /** The line's colour (a recorded route's is red, as on the map). */
     var tint=END;set(value){if(field!=value){field=value;dirty=true;invalidate()}}
+    /** Speed is drawn over the hills: the elevation in grey behind it, its scale on the right. */
+    private var hills=false
     private fun plot(){
+        hills=metric==ProfileMetric.SPEED&&samples.count{it.height!=null}>=2
         plotted=when(metric){
             ProfileMetric.ELEVATION->samples
             ProfileMetric.SPEED->samples.map{it.copy(height=it.speed?.let{v->v*3.6})}
@@ -87,7 +90,7 @@ class ElevationProfileView(context:Context):View(context){
     private val density=resources.displayMetrics.density
     private val scaled=resources.displayMetrics.scaledDensity
     private val left get()=38*density
-    private val right get()=max(left+1,width-12*density)
+    private val right get()=max(left+1,width-(if(hills)38 else 12)*density)
     private val top get()=22*density
     private val bottom get()=max(top+1,height-30*density)
     /** Shown in place of the chart while there is no elevation to draw. */
@@ -169,7 +172,9 @@ class ElevationProfileView(context:Context):View(context){
         val canvas=Canvas(b);canvas.drawColor(NativeUi.paper)
         text.textSize=10*scaled;text.color=NativeUi.muted;text.textAlign=Paint.Align.LEFT
         canvas.drawText(metric.axis,left,13*density,text)
-        if(measured&&note.isNotEmpty()){text.textAlign=Paint.Align.RIGHT;canvas.drawText(note,right,13*density,text)}
+        val behind=hills&&measured
+        if(behind){text.textAlign=Paint.Align.RIGHT;canvas.drawText("Elevation (m)",width-6*density,13*density,text)}
+        else if(measured&&note.isNotEmpty()){text.textAlign=Paint.Align.RIGHT;canvas.drawText(note,right,13*density,text)}
         val total=this.total
         text.textAlign=Paint.Align.CENTER
         canvas.drawText(if(total>=1000)"Distance (km)"else"Distance (m)",(left+right)/2,height-3*density,text)
@@ -178,6 +183,7 @@ class ElevationProfileView(context:Context):View(context){
         text.textAlign=Paint.Align.RIGHT
         for(h in Axis.ticks(low,high,((high-low)/hStep).roundToInt().coerceAtLeast(1))){val yy=y(h);paint.color=NativeUi.line;canvas.drawLine(left,yy,right,yy,paint);canvas.drawText(if(hStep<1)String.format(java.util.Locale.ROOT,"%.1f",h)else String.format(java.util.Locale.ROOT,"%,d",h.roundToInt()).replace('-','−'),left-6*density,yy+3.5f*density,text)}
         paint.pathEffect=null
+        if(behind)drawHills(canvas,first,last)
         text.textAlign=Paint.Align.CENTER
         val span=hi-lo
         val dStep=Axis.step(span,max(2,min(5,((right-left)/(70*density)).toInt())))
@@ -186,13 +192,32 @@ class ElevationProfileView(context:Context):View(context){
         if(metric==ProfileMetric.SLOPE)canvas.drawLine(left,floorY,right,floorY,paint)
         canvas.save();canvas.clipRect(left,0f,right,bottom)
         paint.style=Paint.Style.FILL;paint.color=0x1F587d62;for((a,b) in bands)canvas.drawRect(x(a),top,x(b),bottom,paint)
-        paint.color=if(tint==END)0x22e87944 else (tint and 0xffffff) or 0x22000000;canvas.drawPath(fill,paint)
+        if(!behind){paint.color=if(tint==END)0x22e87944 else (tint and 0xffffff) or 0x22000000;canvas.drawPath(fill,paint)}
         paint.style=Paint.Style.STROKE;paint.strokeWidth=2*density;paint.color=tint;paint.strokeJoin=Paint.Join.ROUND;canvas.drawPath(path,paint)
         canvas.restore()
         // The selected-section fill, cut to the range at draw time.
         val h=highlight?.takeIf{it.width==width&&it.height==height}?:Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888).also{highlight?.recycle();highlight=it}
         h.eraseColor(Color.TRANSPARENT);paint.style=Paint.Style.FILL;paint.color=0x52587d62
         Canvas(h).apply{clipRect(left,0f,right,bottom);drawPath(fill,paint)}
+    }
+    /** The elevation of samples [first]..[last] as a grey shape, its heights down the right. */
+    private fun drawHills(canvas:Canvas,first:Int,last:Int){
+        if(last<first)return
+        val seen=samples.subList(first,last+1);val hs=seen.filter{it.distance in lo..hi}.mapNotNull{it.height}.ifEmpty{seen.mapNotNull{it.height}};if(hs.isEmpty())return
+        val a=hs.min();val z=hs.max();val pad=max(15.0,(z-a)*.08);val step=Axis.step(z-a+2*pad,3)
+        val from=floor((a-pad)/step)*step;val to=max(from+step,ceil((z+pad)/step)*step)
+        fun yy(h:Double)=(bottom-(h-from)/(to-from)*(bottom-top)).toFloat()
+        val shape=Path();var pen=false;var lastX=0f
+        for(p in RouteProfile.chartSamples(seen)){val h=p.height
+            if(h==null){if(pen){shape.lineTo(lastX,bottom);shape.close()};pen=false;continue}
+            val px=x(p.distance);if(!pen){shape.moveTo(px,bottom);pen=true};shape.lineTo(px,yy(h));lastX=px}
+        if(pen){shape.lineTo(lastX,bottom);shape.close()}
+        canvas.save();canvas.clipRect(left,0f,right,bottom)
+        paint.style=Paint.Style.FILL;paint.color=if(NativeUi.dark)0x40a8afb8 else 0x388d9198;canvas.drawPath(shape,paint);canvas.restore()
+        paint.style=Paint.Style.STROKE;paint.strokeWidth=density*.7f
+        text.textAlign=Paint.Align.LEFT;val own=text.color;text.color=NativeUi.hint
+        for(h in Axis.ticks(from,to,((to-from)/step).roundToInt().coerceAtLeast(1)))canvas.drawText(String.format(java.util.Locale.ROOT,"%,d",h.roundToInt()),right+5*density,yy(h)+3.5f*density,text)
+        text.color=own
     }
     /** Where hut mark [i] is drawn (above the profile), or null if outside the window. */
     private val at=PointF()
