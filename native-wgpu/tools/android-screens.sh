@@ -321,7 +321,7 @@ if want paywall; then
 adb shell am force-stop "$PKG"; sleep 1
 adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" -e paywall preview >/dev/null; sleep 12; shot 50-paywall
 # The Google Play picture: the same page on a 1080 x 2160 screen.
-adb shell am force-stop "$PKG"; adb shell wm size 1080x2160; adb shell wm density 432; sleep 3
+adb shell am force-stop "$PKG"; adb shell wm size 1080x2160; adb shell wm density 432; adb shell settings put global hide_error_dialogs 1; sleep 3
 adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" -e paywall preview >/dev/null; sleep 20; shot 50b-paywall-play
 adb shell am force-stop "$PKG"; adb shell wm size reset; adb shell wm density 480; sleep 3
 adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" -e paywall preview >/dev/null; sleep 12
