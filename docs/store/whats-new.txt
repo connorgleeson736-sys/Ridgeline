@@ -1,0 +1,6 @@
+• Recorded tracks are red on the map, with new speed and steepness graphs
+• Swipe up while recording to see your climb so far
+• Saved recordings keep their times and heights
+• Paint an offline map in aerial photos, NZ Topo or both
+• Roads stay sharp and the map moves more smoothly
+• Tracks that share a path stay dotted

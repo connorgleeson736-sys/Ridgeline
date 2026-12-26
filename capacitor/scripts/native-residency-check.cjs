@@ -4,7 +4,7 @@ const nativePath=baseline?'public/native-residency.js':'capacitor/www/native-res
 const app=new Module(path.join(root,'public/__app-residency.cjs'));app.filename=path.join(root,'public/__app-residency.cjs');app.paths=Module._nodeModulePaths(path.join(root,'public'));app._compile(fs.readFileSync(nativePath,'utf8'),app.filename);
 const load=Module._load;Module._load=function(request,parent,isMain){if(request==='../public/native-residency.js')return app.exports;return load.apply(this,arguments);};
 const report=path.join(os.tmpdir(),'ridgeline-residency-'+process.pid+'.json');
-let source=fs.readFileSync('checks/native-residency.cjs','utf8').replaceAll("fs.readFileSync('public/native-residency.js'",`fs.readFileSync('${nativePath}'`).replace("'NATIVE_RESIDENCY_VALIDATION.json'",JSON.stringify(report));
+let source=fs.readFileSync('checks/native-residency.cjs','utf8').replaceAll("fs.readFileSync('public/native-residency.js'",`fs.readFileSync('${nativePath}'`).replace("'docs/history/NATIVE_RESIDENCY_VALIDATION.json'",JSON.stringify(report));
 const needle='let tile=manager.getRenderableTiles()[0];assert.ok(tile);';
 if(!source.includes(needle))throw Error('Native lifecycle fixture changed');
 source=source.replace(needle,needle+`

@@ -1,0 +1,108 @@
+# App Store Connect: the iOS store listing from docs/store/app-store (the Google Play text,
+# with Apple's changes): subtitle, description, keywords, promotional text, links, the
+# 6.9-inch iPhone screenshots, and the subscriptions' review screenshot (the paywall).
+# The version to edit is made first (asc-submit.yml, prepare). Replaces the screenshots each run.
+name: App Store listing
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths: [.github/workflows/asc-listing.yml, docs/store/app-store/**]
+permissions: {contents: read}
+jobs:
+  listing:
+    runs-on: ubuntu-latest
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      BUNDLE: nz.razorbackmaps.app
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q "pyjwt[crypto]" requests
+      - shell: python
+        run: |
+          import os, sys, time, json, glob, hashlib, jwt, requests
+          kid = os.environ["ASC_KEY_ID"].strip(); iss = os.environ["ASC_ISSUER_ID"].strip(); pem = os.environ["ASC_PRIVATE_KEY"]
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": iss, "iat": now, "exp": now + 1100, "aud": "appstoreconnect-v1"}, pem, algorithm="ES256", headers={"kid": kid, "typ": "JWT"})
+          API = "https://api.appstoreconnect.apple.com"
+          def call(method, path, body=None, label=None):
+              r = requests.request(method, API + path, headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"}, data=json.dumps(body) if body else None)
+              if r.status_code >= 400:
+                  try: errs = "; ".join(f"{e.get('title','')}: {e.get('detail','')}" for e in r.json().get("errors", []))
+                  except Exception: errs = r.text[:300]
+                  print(f"{label or method + ' ' + path.split('?')[0]}: HTTP {r.status_code} {errs}"); return None
+              if label: print(f"{label}: HTTP {r.status_code}")
+              return r.json() if r.content else {}
+          L = json.load(open("docs/store/app-store/listing.json")); loc = L["locale"]
+          app = call("GET", f"/v1/apps?filter[bundleId]={os.environ['BUNDLE']}")["data"][0]; app_id = app["id"]
+
+          # The version to edit.
+          vs = call("GET", f"/v1/apps/{app_id}/appStoreVersions?filter[platform]=IOS&limit=20")["data"]
+          editable = [v for v in vs if v["attributes"]["appStoreState"] in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED")]
+          if editable: ver = editable[0]
+          else: sys.exit("No version to edit: run App Store submit (prepare) with the new build first")
+          print("version:", ver["attributes"]["versionString"], ver["attributes"]["appStoreState"])
+          vid = ver["id"]
+
+          # Description, keywords, promotional text and links.
+          locs = call("GET", f"/v1/appStoreVersions/{vid}/appStoreVersionLocalizations")["data"]
+          vl = next((l for l in locs if l["attributes"]["locale"] == loc), None)
+          attrs = {k: L[k] for k in ("description", "keywords", "promotionalText", "supportUrl", "marketingUrl")}
+          if vl: call("PATCH", f"/v1/appStoreVersionLocalizations/{vl['id']}", {"data": {"type": "appStoreVersionLocalizations", "id": vl["id"], "attributes": attrs}}, label="description, keywords, links")
+          else: vl = call("POST", "/v1/appStoreVersionLocalizations", {"data": {"type": "appStoreVersionLocalizations", "attributes": {"locale": loc, **attrs},
+                          "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": vid}}}}}, label="description, keywords, links")["data"]
+
+          # Subtitle and privacy policy (the app's information, not the version's).
+          infos = call("GET", f"/v1/apps/{app_id}/appInfos")["data"]
+          info = next((i for i in infos if i["attributes"].get("appStoreState") in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED")), infos[0])
+          il = next((l for l in call("GET", f"/v1/appInfos/{info['id']}/appInfoLocalizations")["data"] if l["attributes"]["locale"] == loc), None)
+          ia = {"subtitle": L["subtitle"], "privacyPolicyUrl": L["privacyPolicyUrl"]}
+          if il: call("PATCH", f"/v1/appInfoLocalizations/{il['id']}", {"data": {"type": "appInfoLocalizations", "id": il["id"], "attributes": ia}}, label="subtitle and privacy policy")
+          else: print("no", loc, "app information to edit")
+
+          def upload(kind, rel_name, rel_type, rel_id, path):
+              data = open(path, "rb").read(); name = os.path.basename(path)
+              j = call("POST", f"/v1/{kind}", {"data": {"type": kind, "attributes": {"fileName": name, "fileSize": len(data)},
+                       "relationships": {rel_name: {"data": {"type": rel_type, "id": rel_id}}}}})
+              if not j: print("reserve failed:", name); return False
+              d = j["data"]
+              for op in d["attributes"]["uploadOperations"]:
+                  part = data[op["offset"]: op["offset"] + op["length"]]
+                  r = requests.request(op["method"], op["url"], headers={h["name"]: h["value"] for h in op.get("requestHeaders", [])}, data=part)
+                  if r.status_code >= 300: print("upload part failed:", name, r.status_code); return False
+              ok = call("PATCH", f"/v1/{kind}/{d['id']}", {"data": {"type": kind, "id": d["id"], "attributes": {"uploaded": True, "sourceFileChecksum": hashlib.md5(data).hexdigest()}}})
+              print("uploaded:", name, "ok" if ok else "failed"); return bool(ok)
+
+          # iPhone 6.9-inch screenshots (1290 × 2796), replacing any there.
+          sets = call("GET", f"/v1/appStoreVersionLocalizations/{vl['id']}/appScreenshotSets")["data"]
+          ss = next((s for s in sets if s["attributes"]["screenshotDisplayType"] == "APP_IPHONE_67"), None)
+          if not ss:
+              ss = call("POST", "/v1/appScreenshotSets", {"data": {"type": "appScreenshotSets", "attributes": {"screenshotDisplayType": "APP_IPHONE_67"},
+                        "relationships": {"appStoreVersionLocalization": {"data": {"type": "appStoreVersionLocalizations", "id": vl["id"]}}}}}, label="screenshot set")["data"]
+          for old in call("GET", f"/v1/appScreenshotSets/{ss['id']}/appScreenshots")["data"]: call("DELETE", f"/v1/appScreenshots/{old['id']}")
+          for f in sorted(glob.glob("docs/store/app-store/screenshot-*.jpg")): upload("appScreenshots", "appScreenshotSet", "appScreenshotSets", ss["id"], f)
+
+          # Read back: every picture there, in order, and processed by Apple.
+          want = [os.path.basename(f) for f in sorted(glob.glob("docs/store/app-store/screenshot-*.jpg"))]
+          for _ in range(12):
+              time.sleep(8); got = call("GET", f"/v1/appScreenshotSets/{ss['id']}/appScreenshots")["data"]
+              states = [(g["attributes"]["fileName"], (g["attributes"].get("assetDeliveryState") or {}).get("state")) for g in got]
+              if all(st in ("COMPLETE", "FAILED") for _, st in states): break
+          for x in states: print("  ", *x)
+          if [n for n, _ in states] != want or any(st != "COMPLETE" for _, st in states): sys.exit("the screenshots on App Store Connect are not all there, in order and processed")
+
+          # The subscriptions' review screenshot (the paywall), if there isn't one yet.
+          review = "docs/store/app-store/review-paywall.png"
+          if os.path.exists(review):
+              groups = call("GET", f"/v1/apps/{app_id}/subscriptionGroups")["data"]
+              for g in groups:
+                  for s in call("GET", f"/v1/subscriptionGroups/{g['id']}/subscriptions")["data"]:
+                      have = call("GET", f"/v1/subscriptions/{s['id']}/appStoreReviewScreenshot")
+                      if have and (have.get("data") or {}).get("id"): print(s["attributes"]["productId"], "review screenshot: already there"); continue
+                      print(s["attributes"]["productId"], "review screenshot:"); upload("subscriptionAppStoreReviewScreenshots", "subscription", "subscriptions", s["id"], review)
+              time.sleep(10)
+              for g in groups:
+                  for s in call("GET", f"/v1/subscriptionGroups/{g['id']}/subscriptions")["data"]: print(s["attributes"]["productId"], "state:", s["attributes"].get("state"))

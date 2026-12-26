@@ -15,6 +15,6 @@ tiles={}
 for k,modes in d['tiles'].items():
  a,b=compact(modes['raw'],k),compact(modes['natural'],k);tiles[k]=a if a==b else {'raw':a,'natural':b}
 public={k:d[k]for k in ['version','run','sourceZoom','maximumZoom','grade']};public.update(packs=packs,tiles=tiles)
-s='/* Persistent South Island overview ranges. See SOUTH_ISLAND_IMAGERY_STATUS.md. */\n(function(r){const data='+json.dumps(public,separators=(',',':'))+';if(typeof module!=="undefined")module.exports=data;else r.RidgeSouthOverviews=data;})(globalThis);\n'
+s='/* Persistent South Island overview ranges. See docs/history/SOUTH_ISLAND_IMAGERY_STATUS.md. */\n(function(r){const data='+json.dumps(public,separators=(',',':'))+';if(typeof module!=="undefined")module.exports=data;else r.RidgeSouthOverviews=data;})(globalThis);\n'
 p=root/'public/south-overviews.js';t=p.with_suffix('.js.part');t.write_text(s);t.replace(p)
 print(json.dumps({'publicIndexBytes':len(s),'packs':len(packs),'coordinates':len(tiles),'staticCoarseFiles':len(hot_files),'staticCoarseBytes':sum(hot_files.values()),'SHA256':hashlib.sha256(s.encode()).hexdigest()}))

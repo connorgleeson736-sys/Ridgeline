@@ -19,7 +19,7 @@ def prepare(zips,output,catalog):
      image_locations[match[1]]=(z,entry)
   exported=metadata['tile-index.json'];manifest=metadata['image-manifest.json']
   original=json.loads(subprocess.check_output(['node','--input-type=module','-e',"import fs from'node:fs';import vm from'node:vm';const c={};vm.runInNewContext(fs.readFileSync('public/south-overviews.js','utf8'),c);process.stdout.write(JSON.stringify(c.RidgeSouthOverviews));"],cwd=ROOT))
-  expected=json.loads((ROOT/'SOUTH_ISLAND_IMAGERY_VALIDATION.json').read_text())['persistentIndex']['sha256']
+  expected=json.loads((ROOT/'docs/history/SOUTH_ISLAND_IMAGERY_VALIDATION.json').read_text())['persistentIndex']['sha256']
   reconstructed={k:original[k] for k in ['version','run','sourceZoom','maximumZoom','grade']};reconstructed['tiles']={};needed={}
   assert set(exported['tiles'])==set(original['tiles']), 'Coordinate coverage differs from original'
   for coord,entry in original['tiles'].items():

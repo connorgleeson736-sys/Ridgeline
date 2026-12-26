@@ -1,0 +1,47 @@
+# Checks the PLAY_SERVICE_ACCOUNT_JSON secret against the Google Play Developer API.
+# Read-only: opens an edit (then deletes it) and lists subscriptions. Prints statuses, never the key.
+name: Play API check
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/play-check.yml]
+permissions: {contents: read}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      PKG: nz.co.razorbackmaps
+    steps:
+      - run: pip install -q google-auth requests
+      - shell: python
+        run: |
+          import json, os, sys, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+          raw = os.environ.get("PLAY_JSON", "")
+          if not raw.strip(): sys.exit("PLAY_SERVICE_ACCOUNT_JSON is empty or missing")
+          try: info = json.loads(raw)
+          except Exception as e: sys.exit(f"Secret is not valid JSON ({type(e).__name__})")
+          print("type:", info.get("type"), "| account domain:", info.get("client_email","").split("@")[-1])
+          creds = service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/androidpublisher"])
+          creds.refresh(Request()); print("token: ok")
+          H = {"Authorization": f"Bearer {creds.token}"}
+          base = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{os.environ['PKG']}"
+          def show(label, r):
+              msg = ""
+              if r.status_code >= 400:
+                  try: msg = r.json().get("error", {}).get("message", "")
+                  except Exception: msg = r.text[:200]
+              print(f"{label}: HTTP {r.status_code} {msg}")
+              return r
+          r = show("open edit (app access)", requests.post(f"{base}/edits", headers=H))
+          if r.ok:
+              eid = r.json()["id"]
+              t = show("tracks", requests.get(f"{base}/edits/{eid}/tracks", headers=H))
+              if t.ok:
+                  for tr in t.json().get("tracks", []):
+                      print("  track", tr["track"], [ (x.get("status"), x.get("versionCodes")) for x in tr.get("releases", []) ])
+              show("delete edit", requests.delete(f"{base}/edits/{eid}", headers=H))
+          s = show("subscriptions (store presence)", requests.get(f"{base}/subscriptions", headers=H))
+          if s.ok: print("  subscriptions:", [x.get("productId") for x in s.json().get("subscriptions", [])])

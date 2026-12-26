@@ -86,7 +86,7 @@ for z in range(12,-1,-1):
   if v[:,:,3].any():coarse[key]={'url':asset(im),'full':bool(np.all(v[:,:,3]==255))};current[key]=v
 old=json.loads(__import__('re').search(r'const data=(.*);if\(typeof module',(ROOT/'public/gap-imagery-atlas.js').read_text())[1])
 data={'version':'gap-v2','z':13,'entries':entries,'coarse':coarse,'targets':old['targets'],'sourceZoom':13}
-(ROOT/'public/gap-imagery-atlas.js').write_text('/* Verified gap masks; see IMAGERY_REFRESH_STATUS.md. */\n(function(r){const data='+json.dumps(data,separators=(',',':'))+';if(typeof module!=="undefined")module.exports=data;else r.RidgeGapAtlas=data;})(globalThis);\n')
+(ROOT/'public/gap-imagery-atlas.js').write_text('/* Verified gap masks; see docs/history/IMAGERY_REFRESH_STATUS.md. */\n(function(r){const data='+json.dumps(data,separators=(',',':'))+';if(typeof module!=="undefined")module.exports=data;else r.RidgeGapAtlas=data;})(globalThis);\n')
 report=json.loads((WORK/'verification.json').read_text());report['baselineCommit']='c59d919d1577de82f0b8a03e5723e1fb5931c2ad';report['boundary']={'url':'/assets/imagery-boundary-v2/'+name,'bytes':len(bdata),'labelPairs':len(pairs),'allPairsOnOppositeSides':all(p['points'][0]['inside']!=p['points'][1]['inside']for p in pairs)};report['coarseOverlayTiles']=len(coarse)
-(ROOT/'IMAGERY_REFRESH_VALIDATION.json').write_text(json.dumps(report,indent=2)+'\n')
+(ROOT/'docs/history/IMAGERY_REFRESH_VALIDATION.json').write_text(json.dumps(report,indent=2)+'\n')
 print(json.dumps({'done':True,'maskTiles':len(entries),'coarseTiles':len(coarse),'boundaryBytes':len(bdata)}),flush=True)

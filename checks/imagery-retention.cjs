@@ -33,5 +33,5 @@ const {createTileCaches,createCache,networkURL}=require('../public/tile-cache.js
  const stats=cache.stats();assert.equal(stats.imagery.tiles,300);assert.equal(stats.terrain.tiles,512);assert.ok(stats.terrain.evictions>0);
  cache.clear();retry.clear();auth.clear();limited.clear();
  const result={scope:'Original',providers:['LINZ aerial','Esri imagery','Esri topo'],imageryTilesRetained:300,terrainLoadsWhileLookingAway:600,imageryRevisitDownloads:0,terrainEvictionsDoNotEvictImagery:true,transientRetry:'passed',authFailureNotRetried:'passed',nativeRasterProtocolHandoff:'passed',caveat:'Controlled source-fetch fixture; does not assert permanent GPU residency or browser FPS'};
- fs.writeFileSync('IMAGERY_RETENTION_VALIDATION.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));
+ fs.writeFileSync('docs/history/IMAGERY_RETENTION_VALIDATION.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));
 })().catch(e=>{console.error(e);process.exitCode=1});

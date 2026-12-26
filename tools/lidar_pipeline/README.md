@@ -71,7 +71,7 @@ or ambiguous task generations fail explicitly.
 
 External recovery folder: https://drive.google.com/drive/folders/1eY2tUhH2WGGSrQxWxRcv2IVc6zDgso4W
 
-Read `PROJECT_STATUS.md` there and the repository `LIDAR_PROJECT_STATUS.md`.
+Read `PROJECT_STATUS.md` there and the repository `docs/history/LIDAR_PROJECT_STATUS.md`.
 Each pipeline stage has a hash of its configuration/inputs, checksums of all
 outputs, and an immutable TAR recovery checkpoint. A stage is **staged** while
 that checkpoint exists only locally. It becomes **durable** only after upload
@@ -107,7 +107,7 @@ must not be treated as cryptographic verification; compute SHA-256 locally.
 All 20 original crops and all 20 source partitions are now externally durable:
 222,276,698 raw returns, 65,476,037 surface-selected returns. Full disk-loss
 recovery has been verified. Current detailed results are in the repository
-`LIDAR_PROJECT_STATUS.md`; older Drive progress files are historical snapshots.
+`docs/history/LIDAR_PROJECT_STATUS.md`; older Drive progress files are historical snapshots.
 
 AFS passed one local LOD test but FAILED independent regional seams. Do not
 bulk-generate AFS regional assets. `local_trial.py` independently implements a
@@ -156,7 +156,7 @@ Flat normals and complete-attribute welding preserve creases; GPU cache/fetch
 remaps and all compressed attributes are independently verified. The website
 codec decodes the actual GLB, then Khronos checks the decoded core representation
 as well as the compressed structural contract. No production tileset is implied
-by a valid standalone GLB. `LIDAR_PROJECT_STATUS.md` lists remaining release gates.
+by a valid standalone GLB. `docs/history/LIDAR_PROJECT_STATUS.md` lists remaining release gates.
 
 ### Recovery after interrupted regional processing
 

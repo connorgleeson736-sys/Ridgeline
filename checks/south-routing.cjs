@@ -26,6 +26,6 @@ function response(){return new Response(data,{status:206,headers:{'Content-Range
  const results=await Promise.all([handler(request,new AbortController()),handler(request,new AbortController())]);
  results.push(await handler(request,new AbortController()));for(const result of results)assert.deepEqual(Buffer.from(result.data),data);assert.equal(network,1);
  const report={proof:proof.proof,authenticProductionRange:true,sha256:proof.sha256,rangeBytes:data.length,networkRequestsIncludingRevisits:network,noWorkerAssembly:true,staticAndExactRangeFallback:true,wrongRangeAndMalformedImageFailSafely:true,LODAndDEMPassthrough:true,caveat:'Actual authenticated image bytes through registered protocol/cache; not live browser/GPU or FPS.'};
- fs.writeFileSync('SOUTH_ISLAND_DELIVERY_VALIDATION.json',JSON.stringify(report,null,2)+'\n');cache.destroy();delete global.RidgeRegionalImagery;delete global.RidgeSouthOverviews;
+ fs.writeFileSync('docs/history/SOUTH_ISLAND_DELIVERY_VALIDATION.json',JSON.stringify(report,null,2)+'\n');cache.destroy();delete global.RidgeRegionalImagery;delete global.RidgeSouthOverviews;
  console.log('PASS: authentic R2 range, static generic MIME / identical range fallback, shared cache, variants, safe failures and fine/DEM/outside-region passthrough.');
 })().catch(error=>{console.error(error);process.exitCode=1});
