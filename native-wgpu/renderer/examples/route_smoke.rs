@@ -134,6 +134,25 @@ async fn run() {
         r.route_uploads(),
         "camera movement must not retessellate routes"
     );
+    // Every frame running long (no spare time): a changed line still reaches the map.
+    r.set_routes(vec![ridgeline_renderer::RoutePath {
+        points: (0..500).map(|i| [bounds[0] + span * (0.2 + 0.0012 * i as f64), center[1] + span * 0.05 * (i as f64 / 9.).sin()]).collect(),
+        color: [224. / 255., 62. / 255., 45. / 255., 1.],
+        selected: None,
+        shape: vec![],
+    }]);
+    let began = std::time::Instant::now();
+    while r.route_uploads() == uploads {
+        assert!(began.elapsed().as_secs() < 5, "a busy phone never shows the line");
+        std::thread::sleep(std::time::Duration::from_millis(16));
+        r.prepare_frame_work(0, false);
+        r.render(&target, center, 11., 0., 0., 500.);
+    }
+    println!("line shown after {:?} of frames with no spare time", began.elapsed());
+    while r.overlays_pending() {
+        r.render(&target, center, 11., 0., 0., 500.);
+    }
+    let uploads = r.route_uploads();
     // Terrain arriving away from the route (the cover changes constantly while
     // loading) must not re-drape it; new terrain under it must.
     let far = TileId { z: 11, x: 1991 + 3, y: 1300 };

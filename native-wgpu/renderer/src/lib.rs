@@ -212,6 +212,8 @@ pub struct Renderer {
     route_terrain: Option<u64>,
     route_pending: bool,
     route_dirty: bool,
+    /// Lets routes and names through when every frame runs long.
+    patience: frame_work::Patience,
     route_worker: Option<latest_worker::LatestWorker<routes::RouteJob, routes::RouteOutput>>,
     route_upload: Option<routes::RouteOutput>,
     exact_route_sources: HashSet<TileId>,
@@ -724,6 +726,7 @@ impl Renderer {
             route_terrain: None,
             route_pending: false,
             route_dirty: true,
+            patience: Default::default(),
             route_worker: None,
             route_upload: None,
             exact_route_sources: HashSet::new(),
@@ -1878,7 +1881,10 @@ impl Renderer {
         best.map(|(_, point)| point)
     }
     pub fn prepare_frame_work(&mut self, nanos: u64, idle: bool) {
-        let budget = frame_work::Budget::with_idle(nanos, idle);
+        let waiting = self.route_dirty || self.route_pending || self.labels_dirty || self.inspection_dirty;
+        let given = self.patience.allowance(nanos, waiting, std::time::Instant::now());
+        // Its turn may also make room for the lines, which otherwise waits for an idle frame.
+        let budget = frame_work::Budget::with_idle(given, idle || given > nanos);
         self.validate_interior(self.logical_zoom.unwrap_or(0.));
         if self.cover_dirty {
             self.rebuild_cover();
