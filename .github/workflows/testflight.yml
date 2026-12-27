@@ -111,6 +111,13 @@ jobs:
           echo "Archived: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$P") ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$P"))"
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$P")" = "${{ github.run_number }}" ]
           [ "$(/usr/libexec/PlistBuddy -c 'Print :RazorbackPaywall' "$P")" = "YES" ]
+          # The export signs with the entitlements it finds in the archive's own signatures, and
+          # an unsigned archive has none: signed here for no one, with the App Group the app
+          # and its Lock Screen card share (the card's map, CardFiles.swift).
+          APP="$RUNNER_TEMP/Razorback.xcarchive/Products/Applications/Razorback.app"
+          codesign --force --sign - --entitlements RazorbackCard/RazorbackCard.entitlements --generate-entitlement-der "$APP/PlugIns/RazorbackCard.appex"
+          codesign --force --sign - --entitlements Razorback/Razorback.entitlements --generate-entitlement-der "$APP"
+          for b in "$APP" "$APP/PlugIns/RazorbackCard.appex"; do codesign -d --entitlements - --xml "$b" 2>/dev/null | grep -q group.nz.razorbackmaps.app; done
       - name: Export and upload to TestFlight
         working-directory: native-wgpu/ios
         env:

@@ -65,6 +65,11 @@ internal object Recorder {
     /** Whether the lock screen may show the grid reference (Map layers > Advanced). */
     fun showsPosition(c:Context)=prefs(c).getBoolean("position",true)
     fun showsPosition(c:Context,on:Boolean){prefs(c).edit().putBoolean("position",on).apply();changed()}
+    /** The card's map rather than its elevation, and how far the map shows (CardMap.label): its buttons. */
+    fun showsMap(c:Context)=prefs(c).getBoolean("cardMap",true)
+    fun swapCard(c:Context){prefs(c).edit().putBoolean("cardMap",!showsMap(c)).apply()}
+    fun mapStep(c:Context)=prefs(c).getInt("cardStep",0).coerceIn(0,CardMap.STEPS-1)
+    fun zoomCard(c:Context){prefs(c).edit().putInt("cardStep",(mapStep(c)+1)%CardMap.STEPS).apply()}
     private fun prefs(c:Context)=c.getSharedPreferences("recording",0)
     /** A recording the app was closed in the middle of: read back (still paused or recording). */
     fun restore(c:Context){
@@ -152,6 +157,7 @@ class RecordingService:Service(),LocationListener{
         private const val CHANNEL="recording-card";private const val OLD_CHANNEL="recording";private const val KEY=RecordingNotice.KEY
         private const val ID=4301
         private const val PAUSE="nz.ridgeline.nativeapp.PAUSE";private const val RESUME="nz.ridgeline.nativeapp.RESUME"
+        private const val SWAP="nz.ridgeline.nativeapp.CARD_SWAP";private const val ZOOM="nz.ridgeline.nativeapp.CARD_ZOOM"
         internal fun start(c:Context){runCatching{c.startForegroundService(Intent(c,RecordingService::class.java))}}
         internal fun refresh(c:Context){if(running)start(c)}
         @Volatile private var running=false
@@ -182,7 +188,7 @@ class RecordingService:Service(),LocationListener{
         registerReceiver(saver,android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
         registerReceiver(woken,android.content.IntentFilter(Intent.ACTION_SCREEN_ON))}
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
-        when(intent?.action){PAUSE->Recorder.pause(this);RESUME->Recorder.resume(this)}
+        when(intent?.action){PAUSE->Recorder.pause(this);RESUME->Recorder.resume(this);SWAP->Recorder.swapCard(this);ZOOM->Recorder.zoomCard(this)}
         // Every start must reach startForeground, even one that finds the recording already
         // stopped (Android closes the app otherwise); then it stops straight away.
         val n=notification()
@@ -227,13 +233,21 @@ class RecordingService:Service(),LocationListener{
             description="Your walk on the lock screen while a GPS track is recording";setSound(null,null);enableVibration(false);setShowBadge(false);lockscreenVisibility=Notification.VISIBILITY_PUBLIC})
         manager.deleteNotificationChannel(OLD_CHANNEL)
     }
+    /** The card's map as last drawn, a newer one asked for where it is wanted. */
+    private fun map():RecordingNotice.MapCard?{
+        if(!Recorder.showsPosition(this))return null
+        val chosen=Recorder.showsMap(this);val step=Recorder.mapStep(this)
+        if(chosen){val(w,h)=RecordingNotice.mapSize(this);CardMapImage.ask(this,step,w,h){if(running){shownAt=0L;notifyNow()}}}
+        fun press(code:Int,action:String)=PendingIntent.getService(this,code,Intent(this,RecordingService::class.java).setAction(action),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return RecordingNotice.MapCard(chosen,if(chosen)CardMapImage.image else null,chosen&&CardMapImage.missing,CardMap.label(step,Recorder.guide!=null),press(3,ZOOM),press(4,SWAP))
+    }
     private fun notification():Notification{
         channel();shownState=Recorder.state
         val open=PendingIntent.getActivity(this,0,(packageManager.getLaunchIntentForPackage(packageName)?:Intent(this,MainActivity::class.java)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),PendingIntent.FLAG_IMMUTABLE)
         val paused=Recorder.state==Recorder.State.PAUSED
         val toggle=PendingIntent.getService(this,1,Intent(this,RecordingService::class.java).setAction(if(paused)RESUME else PAUSE),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val card=RecordingCard.of(paused,Recorder.fixes,Recorder.guide,Recorder.showsPosition(this))
-        return RecordingNotice.build(this,CHANNEL,card,paused,Recorder.elapsed(),Recorder.distance,Recorder.ascent,Recorder.altitude,open,toggle)
+        return RecordingNotice.build(this,CHANNEL,card,paused,Recorder.elapsed(),Recorder.distance,Recorder.ascent,Recorder.altitude,open,toggle,map())
     }
-    override fun onDestroy(){running=false;runCatching{unregisterReceiver(saver)};runCatching{unregisterReceiver(woken)};main.removeCallbacks(late);getSystemService(NotificationManager::class.java)?.cancel(WARNING_ID);main.removeCallbacks(tick);Recorder.unlisten(update);listen(false);super.onDestroy()}
+    override fun onDestroy(){running=false;CardMapImage.clear();runCatching{unregisterReceiver(saver)};runCatching{unregisterReceiver(woken)};main.removeCallbacks(late);getSystemService(NotificationManager::class.java)?.cancel(WARNING_ID);main.removeCallbacks(tick);Recorder.unlisten(update);listen(false);super.onDestroy()}
 }

@@ -45,11 +45,11 @@ final class LiveCard {
     }
     private func changed() {
         if recorder.state == .IDLE {
-            late?.cancel(); late = nil; shown = nil; of = 0
+            late?.cancel(); late = nil; shown = nil; of = 0; CardMapImage.shared.clear()
             if let a = activity { activity = nil; Task { await a.end(nil, dismissalPolicy: .immediate) } }
             return
         }
-        if of != recorder.started { put(); return }
+        if of != recorder.started { put(); map(); return }
         // Swiped away by its owner, it stays away for this recording.
         guard let a = activity, a.activityState == .active else { return }
         let paused = recorder.state == .PAUSED, wait = LiveCard.every - Date().timeIntervalSince(shownAt)
@@ -60,11 +60,17 @@ final class LiveCard {
             }
             return
         }
+        map()
         let next = state()
         shownAt = Date()
         if next == shown { return }
         shown = next
         Task { await a.update(ActivityContent(state: next, staleDate: nil)) }
+    }
+    /// The card's map asked for, where it is to show; a new one shows at once.
+    private func map() {
+        guard recorder.showsPosition, recorder.showsMap else { return }
+        CardMapImage.shared.ask(recorder.mapStep) { [weak self] new in if new, let s = self, s.recorder.state != .IDLE { s.shownAt = .distantPast; s.changed() } }
     }
     private func put() {
         guard UIApplication.shared.applicationState != .background, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
@@ -83,12 +89,27 @@ final class LiveCard {
         return RecordingActivity.ContentState(
             title: card.title, note: card.note, graph: card.graph, done: (card.done * 200).rounded() / 200, paused: paused,
             started: Date(timeIntervalSince1970: started), elapsed: paused ? FieldGeo.duration(elapsed) : "",
-            distance: FieldGeo.distance(r.distance), climbed: FieldGeo.height(r.ascent), height: r.altitude.map { FieldGeo.height($0) } ?? "—")
+            distance: FieldGeo.distance(r.distance), climbed: FieldGeo.height(r.ascent), height: r.altitude.map { FieldGeo.height($0) } ?? "—",
+            following: r.guide != nil, showsMap: r.showsPosition && CardFiles.folder != nil ? r.showsMap : nil,
+            map: r.showsPosition && r.showsMap ? CardMapImage.shared.file : nil, span: CardMap.label(r.mapStep, r.guide != nil),
+            missing: r.showsPosition && r.showsMap && CardMapImage.shared.missing)
     }
     /// The card's Pause: done, and shown, before iOS may put the app back to sleep.
     func pauseFromCard() async {
         recorder.restore(); recorder.pause()
-        guard let a = activity ?? Activity<RecordingActivity>.activities.first, recorder.state == .PAUSED else { return }
+        if recorder.state == .PAUSED { await show() }
+    }
+    func swapFromCard() async { recorder.restore(); recorder.showsMap.toggle(); await redraw() }
+    func zoomFromCard() async { recorder.restore(); recorder.mapStep += 1; await redraw() }
+    /// The map as now chosen, drawn before the card changes.
+    private func redraw() async {
+        if recorder.showsPosition && recorder.showsMap {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in CardMapImage.shared.ask(recorder.mapStep) { _ in c.resume() } }
+        }
+        if recorder.state != .IDLE { await show() }
+    }
+    private func show() async {
+        guard let a = activity ?? Activity<RecordingActivity>.activities.first else { return }
         let next = state()
         shown = next; shownAt = Date()
         await a.update(ActivityContent(state: next, staleDate: nil))
@@ -99,6 +120,8 @@ final class LiveCard {
         Recorder.shared.restore()
         if url == RecordingActivity.pause { Recorder.shared.pause() }
         if url == RecordingActivity.resume { Recorder.shared.resume() }
+        if url == RecordingActivity.swap { Task { await shared.swapFromCard() } }
+        if url == RecordingActivity.zoom { Task { await shared.zoomFromCard() } }
         return true
     }
 }

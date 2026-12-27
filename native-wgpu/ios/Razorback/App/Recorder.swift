@@ -50,6 +50,9 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
         get { prefs.object(forKey: "position") as? Bool ?? true }
         set { prefs.set(newValue, forKey: "position"); changed() }
     }
+    /// The card's map rather than its elevation, and how far the map shows (CardMap.label): its buttons.
+    var showsMap: Bool { get { prefs.object(forKey: "cardMap") as? Bool ?? true } set { prefs.set(newValue, forKey: "cardMap") } }
+    var mapStep: Int { get { min(max(prefs.integer(forKey: "cardStep"), 0), CardMap.STEPS - 1) } set { prefs.set(newValue % CardMap.STEPS, forKey: "cardStep") } }
     static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
     private override init() {

@@ -363,13 +363,13 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(record.waitForExistence(timeout: 5)); record.tap()
         XCTAssertTrue(element(app, "BEGINSWITH", "Recording started, following").waitForExistence(timeout: 4), "The open route is not followed"); keep("76-following", app)
         for i in 2..<12 { stand(i); sleep(2) }
-        lockScreenCard(app, ["76a-following-island", "76c-following-island-open", "76b-following-lock-screen"])
+        lockScreenCard(app, ["76a-following-island", "76c-following-island-open", "76b-following-lock-screen"], map: true)
         app.buttons["Discard recording"].tap(); sleep(1); app.buttons["Discard"].firstMatch.tap(); sleep(2)
         paintMaps(app)
     }
     /// The recording's card with the app put away: in the Dynamic Island, then on the cover
     /// sheet (pulled down from the top, it is the Lock Screen's), and back in the app.
-    private func lockScreenCard(_ app: XCUIApplication, _ names: [String], pausing: Bool = false) {
+    private func lockScreenCard(_ app: XCUIApplication, _ names: [String], pausing: Bool = false, map: Bool = false) {
         guard #available(iOS 16.2, *) else { return }
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         func keepScreen(_ name: String) { let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot) }
@@ -386,6 +386,18 @@ final class ScreenshotTests: XCTestCase {
             let pause = home.descendants(matching: .any)["Pause recording"].firstMatch
             XCTAssertTrue(pause.waitForExistence(timeout: 5), "No Pause on the card"); if pause.exists { pause.tap() }
             sleep(4); keepScreen(names[2] + "-paused")
+        }
+        // The map's own buttons: how far it shows, and the elevation in its place.
+        if map, #available(iOS 17.0, *) {
+            let zoom = home.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Map shows ")).firstMatch
+            XCTAssertTrue(zoom.waitForExistence(timeout: 5), "No map on the card")
+            for (says, shot) in [("Map shows 1 km", "-2km"), ("Map shows 2.5 km", "-route")] where zoom.exists {
+                XCTAssertTrue(zoom.label.hasPrefix(says), zoom.label); zoom.tap(); sleep(6); keepScreen(names[2] + shot)
+            }
+            for (label, shot) in [("Show the elevation", "-graph"), ("Show the map", "-map")] {
+                let b = home.descendants(matching: .any)[label].firstMatch
+                XCTAssertTrue(b.waitForExistence(timeout: 5), label); if b.exists { b.tap(); sleep(5); keepScreen(names[2] + shot) }
+            }
         }
         app.activate(); sleep(3)
     }

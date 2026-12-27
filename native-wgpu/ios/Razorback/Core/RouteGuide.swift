@@ -77,6 +77,15 @@ final class RouteGuide {
     func walked() -> [NativeGeo.ProfilePoint] {
         back ? line.reversed().map { NativeGeo.ProfilePoint(point: $0.point, distance: length - $0.distance, height: $0.height) } : line
     }
+    /// The line still ahead, from the nearest place on it; all of it until the walk reaches it.
+    func rest() -> [Coordinate] {
+        guard let at = done else { return line.map { $0.point } }
+        let way = walked()
+        guard let i = way.firstIndex(where: { $0.distance > at }) else { return [] }
+        if i == 0 { return way.map { $0.point } }
+        let a = way[i - 1], b = way[i], k = (at - a.distance) / (b.distance - a.distance)
+        return [Coordinate(a.point.longitude + (b.point.longitude - a.point.longitude) * k, a.point.latitude + (b.point.latitude - a.point.latitude) * k)] + way[i...].map { $0.point }
+    }
     func encode() -> String {
         func plain(_ s: String) -> String { s.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " ") }
         var s = "#1\n\(id)\n\(plain(name))\n" + huts.map { "\($0.0)|\(plain($0.1))" }.joined(separator: "\t") + "\n"

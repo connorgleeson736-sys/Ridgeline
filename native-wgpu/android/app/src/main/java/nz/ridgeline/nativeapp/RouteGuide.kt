@@ -74,6 +74,12 @@ internal class RouteGuide(val id:String,val name:String,val line:List<NativeGeo.
     }
     /** Its profile in the direction walked. */
     fun walked()=if(!back)line else line.asReversed().map{it.copy(distance=length-it.distance)}
+    /** The line still ahead, from the nearest place on it; all of it until the walk reaches it. */
+    fun rest():List<Coordinate>{
+        val at=done?:return line.map{it.point};val way=walked();val i=way.indexOfFirst{it.distance>at};if(i<=0)return if(i<0)emptyList() else way.map{it.point}
+        val a=way[i-1];val b=way[i];val k=(at-a.distance)/(b.distance-a.distance)
+        return listOf(Coordinate(a.point.longitude+(b.point.longitude-a.point.longitude)*k,a.point.latitude+(b.point.latitude-a.point.latitude)*k))+way.drop(i).map{it.point}
+    }
     fun encode()=buildString{append("#1\n$id\n${name.replace('\n',' ')}\n")
         append(huts.joinToString("\t"){"${it.first}|${it.second.replace('\t',' ').replace('\n',' ')}"});append('\n')
         for(p in line)append("${p.point.longitude},${p.point.latitude},${p.distance},${p.height?:""}\n")}

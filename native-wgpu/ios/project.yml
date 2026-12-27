@@ -30,6 +30,11 @@ targets:
       - path: CardShared
     dependencies:
       - target: RazorbackCard
+    # The folder shared with the card, for its map (CardFiles).
+    entitlements:
+      path: Razorback/Razorback.entitlements
+      properties:
+        com.apple.security.application-groups: [group.nz.razorbackmaps.app]
     info:
       path: Razorback/Info.plist
       properties:
@@ -82,6 +87,10 @@ targets:
     platform: iOS
     deploymentTarget: "16.2"
     sources: [RazorbackCard, CardShared]
+    entitlements:
+      path: RazorbackCard/RazorbackCard.entitlements
+      properties:
+        com.apple.security.application-groups: [group.nz.razorbackmaps.app]
     info:
       path: RazorbackCard/Info.plist
       properties:

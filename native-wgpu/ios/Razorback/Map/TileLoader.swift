@@ -253,6 +253,7 @@ final class TileLoader {
         _ = imagery // Created here, once: planning (main thread) and workers both read it.
         refreshSavedDetail()
         watchNetwork()
+        CardMapImage.source = { [weak self] z, x, y, local in self?.cardTile(z, x, y, local) }
     }
     func linz(_ kind: String, _ id: TileId, _ ext: String) -> URL {
         URL(string: "https://basemaps.linz.govt.nz/v1/tiles/\(kind)/WebMercatorQuad/\(id.z)/\(id.x)/\(id.y).\(ext)?" + (kind == "elevation" ? "pipeline=terrain-rgb&" : "") + "api=\(key)")!
@@ -692,6 +693,22 @@ final class TileLoader {
         return r
     }
 
+    /// One NZ Topo tile for the recording's Lock Screen map (CardMapImage), as the map would show
+    /// it or else from the other printed map; [local]: only what is on the phone. Blocking.
+    func cardTile(_ z: Int, _ x: Int, _ y: Int, _ local: Bool) -> Data? {
+        let own = TopoLayers.layer(z, settings.topoSwitch, Double(UIScreen.main.scale))
+        if !local {
+            if offlineOnly { return nil }
+            guard let r = try? fetch(linz(own, TileId(z: z, x: x, y: y), "webp")), (200...299).contains(r.1) else { return nil }
+            return r.0
+        }
+        for layer in [own, own == TopoLayers.TOPO50 ? TopoLayers.TOPO250 : TopoLayers.TOPO50] {
+            let url = linz(layer, TileId(z: z, x: x, y: y), "webp")
+            if let stored = offline.read(url.absoluteString) { return stored }
+            if let kept = session.configuration.urlCache?.cachedResponse(for: EsriImagery.request(url)), (kept.response as? HTTPURLResponse).map({ (200...299).contains($0.statusCode) }) == true { return kept.data }
+        }
+        return nil
+    }
     private var refusals = 0
     /// A server's refusal, logged (the first 30): host and path without the query (it
     /// holds the key), and the start of the answer with any copy of the key masked.

@@ -15,12 +15,21 @@ struct RecordingActivity: ActivityAttributes {
         /// The clock runs by itself from [started]; paused, it stands at [elapsed].
         var started: Date, elapsed: String
         var distance: String, climbed: String, height: String
+        // Optional: a card put up by a version without them still reads.
+        /// A route is being followed: the graph's part ahead is in red, else the walk so far.
+        var following: Bool?
+        /// The map may show (nil: the Lock Screen may not say where you are), rather than the graph.
+        var showsMap: Bool?
+        /// The map's file (CardFiles), and how far it shows; [missing]: no NZ Topo on the phone here.
+        var map: String?, span: String?, missing: Bool?
     }
     /// The card's links into the app. No scheme is registered: iOS hands an activity's own links
     /// to its app, and no other app can open them.
     static let open = URL(string: "razorback-card://open")!
     static let pause = URL(string: "razorback-card://pause")!
     static let resume = URL(string: "razorback-card://resume")!
+    static let swap = URL(string: "razorback-card://swap")!
+    static let zoom = URL(string: "razorback-card://zoom")!
 }
 
 /// The card's Pause, without opening the app (iOS 17; before that, a link that opens it). It
@@ -33,6 +42,32 @@ struct PauseRecording: LiveActivityIntent {
     func perform() async throws -> some IntentResult {
         #if !CARD_EXTENSION
         await LiveCard.shared.pauseFromCard()
+        #endif
+        return .result()
+    }
+}
+
+/// The card's map or its elevation, without opening the app (iOS 17; before that, a link).
+@available(iOS 17.0, *)
+struct SwapCard: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Map or elevation"
+    static var isDiscoverable: Bool { false }
+    func perform() async throws -> some IntentResult {
+        #if !CARD_EXTENSION
+        await LiveCard.shared.swapFromCard()
+        #endif
+        return .result()
+    }
+}
+
+/// How far the card's map shows: the next of CardMap's steps.
+@available(iOS 17.0, *)
+struct ZoomCard: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Zoom the map"
+    static var isDiscoverable: Bool { false }
+    func perform() async throws -> some IntentResult {
+        #if !CARD_EXTENSION
+        await LiveCard.shared.zoomFromCard()
         #endif
         return .result()
     }

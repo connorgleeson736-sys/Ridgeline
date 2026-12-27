@@ -821,6 +821,19 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
             else->linz("aerial",Id(z,x,y),"webp")
         })
     }.getOrNull()
+    /** One NZ Topo tile for the recording's lock-screen map (CardMapImage), as the map would show
+     * it or else from the other printed map; [local]: only what is on the phone. Blocking. */
+    private fun cardTile(z:Int,x:Int,y:Int,local:Boolean):ByteArray?{
+        if(dead)return null
+        val own=TopoLayers.layer(z,mapSettings.state.topoSwitch,context.resources.displayMetrics.density.toDouble())
+        for(layer in if(local)listOf(own,if(own==TopoLayers.TOPO50)TopoLayers.TOPO250 else TopoLayers.TOPO50)else listOf(own)){
+            val got=runCatching{transport.consumer(16).use{it.acquire(ResourceKey(linz(layer,Id(z,x,y),"webp"),local||offlineOnly)).get(12,TimeUnit.SECONDS)}}.getOrNull()
+            if(got!=null&&got.status in 200..299)return got.bytes
+        }
+        return null
+    }
+    private val cardTiles:(Int,Int,Int,Boolean)->ByteArray?=::cardTile
+    init{CardMapImage.source=cardTiles}
     /** Downloaded files waiting for one shared transaction (download thread only). */
     private val regionBatch=ThreadLocal<ArrayList<Pair<String,ByteArray>>?>()
     private fun flushBatch(region:String){
@@ -1356,6 +1369,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     }
     fun setActive(value:Boolean){active=value;if(value){readNetwork();cameraChanged()}else{transport.batchDemand{for(task in jobs.values)task.cancel();clearWarm()}}}
     fun close() {
+        if(CardMapImage.source===cardTiles)CardMapImage.source=null
         runCatching{connectivity?.unregisterNetworkCallback(networkCallback)}
         escapedWrites.drain()
         runCatching{storedWork.execute{storedTiles.save()};storedWork.shutdown()}
