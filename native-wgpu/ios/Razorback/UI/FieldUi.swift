@@ -124,6 +124,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         }
         planner.onGuide = { [weak self] in self?.guideReady() }
         planner.onFollow = { [weak self] in self?.follow() }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.leaveChoosing() }
         recorder.restore()
         showWaypoints = loader.mapSettings.state.waypoints
         recordingChanged()
@@ -210,7 +211,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     }()
     private lazy var graphHeight: NSLayoutConstraint = { let c = graphBox.heightAnchor.constraint(equalToConstant: 0); c.isActive = true; return c }()
     private var graphOpen = false, graphCount = 0, graphOf: Int64 = 0, graphAt = 0.0
-    private var graphFull: CGFloat { mode == .record ? FieldUi.GRAPH : 0 }
+    private var graphFull: CGFloat { mode == .record && !choosing ? FieldUi.GRAPH : 0 }
     private func showGraph(_ h: CGFloat) {
         if h == graphHeight.constant { return }
         if graphHeight.constant == 0 { feedGraph(now: true) }
@@ -234,7 +235,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         graphOf = recorder.started; graphCount = n; graphAt = at
     }
     @objc private func toggleGraph() {
-        if closing || mode != .record { return }
+        if closing || mode != .record || choosing { return }
         graphOpen.toggle(); lowered = false; SheetMotion.stripHeader(stripViews(), hidden: false); slideGraph(); slideBar(0)
     }
     /// Typing in a box, the bar grows up from the screen's foot so its content sits just above
@@ -250,6 +251,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         UIView.animate(withDuration: duration) { self.root.layoutIfNeeded() }
     }
     private func open(_ next: Mode) {
+        endChoosing()
         let wasOpen = !panel.isHidden && !closing
         if next != .measure && mode == .measure { endMeasure() }
         // From closed (or closing), the bar slides up from below the screen; lowered, it comes back up.
@@ -273,6 +275,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     private func clear() { content.arrangedSubviews.forEach { $0.removeFromSuperview() }; recordViews = nil }
     /// Closes the bar (a recording carries on; the ruler is cleared).
     func hide() {
+        endChoosing()
         endPlace(); onPlace = nil; snapLine = nil
         if mode == .none && (panel.isHidden || closing) { return }
         if mode == .measure { endMeasure() }
@@ -296,6 +299,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     var isShown: Bool { !panel.isHidden && !closing }
     func back() -> Bool {
         if panel.isHidden || closing { return false }
+        if choosing { leaveChoosing(); return true }
         if mode == .edit && returnToRecording { showRecording(); return true }
         if mode == .edit, let back = afterTrack { root.endEditing(true); hide(); back(); return true }
         if let back = detour { hide(); back(); return true }
@@ -652,25 +656,61 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         if recorder.guide?.id != route.id { recorder.follow(route); Toast.show(terrain, "Now following \(route.name)", long: false) }
         showRecording()
     }
-    /// While recording: which saved route to follow.
+    /// The recording's bar is the list of routes to follow; the recording waits meanwhile
+    /// ([resumeAfter]: it was going, and goes on once the list is left).
+    private var choosing = false, resumeAfter = false
+    /// The list is left, however: a route chosen, back, another bar, or the app no longer in front.
+    private func endChoosing() {
+        guard choosing else { return }
+        choosing = false; recordViews = nil; recordPaused = nil
+        if resumeAfter { resumeAfter = false; recorder.resume() }
+    }
+    private func leaveChoosing() { if choosing { endChoosing(); fillRecording() } }
+    /// Which saved route to follow: a list as "Paint along a route"'s, in the recording's place.
     private func chooseRoute() {
-        let routes = planner.controller.state.records, now = recorder.guide?.id
-        if routes.isEmpty { _ = Popups.dialog("No saved routes yet", message: "Draw a route or import a GPX file, and it will be listed here to follow."); return }
-        var handle: Popups.Handle?
-        let list = UIStackView(); list.axis = .vertical
-        for r in routes {
-            let name = r.name.trimmingCharacters(in: .whitespaces)
-            let b = ActionButton(type: .system); b.action = { [weak self] in handle?.dismiss(); self?.planner.openToFollow(r.id) }
-            let title = NativeUi.text(name.isEmpty ? "Untitled route" : name, 15); title.font = NativeUi.buttonFont(15); title.numberOfLines = 2
-            let words = UIStackView(arrangedSubviews: [title, muted(FieldGeo.distance(r.lengthMeters) + (r.id == now ? " · following" : ""), 12.5)])
-            words.axis = .vertical; words.isUserInteractionEnabled = false
-            b.pin(words, top: 9, leading: 2, bottom: 9, trailing: 2)
-            b.isAccessibilityElement = true; b.accessibilityLabel = "Follow \(title.text ?? "")"
-            list.addArrangedSubview(b)
+        let controller = planner.controller, now = recorder.guide?.id, records = controller.state.records
+        if records.isEmpty { Toast.show(terrain, "No routes yet. Draw or import a route first."); return }
+        if graphOpen { graphOpen = false; showGraph(0) }
+        choosing = true; if recorder.state == .RECORDING { resumeAfter = true; recorder.pause() }
+        clear()
+        let heading = NativeUi.row(spacing: 10)
+        let arrow = ActionButton(type: .custom); NativeUi.back(arrow, "", to: "Recording"); arrow.action = { [weak self] in self?.leaveChoosing() }
+        arrow.contentEdgeInsets = UIEdgeInsets(top: 0, left: 2, bottom: 0, right: 6)
+        arrow.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        heading.addArrangedSubview(arrow)
+        heading.addArrangedSubview(NativeUi.text("Follow a route", 16, bold: true))
+        heading.addArrangedSubview(UIView())
+        content.addArrangedSubview(heading)
+        content.addArrangedSubview(padded(muted(resumeAfter ? "Recording paused while you choose" : "Recording paused", 12), bottom: 4))
+        let list = NativeUi.column()
+        for r in records {
+            var points: [Coordinate] = []
+            let thumb = DrawnView { c, b in OfflineUi.drawRoute(points, c, b) }
+            thumb.backgroundColor = NativeUi.chip; thumb.layer.cornerRadius = 8; thumb.clipsToBounds = true; thumb.isUserInteractionEnabled = false
+            thumb.widthAnchor.constraint(equalToConstant: 54).isActive = true; thumb.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            let text = NativeUi.column()
+            let name = NativeUi.text(r.name, 13.5, bold: true); name.numberOfLines = 2; text.addArrangedSubview(name)
+            text.addArrangedSubview(NativeUi.text("\(FieldGeo.distance(r.lengthMeters)) · opened \(NativeUi.ago(r.updatedMillis))", 11.5, color: NativeUi.detail))
+            text.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            let action = NativeUi.text(r.id == now ? "Following" : "Follow", 13, color: r.id == now ? NativeUi.muted : NativeUi.link, bold: true)
+            action.setContentHuggingPriority(.required, for: .horizontal); action.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let stack = NativeUi.row(spacing: 12); stack.isUserInteractionEnabled = false
+            stack.addArrangedSubview(thumb); stack.addArrangedSubview(text); stack.addArrangedSubview(action)
+            let row = TapRow { [weak self] in self?.leaveChoosing(); if r.id != now { self?.planner.openToFollow(r.id) } }
+            row.pin(stack, top: 6, leading: 0, bottom: 6, trailing: 4)
+            row.isAccessibilityElement = true; row.accessibilityLabel = "Follow \(r.name)"; row.accessibilityTraits = .button
+            list.addArrangedSubview(row)
+            controller.loadOther(r.id) { route in if let route = route { points = route.points; thumb.setNeedsDisplay() } }
         }
-        var foot = [Popups.Button("Cancel")]
-        if now != nil { foot.insert(Popups.Button("Stop following") { [weak self] in self?.recorder.unfollow() }, at: 0) }
-        handle = Popups.dialog("Follow a route", view: list, buttons: foot, scroll: routes.count > 7)
+        let scroll = UIScrollView(); scroll.pin(list, top: 0, leading: 0, bottom: 0, trailing: 0)
+        list.widthAnchor.constraint(equalTo: scroll.widthAnchor).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: min(280, 62 * CGFloat(records.count) + 8)).isActive = true
+        content.addArrangedSubview(scroll)
+        if now != nil {
+            let stop = button("Stop following") { [weak self] in self?.recorder.unfollow(); self?.leaveChoosing() }
+            stop.heightAnchor.constraint(equalToConstant: 38).isActive = true
+            content.addArrangedSubview(padded(stop, top: 6))
+        }
     }
     /// Its heights or huts came after the start.
     private func guideReady() {
@@ -686,6 +726,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     private var recordViews: [UILabel]?, recordPaused: Bool?, recordGuide: String?
     private func fillRecording() {
         if recorder.state == .IDLE { hide(); return }
+        if choosing { return }
         let paused = recorder.state == .PAUSED
         let headline = "\(paused ? "Paused" : "Recording") · \(FieldGeo.duration(recorder.elapsed()))"
         let gps = recorder.accuracy.map { "GPS ±\(Int($0.rounded())) m" } ?? "Finding GPS…"

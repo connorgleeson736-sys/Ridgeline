@@ -197,7 +197,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
      * screen off nothing is drawn; [resume] catches up). */
     private var recordingDrawn=-1;private var front=true
     fun resume(){if(front)return;front=true;Recorder.inFront=true;if(saverLeft){saverLeft=false;saverTold=0};recordingLineAt=0;recordingChanged()}
-    fun pause(){front=false;Recorder.inFront=false;main.removeCallbacks(tick)}
+    fun pause(){if(choosing){endChoosing();fillRecording()};front=false;Recorder.inFront=false;main.removeCallbacks(tick)}
     private val recorderChanged:()->Unit={recordingChanged()}
 
     init{
@@ -275,7 +275,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private val graphBox by lazy{FrameLayout(activity).apply{visibility=View.GONE;addView(graphView,FrameLayout.LayoutParams(-1,dp(GRAPH_DP-10)))}}
     private var graph=0f;private var graphOpen=false
     private var graphCount=0;private var graphOf=0L;private var graphAt=0L
-    private fun graphFull()=if(mode==Mode.RECORD)dp(GRAPH_DP) else 0
+    private fun graphFull()=if(mode==Mode.RECORD&&!choosing)dp(GRAPH_DP) else 0
     private fun showGraph(px:Float){
         if(px==graph)return
         if(graph==0f)feedGraph(true)
@@ -290,7 +290,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         graphView.data(TrackLog.profile(fixes),same&&graphCount>=2&&fixes.size>graphCount)
         graphOf=Recorder.started;graphCount=fixes.size;graphAt=at
     }
-    private fun toggleGraph(){if(closing||mode!=Mode.RECORD)return;graphOpen=!graphOpen;lowered=false;SheetMotion.stripHeader(stripViews(),false);slideTo(0f)}
+    private fun toggleGraph(){if(closing||mode!=Mode.RECORD||choosing)return;graphOpen=!graphOpen;lowered=false;SheetMotion.stripHeader(stripViews(),false);slideTo(0f)}
     /** Lowered to its peek: only the grip and the top row show. */
     private var lowered=false
     /** Height shown at the peek: the grab handle only (× and the top row fade away). */
@@ -306,6 +306,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         slider?.start()
     }
     private fun open(next:Mode){
+        endChoosing()
         val wasOpen=panel.visibility==View.VISIBLE
         if(next!=Mode.MEASURE&&mode==Mode.MEASURE)endMeasure()
         // From closed (or closing), the bar slides up from below the screen.
@@ -320,6 +321,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     }
     /** Closes the bar (a recording carries on; the ruler is cleared). */
     fun hide(){
+        endChoosing()
         endPlace();onPlace=null;snapLine=null
         if(mode==Mode.NONE&&(panel.visibility!=View.VISIBLE||closing))return
         if(mode==Mode.MEASURE)endMeasure()
@@ -335,6 +337,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     }
     fun back():Boolean{
         if(panel.visibility!=View.VISIBLE||closing)return false
+        if(choosing){endChoosing();fillRecording();return true}
         if(mode==Mode.EDIT&&returnToRecording){showRecording();return true}
         if(mode==Mode.EDIT&&afterTrack!=null){val back=afterTrack!!;hideKeyboard();hide();back();return true}
         detour?.let{back->hide();back();return true}
@@ -631,6 +634,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     private var recordViews:Array<TextView>?=null
     private fun fillRecording(){
         if(Recorder.state==Recorder.State.IDLE){hide();return}
+        if(choosing)return
         val paused=Recorder.state==Recorder.State.PAUSED
         val headline="${if(paused)"Paused" else "Recording"} · ${FieldGeo.duration(Recorder.elapsed())}"
         val gps=Recorder.accuracy?.let{"GPS ±${it.roundToInt()} m"}?:"Finding GPS…"
@@ -667,19 +671,44 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
                 if(at==null)Popups.toast(activity,"Waiting for a GPS fix.")else{returnToRecording=true;editWaypoint(null,at.point,at.altitude);returnToRecording=true}},
             button("Stop & save",true){stopRecording()}))
     }
-    /** While recording: which saved route to follow. */
+    /** The recording's bar is the list of routes to follow; the recording waits meanwhile
+     * ([resumeAfter]: it was going, and goes on once the list is left). */
+    private var choosing=false;private var resumeAfter=false
+    /** The list is left, however: a route chosen, back, another bar, or the app no longer in front. */
+    private fun endChoosing(){
+        if(!choosing)return
+        choosing=false;content.tag=null
+        if(resumeAfter){resumeAfter=false;Recorder.resume(activity)}
+    }
+    /** Which saved route to follow: a list as "Paint along a route"'s, in the recording's place. */
     private fun chooseRoute(){
-        val routes=planner.controller.state.records;val now=Recorder.guide?.id
-        if(routes.isEmpty()){Popups.dialog(activity,"No saved routes yet","Draw a route or import a GPX file, and it will be listed here to follow.");return}
-        var close:()->Unit={}
+        val controller=planner.controller;val now=Recorder.guide?.id;val records=controller.state.records
+        if(records.isEmpty()){Popups.toast(activity,"No routes yet. Draw or import a route first.",true);return}
+        if(graphOpen){graphOpen=false;showGraph(0f)}
+        choosing=true;if(Recorder.state==Recorder.State.RECORDING){resumeAfter=true;Recorder.pause(activity)}
+        fun back(){endChoosing();fillRecording()}
+        content.removeAllViews();recordViews=null
+        val heading=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL}
+        heading.addView(NativeUi.backLabel(activity,""){back()}.apply{contentDescription="Back to the recording";setPadding(dp(2),0,dp(6),0)},LinearLayout.LayoutParams(-2,dp(40)))
+        heading.addView(NativeUi.text(activity,"Follow a route",16f).apply{setTypeface(null,Typeface.BOLD)},LinearLayout.LayoutParams(0,-2,1f))
+        content.addView(heading)
+        content.addView(muted(if(resumeAfter)"Recording paused while you choose" else "Recording paused",12f),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(4)})
         val list=NativeUi.column(activity)
-        for(r in routes)list.addView(NativeUi.column(activity).apply{setPadding(dp(2),dp(9),dp(2),dp(9));isClickable=true;background=NativeUi.pressable(activity,null)
-            addView(NativeUi.text(activity,r.name.trim().ifBlank{"Untitled route"},15f).apply{setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));maxLines=2})
-            addView(muted(FieldGeo.distance(r.lengthMeters)+if(r.id==now)" · following" else "",12.5f))
-            setOnClickListener{close();planner.openToFollow(r.id)}})
-        val h=Popups.dialog(activity,"Follow a route",view=list,scroll=routes.size>7,buttons=listOfNotNull(
-            if(now!=null)Popups.Button("Stop following"){Recorder.unfollow(activity)} else null,Popups.Button("Cancel")))
-        close={h.dismiss()}
+        for(r in records){
+            val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(6),0,dp(6));isClickable=true;isFocusable=true;background=NativeUi.pressable(activity,null);contentDescription="Follow ${r.name}"
+                setOnClickListener{if(r.id==now)back() else{endChoosing();fillRecording();planner.openToFollow(r.id)}}}
+            val thumb=RouteThumbnailView(activity).apply{background=NativeUi.background(activity,NativeUi.chip,8,true);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                tint=if(TrackLog.file(activity,r.id).exists())RECORD_LINE else RouteThumbnailView.RUST}
+            row.addView(thumb,LinearLayout.LayoutParams(dp(54),dp(44)))
+            val text=NativeUi.column(activity)
+            text.addView(NativeUi.text(activity,r.name,13.5f).apply{setTypeface(null,Typeface.BOLD);maxLines=2})
+            text.addView(NativeUi.text(activity,"${FieldGeo.distance(r.lengthMeters)} · opened ${NativeUi.ago(r.updatedMillis)}",11.5f).apply{setTextColor(NativeUi.detail)})
+            row.addView(text,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(12)})
+            row.addView(NativeUi.text(activity,if(r.id==now)"Following" else "Follow",13f).apply{setTextColor(if(r.id==now)NativeUi.muted else NativeUi.link);setTypeface(null,Typeface.BOLD);setPadding(dp(8),0,dp(4),0)})
+            list.addView(row);controller.loadOther(r.id){route->if(route!=null)thumb.data(route.points)}
+        }
+        content.addView(ScrollView(activity).apply{addView(list)},LinearLayout.LayoutParams(-1,minOf(dp(280),dp(62)*records.size+dp(8))))
+        if(now!=null)content.addView(button("Stop following"){Recorder.unfollow(activity);back()},LinearLayout.LayoutParams(-1,dp(38)).apply{topMargin=dp(6)})
     }
     private fun discardRecording()=Popups.confirm(activity,"Discard this recording? It cannot be recovered.","Discard",danger=true){Recorder.discard(activity);if(mode==Mode.RECORD)hide()}
     private fun stopRecording(){

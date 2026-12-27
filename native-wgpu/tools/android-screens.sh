@@ -281,7 +281,7 @@ if tapon eq "Record a GPS track"; then sleep 3
   { tapon ends "open planner" || tapon contains "Saved routes"; } && { sleep 2; tapon eq "Create new" && sleep 1; }
   tapon eq "Record a GPS track" && { sleep 5; tapon eq "Not now"; sleep 3; shot 39i-recording-follow-button
     adb shell input tap $(at 50 89); sleep 3; shot 39j-choose-route
-    { tapon starts "Track" || tapon starts "Untitled" || adb shell input tap $(at 40 50); }; sleep 6; shot 39k-following
+    { tapon starts "Track" || tapon starts "Untitled" || adb shell input tap $(at 40 90); }; sleep 6; shot 39k-following
     adb shell input keyevent 26; sleep 5; adb shell input keyevent 224; sleep 6; shot 39l-lock-page; adb shell wm dismiss-keyguard; sleep 4; shot 39m-unlocked; }
   adb shell pidof "$PKG" >/dev/null && echo "running after saving a recording" || { echo "::error::the app closed after saving a recording"; echo "The app closed after saving a recording" >> "$OUT/../failed.txt"; }
   adb logcat -d -b crash > "$OUT/../crash-record.txt" 2>/dev/null || true
