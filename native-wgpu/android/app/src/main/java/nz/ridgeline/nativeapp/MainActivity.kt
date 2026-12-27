@@ -456,7 +456,7 @@ class MainActivity:Activity(){
         if(::location.isInitialized&&grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})location.permission(request)
         if(::field.isInitialized){if(grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})field.permission(request)else field.permissionDenied(request)}}
     override fun onActivityResult(request:Int,result:Int,data:android.content.Intent?){super.onActivityResult(request,result,data);if(::field.isInitialized)field.result(request,result,data);if(::planner.isInitialized)planner.result(request,result,data);if(::offlineUi.isInitialized)offlineUi.result(request,result,data)}
-    override fun onPause(){resumed=false;capture?.stop();if(::mapLayers.isInitialized)mapLayers.setActive(false);DownloadKeeper.inFront=false;if(::location.isInitialized)location.pause();if(::planner.isInitialized)planner.pause();if(::field.isInitialized)field.pause();if(::terrain.isInitialized)terrain.setActive(false);if(::loader.isInitialized)loader.setActive(false);super.onPause()}
+    override fun onPause(){resumed=false;capture?.stop();if(::mapLayers.isInitialized)mapLayers.setActive(false);DownloadKeeper.inFront=false;if(::location.isInitialized)location.pause();if(::planner.isInitialized)planner.pause();if(::field.isInitialized)field.pause();if(::terrain.isInitialized)terrain.setActive(false);if(::loader.isInitialized)loader.setActive(false);super.onPause();LockPage.show(this)}
     override fun onTrimMemory(level:Int){
         super.onTrimMemory(level)
         if(level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW||level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL||level>=android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND){

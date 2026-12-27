@@ -275,6 +275,14 @@ if tapon eq "Record a GPS track"; then sleep 3
     tapon eq "Speed" && { sleep 2; shot 39f-saved-speed
       [ -n "${x2:-}" ] && { adb shell input swipe $(( x1 + (x2-x1)*3/10 )) $(( (y1+y2)/2 )) $(( x1 + (x2-x1)*7/10 )) $(( (y1+y2)/2 )) 700; sleep 1; shot 39g-saved-speed-section; }; }
     tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 2; shot 39h-recording-in-list; tapon eq "Close saved routes"; sleep 1; }; }
+  # Record first, then choose the route to follow from the recording's bar (by position: its
+  # clock never lets the UI dump settle).
+  adb shell input keyevent 4; sleep 2; adb shell input keyevent 111
+  { tapon ends "open planner" || tapon contains "Saved routes"; } && { sleep 2; tapon eq "Create new" && sleep 1; }
+  tapon eq "Record a GPS track" && { sleep 5; tapon eq "Not now"; sleep 3; shot 39i-recording-follow-button
+    adb shell input tap $(at 50 89); sleep 3; shot 39j-choose-route
+    { tapon starts "Track" || tapon starts "Untitled" || adb shell input tap $(at 40 50); }; sleep 6; shot 39k-following
+    adb shell input keyevent 26; sleep 5; adb shell input keyevent 224; sleep 6; shot 39l-lock-page; adb shell wm dismiss-keyguard; sleep 4; shot 39m-unlocked; }
   adb shell pidof "$PKG" >/dev/null && echo "running after saving a recording" || { echo "::error::the app closed after saving a recording"; echo "The app closed after saving a recording" >> "$OUT/../failed.txt"; }
   adb logcat -d -b crash > "$OUT/../crash-record.txt" 2>/dev/null || true
   adb shell pidof "$PKG" >/dev/null || { adb shell am start -W -n "$PKG/nz.ridgeline.nativeapp.MainActivity" >/dev/null; sleep 20; }

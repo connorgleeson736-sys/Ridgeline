@@ -229,7 +229,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         terrain.onLongPress={x,y->terrain.pick(x,y){hit->if(hit!=null)longPress(Coordinate(hit[0],hit[1]))}}
         planner.interceptTap={x,y->tapped(x,y)}
         waypoints.onChange={rebuildPins();onWaypoints()}
-        planner.onGuide={guideReady()}
+        planner.onGuide={guideReady()};planner.onFollow={follow()}
         Recorder.inFront=true
         Recorder.listen(recorderChanged)
         Recorder.restore(activity)
@@ -567,6 +567,13 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
             else->showRecording()
         }
     }
+    /** The route chosen for the recording to follow is open. */
+    private fun follow(){
+        if(Recorder.state==Recorder.State.IDLE)return
+        val route=planner.guide()?:return
+        if(Recorder.guide?.id!=route.id){Recorder.follow(activity,route);Popups.toast(activity,"Now following ${route.name}")}
+        showRecording()
+    }
     private var pendingStart=false
     private fun startRecording(){
         val needed=ArrayList<String>()
@@ -628,21 +635,30 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         val headline="${if(paused)"Paused" else "Recording"} · ${FieldGeo.duration(Recorder.elapsed())}"
         val gps=Recorder.accuracy?.let{"GPS ±${it.roundToInt()} m"}?:"Finding GPS…"
         val values=arrayOf(FieldGeo.distance(Recorder.distance),FieldGeo.height(Recorder.ascent),if(paused)"—" else FieldGeo.speed(Recorder.speed),Recorder.altitude?.let(FieldGeo::height)?:"—")
+        val way=Recorder.guide?.let{g->val a=g.ahead();if(a.name==g.name)"Following ${g.name} · ${a.note}" else "Following ${g.name} · ${a.name}, ${a.note}"}.orEmpty()
+        // Built again when it is paused or follows another route.
+        val look=paused to Recorder.guide?.id
         val views=recordViews
-        if(views!=null&&mode==Mode.RECORD&&content.childCount>0&&content.tag==paused){
-            views[0].text=headline;views[1].text=gps;for(i in 0..3)views[i+2].text=values[i];if(graph>0f)feedGraph();return}
-        content.removeAllViews();content.tag=paused
+        if(views!=null&&mode==Mode.RECORD&&content.childCount>0&&content.tag==look){
+            views[0].text=headline;views[1].text=gps;if(way.isNotEmpty())views[6].text=way;for(i in 0..3)views[i+2].text=values[i];if(graph>0f)feedGraph();return}
+        content.removeAllViews();content.tag=look
         val dot=View(activity).apply{background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(if(paused)NativeUi.muted else NativeUi.orange)}}
         val head=TextView(activity).apply{text=headline;textSize=13.5f;setTextColor(if(paused)NativeUi.muted else NativeUi.orange);setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL))}
         val acc=muted(gps,11.5f)
         content.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
             addView(dot,LinearLayout.LayoutParams(dp(9),dp(9)).apply{marginEnd=dp(7)});addView(head,LinearLayout.LayoutParams(0,-2,1f));addView(acc)})
+        val along=NativeUi.text(activity,way,13f).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+        if(way.isNotEmpty())content.addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(34);isClickable=true;background=NativeUi.pressable(activity,null)
+            contentDescription="Change the route followed";setOnClickListener{chooseRoute()}
+            addView(along,LinearLayout.LayoutParams(0,-2,1f))
+            addView(NativeUi.text(activity,"Change",13f).apply{setTextColor(NativeUi.link);setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL))},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(10)})})
         val labels=listOf("Distance","Ascent","Speed","Elevation")
         val row=statRow(*labels.zip(values.toList()).toTypedArray())
         content.addView(row,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(10)})
         val valueViews=(0 until 4).map{((row.getChildAt(it) as LinearLayout).getChildAt(1) as TextView)}
-        recordViews=arrayOf(head,acc,*valueViews.toTypedArray())
+        recordViews=arrayOf(head,acc,*valueViews.toTypedArray(),along)
         row.getChildAt(3).apply{isClickable=true;background=NativeUi.pressable(activity,null);setOnClickListener{toggleGraph()}}
+        if(way.isEmpty())content.addView(button("Follow a route"){chooseRoute()}.apply{textSize=13.5f},LinearLayout.LayoutParams(-1,dp(40)).apply{bottomMargin=dp(8)})
         content.addView(graphBox,LinearLayout.LayoutParams(-1,graph.roundToInt()))
         content.addView(buttons(
             button("Discard"){discardRecording()}.apply{setTextColor(NativeUi.orange);contentDescription="Discard recording"},
@@ -650,6 +666,20 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
             button("Waypoint"){val at=Recorder.fixes.lastOrNull()
                 if(at==null)Popups.toast(activity,"Waiting for a GPS fix.")else{returnToRecording=true;editWaypoint(null,at.point,at.altitude);returnToRecording=true}},
             button("Stop & save",true){stopRecording()}))
+    }
+    /** While recording: which saved route to follow. */
+    private fun chooseRoute(){
+        val routes=planner.controller.state.records;val now=Recorder.guide?.id
+        if(routes.isEmpty()){Popups.dialog(activity,"No saved routes yet","Draw a route or import a GPX file, and it will be listed here to follow.");return}
+        var close:()->Unit={}
+        val list=NativeUi.column(activity)
+        for(r in routes)list.addView(NativeUi.column(activity).apply{setPadding(dp(2),dp(9),dp(2),dp(9));isClickable=true;background=NativeUi.pressable(activity,null)
+            addView(NativeUi.text(activity,r.name.trim().ifBlank{"Untitled route"},15f).apply{setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));maxLines=2})
+            addView(muted(FieldGeo.distance(r.lengthMeters)+if(r.id==now)" · following" else "",12.5f))
+            setOnClickListener{close();planner.openToFollow(r.id)}})
+        val h=Popups.dialog(activity,"Follow a route",view=list,scroll=routes.size>7,buttons=listOfNotNull(
+            if(now!=null)Popups.Button("Stop following"){Recorder.unfollow(activity)} else null,Popups.Button("Cancel")))
+        close={h.dismiss()}
     }
     private fun discardRecording()=Popups.confirm(activity,"Discard this recording? It cannot be recovered.","Discard",danger=true){Recorder.discard(activity);if(mode==Mode.RECORD)hide()}
     private fun stopRecording(){

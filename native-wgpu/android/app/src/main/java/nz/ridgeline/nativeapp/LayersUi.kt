@@ -216,6 +216,7 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         check(parent,"Power saving",terrain.powerSaving){terrain.powerSaving=it;loader.powerSaving=it}
         check(parent,"Save mobile data",loader.saveData){loader.saveData(it)}
         check(parent,"Position on lock screen",Recorder.showsPosition(activity)){Recorder.showsPosition(activity,it)}
+        check(parent,"Map page on lock screen",Recorder.showsPage(activity)){Recorder.showsPage(activity,it)}
         slider(parent,"Automatic disk cache",1000,loader.automaticCacheMiB,{"$it MiB"}){loader.automaticCacheMiB(it)}
         subscriptionPlan()?.let{plan->
             legend(parent,"Subscription")

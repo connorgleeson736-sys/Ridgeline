@@ -293,6 +293,10 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             requestProfile(state.points, true, false)
         }
         if drawer != nil { renderDrawer() }
+        if let key = toFollow, change == .opened || state.error != nil {
+            toFollow = nil
+            if state.error == nil && key == state.id && state.points.count >= 2 { DispatchQueue.main.async { [weak self] in if let self = self, !self.closed { self.onFollow() } } }
+        }
     }
     // ---- A recorded route: its times, under the stats ----
     private let timing = ["Total time", "Moving time", "Avg speed", "Avg pace"].map { TrackSheet.StatLabel($0) }
@@ -1063,6 +1067,14 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
             .filter { $0.1 <= limit }.min { $0.1 < $1.1 }?.0
     }
     /// Makes an open (blue) route the one shown, the map left where it is.
+    /// The open route is to be followed by the recording (FieldUi.follow).
+    var onFollow: () -> Void = {}
+    private var toFollow: String?
+    /// Opens a saved route, the map staying where it is, then follows it ([onFollow]).
+    func openToFollow(_ key: String) {
+        if controller.state.id == key && controller.state.points.count >= 2 && !controller.state.drawing { onFollow(); return }
+        toFollow = key; switchTo(key)
+    }
     func switchTo(_ key: String) { parked = false; if controller.state.drawing { controller.drawing(false) }; restoreId = key; controller.open(key) }
     func back() -> Bool {
         if dismissDrawer() { return true }

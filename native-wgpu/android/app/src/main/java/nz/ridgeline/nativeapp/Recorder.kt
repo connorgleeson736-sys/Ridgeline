@@ -62,9 +62,14 @@ internal object Recorder {
         for(f in fixes)next.move(f.point)
         guide=next;runCatching{guideFile(c).writeText(next.encode())};changed()
     }
+    /** The recording goes on, along no route. */
+    fun unfollow(c:Context){guide=null;runCatching{guideFile(c).delete()};changed()}
     /** Whether the lock screen may show the grid reference (Map layers > Advanced). */
     fun showsPosition(c:Context)=prefs(c).getBoolean("position",true)
     fun showsPosition(c:Context,on:Boolean){prefs(c).edit().putBoolean("position",on).apply();changed()}
+    /** Whether the walk's own page shows over the lock screen (LockPage; Map layers > Advanced). */
+    fun showsPage(c:Context)=prefs(c).getBoolean("lockPage",true)
+    fun showsPage(c:Context,on:Boolean){prefs(c).edit().putBoolean("lockPage",on).apply()}
     /** The card's map rather than its elevation, and how far the map shows (CardMap.label): its buttons. */
     fun showsMap(c:Context)=prefs(c).getBoolean("cardMap",true)
     fun swapCard(c:Context){prefs(c).edit().putBoolean("cardMap",!showsMap(c)).apply()}

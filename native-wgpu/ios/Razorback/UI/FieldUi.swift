@@ -123,6 +123,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
             if ok { self.begin() } else { Toast.show(self.terrain, "Recording needs location. Allow it for Razorback Maps in Settings.") }
         }
         planner.onGuide = { [weak self] in self?.guideReady() }
+        planner.onFollow = { [weak self] in self?.follow() }
         recorder.restore()
         showWaypoints = loader.mapSettings.state.waypoints
         recordingChanged()
@@ -645,6 +646,32 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         recorder.start(route); showRecording()
         Toast.show(terrain, route.map { "Recording started, following \($0.name)" } ?? "Recording started", long: false)
     }
+    /// The route chosen for the recording to follow is open.
+    private func follow() {
+        guard recorder.state != .IDLE, let route = planner.guide() else { return }
+        if recorder.guide?.id != route.id { recorder.follow(route); Toast.show(terrain, "Now following \(route.name)", long: false) }
+        showRecording()
+    }
+    /// While recording: which saved route to follow.
+    private func chooseRoute() {
+        let routes = planner.controller.state.records, now = recorder.guide?.id
+        if routes.isEmpty { _ = Popups.dialog("No saved routes yet", message: "Draw a route or import a GPX file, and it will be listed here to follow."); return }
+        var handle: Popups.Handle?
+        let list = UIStackView(); list.axis = .vertical
+        for r in routes {
+            let name = r.name.trimmingCharacters(in: .whitespaces)
+            let b = ActionButton(type: .system); b.action = { [weak self] in handle?.dismiss(); self?.planner.openToFollow(r.id) }
+            let title = NativeUi.text(name.isEmpty ? "Untitled route" : name, 15); title.font = NativeUi.buttonFont(15); title.numberOfLines = 2
+            let words = UIStackView(arrangedSubviews: [title, muted(FieldGeo.distance(r.lengthMeters) + (r.id == now ? " · following" : ""), 12.5)])
+            words.axis = .vertical; words.isUserInteractionEnabled = false
+            b.pin(words, top: 9, leading: 2, bottom: 9, trailing: 2)
+            b.isAccessibilityElement = true; b.accessibilityLabel = "Follow \(title.text ?? "")"
+            list.addArrangedSubview(b)
+        }
+        var foot = [Popups.Button("Cancel")]
+        if now != nil { foot.insert(Popups.Button("Stop following") { [weak self] in self?.recorder.unfollow() }, at: 0) }
+        handle = Popups.dialog("Follow a route", view: list, buttons: foot, scroll: routes.count > 7)
+    }
     /// Its heights or huts came after the start.
     private func guideReady() {
         guard let had = recorder.guide, let next = planner.guide(), let a = had.line.first?.point, let b = next.line.first?.point,
@@ -656,19 +683,24 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     }
     // Rebuilt: after the waypoint editor the bar's views are not the recording's.
     private func showRecording() { returnToRecording = false; open(.record); dropped = nil; rebuildPins(); recordViews = nil; recordPaused = nil; fillRecording() }
-    private var recordViews: [UILabel]?, recordPaused: Bool?
+    private var recordViews: [UILabel]?, recordPaused: Bool?, recordGuide: String?
     private func fillRecording() {
         if recorder.state == .IDLE { hide(); return }
         let paused = recorder.state == .PAUSED
         let headline = "\(paused ? "Paused" : "Recording") · \(FieldGeo.duration(recorder.elapsed()))"
         let gps = recorder.accuracy.map { "GPS ±\(Int($0.rounded())) m" } ?? "Finding GPS…"
         let values = [FieldGeo.distance(recorder.distance), FieldGeo.height(recorder.ascent), paused ? "—" : FieldGeo.speed(recorder.speed), recorder.altitude.map(FieldGeo.height) ?? "—"]
-        if let views = recordViews, recordPaused == paused, !content.arrangedSubviews.isEmpty, views[0].window != nil {
+        let way = recorder.guide.map { g -> String in
+            let a = g.ahead(); return a.name == g.name ? "Following \(g.name) · \(a.note)" : "Following \(g.name) · \(a.name), \(a.note)"
+        }
+        // Built again when it is paused or follows another route.
+        if let views = recordViews, recordPaused == paused, recordGuide == recorder.guide?.id, !content.arrangedSubviews.isEmpty, views[0].window != nil {
             views[0].text = headline; views[1].text = gps; for i in 0..<4 { views[i + 2].text = values[i] }
+            if let way = way { views[6].text = way }
             if graphHeight.constant > 0 { feedGraph() }
             return
         }
-        clear(); recordPaused = paused
+        clear(); recordPaused = paused; recordGuide = recorder.guide?.id
         let colour = paused ? NativeUi.muted : NativeUi.orange
         let dot = UIView(); dot.backgroundColor = colour; dot.layer.cornerRadius = 4.5
         dot.widthAnchor.constraint(equalToConstant: 9).isActive = true; dot.heightAnchor.constraint(equalToConstant: 9).isActive = true
@@ -677,13 +709,28 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         let acc = muted(gps, 11.5); acc.numberOfLines = 1; acc.setContentHuggingPriority(.required, for: .horizontal)
         let top = NativeUi.row(spacing: 7); top.addArrangedSubview(dot); top.addArrangedSubview(head); top.addArrangedSubview(acc)
         content.addArrangedSubview(top)
+        let along = NativeUi.text(way ?? "", 13); along.numberOfLines = 1; along.lineBreakMode = .byTruncatingTail
+        if way != nil {
+            let change = NativeUi.text("Change", 13); change.font = NativeUi.buttonFont(13); change.textColor = NativeUi.link
+            along.setContentCompressionResistancePriority(.defaultLow, for: .horizontal); change.setContentHuggingPriority(.required, for: .horizontal)
+            let line = NativeUi.row(spacing: 10); line.addArrangedSubview(along); line.addArrangedSubview(change); line.isUserInteractionEnabled = false
+            let tap = ActionButton(type: .system); tap.action = { [weak self] in self?.chooseRoute() }
+            tap.pin(line, top: 0, leading: 0, bottom: 0, trailing: 0); tap.heightAnchor.constraint(greaterThanOrEqualToConstant: 34).isActive = true
+            tap.isAccessibilityElement = true; tap.accessibilityLabel = "Change the route followed"
+            content.addArrangedSubview(tap)
+        }
         let row = NativeUi.row(); row.distribution = .fillEqually; row.alignment = .top
         var valueViews: [UILabel] = []
         for (label, value) in zip(["Distance", "Ascent", "Speed", "Elevation"], values) { let (v, l) = stat(label, value); row.addArrangedSubview(v); valueViews.append(l) }
         content.addArrangedSubview(padded(row, top: 8, bottom: 10))
-        recordViews = [head, acc] + valueViews
+        recordViews = [head, acc] + valueViews + [along]
         // The Elevation figure opens and closes the graph too (as pulling the bar up does).
         if let last = row.arrangedSubviews.last { last.isUserInteractionEnabled = true; last.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(toggleGraph))) }
+        if way == nil {
+            let choose = button("Follow a route") { [weak self] in self?.chooseRoute() }
+            choose.titleLabel?.font = NativeUi.buttonFont(13.5); choose.heightAnchor.constraint(equalToConstant: 40).isActive = true
+            content.addArrangedSubview(padded(choose, bottom: 8))
+        }
         content.addArrangedSubview(graphBox)
         let discard = button("Discard") { [weak self] in self?.discardRecording() }
         discard.setTitleColor(NativeUi.orange, for: .normal); discard.accessibilityLabel = "Discard recording"

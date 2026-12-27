@@ -362,6 +362,9 @@ final class ScreenshotTests: XCTestCase {
         app.buttons["Razorback Maps — open planner"].tap(); sleep(2); openCreate(app)
         XCTAssertTrue(record.waitForExistence(timeout: 5)); record.tap()
         XCTAssertTrue(element(app, "BEGINSWITH", "Recording started, following").waitForExistence(timeout: 4), "The open route is not followed"); keep("76-following", app)
+        // The route followed can be changed, or left, from the recording's bar.
+        let change = app.buttons["Change the route followed"]
+        if change.waitForExistence(timeout: 4) { change.tap(); sleep(1); keep("77-choose-route", app); app.buttons["Cancel"].firstMatch.tap(); sleep(1) } else { XCTFail("No way to change the route followed") }
         for i in 2..<12 { stand(i); sleep(2) }
         lockScreenCard(app, ["76a-following-island", "76c-following-island-open", "76b-following-lock-screen"], map: true)
         app.buttons["Discard recording"].tap(); sleep(1); app.buttons["Discard"].firstMatch.tap(); sleep(2)

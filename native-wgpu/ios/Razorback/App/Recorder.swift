@@ -45,6 +45,8 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
         for f in fixes { next.move(f.point) }
         guide = next; try? Data(next.encode().utf8).write(to: guideFile, options: .atomic); changed()
     }
+    /// The recording goes on, along no route.
+    func unfollow() { guide = nil; try? FileManager.default.removeItem(at: guideFile); changed() }
     /// Whether the Lock Screen may show the grid reference (Map layers > Advanced).
     var showsPosition: Bool {
         get { prefs.object(forKey: "position") as? Bool ?? true }

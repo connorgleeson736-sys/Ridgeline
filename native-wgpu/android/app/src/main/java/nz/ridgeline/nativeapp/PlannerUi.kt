@@ -80,6 +80,11 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private var toolsDrawing=false
     private val edit=button("Done"){controller.drawing(!controller.state.drawing)}
     private val undo=button("Undo"){controller.undo()}
+    /** The open route is to be followed by the recording (FieldUi.follow). */
+    var onFollow:()->Unit={}
+    private var toFollow:String?=null
+    /** Opens a saved route, the map staying where it is, then follows it ([onFollow]). */
+    internal fun openToFollow(key:String){if(controller.state.id==key&&controller.state.points.size>=2&&!controller.state.drawing){onFollow();return};toFollow=key;switchTo(key)}
     private val delete=button("Delete point"){controller.deleteSelected()}
     /** Adds the route (or the section chosen on its graph) to Compare and opens it. */
     var onCompare:(String,List<Coordinate>,Pair<Double,Double>?)->Unit={_,_,_->}
@@ -372,6 +377,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
                 requestProfile(state.points,true,false)
             }
             if(drawer!=null)renderDrawer()
+            if(toFollow!=null&&(change==RouteController.Change.OPENED||state.error!=null)){val go=state.error==null&&toFollow==state.id&&state.points.size>=2;toFollow=null;if(go)main.post{if(!closed)onFollow()}}
         }
     }
     private fun showRecorded(points:List<Coordinate>){

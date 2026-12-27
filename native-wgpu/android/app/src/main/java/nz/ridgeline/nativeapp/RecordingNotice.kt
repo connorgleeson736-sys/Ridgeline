@@ -73,9 +73,9 @@ internal object RecordingNotice{
     }
     /** The elevation, coloured as the map: what is ahead of the dot in red, walked in grey;
      * with no route to follow, the walk so far in red. */
-    fun graph(c:Context,card:RecordingCard):Bitmap{
+    fun graph(c:Context,card:RecordingCard,wide:Float?=null,high:Float=GRAPH_DP):Bitmap{
         val metrics=c.resources.displayMetrics;val d=min(metrics.density,3f)
-        val w=((min(metrics.widthPixels/metrics.density,480f)-72f)*d).roundToInt().coerceAtLeast(1);val h=(GRAPH_DP*d).roundToInt()
+        val w=((wide?:min(metrics.widthPixels/metrics.density,480f)-72f)*d).roundToInt().coerceAtLeast(1);val h=(high*d).roundToInt()
         val out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);val canvas=Canvas(out)
         val side=6.5f*d;val top=7f*d;val foot=h-6f*d;val last=card.graph.lastIndex
         fun x(i:Float)=side+(w-2*side)*i/last
