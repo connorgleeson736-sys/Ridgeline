@@ -28,7 +28,7 @@ struct RecordingCardWidget: Widget {
                     // The opened island is at most 160 pt high, with round corners.
                     if let map = context.state.picture {
                         HStack(spacing: 10) {
-                            MapPicture(state: context.state, map: map).frame(height: 84).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            MapPicture(state: context.state, map: map).frame(height: 66).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             FourFigures(state: context.state).frame(width: 112)
                         }.padding(.horizontal, 6)
                     } else {

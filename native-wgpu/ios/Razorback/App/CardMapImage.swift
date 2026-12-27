@@ -21,7 +21,9 @@ final class CardMapImage {
 
     func clear() { file = nil; missing = false; shown = ""; asked = ""; again = .infinity }
     /// Asks for the map as it is now; [done] once a new one is drawn, or at once with nothing to draw.
-    func ask(_ step: Int, _ done: @escaping (Bool) -> Void) {
+    /// [quick]: after a tap on the card, from what is on the phone where that will do (asked
+    /// again, it is drawn in full).
+    func ask(_ step: Int, quick: Bool = false, _ done: @escaping (Bool) -> Void) {
         let r = Recorder.shared
         guard let folder = CardFiles.folder, let at = r.fixes.last?.point else { done(false); return }
         let guide = r.guide, ahead = guide?.rest() ?? [], last = step == CardMap.STEPS - 1
@@ -34,9 +36,11 @@ final class CardMapImage {
         asked = sign
         let right = CardMap.buttonRight(view, at, ahead)
         let fixes = r.fixes, density = UIScreen.main.scale, tiles = tiles
-        worker.async {
+        worker.async(qos: quick ? .userInitiated : .utility) {
             var whole = true
-            let picture = CardMapImage.draw(view, at, ahead, fixes, density, tiles, &whole)
+            var picture = quick ? CardMapImage.draw(view, at, ahead, fixes, density, tiles, true, &whole) : nil
+            let rough = picture != nil && !whole
+            if picture == nil { whole = true; picture = CardMapImage.draw(view, at, ahead, fixes, density, tiles, false, &whole) }
             var name: String? = nil
             if let png = picture?.pngData() {
                 let n = "map-\(Int(Date().timeIntervalSince1970 * 1000)).png"
@@ -55,7 +59,7 @@ final class CardMapImage {
                     return
                 }
                 self.asked = ""; self.shown = sign; self.file = finished; self.buttonRight = right; self.missing = finished == nil
-                self.again = complete && finished != nil ? .infinity : ProcessInfo.processInfo.systemUptime + CardMapImage.QUIET
+                self.again = rough ? 0 : complete && finished != nil ? .infinity : ProcessInfo.processInfo.systemUptime + CardMapImage.QUIET
                 let others = self.waiting; self.waiting = []
                 done(true); for o in others { o() }
             } }
@@ -64,6 +68,19 @@ final class CardMapImage {
     /// Tiles' files last used, so that a small move reads only the new ones (the worker's own).
     private final class Tiles: @unchecked Sendable {
         private var kept: [String: Data] = [:], order: [String] = [], quiet = 0.0
+        /// Those not on the phone, fetched together before they are drawn.
+        func fetch(_ z: Int, _ wanted: [(x: Int, y: Int)]) {
+            guard let source = CardMapImage.source, ProcessInfo.processInfo.systemUptime >= quiet else { return }
+            let new = wanted.filter { get(z, $0.x, $0.y, true) == nil }
+            if new.isEmpty { return }
+            let lock = NSLock(); var got: [Int: Data] = [:]
+            DispatchQueue.concurrentPerform(iterations: new.count) { i in
+                if let d = source(z, new[i].x, new[i].y, false) { lock.lock(); got[i] = d; lock.unlock() }
+            }
+            for (i, d) in got.sorted(by: { $0.key < $1.key }) { keep("\(z)/\(new[i].x)/\(new[i].y)", d) }
+            if got.isEmpty { quiet = ProcessInfo.processInfo.systemUptime + CardMapImage.QUIET }
+        }
+        private func keep(_ key: String, _ d: Data) { kept[key] = d; order.append(key); if order.count > 40 { kept[order.removeFirst()] = nil } }
         func get(_ z: Int, _ x: Int, _ y: Int, _ local: Bool) -> Data? {
             let key = "\(z)/\(x)/\(y)"
             if let k = kept[key] { return k }
@@ -73,20 +90,22 @@ final class CardMapImage {
                 data = source(z, x, y, false)
                 if data == nil { quiet = ProcessInfo.processInfo.systemUptime + CardMapImage.QUIET }
             }
-            if let d = data { kept[key] = d; order.append(key); if order.count > 40 { kept[order.removeFirst()] = nil } }
+            if let d = data { keep(key, d) }
             return data
         }
     }
-    private nonisolated static func draw(_ view: CardMap.View, _ at: Coordinate, _ ahead: [Coordinate], _ fixes: [TrackFix], _ density: CGFloat, _ tiles: Tiles, _ whole: inout Bool) -> UIImage? {
+    private nonisolated static func draw(_ view: CardMap.View, _ at: Coordinate, _ ahead: [Coordinate], _ fixes: [TrackFix], _ density: CGFloat, _ tiles: Tiles, _ local: Bool, _ whole: inout Bool) -> UIImage? {
         let z = view.zoom(Double(density)), n = Double(1 << z)
         // Every tile's picture first: with none where you are, there is no map.
         var pictures: [(CGImage, CGRect)] = []
         // Edges on whole pixels, so that no seam shows between two tiles.
         func edge(_ v: Double, _ middle: Double, _ size: Double) -> CGFloat { ((CGFloat((v / n - middle) / view.scale + size / 2)) * density).rounded() / density }
-        for (i, t) in view.tiles(z, at).enumerated() {
+        let under = view.tiles(z, at)
+        if !local { tiles.fetch(z, under.map { (x: $0.x, y: $0.y) }) }
+        for (i, t) in under.enumerated() {
             var data: Data? = nil, up = 0
             // Its own tile, else the part of a coarser one that is on the phone.
-            while up <= 5 && data == nil { data = tiles.get(z - up, t.x >> up, t.y >> up, up > 0); if data == nil { up += 1 } }
+            while up <= 5 && data == nil { data = tiles.get(z - up, t.x >> up, t.y >> up, local || up > 0); if data == nil { up += 1 } }
             if up > 0 { whole = false }
             guard var image = data.flatMap({ UIImage(data: $0)?.cgImage }) else { if i == 0 { return nil }; continue }
             if up > 0 {

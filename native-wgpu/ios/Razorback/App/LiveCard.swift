@@ -110,10 +110,11 @@ final class LiveCard {
     /// The map as now chosen, drawn before the card changes.
     private func redraw() async {
         if recorder.showsPosition && recorder.showsMap {
-            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in CardMapImage.shared.ask(recorder.mapStep) { _ in c.resume() } }
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in CardMapImage.shared.ask(recorder.mapStep, quick: true) { _ in c.resume() } }
         }
         note("drawn \(CardMapImage.shared.file ?? "none")")
-        if recorder.state != .IDLE { await show() }
+        // Then, with what was missing fetched, again.
+        if recorder.state != .IDLE { await show(); map() }
     }
     private func show() async {
         guard let a = activity ?? Activity<RecordingActivity>.activities.first else { return }
