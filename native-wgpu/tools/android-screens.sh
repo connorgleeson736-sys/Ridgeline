@@ -257,9 +257,9 @@ if tapon eq "Record a GPS track"; then sleep 3
   adb shell input tap $(at 8 12); sleep 1; adb shell input tap $(at 8 12); sleep 6
   sleep 2; shot 38c2-recording-walked
   # Pulled up: the elevation graph so far, a touch on it, then back down. Discard asks first.
-  adb shell input swipe $(at 50 85) $(at 50 60) 500; sleep 2; shot 38e-recording-graph
+  adb shell input swipe $(at 50 80) $(at 50 52) 500; sleep 2; shot 38e-recording-graph
   adb shell input tap $(at 62 78); sleep 1; shot 38f-recording-graph-touched
-  adb shell input swipe $(at 50 63) $(at 50 80) 500; sleep 2; shot 38g-recording-graph-closed
+  adb shell input swipe $(at 50 60) $(at 50 77) 500; sleep 2; shot 38g-recording-graph-closed
   adb shell input tap $(at 14 95); sleep 2; shot 38h-recording-discard; adb shell input keyevent 4; sleep 1
   # Battery Saver turned on part way through: the app says so.
   adb shell dumpsys battery unplug; adb shell settings put global low_power 1; sleep 4; shot 38i-battery-saver
@@ -280,7 +280,7 @@ if tapon eq "Record a GPS track"; then sleep 3
   adb shell input keyevent 4; sleep 2; adb shell input keyevent 111
   { tapon ends "open planner" || tapon contains "Saved routes"; } && { sleep 2; tapon eq "Create new" && sleep 1; }
   tapon eq "Record a GPS track" && { sleep 5; tapon eq "Not now"; sleep 3; shot 39i-recording-follow-button
-    adb shell input tap $(at 50 89); sleep 3; shot 39j-choose-route
+    adb shell input tap $(at 50 91); sleep 3; shot 39j-choose-route
     { tapon starts "Track" || tapon starts "Untitled" || adb shell input tap $(at 40 90); }; sleep 6; shot 39k-following
     adb shell input keyevent 26; sleep 5; adb shell input keyevent 224; sleep 6; shot 39l-lock-page; adb shell wm dismiss-keyguard; sleep 4; shot 39m-unlocked; }
   adb shell pidof "$PKG" >/dev/null && echo "running after saving a recording" || { echo "::error::the app closed after saving a recording"; echo "The app closed after saving a recording" >> "$OUT/../failed.txt"; }
