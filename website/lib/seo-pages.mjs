@@ -70,7 +70,7 @@ const crumbsNav = (items) => `<nav class="crumbs" aria-label="Breadcrumb"><ol>${
  * keeps the page's text last in its panel (#place-text; js/map/sheet.js).
  * Until the map has loaded and opened the place, the text is shown on its own, as the
  * panel (heading, breadcrumbs and summary first), so it is read without the 3D map. */
-let mapTemplate = '';
+let mapTemplate = '', siteDomain = '';
 function mapPage({ path, title, description, h1, shareTitle = h1, jsonld, open, view, panel, panelTitle = '', article, crumbs, sub = '', summary = '', image = '', fetches = [], noindex = false }) {
   let html = mapTemplate;
   const swap = (from, to) => { if (!html.includes(from)) throw new Error(`map page template: ${from}`); html = html.replace(from, to); };
@@ -88,6 +88,8 @@ function mapPage({ path, title, description, h1, shareTitle = h1, jsonld, open, 
   // Kept out of search (still linked and open to visitors): the build leaves it out of the sitemap.
   if (noindex) swap('</head>', '<meta name="robots" content="noindex, follow">\n</head>');
   if (fetches.length) swap('</head>', `${fetches.map((u) => `<link rel="preload" href="${esc(u)}" as="fetch" crossorigin>`).join('\n')}\n</head>`);
+  // The same picture named as the page's main one, for the thumbnail beside a search result.
+  if (/^https:\/\//.test(image)) jsonld = { ...jsonld, '@graph': [...jsonld['@graph'], { '@type': 'WebPage', url: `${siteDomain}${path}`, name: title, primaryImageOfPage: { '@type': 'ImageObject', url: image } }] };
   swap('</head>', `<script type="application/ld+json">${JSON.stringify(jsonld).replace(/</g, '\\u003c').replace(/\{\{/g, '{\\u007b')}</script>\n</head>`);
   swap('<body class="map-page">', `<body class="map-page" data-open="${esc(open)}" data-view="${esc(view)}" data-panel="${esc(panel)}"${panelTitle ? ` data-panel-title="${esc(panelTitle)}"` : ''}>`);
   // The page's one heading is the place's own, in its panel.
@@ -111,6 +113,7 @@ const linkList = (items) => `<ul class="link-list">${items.join('')}</ul>`;
 
 export function buildSeoPages({ here, appAssets, domain, mapHtml, tilesUrl = '' }) {
   mapTemplate = mapHtml;
+  siteDomain = domain;
   const seoFile = join(here, 'data/seo-data.json.gz');
   if (!existsSync(seoFile)) return [];
   const seo = JSON.parse(gunzipSync(readFileSync(seoFile)));

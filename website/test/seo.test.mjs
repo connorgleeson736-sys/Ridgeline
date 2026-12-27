@@ -51,3 +51,16 @@ test('links between places lead to pages, and open in the running map', () => {
     }
   }
 });
+
+test('a page with its own picture names it as its main one, and large previews are allowed', () => {
+  let shots = 0;
+  for (const [path, html] of byPath) {
+    assert.ok(html.includes('<meta name="robots" content="max-image-preview:large">'), `${path}: large previews`);
+    const graph = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html)[1])['@graph'];
+    const main = graph.find((n) => n['@type'] === 'WebPage');
+    const image = /<meta name="twitter:image" content="([^"]+)">/.exec(html)?.[1].replace(/&amp;/g, '&');
+    assert.equal(main?.primaryImageOfPage.url, image, `${path}: main picture`);
+    if (main) { assert.equal(main.url, `https://example.nz${path}`); shots++; }
+  }
+  assert.ok(shots > 1300);
+});
