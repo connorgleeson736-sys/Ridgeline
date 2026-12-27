@@ -144,12 +144,10 @@ class LockPage:Activity(){
         time=figure("Time");distance=figure("Distance");climbed=figure("Climbed");height=figure("Height")
         val open=NativeUi.text(this,"Swipe up to unlock",13.5f).apply{setTextColor(NativeUi.muted);gravity=Gravity.CENTER;minHeight=dp(44);isClickable=true;contentDescription="Unlock";setOnClickListener{unlock()}}
         val sheet=object:LinearLayout(this){
-            private val swipe=GestureDetector(context,object:GestureDetector.SimpleOnGestureListener(){
-                override fun onDown(e:MotionEvent)=true
-                override fun onFling(a:MotionEvent?,b:MotionEvent,vx:Float,vy:Float):Boolean{if(vy<-dp(300)&&abs(vy)>abs(vx)){unlock();return true};return false}})
             private val slop=android.view.ViewConfiguration.get(context).scaledTouchSlop;private var downY=0f
-            override fun onInterceptTouchEvent(e:MotionEvent):Boolean{swipe.onTouchEvent(e);if(e.actionMasked==MotionEvent.ACTION_DOWN)downY=e.y;return e.actionMasked==MotionEvent.ACTION_MOVE&&downY-e.y>slop}
-            override fun onTouchEvent(e:MotionEvent):Boolean{swipe.onTouchEvent(e);return true}
+            override fun onInterceptTouchEvent(e:MotionEvent):Boolean{if(e.actionMasked==MotionEvent.ACTION_DOWN)downY=e.y;return e.actionMasked==MotionEvent.ACTION_MOVE&&downY-e.y>slop}
+            // Any pull upwards, however slow.
+            override fun onTouchEvent(e:MotionEvent):Boolean{if(e.actionMasked==MotionEvent.ACTION_UP&&downY-e.y>dp(48))unlock();return true}
         }.apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(16),dp(18),0);elevation=dp(8).toFloat()
             if(Build.VERSION.SDK_INT>=26)defaultFocusHighlightEnabled=false
             background=GradientDrawable().apply{setColor(NativeUi.paper);val r=dp(26).toFloat();cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)}
