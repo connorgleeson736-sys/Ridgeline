@@ -54,3 +54,10 @@ jobs:
                   for l in rows(f"/v1/subscriptions/{s['id']}/subscriptionLocalizations"): print("    ", l["attributes"])
                   p = (get(f"/v1/subscriptions/{s['id']}/appStoreReviewScreenshot").get("data") or {}).get("attributes") or {}
                   print("     review screenshot:", (p.get("assetDeliveryState") or {}).get("state"))
+                  # Offer codes: what each offer gives and its batches (never the codes themselves).
+                  for o in rows(f"/v1/subscriptions/{s['id']}/offerCodes?limit=50"):
+                      print("     offer codes:", o["attributes"])
+                      for c in rows(f"/v1/subscriptionOfferCodes/{o['id']}/oneTimeUseCodes?limit=50"): print("       one-time batch:", c["id"], c["attributes"])
+                      for c in rows(f"/v1/subscriptionOfferCodes/{o['id']}/customCodes?limit=50"): print("       custom codes:", {k: v for k, v in c["attributes"].items() if k != "customCode"})
+                      ts = [t["id"] for t in get(f"/v1/subscriptionOfferCodes/{o['id']}/prices?limit=200&include=territory").get("included") or [] if t["type"] == "territories"]
+                      print("       countries:", len(ts), "| New Zealand:", "NZL" in ts, "| Australia:", "AUS" in ts)
