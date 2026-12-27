@@ -44,6 +44,12 @@ final class CardMapTests: XCTestCase {
         XCTAssertLessThanOrEqual(Double(t.map { $0.x }.min()!), (v.x - 95 * v.scale) * n); XCTAssertGreaterThanOrEqual(Double(t.map { $0.x }.max()! + 1), (v.x + 95 * v.scale) * n)
         XCTAssertLessThanOrEqual(Double(t.map { $0.y }.min()!), (v.y - 95 * v.scale) * n); XCTAssertGreaterThanOrEqual(Double(t.map { $0.y }.max()! + 1), (v.y + 95 * v.scale) * n)
     }
+    func testTheZoomButtonKeepsOffTheRoute() {
+        let v = CardMap.view(here, [], [], [], 0, 190, 190)
+        func p(_ x: Double, _ y: Double) -> Coordinate { Coordinate((v.x + (x - 95) * v.scale) * 360 - 180, atan(sinh(.pi * (1 - 2 * (v.y + (y - 95) * v.scale)))) * 180 / .pi) }
+        XCTAssertFalse(CardMap.buttonRight(v, here, [])); XCTAssertFalse(CardMap.buttonRight(v, here, [here, p(180, 189)])); XCTAssert(CardMap.buttonRight(v, here, [here, p(10, 189)]))
+        XCTAssert(CardMap.buttonRight(v, p(20, 180), [p(20, 180), p(180, 180)]))
+    }
     func testDrawnAgainOnlyAfterAShortWalk() {
         func sign(_ p: Coordinate, _ step: Int = 0) -> String { CardMap.signature(p, nil, step, CardMap.view(p, [], [], [], step, 243, 160)) }
         let seen = Set((0...100).map { sign(Coordinate(169.05 + Double($0) * 0.0000125, -44.18)) }).count // 100 m

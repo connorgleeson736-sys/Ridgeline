@@ -29,12 +29,15 @@ internal object RecordingNotice{
         val pause=if(paused)"Resume" else "Pause"
         val drawn=map?.image
         val views=if(drawn!=null)RemoteViews(c.packageName,R.layout.recording_map).apply{
-            setTextViewText(R.id.card_title,card.title);setTextViewText(R.id.card_note,card.note)
+            // Little room for words: the button already says it is paused.
+            setTextViewText(R.id.card_title,if(card.title=="Recording paused")"Paused" else card.title);setTextViewText(R.id.card_note,card.note.removePrefix("Paused · "))
             setTextViewText(R.id.card_distance,far);setTextViewText(R.id.card_climbed,up);setTextViewText(R.id.card_height,height)
             setImageViewBitmap(R.id.card_map,drawn);setContentDescription(R.id.card_map,"Map of where you are")
-            setTextViewText(R.id.card_zoom,map.label);setContentDescription(R.id.card_zoom,"Map shows ${map.label}. Change")
+            for((button,on) in listOf(R.id.card_zoom to !map.right,R.id.card_zoom_right to map.right)){
+                setViewVisibility(button,if(on)android.view.View.VISIBLE else android.view.View.GONE)
+                setTextViewText(button,map.label);setContentDescription(button,"Map shows ${map.label}. Change");setOnClickPendingIntent(button,map.zoom)}
             setImageViewResource(R.id.card_pause,if(paused)R.drawable.card_resume else R.drawable.card_pause);setContentDescription(R.id.card_pause,"$pause recording")
-            setOnClickPendingIntent(R.id.card_zoom,map.zoom);setOnClickPendingIntent(R.id.card_view,map.swap);setOnClickPendingIntent(R.id.card_pause,toggle)
+            setOnClickPendingIntent(R.id.card_view,map.swap);setOnClickPendingIntent(R.id.card_pause,toggle)
         }else RemoteViews(c.packageName,R.layout.recording_card).apply{
             setViewVisibility(R.id.card_missing,if(map?.missing==true)android.view.View.VISIBLE else android.view.View.GONE)
             setTextViewText(R.id.card_title,card.title);setTextViewText(R.id.card_note,card.note)
@@ -60,8 +63,9 @@ internal object RecordingNotice{
             .build()
     }
     /** The card's map (null: the lock screen may not show where you are). [chosen]: the map
-     * rather than the elevation; [image]: none yet, or none to be had ([missing]). */
-    class MapCard(val chosen:Boolean,val image:Bitmap?,val missing:Boolean,val label:String,val zoom:PendingIntent,val swap:PendingIntent)
+     * rather than the elevation; [image]: none yet, or none to be had ([missing]); [right]: its
+     * zoom button is in the right corner. */
+    class MapCard(val chosen:Boolean,val image:Bitmap?,val missing:Boolean,val right:Boolean,val label:String,val zoom:PendingIntent,val swap:PendingIntent)
     /** The map's size in dp: the notification's width less its margins and the figures. */
     fun mapSize(c:Context):Pair<Double,Double>{
         val m=c.resources.displayMetrics

@@ -39,6 +39,11 @@ class CardMapTest{
         assertTrue(t.minOf{it.first}<=(v.x-95*v.scale)*n&&t.maxOf{it.first}+1>=(v.x+95*v.scale)*n)
         assertTrue(t.minOf{it.second}<=(v.y-95*v.scale)*n&&t.maxOf{it.second}+1>=(v.y+95*v.scale)*n)
     }
+    @Test fun theZoomButtonKeepsOffTheRoute(){
+        val v=CardMap.view(here,none,none,none,0,190.0,190.0);fun p(x:Double,y:Double)=Coordinate((v.x+(x-95)*v.scale)*360-180,Math.toDegrees(Math.atan(Math.sinh(Math.PI*(1-2*(v.y+(y-95)*v.scale))))))
+        assertFalse(CardMap.buttonRight(v,here,none));assertFalse(CardMap.buttonRight(v,here,listOf(here,p(180.0,189.0))));assertTrue(CardMap.buttonRight(v,here,listOf(here,p(10.0,189.0))))
+        assertTrue(CardMap.buttonRight(v,p(20.0,180.0),listOf(p(20.0,180.0),p(180.0,180.0))))
+    }
     @Test fun drawnAgainOnlyAfterAShortWalk(){
         fun sign(p:Coordinate,step:Int=0)=CardMap.signature(p,null,step,CardMap.view(p,none,none,none,step,190.0,190.0))
         val seen=(0..100).map{sign(Coordinate(169.05+it*.0000125,-44.18))}.toSet().size // 100 m

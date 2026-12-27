@@ -65,6 +65,22 @@ internal object CardMap{
         val dx=((tx-x)/scale*.6).coerceIn(-w*LEAN,w*LEAN);val dy=((ty-y)/scale*.6).coerceIn(-h*LEAN,h*LEAN)
         return View(x+dx*scale,y+dy*scale,scale,w,h)
     }
+    /** The zoom button goes in the map's bottom right corner, not its left: less of the route
+     * ahead (or you) is under it there. */
+    fun buttonRight(view:View,at:Coordinate,ahead:List<Coordinate>):Boolean{
+        var left=0.0;var right=0.0
+        fun add(x:Double,y:Double,weight:Double){if(y<view.h-BUTTON_H||y>view.h)return;if(x in 0.0..BUTTON_W)left+=weight;if(x in view.w-BUTTON_W..view.w)right+=weight}
+        for(i in 1 until ahead.size){
+            val ax=view.px(ahead[i-1]);val ay=view.py(ahead[i-1]);val bx=view.px(ahead[i]);val by=view.py(ahead[i])
+            if(max(ay,by)<view.h-BUTTON_H||min(ay,by)>view.h||max(ax,bx)<0||min(ax,bx)>view.w)continue
+            val length=kotlin.math.hypot(bx-ax,by-ay);val n=ceil(length/4).toInt().coerceIn(1,500)
+            for(k in 0 until n)add(ax+(bx-ax)*(k+.5)/n,ay+(by-ay)*(k+.5)/n,length/n)
+        }
+        // You count for more than any line.
+        add(view.px(at),view.py(at),1e6)
+        return left>right
+    }
+    private const val BUTTON_W=92.0;private const val BUTTON_H=48.0
     /** The same for as long as the picture need not be drawn again: a few points' walk. */
     fun signature(at:Coordinate,guide:RouteGuide?,step:Int,view:View):String{
         fun cell(v:Double)=(v/(view.scale*MOVE)).roundToLong()

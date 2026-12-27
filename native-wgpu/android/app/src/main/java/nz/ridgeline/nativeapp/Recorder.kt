@@ -239,7 +239,7 @@ class RecordingService:Service(),LocationListener{
         val chosen=Recorder.showsMap(this);val step=Recorder.mapStep(this)
         if(chosen){val(w,h)=RecordingNotice.mapSize(this);CardMapImage.ask(this,step,w,h){if(running){shownAt=0L;notifyNow()}}}
         fun press(code:Int,action:String)=PendingIntent.getService(this,code,Intent(this,RecordingService::class.java).setAction(action),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return RecordingNotice.MapCard(chosen,if(chosen)CardMapImage.image else null,chosen&&CardMapImage.missing,CardMap.label(step,Recorder.guide!=null),press(3,ZOOM),press(4,SWAP))
+        return RecordingNotice.MapCard(chosen,if(chosen)CardMapImage.image else null,chosen&&CardMapImage.missing,CardMapImage.buttonRight,CardMap.label(step,Recorder.guide!=null),press(3,ZOOM),press(4,SWAP))
     }
     private fun notification():Notification{
         channel();shownState=Recorder.state

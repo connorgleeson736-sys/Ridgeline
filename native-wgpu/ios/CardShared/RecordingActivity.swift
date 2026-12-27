@@ -22,6 +22,8 @@ struct RecordingActivity: ActivityAttributes {
         var showsMap: Bool?
         /// The map's file (CardFiles), and how far it shows; [missing]: no NZ Topo on the phone here.
         var map: String?, span: String?, missing: Bool?
+        /// The zoom button is in the map's right corner, off the route.
+        var zoomRight: Bool?
     }
     /// The card's links into the app. No scheme is registered: iOS hands an activity's own links
     /// to its app, and no other app can open them.

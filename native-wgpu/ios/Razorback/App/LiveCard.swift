@@ -92,7 +92,7 @@ final class LiveCard {
             distance: FieldGeo.distance(r.distance), climbed: FieldGeo.height(r.ascent), height: r.altitude.map { FieldGeo.height($0) } ?? "—",
             following: r.guide != nil, showsMap: r.showsPosition && CardFiles.folder != nil ? r.showsMap : nil,
             map: r.showsPosition && r.showsMap ? CardMapImage.shared.file : nil, span: CardMap.label(r.mapStep, r.guide != nil),
-            missing: r.showsPosition && r.showsMap && CardMapImage.shared.missing)
+            missing: r.showsPosition && r.showsMap && CardMapImage.shared.missing, zoomRight: CardMapImage.shared.buttonRight)
     }
     /// The card's Pause: done, and shown, before iOS may put the app back to sleep.
     func pauseFromCard() async {

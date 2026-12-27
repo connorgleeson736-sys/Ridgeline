@@ -33,6 +33,8 @@ internal object CardMapImage{
     /** The map last drawn; null: none, or no NZ Topo here ([missing]). */
     var image:Bitmap?=null;private set
     var missing=false;private set
+    /** Where its zoom button goes (CardMap.buttonRight). */
+    var buttonRight=false;private set
     private var shown="";private var asked="";private var again=Long.MAX_VALUE
     private val main=Handler(Looper.getMainLooper())
     private val worker=ThreadPoolExecutor(0,1,15,TimeUnit.SECONDS,LinkedBlockingQueue<Runnable>())
@@ -51,11 +53,12 @@ internal object CardMapImage{
         val sign="${Recorder.started}|"+CardMap.signature(at,guide,step,view)
         if(sign==asked||sign==shown&&SystemClock.elapsedRealtime()<again)return
         asked=sign
+        val right=CardMap.buttonRight(view,at,ahead)
         val fixes=Recorder.fixes.toList();val d=min(c.resources.displayMetrics.density,3f);val app=c.applicationContext
         worker.execute{
             var whole=true
             val drawn=runCatching{draw(app,view,at,ahead,fixes,d){whole=false}}.getOrNull()
-            main.post{if(asked==sign){asked="";shown=sign;image=drawn;missing=drawn==null
+            main.post{if(asked==sign){asked="";shown=sign;image=drawn;buttonRight=right;missing=drawn==null
                 again=if(whole&&drawn!=null)Long.MAX_VALUE else SystemClock.elapsedRealtime()+QUIET;done()}}
         }
     }

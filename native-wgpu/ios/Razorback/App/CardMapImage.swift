@@ -13,6 +13,8 @@ final class CardMapImage {
     /// The map last drawn (its file in CardFiles.folder); nil: none, or no NZ Topo here ([missing]).
     private(set) var file: String?
     private(set) var missing = false
+    /// Where its zoom button goes (CardMap.buttonRight).
+    private(set) var buttonRight = false
     private var shown = "", asked = "", again = Double.infinity, waiting: [() -> Void] = []
     private let worker = DispatchQueue(label: "card-map", qos: .utility)
     private let tiles = Tiles()
@@ -30,6 +32,7 @@ final class CardMapImage {
         if sign == asked { waiting.append { done(true) }; return }
         if sign == shown && ProcessInfo.processInfo.systemUptime < again { done(false); return }
         asked = sign
+        let right = CardMap.buttonRight(view, at, ahead)
         let fixes = r.fixes, density = UIScreen.main.scale, tiles = tiles
         worker.async {
             var whole = true
@@ -51,7 +54,7 @@ final class CardMapImage {
                     if self.asked.isEmpty { let others = self.waiting; self.waiting = []; for o in others { o() } }
                     return
                 }
-                self.asked = ""; self.shown = sign; self.file = finished; self.missing = finished == nil
+                self.asked = ""; self.shown = sign; self.file = finished; self.buttonRight = right; self.missing = finished == nil
                 self.again = complete && finished != nil ? .infinity : ProcessInfo.processInfo.systemUptime + CardMapImage.QUIET
                 let others = self.waiting; self.waiting = []
                 done(true); for o in others { o() }

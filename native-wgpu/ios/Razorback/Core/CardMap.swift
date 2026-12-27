@@ -70,6 +70,26 @@ enum CardMap {
         let dx = min(max((tx - x) / scale * 0.6, -w * LEAN), w * LEAN), dy = min(max((ty - y) / scale * 0.6, -h * LEAN), h * LEAN)
         return View(x: x + dx * scale, y: y + dy * scale, scale: scale, w: w, h: h)
     }
+    /// The zoom button goes in the map's bottom right corner, not its left: less of the route
+    /// ahead (or you) is under it there.
+    static func buttonRight(_ view: View, _ at: Coordinate, _ ahead: [Coordinate]) -> Bool {
+        var left = 0.0, right = 0.0
+        func add(_ x: Double, _ y: Double, _ weight: Double) {
+            if y < view.h - BUTTON_H || y > view.h { return }
+            if x >= 0 && x <= BUTTON_W { left += weight }
+            if x >= view.w - BUTTON_W && x <= view.w { right += weight }
+        }
+        for (a, b) in zip(ahead, ahead.dropFirst()) {
+            let ax = view.px(a), ay = view.py(a), bx = view.px(b), by = view.py(b)
+            if max(ay, by) < view.h - BUTTON_H || min(ay, by) > view.h || max(ax, bx) < 0 || min(ax, bx) > view.w { continue }
+            let length = hypot(bx - ax, by - ay), n = min(max(Int((length / 4).rounded(.up)), 1), 500)
+            for k in 0..<n { let t = (Double(k) + 0.5) / Double(n); add(ax + (bx - ax) * t, ay + (by - ay) * t, length / Double(n)) }
+        }
+        // You count for more than any line.
+        add(view.px(at), view.py(at), 1e6)
+        return left > right
+    }
+    private static let BUTTON_W = 92.0, BUTTON_H = 48.0
     /// The same for as long as the picture need not be drawn again: a few points' walk.
     static func signature(_ at: Coordinate, _ guide: RouteGuide?, _ step: Int, _ view: View) -> String {
         func cell(_ v: Double) -> Int { Int((v / (view.scale * MOVE)).rounded()) }

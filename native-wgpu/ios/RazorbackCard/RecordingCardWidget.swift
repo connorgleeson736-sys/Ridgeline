@@ -61,8 +61,9 @@ private struct MapCard: View {
         HStack(spacing: 0) {
             MapPicture(state: state, map: map).frame(height: CardFiles.height).clipped()
             VStack(alignment: .leading, spacing: 0) {
-                Text(state.title).font(.system(size: 15, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
-                if !state.note.isEmpty { Text(state.note).font(.system(size: 12)).opacity(0.75).lineLimit(1).minimumScaleFactor(0.7) }
+                // Little room for words: the button already says it is paused.
+                Text(state.title == "Recording paused" ? "Paused" : state.title).font(.system(size: 15, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
+                if !state.note.isEmpty { Text(state.note.replacingOccurrences(of: "Paused · ", with: "")).font(.system(size: 12)).opacity(0.75).lineLimit(1).minimumScaleFactor(0.7) }
                 Spacer(minLength: 2)
                 FourFigures(state: state)
                 Spacer(minLength: 4)
@@ -109,7 +110,7 @@ private struct MapPicture: View {
             .overlay(Image(uiImage: map).resizable().aspectRatio(contentMode: .fill).opacity(dimmed ? 0.5 : 1))
             .clipped()
             .accessibilityElement().accessibilityLabel("Map of where you are")
-            .overlay(alignment: .bottomLeading) {
+            .overlay(alignment: state.zoomRight == true ? .bottomTrailing : .bottomLeading) {
                 ZoomButton {
                     HStack(spacing: 4) { Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .bold)); Text(state.span ?? "").font(.system(size: 13, weight: .semibold)) }
                         .foregroundColor(Color(white: 0.13)).padding(.horizontal, 10).frame(height: 32)
@@ -181,7 +182,7 @@ private struct Figures: View {
             figure("Height") { Text(state.height) }
         }
     }
-    private func figure<V: View>(_ label: String, @ViewBuilder _ value: () -> V) -> some View { Figure(label: label, small: small, value: value) }
+    private func figure<V: View>(_ label: String, @ViewBuilder _ value: @escaping () -> V) -> some View { Figure(label: label, small: small, value: value) }
 }
 private struct Figure<V: View>: View {
     let label: String
