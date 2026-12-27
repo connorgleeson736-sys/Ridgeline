@@ -324,7 +324,11 @@ final class ScreenshotTests: XCTestCase {
         for name in ["Show my location", "Centre on my location"] where element(app, "BEGINSWITH", name).exists { element(app, "BEGINSWITH", name).tap(); sleep(5) }
         for i in 0..<24 { stand(i); sleep(i % 8 < 4 ? 2 : 4) }
         keep("60-recording-bar", app)
-        lockScreenCard(app)
+        lockScreenCard(app, ["60a-card-island", "60c-card-island-open", "60b-card-lock-screen"], pausing: true)
+        if #available(iOS 17.0, *) {
+            let resume = app.buttons["Resume"].firstMatch
+            XCTAssertTrue(resume.waitForExistence(timeout: 5), "The card's Pause did not pause the recording"); if resume.exists { resume.tap(); sleep(1) }
+        }
         let bar = discard.frame, full = app.frame
         func place(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: full.width * x, dy: y)) }
         // From the bar's figures, 80 pt above its buttons, up.
@@ -354,16 +358,35 @@ final class ScreenshotTests: XCTestCase {
         chart.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.05, thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))); sleep(1)
         keep("67d-saved-speed-section", app)
         paintMaps(app)
+        // Recording again with that walk open: the card says what is left of it.
+        stand(2)
+        app.buttons["Razorback Maps — open planner"].tap(); sleep(2); openCreate(app)
+        XCTAssertTrue(record.waitForExistence(timeout: 5)); if !record.exists { return }
+        record.tap(); sleep(1); keep("76-following", app)
+        for i in 2..<12 { stand(i); sleep(2) }
+        lockScreenCard(app, ["76a-following-island", "76c-following-island-open", "76b-following-lock-screen"])
+        app.buttons["Discard recording"].tap(); sleep(1); app.buttons["Discard"].firstMatch.tap(); sleep(2)
     }
     /// The recording's card with the app put away: in the Dynamic Island, then on the cover
     /// sheet (pulled down from the top, it is the Lock Screen's), and back in the app.
-    private func lockScreenCard(_ app: XCUIApplication) {
+    private func lockScreenCard(_ app: XCUIApplication, _ names: [String], pausing: Bool = false) {
         guard #available(iOS 16.2, *) else { return }
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         func keepScreen(_ name: String) { let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot) }
-        XCUIDevice.shared.press(.home); sleep(3); keepScreen("60a-card-island")
+        XCUIDevice.shared.press(.home); sleep(10); keepScreen(names[0])
+        // Held, the island opens out.
+        home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.037)).press(forDuration: 1.2); sleep(3); keepScreen(names[1])
+        XCUIDevice.shared.press(.home); sleep(2)
         home.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.002)).press(forDuration: 0.1, thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.8))); sleep(3)
-        keepScreen("60b-card-lock-screen")
+        let allow = home.buttons["Allow"].firstMatch
+        if allow.exists { allow.tap(); sleep(2) }
+        keepScreen(names[2])
+        // Pause, on the card, without opening the app.
+        if pausing, #available(iOS 17.0, *) {
+            let pause = home.descendants(matching: .any)["Pause recording"].firstMatch
+            XCTAssertTrue(pause.waitForExistence(timeout: 5), "No Pause on the card"); if pause.exists { pause.tap() }
+            sleep(4); keepScreen(names[2] + "-paused")
+        }
         app.activate(); sleep(3)
     }
     /// The Paint tab's maps: painted, the Maps list, NZ Topo alone (the map switches to it), then
