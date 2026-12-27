@@ -21,6 +21,10 @@ internal object Popups {
     class Item(val label:String,val danger:Boolean=false,val note:Boolean=false,val icon:android.graphics.drawable.Drawable?=null,val divider:Boolean=false,val description:String?=null,val action:()->Unit={})
 
     /** A menu beside [anchor]: a rounded card of choices; a tap outside closes it. */
+    /** The menu and the dialog last opened. */
+    private var menuOpen=java.lang.ref.WeakReference<PopupWindow>(null);private var dialogOpen=java.lang.ref.WeakReference<Dialog>(null)
+    fun closeMenu(){menuOpen.get()?.let{runCatching{it.dismiss()}}}
+    fun asking()=dialogOpen.get()?.isShowing==true
     fun menu(anchor:View,items:List<Item>,alignStart:Boolean=false){
         val a=anchor.context as? Activity?:return
         val card=NativeUi.column(a).apply{setPadding(0,dp(a,6),0,dp(a,6));background=NativeUi.background(a,NativeUi.surface,13);elevation=dp(a,12).toFloat()}
@@ -34,6 +38,7 @@ internal object Popups {
                 fun calm(){val f=a.currentFocus as? android.widget.EditText?:return;f.clearFocus()
                     a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(f.windowToken,0)}
                 calm();a.window.decorView.post{calm()};a.window.decorView.postDelayed({calm()},150)}}
+        menuOpen=java.lang.ref.WeakReference(popup)
         var lined=false
         for(item in items){
             // A note at the top (Download failed at 62%): small, not a choice, a line under it.
@@ -66,7 +71,7 @@ internal object Popups {
     /** A dialog: a rounded card in the middle with a [title], a [message] and/or a [view],
      * and its [buttons] at the foot (the last one to the right). */
     fun dialog(a:Activity,title:String?,message:String?=null,view:View?=null,buttons:List<Button> = listOf(Button("Close")),cancelable:Boolean=true,scroll:Boolean=false):Handle{
-        val dialog=Dialog(a)
+        val dialog=Dialog(a);dialogOpen=java.lang.ref.WeakReference(dialog)
         val card=NativeUi.column(a).apply{setPadding(dp(a,20),dp(a,18),dp(a,20),dp(a,12));background=NativeUi.background(a,NativeUi.paper,18)}
         val heading=TextView(a).apply{textSize=17f;setTypeface(null,Typeface.BOLD);setTextColor(NativeUi.ink);visibility=if(title.isNullOrEmpty())View.GONE else View.VISIBLE;text=title}
         card.addView(heading,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(a,8)})

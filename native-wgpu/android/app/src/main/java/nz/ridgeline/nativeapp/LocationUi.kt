@@ -43,6 +43,8 @@ class LocationUi(private val activity:Activity,private val terrain:TerrainView):
     val button=MapControls.iconButton(activity,icon,"Show my location"){tapped()}.apply{setOnLongClickListener{if(on){stop();Popups.toast(activity,"Location off",false)};true}}
     private val slow=Runnable{if(on&&last==null)Popups.toast(activity,"Still looking for your location. It is quicker outside, with location services on.",true)}
     init{terrain.onMe={at->view.place(at,terrain.topExtra);watch()}}
+    /** Found and followed, as the button does. */
+    fun here()=tapped()
     private fun tapped(){
         if(!on){locate();return}
         following=true;show();last?.let{centre(it,true)}

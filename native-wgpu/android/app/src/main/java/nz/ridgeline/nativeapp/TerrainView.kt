@@ -292,6 +292,8 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     /** Height of the map covered by a sheet at its stop (pixels): framing sizes to
      * the map above it (the view shift centres it there). */
     @Volatile var bottomInset=0
+    /** Over the lock screen (LockPage): the map moves, but nothing on it opens, is drawn or is painted. */
+    var quiet=false
     private fun visibleHeight()=(height-bottomInset).coerceAtLeast(height/3)
     /** Height of the map a sheet covers now (pixels), following it as it moves: the
      * picture's centre of perspective is raised to the middle of the map above it
@@ -955,10 +957,10 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     }
     private val gestures=GestureDetector(context,object:GestureDetector.SimpleOnGestureListener(){
         override fun onDown(e:MotionEvent)=true
-        override fun onSingleTapUp(e:MotionEvent):Boolean {if(pressFired)return true;if(routeEditing)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
-        override fun onSingleTapConfirmed(e:MotionEvent):Boolean {if(pressFired)return true;if(!routeEditing)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
-        override fun onDoubleTap(e:MotionEvent):Boolean{if(!routeEditing)easeControls((zoom+1).coerceIn(4.0,maxZoom),bearing,e.x.toDouble(),e.y.toDouble());return true}
-        override fun onDoubleTapEvent(e:MotionEvent):Boolean {if(routeEditing&&e.actionMasked==MotionEvent.ACTION_UP)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
+        override fun onSingleTapUp(e:MotionEvent):Boolean {if(pressFired||quiet)return true;if(routeEditing)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
+        override fun onSingleTapConfirmed(e:MotionEvent):Boolean {if(pressFired||quiet)return true;if(!routeEditing)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
+        override fun onDoubleTap(e:MotionEvent):Boolean{if(!routeEditing||quiet)easeControls((zoom+1).coerceIn(4.0,maxZoom),bearing,e.x.toDouble(),e.y.toDouble());return true}
+        override fun onDoubleTapEvent(e:MotionEvent):Boolean {if(!quiet&&routeEditing&&e.actionMasked==MotionEvent.ACTION_UP)onMapTap?.invoke(e.x.toDouble(),e.y.toDouble(),nearestWaypoint(e.x.toDouble(),e.y.toDouble()));return true}
         override fun onScroll(a:MotionEvent?,b:MotionEvent,dx:Float,dy:Float):Boolean {
             if(b.pointerCount==1&&!multiTouch){multiRelease=null;touchX=b.x.toDouble();touchY=b.y.toDouble();applyGesture();recordMotion(b.eventTime)}
             return true
@@ -1011,8 +1013,8 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     }
     private fun disarmHold(){if(holdArmed){holdArmed=false;removeCallbacks(holdStart)}}
     override fun onTouchEvent(event:MotionEvent):Boolean {
-        trackPress(event)
-        val paint=paintTouch
+        if(!quiet)trackPress(event)
+        val paint=if(quiet)null else paintTouch
         if(paint!=null||painting||holdArmed){
             when(event.actionMasked){
                 MotionEvent.ACTION_DOWN->if(paint!=null){holdArmed=true;holdX=event.x;holdY=event.y;holdLastX=event.x;holdLastY=event.y;removeCallbacks(holdStart);postDelayed(holdStart,HOLD_TO_PAINT_MS)}
@@ -1042,7 +1044,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         return mapTouch(event)
     }
     private fun mapTouch(event:MotionEvent):Boolean {
-        if(event.actionMasked==MotionEvent.ACTION_DOWN&&routeEditing){
+        if(event.actionMasked==MotionEvent.ACTION_DOWN&&routeEditing&&!quiet){
             val index=nearestWaypoint(event.x.toDouble(),event.y.toDouble())
             if(index>=0&&onWaypointDragStart?.invoke(index)==true){
                 stopMotion();parent?.requestDisallowInterceptTouchEvent(true);dragEpoch++;dragTarget=null;draggingWaypoint=true;dragMoved=false;dragStartX=event.x.toDouble();dragStartY=event.y.toDouble()

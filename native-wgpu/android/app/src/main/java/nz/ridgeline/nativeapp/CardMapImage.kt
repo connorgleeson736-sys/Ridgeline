@@ -40,10 +40,8 @@ internal object CardMapImage{
     private val worker=ThreadPoolExecutor(0,1,15,TimeUnit.SECONDS,LinkedBlockingQueue<Runnable>())
     /** Tiles' files last used, so that a small move reads only the new ones. */
     private val kept=object:LinkedHashMap<Long,ByteArray>(32,.75f,true){override fun removeEldestEntry(e:MutableMap.MutableEntry<Long,ByteArray>)=size>40}
-    @Volatile private var quiet=0L
-    /** The lock screen's page has many more tiles than the card: a few at a time. */
-    private val page=ThreadPoolExecutor(4,4,15,TimeUnit.SECONDS,LinkedBlockingQueue<Runnable>()).apply{allowCoreThreadTimeOut(true)}
-    @Volatile private var saved:OfflineStore?=null
+    private var quiet=0L
+    private var saved:OfflineStore?=null
 
     fun clear(){image=null;missing=false;shown="";asked="";again=Long.MAX_VALUE}
     /** Asks for the map as it is now, [w] × [h] dp; [done] once a new one is drawn. */
@@ -66,28 +64,14 @@ internal object CardMapImage{
     }
     private fun tile(c:Context,z:Int,x:Int,y:Int,local:Boolean):ByteArray?{
         val key=(z.toLong() shl 50)or(x.toLong() shl 25)or y.toLong()
-        synchronized(kept){kept[key]}?.let{return it}
+        kept[key]?.let{return it}
         val from=source
         val bytes=if(from!=null)from(z,x,y,true)?:if(local||SystemClock.elapsedRealtime()<quiet)null else from(z,x,y,false).also{if(it==null)quiet=SystemClock.elapsedRealtime()+QUIET}
             // The app itself is closed (Android restarted the recording alone): downloaded regions.
-            else{val store=saved?:synchronized(kept){saved?:OfflineStore(c).also{saved=it}}
+            else{val store=saved?:OfflineStore(c).also{saved=it}
                 (if(z>=TopoLayers.LINZ_FIRST_TOPO50)listOf(TopoLayers.TOPO50,TopoLayers.TOPO250)else listOf(TopoLayers.TOPO250,TopoLayers.TOPO50)).firstNotNullOfOrNull{store.read("https://basemaps.linz.govt.nz/v1/tiles/$it/WebMercatorQuad/$z/$x/$y.webp?api=")}}
-        if(bytes!=null)synchronized(kept){kept[key]=bytes}
+        if(bytes!=null)kept[key]=bytes
         return bytes
-    }
-    /** One tile as a picture for the lock screen's page (LockMap), unless by its turn it is not
-     * [wanted]; its part of a coarser one where only that is on the phone (then not whole). */
-    fun tile(c:Context,z:Int,x:Int,y:Int,wanted:()->Boolean,done:(Bitmap?,Boolean)->Unit){
-        page.execute{
-            var out:Bitmap?=null;var up=0
-            if(wanted())runCatching{
-                var bytes:ByteArray?=null
-                while(up<=5&&bytes==null){bytes=tile(c,z-up,x shr up,y shr up,up>0);if(bytes==null)up++}
-                val b=bytes?.let{BitmapFactory.decodeByteArray(it,0,it.size,BitmapFactory.Options().apply{inScaled=false})}
-                out=if(b==null||up==0)b else{val s=(b.width shr up).coerceAtLeast(1);Bitmap.createBitmap(b,(x%(1 shl up))*s,(y%(1 shl up))*s,s,s)}
-            }
-            main.post{done(out,up==0)}
-        }
     }
     private fun draw(c:Context,view:CardMap.View,at:Coordinate,ahead:List<Coordinate>,fixes:List<TrackFix>,d:Float,part:()->Unit):Bitmap?{
         val w=(view.w*d).roundToInt();val h=(view.h*d).roundToInt();val z=view.zoom(d.toDouble());val n=(1 shl z).toDouble()

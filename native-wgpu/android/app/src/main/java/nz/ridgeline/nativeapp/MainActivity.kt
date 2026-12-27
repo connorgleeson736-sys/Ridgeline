@@ -405,7 +405,15 @@ class MainActivity:Activity(){
         // bar is hidden with a sheet at its full stop (over 70% of the map).
         // They ride on the sheet's top edge as it moves (a translation: no relayout).
         trackSheet.onCover={cover->planner.onMapCover(cover)}
-        planner.onMapCover={cover->for(view in listOf(scale,info,attribution))view.translationY=-cover.toFloat();val hideScale=cover>mapHost.height*.7f;if(scale.tag!=hideScale){scale.tag=hideScale;scale.animate().alpha(if(hideScale)0f else 1f).setDuration(150).start()};terrain.cover(cover)}
+        var covered=0
+        fun cover(cover:Int){for(view in listOf(scale,info,attribution))view.translationY=-cover.toFloat();val hideScale=cover>mapHost.height*.7f;if(scale.tag!=hideScale){scale.tag=hideScale;scale.animate().alpha(if(hideScale)0f else 1f).setDuration(150).start()};terrain.cover(cover)}
+        planner.onMapCover={covered=it;if(!lock.active)cover(it)}
+        // The phone locked while recording: the map over its lock screen (LockPage).
+        lock=LockPage(this,root,mapHost,terrain,loader.mapSettings,listOf(location.button,compass),listOf(terrain,fade,location.view,scale)){
+            paywall?.showing!=true&&!planner.controller.state.drawing&&!Popups.asking()}
+        var insetBefore=-1
+        lock.onCover={if(insetBefore<0)insetBefore=terrain.bottomInset;terrain.bottomInset=it;cover(it);location.button.translationY=-dp(52).toFloat()}
+        lock.onGone={if(insetBefore>=0)terrain.bottomInset=insetBefore;insetBefore=-1;cover(covered);location.button.translationY=0f}
         // Framing a track or route uses the map above the sheet's stop.
         trackSheet.onInset={terrain.bottomInset=it}
         // Offline bars move the map and its controls as the route and track bars do.
@@ -432,16 +440,17 @@ class MainActivity:Activity(){
         if(loader.mapSettings.state.base==MapSettings.Base.TOPO)terrain.maxZoom=16.0
         terrain.configure(loader.mapSettings.state)
         setupPaywall(root)
-        if(android.os.Build.VERSION.SDK_INT>=33)onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(paywall?.showing==true){finish();return@registerOnBackInvokedCallback};if(!layersUi.dismiss()&&!(comparePanel?.back()==true)&&!field.back()&&!trackSheet.back()&&!offlineUi.back()&&!planner.back())leave()}
+        if(android.os.Build.VERSION.SDK_INT>=33)onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(lock.back())return@registerOnBackInvokedCallback;if(paywall?.showing==true){finish();return@registerOnBackInvokedCallback};if(!layersUi.dismiss()&&!(comparePanel?.back()==true)&&!field.back()&&!trackSheet.back()&&!offlineUi.back()&&!planner.back())leave()}
     }
     override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
         if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN&&::layersUi.isInitialized)layersUi.touchDown(event.rawX,event.rawY)
         return super.dispatchTouchEvent(event)
     }
-    override fun onResume(){super.onResume();resumed=true;pressTip()
+    override fun onResume(){super.onResume();resumed=true;val overLock=::lock.isInitialized&&lock.resumed();if(!overLock)pressTip()
         if(themeChanged&&idle()){themeChanged=false;if(dark(resources.configuration)!=NativeUi.dark){restartForTheme();return}}
         DownloadKeeper.inFront=true;if(::location.isInitialized)location.resume()
         if(paywall?.showing!=true)mapActive(true);if(::mapLayers.isInitialized)mapLayers.setActive(true);if(::planner.isInitialized)planner.resume();if(::field.isInitialized)field.resume()
+        if(overLock){location.here();return}
         // A subscription that ended (or started on another phone) is found on each return to the app.
         subscription?.refresh()
         // Offline downloads' weather, brought up to date while there is signal.
@@ -449,14 +458,14 @@ class MainActivity:Activity(){
     @Deprecated("Legacy Android back dispatch")
     // API 33+ uses the OnBackInvokedDispatcher registered in onCreate above.
     @android.annotation.SuppressLint("GestureBackNavigation")
-    override fun onBackPressed(){if(paywall?.showing==true){finish();return};if((!::layersUi.isInitialized||!layersUi.dismiss())&&comparePanel?.back()!=true&&(!::field.isInitialized||!field.back())&&(!::trackSheet.isInitialized||!trackSheet.back())&&(!::offlineUi.isInitialized||!offlineUi.back())&&(!::planner.isInitialized||!planner.back()))leave()}
+    override fun onBackPressed(){if(::lock.isInitialized&&lock.back())return;if(paywall?.showing==true){finish();return};if((!::layersUi.isInitialized||!layersUi.dismiss())&&comparePanel?.back()!=true&&(!::field.isInitialized||!field.back())&&(!::trackSheet.isInitialized||!trackSheet.back())&&(!::offlineUi.isInitialized||!offlineUi.back())&&(!::planner.isInitialized||!planner.back()))leave()}
     /** Back with nothing left to close: the app goes to the background as it is. */
     private fun leave(){if(DownloadKeeper.running)moveTaskToBack(true)else finish()}
     override fun onRequestPermissionsResult(request:Int,permissions:Array<out String>,grants:IntArray){super.onRequestPermissionsResult(request,permissions,grants)
         if(::location.isInitialized&&grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})location.permission(request)
         if(::field.isInitialized){if(grants.any{it==android.content.pm.PackageManager.PERMISSION_GRANTED})field.permission(request)else field.permissionDenied(request)}}
     override fun onActivityResult(request:Int,result:Int,data:android.content.Intent?){super.onActivityResult(request,result,data);if(::field.isInitialized)field.result(request,result,data);if(::planner.isInitialized)planner.result(request,result,data);if(::offlineUi.isInitialized)offlineUi.result(request,result,data)}
-    override fun onPause(){resumed=false;capture?.stop();if(::mapLayers.isInitialized)mapLayers.setActive(false);DownloadKeeper.inFront=false;if(::location.isInitialized)location.pause();if(::planner.isInitialized)planner.pause();if(::field.isInitialized)field.pause();if(::terrain.isInitialized)terrain.setActive(false);if(::loader.isInitialized)loader.setActive(false);super.onPause();LockPage.show(this)}
+    override fun onPause(){resumed=false;capture?.stop();if(::mapLayers.isInitialized)mapLayers.setActive(false);DownloadKeeper.inFront=false;if(::location.isInitialized)location.pause();if(::planner.isInitialized)planner.pause();if(::field.isInitialized)field.pause();if(::terrain.isInitialized)terrain.setActive(false);if(::loader.isInitialized)loader.setActive(false);super.onPause();if(::lock.isInitialized)lock.paused()}
     override fun onTrimMemory(level:Int){
         super.onTrimMemory(level)
         if(level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW||level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL||level>=android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND){
@@ -482,7 +491,7 @@ class MainActivity:Activity(){
         fun showPaywall(){
             val p=paywall?:PaywallUi(this,root).also{p->paywall=p
                 p.onBuy={s.buy(it)};p.onRestore={s.refresh(true)};p.onRetry={s.loadPlans()}}
-            if(!p.showing){p.plans(null);p.show();s.loadPlans();mapActive(false)}
+            if(!p.showing){if(::lock.isInitialized)lock.leave();p.plans(null);p.show();s.loadPlans();mapActive(false)}
         }
         s=Subscription(this,
             onAccess={open->if(open){if(paywall?.showing==true){paywall?.hide();if(resumed)mapActive(true)}}else showPaywall()},
@@ -493,6 +502,7 @@ class MainActivity:Activity(){
         if(!s.trusted())showPaywall()
     }
     private lateinit var topNotes:LinearLayout
+    private lateinit var lock:LockPage
     private lateinit var tipsHost:FrameLayout
     private val pressTipRun=Runnable{if(resumed&&::field.isInitialized&&!planner.drawerOpen())Tips.once(this,tipsHost,Tips.PRESS,"Tip","Press and hold anywhere on the map to see its height and grid reference.",null)}
     private fun pressTip(){

@@ -101,6 +101,59 @@ if [[ " ${SCREENS:-} " == *" lines "* ]]; then
     basemap "NZ Topo · 2D"; sleep 10; shot lines-recording-2d
   fi
 fi
+# "[screens: lock]" only: the map over the lock screen of a phone with a PIN, while recording.
+if [[ " ${SCREENS:-} " == *" lock "* ]]; then
+  focus(){ echo "lock: $1 $(adb shell dumpsys window | grep -E 'mCurrentFocus|isKeyguardShowing' | tr -s ' ' | tr -d '\n')"; }
+  # Two fingers a quarter turn about the middle of the map, as the touch screen itself reports it.
+  turn(){ python3 - "$W" "$H" "$1" <<'PY' > /tmp/turn.sh
+import math,re,subprocess,sys
+w,h,deg=int(sys.argv[1]),int(sys.argv[2]),float(sys.argv[3])
+t=subprocess.run(['adb','shell','getevent','-pl'],capture_output=True,text=True).stdout
+dev=None
+for part in t.split('add device')[1:]:
+    if 'ABS_MT_POSITION_X' in part:
+        dev=re.search(r'(/dev/input/event\d+)',part).group(1);mx=int(re.search(r'ABS_MT_POSITION_X.*?max (\d+)',part).group(1));my=int(re.search(r'ABS_MT_POSITION_Y.*?max (\d+)',part).group(1));break
+def p(a,r=230): return int((w*.5+r*math.cos(a))/w*mx),int((h*.4+r*math.sin(a))/h*my)
+def ev(*e): print(';'.join('sendevent %s %d %d %d'%(dev,*x) for x in e))
+n=24
+for i in range(n+1):
+    a=math.radians(deg*i/n);e=[]
+    for slot,o in ((0,0),(1,math.pi)):
+        x,y=p(a+o);e+=[(3,47,slot)]
+        if i==0:e+=[(3,57,100+slot)]
+        e+=[(3,53,x),(3,54,y)]
+        if i==0:e+=[(3,58,50)]
+    if i==0:e+=[(1,330,1)]
+    ev(*e,(0,0,0))
+ev((3,47,0),(3,57,-1),(3,47,1),(3,57,-1),(1,330,0),(0,0,0))
+PY
+    adb push /tmp/turn.sh /data/local/tmp/turn.sh >/dev/null; adb shell sh /data/local/tmp/turn.sh; }
+  adb root >/dev/null 2>&1; sleep 5; adb wait-for-device
+  adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null; adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null
+  adb shell locksettings set-pin 1234
+  lockwake(){ adb shell input keyevent 223; sleep 6; adb shell input keyevent 224; sleep ${1:-14}; }
+  pin(){ sleep 3; adb shell input text 1234; adb shell input keyevent 66; sleep 6; }
+  for i in 1 2 3; do adb emu geo fix 170.10 -43.72 900 >/dev/null 2>&1; sleep 1; done
+  tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
+  if tapon eq "Record a GPS track"; then sleep 3; tapon eq "Not now"; sleep 2
+    for i in $(seq 1 30); do adb emu geo fix $(python3 -c "import math;i=$i;print(round(170.10+i*0.0003,6), round(-43.72-i*0.0002,6), round(900+90*math.sin(i/6)))") >/dev/null 2>&1; sleep 1; done
+    shot lock-0-before
+    lockwake 25; focus page; shot lock-1-page
+    adb emu geo fix 170.112 -43.728 960 >/dev/null 2>&1
+    turn 60; sleep 3; shot lock-2-turned
+    adb shell input tap $(at 50 30); sleep 1; adb shell input tap $(at 30 45); sleep 5; focus tapped; shot lock-3-tapped
+    adb shell input swipe $(at 50 50) $(at 80 25) 300; sleep 3; shot lock-4-dragged
+    adb shell input tap $(at 7 9); sleep 4; shot lock-5-find-me
+    adb shell input tap $(at 94 10); sleep 2; shot lock-6-choose
+    tapon eq "NZ Topo · 2D" || adb shell input tap $(at 70 18); sleep 12; shot lock-7-topo
+    x=$(( W * 89 / 100 )); y=$(( H * 73 / 100 )); adb shell input swipe $x $y $x $y 1500; sleep 4; shot lock-8-paused
+    adb shell input tap $x $y; sleep 3
+    adb shell input swipe $(at 50 88) $(at 50 60) 600; sleep 4; focus swiped; shot lock-9-pin; pin; focus unlocked; shot lock-10-app
+    lockwake 10; adb shell input keyevent 4; sleep 4; focus back; shot lock-11-back
+    adb shell wm dismiss-keyguard; pin; shot lock-12-app-again
+  fi
+  adb shell locksettings clear --old 1234
+fi
 if want first; then
 # The compass: north up (it is already), straight down, tilted again.
 for s in down tilted; do tapon starts "Compass" && { sleep 4; shot "04-compass-$s"; }; done
