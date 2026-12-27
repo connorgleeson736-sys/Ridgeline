@@ -696,14 +696,14 @@ final class TileLoader {
     /// One NZ Topo tile for the recording's Lock Screen map (CardMapImage), as the map would show
     /// it or else from the other printed map; [local]: only what is on the phone. Blocking.
     func cardTile(_ z: Int, _ x: Int, _ y: Int, _ local: Bool) -> Data? {
-        let own = TopoLayers.layer(z, settings.topoSwitch, Double(UIScreen.main.scale))
+        let own = TopoLayers.layer(z, settings.topoSwitch, density)
         if !local {
             if offlineOnly { return nil }
-            guard let r = try? fetch(linz(own, TileId(z: z, x: x, y: y), "webp")), (200...299).contains(r.1) else { return nil }
+            guard let r = try? fetch(linz(own, TileId(z, x, y), "webp")), (200...299).contains(r.1) else { return nil }
             return r.0
         }
         for layer in [own, own == TopoLayers.TOPO50 ? TopoLayers.TOPO250 : TopoLayers.TOPO50] {
-            let url = linz(layer, TileId(z: z, x: x, y: y), "webp")
+            let url = linz(layer, TileId(z, x, y), "webp")
             if let stored = offline.read(url.absoluteString) { return stored }
             if let kept = session.configuration.urlCache?.cachedResponse(for: EsriImagery.request(url)), (kept.response as? HTTPURLResponse).map({ (200...299).contains($0.statusCode) }) == true { return kept.data }
         }
