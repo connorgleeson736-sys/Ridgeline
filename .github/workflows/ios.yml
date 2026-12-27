@@ -224,6 +224,8 @@ jobs:
       - name: Summary (errors and test results)
         if: always()
         run: |
+          # What became of the Lock Screen card's updates: the app's own notes and iOS's.
+          xcrun simctl spawn "${UI_DEVICE:-$DEVICE}" log show --last 10m --info --style compact --predicate 'eventMessage CONTAINS "Razorback card:" OR process == "RazorbackCard" OR (process IN {"chronod","liveactivitiesd","linkd","SpringBoard"} AND eventMessage CONTAINS "razorbackmaps" AND (eventMessage CONTAINS[c] "activit" OR eventMessage CONTAINS[c] "intent" OR eventMessage CONTAINS[c] "archive" OR eventMessage CONTAINS[c] "reload"))' 2>/dev/null | cut -c1-600 | tail -6000 > "$RUNNER_TEMP/shots/card.log" || true
           {
             echo "== errors"; grep -E "error:" "$RUNNER_TEMP/xcodebuild.log" | sed -E 's#^.*/native-wgpu/##' | sort -u | head -80
             echo "== warnings (Swift)"; grep -E "\.swift:[0-9]+:[0-9]+: warning:" "$RUNNER_TEMP/xcodebuild.log" | sed -E 's#^.*/native-wgpu/##' | sort -u | head -40

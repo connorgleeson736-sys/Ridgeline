@@ -13,6 +13,12 @@ final class LiveCard {
     private var shown: RecordingActivity.ContentState?, shownAt = Date.distantPast
     private var late: DispatchWorkItem?
     private var recorder: Recorder { Recorder.shared }
+    /// Notes for the UI tests' card.log.
+    private func note(_ words: String) {
+        #if DEBUG
+        NSLog("Razorback card: %@", words)
+        #endif
+    }
     /// The least time between two updates (pausing and stopping show at once).
     private static let every = 5.0
     /// iOS takes a card away after eight hours: opened after this long, the app puts up a new one.
@@ -64,7 +70,7 @@ final class LiveCard {
         let next = state()
         shownAt = Date()
         if next == shown { return }
-        shown = next
+        shown = next; note("update: \(next.distance) paused \(next.paused) \(next.map ?? "")")
         Task { await a.update(ActivityContent(state: next, staleDate: nil)) }
     }
     /// The card's map asked for, where it is to show; a new one shows at once.
@@ -96,23 +102,26 @@ final class LiveCard {
     }
     /// The card's Pause: done, and shown, before iOS may put the app back to sleep.
     func pauseFromCard() async {
-        recorder.restore(); recorder.pause()
+        note("pause"); recorder.restore(); recorder.pause()
         if recorder.state == .PAUSED { await show() }
     }
-    func swapFromCard() async { recorder.restore(); recorder.showsMap.toggle(); await redraw() }
-    func zoomFromCard() async { recorder.restore(); recorder.mapStep += 1; await redraw() }
+    func swapFromCard() async { note("swap"); recorder.restore(); recorder.showsMap.toggle(); await redraw() }
+    func zoomFromCard() async { note("zoom"); recorder.restore(); recorder.mapStep += 1; await redraw() }
     /// The map as now chosen, drawn before the card changes.
     private func redraw() async {
         if recorder.showsPosition && recorder.showsMap {
             await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in CardMapImage.shared.ask(recorder.mapStep) { _ in c.resume() } }
         }
+        note("drawn \(CardMapImage.shared.file ?? "none")")
         if recorder.state != .IDLE { await show() }
     }
     private func show() async {
         guard let a = activity ?? Activity<RecordingActivity>.activities.first else { return }
         let next = state()
         shown = next; shownAt = Date()
+        note("tap shown: \(next.span ?? "") paused \(next.paused) \(next.map ?? "") \(a.activityState)")
         await a.update(ActivityContent(state: next, staleDate: nil))
+        note("tap done: \(a.content.state.span ?? "") paused \(a.content.state.paused)")
     }
     /// A link from the card.
     static func opened(_ url: URL) -> Bool {

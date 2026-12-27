@@ -388,14 +388,14 @@ final class ScreenshotTests: XCTestCase {
         if pausing, #available(iOS 17.0, *) {
             let pause = home.descendants(matching: .any)["Pause recording"].firstMatch
             XCTAssertTrue(pause.waitForExistence(timeout: 5), "No Pause on the card"); if pause.exists { pause.tap() }
-            sleep(4); keepScreen(names[2] + "-paused")
+            sleep(4); keepScreen(names[2] + "-paused"); sleep(8); keepScreen(names[2] + "-paused-later")
         }
         // The map's own buttons: how far it shows, and the elevation in its place.
         if map, #available(iOS 17.0, *) {
             let zoom = home.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Map shows ")).firstMatch
             XCTAssertTrue(zoom.waitForExistence(timeout: 5), "No map on the card")
             for (says, shot) in [("Map shows 1 km", "-2km"), ("Map shows 2.5 km", "-route")] where zoom.exists {
-                XCTAssertTrue(zoom.label.hasPrefix(says), zoom.label); zoom.tap(); sleep(6); keepScreen(names[2] + shot)
+                XCTAssertTrue(zoom.label.hasPrefix(says), zoom.label); zoom.tap(); sleep(6); keepScreen(names[2] + shot); if zoom.label.hasPrefix(says) { sleep(10); keepScreen(names[2] + shot + "-later") }
             }
             for (label, shot) in [("Show the elevation", "-graph"), ("Show the map", "-map")] {
                 let b = home.descendants(matching: .any)[label].firstMatch
