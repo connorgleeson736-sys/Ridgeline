@@ -383,8 +383,16 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun markHuts(points:List<Coordinate>,values:List<NativeGeo.ProfilePoint>)=files.execute{
         val search=placeSearch?:PlaceSearch.get(activity.assets)?.also{placeSearch=it}
         val huts=search?.let{s->RouteHuts.along(values,s::within)}.orEmpty()
-        main.post{if(!closed&&profilePoints==points)chart.markers=huts}
+        main.post{if(!closed&&profilePoints==points){chart.markers=huts;onGuide()}}
     }
+    /** The open route, to be followed while recording; its heights and huts once they are in ([onGuide]). */
+    internal fun guide():RouteGuide?{
+        val st=controller.state;if(st.points.size<2)return null
+        val measured=profilePoints==st.points&&profileValues.size>=2
+        return RouteGuide(st.id?:"",st.name.trim().ifBlank{"Untitled route"},if(measured)profileValues else RouteGuide.flat(st.points),if(measured)chart.markers else emptyList())
+    }
+    /** The open route's heights and huts have come. */
+    internal var onGuide:()->Unit={}
     private fun focusBounds()=RouteProfile.focusBounds(terrain.cameraPose,(terrain.width/terrain.pixelScale).roundToInt(),(terrain.height/terrain.pixelScale).roundToInt())
     private fun requestProfile(points:List<Coordinate>,detail:Boolean,previewFirst:Boolean){
         val focus=if(detail)focusBounds()else null

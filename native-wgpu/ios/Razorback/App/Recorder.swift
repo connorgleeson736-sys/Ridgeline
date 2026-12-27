@@ -21,6 +21,8 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
     private(set) var speed = 0.0
     private(set) var accuracy: Double?
     private(set) var altitude: Double?
+    /// The route being followed: the one open when Record was pressed, if any.
+    private(set) var guide: RouteGuide?
     /// The next fix is the first after a pause.
     private var gap = false
     private var lastFixAt = 0.0
@@ -35,6 +37,18 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("recording.csv")
+    }
+    private var guideFile: URL { file.deletingLastPathComponent().appendingPathComponent("recording-route.txt") }
+    /// Follows [next] (its heights and huts may come after the start: then again, from the first fix).
+    func follow(_ next: RouteGuide) {
+        if state == .IDLE { return }
+        for f in fixes { next.move(f.point) }
+        guide = next; try? Data(next.encode().utf8).write(to: guideFile, options: .atomic); changed()
+    }
+    /// Whether the Lock Screen may show the grid reference (Map layers > Advanced).
+    var showsPosition: Bool {
+        get { prefs.object(forKey: "position") as? Bool ?? true }
+        set { prefs.set(newValue, forKey: "position"); changed() }
     }
     static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
@@ -62,6 +76,7 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
         pausedTotal = (prefs.object(forKey: "pausedTotal") as? NSNumber)?.int64Value ?? 0
         pausedAt = (prefs.object(forKey: "pausedAt") as? NSNumber)?.int64Value ?? 0
         fixes = []; distance = 0; climb = Climb()
+        guide = (try? String(contentsOf: guideFile, encoding: .utf8)).flatMap(RouteGuide.decode)
         if let text = try? String(contentsOf: file, encoding: .utf8) {
             for line in text.split(separator: "\n") { if let f = TrackFix.parse(String(line)) { add(f, live: false) } }
         }
@@ -87,11 +102,13 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
         startPending = false; onPermission(ok)
     }
     var reducedAccuracy: Bool { manager.accuracyAuthorization == .reducedAccuracy }
-    func start() {
+    func start(_ route: RouteGuide? = nil) {
         if state != .IDLE { return }
+        guide = nil; try? FileManager.default.removeItem(at: guideFile)
         fixes = []; distance = 0; climb = Climb(); speed = 0; accuracy = nil; altitude = nil
         started = Recorder.now(); pausedTotal = 0; pausedAt = 0; gap = false; state = .RECORDING
         try? Data().write(to: file); save(); startUpdates(); changed()
+        if let r = route { follow(r) }
     }
     func pause() { if state != .RECORDING { return }; state = .PAUSED; pausedAt = Recorder.now(); speed = 0; save(); stopUpdates(); changed() }
     func resume() { if state != .PAUSED { return }; pausedTotal += Recorder.now() - pausedAt; state = .RECORDING; climb.rest(); gap = true; save(); startUpdates(); changed() }
@@ -106,8 +123,8 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
     }
     /// Ends the recording and clears its file.
     func discard() {
-        state = .IDLE; fixes = []; distance = 0; climb = Climb(); speed = 0
-        try? FileManager.default.removeItem(at: file); save(); stopUpdates(); changed()
+        state = .IDLE; fixes = []; distance = 0; climb = Climb(); speed = 0; guide = nil
+        try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: guideFile); save(); stopUpdates(); changed()
     }
     private func startUpdates() {
         guard authorised() == true else { return }
@@ -153,7 +170,7 @@ final class Recorder: NSObject, CLLocationManagerDelegate {
             climb.rest()
         } else if fix.gap { climb.rest() }
         else if let last = fixes.last { distance += FieldGeo.meters(last.point, fix.point) }
-        fixes.append(fix)
+        fixes.append(fix); guide?.move(fix.point)
         if let h = fix.altitude { climb.add(h) }
         if !live { altitude = fix.altitude }
     }

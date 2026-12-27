@@ -324,6 +324,7 @@ final class ScreenshotTests: XCTestCase {
         for name in ["Show my location", "Centre on my location"] where element(app, "BEGINSWITH", name).exists { element(app, "BEGINSWITH", name).tap(); sleep(5) }
         for i in 0..<24 { stand(i); sleep(i % 8 < 4 ? 2 : 4) }
         keep("60-recording-bar", app)
+        lockScreenCard(app)
         let bar = discard.frame, full = app.frame
         func place(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: full.width * x, dy: y)) }
         // From the bar's figures, 80 pt above its buttons, up.
@@ -353,6 +354,17 @@ final class ScreenshotTests: XCTestCase {
         chart.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.05, thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))); sleep(1)
         keep("67d-saved-speed-section", app)
         paintMaps(app)
+    }
+    /// The recording's card with the app put away: in the Dynamic Island, then on the cover
+    /// sheet (pulled down from the top, it is the Lock Screen's), and back in the app.
+    private func lockScreenCard(_ app: XCUIApplication) {
+        guard #available(iOS 16.2, *) else { return }
+        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        func keepScreen(_ name: String) { let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot) }
+        XCUIDevice.shared.press(.home); sleep(3); keepScreen("60a-card-island")
+        home.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.002)).press(forDuration: 0.1, thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.8))); sleep(3)
+        keepScreen("60b-card-lock-screen")
+        app.activate(); sleep(3)
     }
     /// The Paint tab's maps: painted, the Maps list, NZ Topo alone (the map switches to it), then
     /// along the saved recording for Line | Brush; closed, the map is as it was.

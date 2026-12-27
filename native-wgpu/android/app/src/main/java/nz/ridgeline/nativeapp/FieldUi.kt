@@ -229,6 +229,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         terrain.onLongPress={x,y->terrain.pick(x,y){hit->if(hit!=null)longPress(Coordinate(hit[0],hit[1]))}}
         planner.interceptTap={x,y->tapped(x,y)}
         waypoints.onChange={rebuildPins();onWaypoints()}
+        planner.onGuide={guideReady()}
         Recorder.inFront=true
         Recorder.listen(recorderChanged)
         Recorder.restore(activity)
@@ -605,7 +606,17 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         }
         begin()
     }
-    private fun begin(){Recorder.start(activity);if(RecordingService.saving(activity))saverTold=Recorder.started;showRecording();Popups.toast(activity,"Recording started")}
+    /** The route that is open is followed: the lock screen says what is left of it. */
+    private fun begin(){val route=planner.guide();Recorder.start(activity,route);if(RecordingService.saving(activity))saverTold=Recorder.started;showRecording()
+        Popups.toast(activity,if(route!=null)"Recording started, following ${route.name}" else "Recording started")}
+    /** Its heights or huts came after the start. */
+    private fun guideReady(){
+        val had=Recorder.guide?:return;val next=planner.guide()?:return
+        // The same line, as first read (a closer look at part of it changes nothing here).
+        if(had.id!=next.id||had.huts.isNotEmpty()||had.line.any{it.height!=null}&&next.huts.isEmpty()||next.line.none{it.height!=null})return
+        val a=had.line;val b=next.line
+        if(a.first().point==b.first().point&&FieldGeo.meters(a.last().point,b.last().point)<1&&kotlin.math.abs(had.length-next.length)<had.length*.02+5)Recorder.follow(activity,next)
+    }
     fun permission(request:Int){if(request==PERMISSIONS&&pendingStart)startRecording()}
     fun permissionDenied(request:Int){if(request==PERMISSIONS){pendingStart=false;Popups.toast(activity,"Recording needs location permission.",true)}}
     // The bar is rebuilt (content.tag cleared): after the waypoint editor its views are not the recording's.

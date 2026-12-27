@@ -17,8 +17,15 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         let tap = UITapGestureRecognizer(target: keyboardCloser, action: #selector(KeyboardCloser.tapped(_:)))
         tap.cancelsTouchesInView = false; tap.delegate = keyboardCloser
         window.addGestureRecognizer(tap)
+        // The recording's card on the Lock Screen.
+        if #available(iOS 16.2, *) { LiveCard.shared.begin() }
         NSLog("Razorback: window shown")
         return true
+    }
+    /// The Lock Screen card's links (open, pause, resume).
+    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        if #available(iOS 16.2, *) { return LiveCard.opened(url) }
+        return false
     }
 }
 

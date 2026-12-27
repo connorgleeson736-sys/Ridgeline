@@ -40,6 +40,8 @@ internal object Recorder {
     /** The next fix is the first after a pause. */
     private var gap=false
     private var lastFixAt=0L
+    /** The route being followed: the one open when Record was pressed, if any. */
+    var guide:RouteGuide?=null;private set
     /** The app is in front (its own popup warns of Battery Saver, not the notification). */
     var inFront=false
     private val listeners=ArrayList<()->Unit>()
@@ -53,6 +55,16 @@ internal object Recorder {
     fun elapsed(now:Long=System.currentTimeMillis())=if(state==State.IDLE)0L else (if(state==State.PAUSED)pausedAt else now)-started-pausedTotal
 
     private fun file(c:Context)=java.io.File(c.filesDir,"recording.csv")
+    private fun guideFile(c:Context)=java.io.File(c.filesDir,"recording-route.txt")
+    /** Follows [next] (its heights and huts may come after the start: then again, from the first fix). */
+    fun follow(c:Context,next:RouteGuide){
+        if(state==State.IDLE)return
+        for(f in fixes)next.move(f.point)
+        guide=next;runCatching{guideFile(c).writeText(next.encode())};changed()
+    }
+    /** Whether the lock screen may show the grid reference (Map layers > Advanced). */
+    fun showsPosition(c:Context)=prefs(c).getBoolean("position",true)
+    fun showsPosition(c:Context,on:Boolean){prefs(c).edit().putBoolean("position",on).apply();changed()}
     private fun prefs(c:Context)=c.getSharedPreferences("recording",0)
     /** A recording the app was closed in the middle of: read back (still paused or recording). */
     fun restore(c:Context){
@@ -60,16 +72,19 @@ internal object Recorder {
         val p=prefs(c);val s=p.getString("state","IDLE");if(s=="IDLE")return
         started=p.getLong("started",0);pausedTotal=p.getLong("pausedTotal",0);pausedAt=p.getLong("pausedAt",0)
         fixes.clear();distance=0.0;climb=Climb()
+        guide=runCatching{guideFile(c).takeIf{it.exists()}?.readText()?.let(RouteGuide::decode)}.getOrNull()
         runCatching{file(c).forEachLine{line->TrackFix.parse(line)?.let{add(it,false)}}}
         state=if(s=="PAUSED")State.PAUSED else State.RECORDING
         changed()
     }
     private fun save(c:Context){prefs(c).edit().putString("state",state.name).putLong("started",started).putLong("pausedTotal",pausedTotal).putLong("pausedAt",pausedAt).apply()}
-    fun start(c:Context){
+    fun start(c:Context,route:RouteGuide?=null){
         if(state!=State.IDLE)return
+        guide=null;runCatching{guideFile(c).delete()}
         fixes.clear();distance=0.0;climb=Climb();speed=0.0;accuracy=null;altitude=null
         started=System.currentTimeMillis();pausedTotal=0;pausedAt=0;gap=false;state=State.RECORDING
         runCatching{file(c).writeText("")};save(c);changed()
+        if(route!=null)follow(c,route)
         RecordingService.start(c)
     }
     fun pause(c:Context){if(state!=State.RECORDING)return;state=State.PAUSED;pausedAt=System.currentTimeMillis();speed=0.0;save(c);changed();RecordingService.refresh(c)}
@@ -88,8 +103,8 @@ internal object Recorder {
      * itself when it hears (never stopService: a start still on its way would then find it
      * gone before startForeground, and Android closes the app for that). */
     fun discard(c:Context){
-        state=State.IDLE;fixes.clear();distance=0.0;climb=Climb();speed=0.0
-        runCatching{file(c).delete()};save(c);changed()
+        state=State.IDLE;fixes.clear();distance=0.0;climb=Climb();speed=0.0;guide=null
+        runCatching{file(c).delete();guideFile(c).delete()};save(c);changed()
     }
     /** A fix from the service; poor ones (over 50 m) and jitter under the accuracy are left out. */
     fun location(c:Context,l:Location){
@@ -118,7 +133,7 @@ internal object Recorder {
             climb.rest()
         }else if(fix.gap)climb.rest()
         else if(last!=null)distance+=FieldGeo.meters(last.point,fix.point)
-        fixes.add(fix)
+        fixes.add(fix);guide?.move(fix.point)
         val h=fix.altitude
         if(h!=null)climb.add(h)
         if(!live)altitude=h
@@ -128,10 +143,14 @@ internal object Recorder {
 }
 
 /** Keeps GPS on while recording with the screen off or another app in front: a foreground
- * service with its notification (time and distance, Pause/Resume). */
+ * service with its notification: on the lock screen, how far there is to go, the elevation
+ * and the walk's figures (RecordingCard), with Pause/Resume. */
 class RecordingService:Service(),LocationListener{
     companion object{
-        private const val CHANNEL="recording";private const val ID=4301
+        /** Silent, but shown in full on the lock screen (the first one, "recording", was of low
+         * importance, which many phones leave off it; an app cannot raise it afterwards). */
+        private const val CHANNEL="recording-card";private const val OLD_CHANNEL="recording";private const val KEY=RecordingNotice.KEY
+        private const val ID=4301
         private const val PAUSE="nz.ridgeline.nativeapp.PAUSE";private const val RESUME="nz.ridgeline.nativeapp.RESUME"
         internal fun start(c:Context){runCatching{c.startForegroundService(Intent(c,RecordingService::class.java))}}
         internal fun refresh(c:Context){if(running)start(c)}
@@ -156,9 +175,12 @@ class RecordingService:Service(),LocationListener{
     private var listening=false
     private val tick=object:Runnable{override fun run(){notifyNow();main.postDelayed(this,15_000)}}
     private val update:()->Unit={notifyNow()}
+    /** The screen has come on: the card as it is now. */
+    private val woken=object:android.content.BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){shownAt=0L;notifyNow()}}
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onCreate(){super.onCreate();running=true;Recorder.restore(this);Recorder.listen(update)
-        registerReceiver(saver,android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))}
+        registerReceiver(saver,android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        registerReceiver(woken,android.content.IntentFilter(Intent.ACTION_SCREEN_ON))}
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
         when(intent?.action){PAUSE->Recorder.pause(this);RESUME->Recorder.resume(this)}
         // Every start must reach startForeground, even one that finds the recording already
@@ -182,29 +204,36 @@ class RecordingService:Service(),LocationListener{
     override fun onProviderEnabled(provider:String){}
     override fun onProviderDisabled(provider:String){}
     @Deprecated("Deprecated in Java") override fun onStatusChanged(provider:String?,status:Int,extras:android.os.Bundle?){}
-    private var lastText=""
-    private fun finish(){listen(false);main.removeCallbacks(tick);runCatching{stopForeground(STOP_FOREGROUND_REMOVE)};stopSelf()}
+    private var shownAt=0L;private var shownState=Recorder.State.IDLE;private var shownKey=""
+    private val late=Runnable{notifyNow()}
+    private fun finish(){listen(false);main.removeCallbacks(tick);main.removeCallbacks(late);runCatching{stopForeground(STOP_FOREGROUND_REMOVE)};stopSelf()}
     private fun notifyNow(){
         if(Recorder.state==Recorder.State.IDLE){finish();return}
         listen(Recorder.state==Recorder.State.RECORDING)
-        val n=notification();val text=n.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
-        if(text!=lastText){lastText=text;runCatching{getSystemService(NotificationManager::class.java)?.notify(ID,n)}}
+        // Every few seconds at most, and once a minute with the screen off (nothing to see).
+        val now=android.os.SystemClock.elapsedRealtime()
+        val every=if(getSystemService(android.os.PowerManager::class.java)?.isInteractive!=false)5_000L else 60_000L
+        if(shownState==Recorder.state&&now-shownAt<every){main.removeCallbacks(late);main.postDelayed(late,every-(now-shownAt));return}
+        main.removeCallbacks(late);shownAt=now
+        val n=notification();val key="${shownState}|${n.extras.getCharSequence(KEY)}"
+        if(key!=shownKey){shownKey=key;runCatching{getSystemService(NotificationManager::class.java)?.notify(ID,n)}}
+    }
+    private fun channel(){
+        val manager=getSystemService(NotificationManager::class.java)?:return
+        if(manager.getNotificationChannel(CHANNEL)!=null)return
+        // Turned off by its owner before: it stays off.
+        val off=manager.getNotificationChannel(OLD_CHANNEL)?.importance==NotificationManager.IMPORTANCE_NONE
+        manager.createNotificationChannel(NotificationChannel(CHANNEL,"Track recording",if(off)NotificationManager.IMPORTANCE_NONE else NotificationManager.IMPORTANCE_DEFAULT).apply{
+            description="Your walk on the lock screen while a GPS track is recording";setSound(null,null);enableVibration(false);setShowBadge(false);lockscreenVisibility=Notification.VISIBILITY_PUBLIC})
+        manager.deleteNotificationChannel(OLD_CHANNEL)
     }
     private fun notification():Notification{
-        val manager=getSystemService(NotificationManager::class.java)
-        if(manager?.getNotificationChannel(CHANNEL)==null)manager?.createNotificationChannel(NotificationChannel(CHANNEL,"Track recording",NotificationManager.IMPORTANCE_LOW).apply{description="Shown while a GPS track is recording"})
+        channel();shownState=Recorder.state
         val open=PendingIntent.getActivity(this,0,(packageManager.getLaunchIntentForPackage(packageName)?:Intent(this,MainActivity::class.java)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),PendingIntent.FLAG_IMMUTABLE)
         val paused=Recorder.state==Recorder.State.PAUSED
         val toggle=PendingIntent.getService(this,1,Intent(this,RecordingService::class.java).setAction(if(paused)RESUME else PAUSE),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val minutes=Recorder.elapsed()/60_000
-        val time=if(minutes>=60)"${minutes/60} h ${minutes%60} min" else "$minutes min"
-        return Notification.Builder(this,CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle(if(paused)"Recording paused" else "Recording track")
-            .setContentText("$time · ${FieldGeo.distance(Recorder.distance)} · ${FieldGeo.height(Recorder.ascent)} up")
-            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).setCategory(Notification.CATEGORY_SERVICE)
-            .addAction(Notification.Action.Builder(null,if(paused)"Resume" else "Pause",toggle).build())
-            .build()
+        val card=RecordingCard.of(paused,Recorder.fixes,Recorder.guide,Recorder.showsPosition(this))
+        return RecordingNotice.build(this,CHANNEL,card,paused,Recorder.elapsed(),Recorder.distance,Recorder.ascent,Recorder.altitude,open,toggle)
     }
-    override fun onDestroy(){running=false;runCatching{unregisterReceiver(saver)};getSystemService(NotificationManager::class.java)?.cancel(WARNING_ID);main.removeCallbacks(tick);Recorder.unlisten(update);listen(false);super.onDestroy()}
+    override fun onDestroy(){running=false;runCatching{unregisterReceiver(saver)};runCatching{unregisterReceiver(woken)};main.removeCallbacks(late);getSystemService(NotificationManager::class.java)?.cancel(WARNING_ID);main.removeCallbacks(tick);Recorder.unlisten(update);listen(false);super.onDestroy()}
 }

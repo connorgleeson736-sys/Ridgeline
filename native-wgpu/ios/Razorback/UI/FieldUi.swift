@@ -122,6 +122,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
             guard let self = self else { return }
             if ok { self.begin() } else { Toast.show(self.terrain, "Recording needs location. Allow it for Razorback Maps in Settings.") }
         }
+        planner.onGuide = { [weak self] in self?.guideReady() }
         recorder.restore()
         showWaypoints = loader.mapSettings.state.waypoints
         recordingChanged()
@@ -639,7 +640,19 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     }
     private func begin() {
         if recorder.reducedAccuracy { Toast.show(terrain, "Precise location is off: the track will be rough. Turn on Precise Location for Razorback Maps in Settings.") }
-        recorder.start(); showRecording(); Toast.show(terrain, "Recording started", long: false)
+        // The route that is open is followed: the Lock Screen says what is left of it.
+        let route = planner.guide()
+        recorder.start(route); showRecording()
+        Toast.show(terrain, route.map { "Recording started, following \($0.name)" } ?? "Recording started", long: false)
+    }
+    /// Its heights or huts came after the start.
+    private func guideReady() {
+        guard let had = recorder.guide, let next = planner.guide(), let a = had.line.first?.point, let b = next.line.first?.point,
+              let y = had.line.last?.point, let z = next.line.last?.point else { return }
+        let measured = had.line.contains { $0.height != nil }
+        // The same line, as first read (a closer look at part of it changes nothing here).
+        if had.id != next.id || !had.huts.isEmpty || (measured && next.huts.isEmpty) || !next.line.contains(where: { $0.height != nil }) { return }
+        if a == b && FieldGeo.meters(y, z) < 1 && abs(had.length - next.length) < had.length * 0.02 + 5 { recorder.follow(next) }
     }
     // Rebuilt: after the waypoint editor the bar's views are not the recording's.
     private func showRecording() { returnToRecording = false; open(.record); dropped = nil; rebuildPins(); recordViews = nil; recordPaused = nil; fillRecording() }

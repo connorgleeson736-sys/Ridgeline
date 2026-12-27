@@ -351,13 +351,26 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     }
     /// Huts on the route (at its ends, or passed on the way): marked on the profile.
     private func markHuts(_ points: [Coordinate], _ values: [NativeGeo.ProfilePoint]) {
+        if profiled?.points != points { profiled = (points, values, []) } else { profiled?.values = values }
         files.async { [weak self] in
             guard let self = self else { return }
             let search = self.placeSearch ?? PlaceSearch.get(self.loader.assets)
             let huts = search.map { s in RouteHuts.along(values, { s.within($0) }) } ?? []
-            DispatchQueue.main.async { if !self.closed && self.profilePoints == points { self.placeSearch = search; self.chart.markers = huts } }
+            DispatchQueue.main.async { if !self.closed && self.profilePoints == points { self.placeSearch = search; self.chart.markers = huts; self.profiled = (points, values, huts); self.onGuide() } }
         }
     }
+    /// The open route's line with its heights and huts, as they come in.
+    private var profiled: (points: [Coordinate], values: [NativeGeo.ProfilePoint], huts: [(Double, String)])?
+    /// The open route, to be followed while recording; its heights and huts once they are in ([onGuide]).
+    func guide() -> RouteGuide? {
+        let st = controller.state
+        if st.points.count < 2 { return nil }
+        let name = st.name.ktrim.ifEmpty("Untitled route")
+        if let p = profiled, p.points == st.points, p.values.count >= 2 { return RouteGuide(st.id ?? "", name, p.values, p.huts) }
+        return RouteGuide(st.id ?? "", name, RouteGuide.flat(st.points), [])
+    }
+    /// The open route's heights and huts have come.
+    var onGuide: () -> Void = {}
     private func focusBounds() -> RouteProfile.Bounds? {
         RouteProfile.focusBounds(terrain.pose, Int(terrain.bounds.width.rounded()), Int(terrain.bounds.height.rounded()))
     }
