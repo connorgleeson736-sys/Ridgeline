@@ -357,15 +357,15 @@ final class ScreenshotTests: XCTestCase {
         app.buttons["Speed"].firstMatch.tap(); sleep(1)
         chart.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.05, thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))); sleep(1)
         keep("67d-saved-speed-section", app)
-        paintMaps(app)
         // Recording again with that walk open: the card says what is left of it.
         stand(2)
         app.buttons["Razorback Maps — open planner"].tap(); sleep(2); openCreate(app)
-        XCTAssertTrue(record.waitForExistence(timeout: 5)); if !record.exists { return }
-        record.tap(); sleep(1); keep("76-following", app)
+        XCTAssertTrue(record.waitForExistence(timeout: 5)); record.tap()
+        XCTAssertTrue(element(app, "BEGINSWITH", "Recording started, following").waitForExistence(timeout: 4), "The open route is not followed"); keep("76-following", app)
         for i in 2..<12 { stand(i); sleep(2) }
         lockScreenCard(app, ["76a-following-island", "76c-following-island-open", "76b-following-lock-screen"])
         app.buttons["Discard recording"].tap(); sleep(1); app.buttons["Discard"].firstMatch.tap(); sleep(2)
+        paintMaps(app)
     }
     /// The recording's card with the app put away: in the Dynamic Island, then on the cover
     /// sheet (pulled down from the top, it is the Lock Screen's), and back in the app.

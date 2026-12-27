@@ -28,10 +28,11 @@ struct RecordingCardWidget: Widget {
                 DynamicIslandExpandedRegion(.trailing) { PauseButton(state: context.state).padding(.trailing, 4) }
                 DynamicIslandExpandedRegion(.center) { Heading(state: context.state) }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 4) {
-                        if !context.state.graph.isEmpty { Elevation(state: context.state).frame(height: 38) }
-                        Figures(state: context.state)
-                    }.padding(.horizontal, 4)
+                    // The opened island is at most 160 pt high, with round corners.
+                    VStack(spacing: 1) {
+                        if !context.state.graph.isEmpty { Elevation(state: context.state).frame(height: 24) }
+                        Figures(state: context.state, small: true)
+                    }.padding(.horizontal, 10)
                 }
             } compactLeading: { Kea(size: 22, corner: 6)
             } compactTrailing: {
@@ -77,6 +78,7 @@ private struct PauseButton: View {
 
 private struct Figures: View {
     let state: RecordingActivity.ContentState
+    var small = false
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             figure("Time") {
@@ -90,8 +92,8 @@ private struct Figures: View {
     }
     private func figure<V: View>(_ label: String, @ViewBuilder _ value: () -> V) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(label).font(.system(size: 11.5)).opacity(0.7)
-            value().font(.system(size: 15, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75).multilineTextAlignment(.leading)
+            Text(label).font(.system(size: small ? 10.5 : 11.5)).opacity(0.7)
+            value().font(.system(size: small ? 13.5 : 15, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75).multilineTextAlignment(.leading)
         }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
 }
