@@ -41,14 +41,19 @@ let previous = {};
 try { const r = await fetch(objectUrl('_deploy-manifest.json'), { headers: auth }); if (r.ok) previous = await r.json(); } catch { previous = {}; }
 const manifest = Object.fromEntries(files.map((key) => [key, createHash('sha256').update(readFileSync(join(dist, key))).digest('hex')]));
 const changed = files.filter((key) => previous[key] !== manifest[key]);
-let next = 0;
-await Promise.all(Array.from({ length: 4 }, async () => {
-  while (next < changed.length) {
-    const key = changed[next++];
-    const type = TYPES[extname(key)] || 'application/octet-stream';
-    await call('PUT', objectUrl(key), readFileSync(join(dist, key)), { 'Content-Type': type });
-  }
-}));
+// Pages last: they name the new scripts, styles and data, so a page put up before those
+// would open half loaded until the rest arrived.
+const page = (key) => key.endsWith('.html');
+for (const batch of [changed.filter((k) => !page(k)), changed.filter(page)]) {
+  let next = 0;
+  await Promise.all(Array.from({ length: 16 }, async () => {
+    while (next < batch.length) {
+      const key = batch[next++];
+      const type = TYPES[extname(key)] || 'application/octet-stream';
+      await call('PUT', objectUrl(key), readFileSync(join(dist, key)), { 'Content-Type': type });
+    }
+  }));
+}
 await call('PUT', objectUrl('_deploy-manifest.json'), JSON.stringify(manifest), { 'Content-Type': 'application/json' });
 
 const source = readFileSync(join(here, 'worker/site.js'), 'utf8')

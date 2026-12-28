@@ -2,6 +2,7 @@
 // through safaridriver on :4444. node tools/iphone-check.mjs <out-dir>
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
+const site = process.env.SITE || 'https://razorbackmaps.co.nz';
 const out = process.argv[2], D = 'http://localhost:4444', id = process.env.ID;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function call(method, path, body) {
@@ -17,10 +18,10 @@ for(const r of performance.getEntriesByType('resource')){const m=/(aerial|topo[^
 return {ua:navigator.userAgent,dpr:devicePixelRatio,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],canvas:c&&[c.width,c.height],css:c&&[c.clientWidth,c.clientHeight],ratio:c&&c.width/c.clientWidth,loading:document.body.classList.contains('loading'),memory:navigator.deviceMemory,tiles:z,offscreen:typeof OffscreenCanvas}`;
 const report = {};
 const VIEWS = { aerial: '#15.6/-44.7245/168.1735/0/0', tilted: '#14.2/-44.7245/168.1735/20/60', topo: '#14.6/-44.7245/168.1735/0/0' };
-await call('POST', `${S}/url`, { url: 'https://razorbackmaps.co.nz/' }); await wait(6000);
+await call('POST', `${S}/url`, { url: `${site}/` }); await wait(6000);
 for (const [name, hash] of Object.entries(VIEWS)) {
   await run(`const k='bushline.settings';const v=JSON.parse(localStorage.getItem(k)||'{}');v.base=${JSON.stringify(name === 'topo' ? 'topo' : 'aerial')};localStorage.setItem(k,JSON.stringify(v))`);
-  await call('POST', `${S}/url`, { url: `https://razorbackmaps.co.nz/?v=${name}${hash}` });
+  await call('POST', `${S}/url`, { url: `${site}/?v=${name}${hash}` });
   for (const at of [5, 25]) {
     await wait(at === 5 ? 5000 : 20000);
     report[`${name} ${at}s`] = await run(STATE);

@@ -3,6 +3,8 @@ name: Website on iPhone
 # tiles it asks for, and pictures of it. Reads only.
 on:
   workflow_dispatch:
+    inputs:
+      site: {description: 'The site to open', default: 'https://razorbackmaps.co.nz'}
   push:
     branches: [claude/youthful-hypatia-lrzouw]
     paths: [.github/workflows/site-iphone.yml, website/tools/iphone-check.mjs]
@@ -11,6 +13,7 @@ jobs:
   safari:
     runs-on: macos-15
     timeout-minutes: 25
+    env: {SITE: "${{ inputs.site || 'https://razorbackmaps.co.nz' }}"}
     steps:
       - uses: actions/checkout@v4
         with: {sparse-checkout: website/tools, fetch-depth: 1}
@@ -22,7 +25,7 @@ jobs:
           xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b | tail -1
           open -a Simulator --args -CurrentDeviceUDID "$ID"; sleep 45
           # Pictures without the driver, whatever it does after.
-          mkdir -p out; xcrun simctl openurl "$ID" "https://razorbackmaps.co.nz/?v=plain#14.2/-44.7245/168.1735/20/60"
+          mkdir -p out; xcrun simctl openurl "$ID" "$SITE/?v=plain#14.2/-44.7245/168.1735/20/60"
           sleep 60; xcrun simctl io "$ID" screenshot out/plain-60.png
       - name: The website in its Safari
         run: |
