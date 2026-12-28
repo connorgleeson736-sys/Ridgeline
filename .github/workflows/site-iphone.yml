@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       site: {description: 'The site to open', default: 'https://razorbackmaps.co.nz'}
+      others: {description: 'More sites to picture beside the live one', default: ''}
   push:
     branches: [claude/youthful-hypatia-lrzouw]
     paths: [.github/workflows/site-iphone.yml, website/tools/iphone-check.mjs]
@@ -13,7 +14,7 @@ jobs:
   safari:
     runs-on: macos-15
     timeout-minutes: 25
-    env: {SITE: "${{ inputs.site || 'https://razorbackmaps.co.nz' }}"}
+    env: {OTHER_SITES: "${{ inputs.others }}", SITE: "${{ inputs.site || 'https://razorbackmaps.co.nz' }}"}
     steps:
       - uses: actions/checkout@v4
         with: {sparse-checkout: website/tools, fetch-depth: 1}
@@ -24,9 +25,14 @@ jobs:
           echo "runtime $RT"; echo "ID=$ID" >> "$GITHUB_ENV"
           xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b | tail -1
           open -a Simulator --args -CurrentDeviceUDID "$ID"; sleep 45
-          # Pictures without the driver, whatever it does after.
-          mkdir -p out; xcrun simctl openurl "$ID" "$SITE/?v=plain#14.2/-44.7245/168.1735/20/60"
-          sleep 60; xcrun simctl io "$ID" screenshot out/plain-60.png
+          # Pictures without the driver, whatever it does after: each site and view a minute, and
+          # Safari's own reports of any page that crashed.
+          mkdir -p out/crashes; shoot() { xcrun simctl openurl "$ID" "$2"; sleep 25; xcrun simctl io "$ID" screenshot "out/$1-25.png"; sleep 30; xcrun simctl io "$ID" screenshot "out/$1-55.png"
+            ps -axo rss,comm | grep -i WebContent | sort -rn | head -3 | sed "s/^/$1 KB /"; ls ~/Library/Logs/DiagnosticReports | wc -l | sed "s/^/$1 crash reports so far: /"; xcrun simctl terminate "$ID" com.apple.mobilesafari; sleep 3; }
+          for u in https://razorbackmaps.co.nz ${OTHER_SITES}; do n=$(echo "$u" | sed 's#https://##;s#[./].*##')
+            shoot "$n-tilted" "$u/?v=plain#14.2/-44.7245/168.1735/20/60"; shoot "$n-flat" "$u/?v=flat#14.2/-44.7245/168.1735/0/0"; shoot "$n-start" "$u/"; done
+          cp ~/Library/Logs/DiagnosticReports/* out/crashes/ 2>/dev/null || true
+          xcrun simctl spawn "$ID" log show --last 9m --style compact --predicate 'eventMessage CONTAINS[c] "memory limit" OR eventMessage CONTAINS[c] "jetsam" OR eventMessage CONTAINS[c] "WebProcess" AND eventMessage CONTAINS[c] "crash"' 2>/dev/null | tail -60 > out/crashes/log.txt || true
       - name: The website in its Safari
         run: |
           sudo safaridriver --enable
