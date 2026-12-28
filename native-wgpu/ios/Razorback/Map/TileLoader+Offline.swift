@@ -341,13 +341,7 @@ extension TileLoader {
                     // Side by side, each on its own thread within the same pace (as the map's files).
                     let group = DispatchGroup()
                     for url in walks[start..<min(walks.count, start + TileLoader.WALK_BATCH)].flatMap(files) {
-                        group.enter()
-                        prefetchQueue.async {
-                            Thread.current.threadDictionary[TileLoader.REGION] = batch
-                            _ = try? get(url)
-                            Thread.current.threadDictionary[TileLoader.REGION] = nil
-                            group.leave()
-                        }
+                        aside(group) { _ = try? get(url) }
                     }
                     group.wait()
                 }
