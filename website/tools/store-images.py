@@ -9,8 +9,8 @@ The paywall is each phone's own screenshot and is not made here.
 """
 import os, sys
 from PIL import Image
-SHOTS = [('offline', '1-offline'), ('topo', '2-topo'), ('route-earnslaw', '3-waypoints-earnslaw'),
-         ('route-aspiring', '4-route-aspiring'), ('walk-gillespie', '5-walk-gillespie'), ('region', '6-region')]
+SHOTS = [('offline', '1-offline'), ('topo', '2-topo'), ('recording', '3-recording'), ('route-earnslaw', '4-waypoints-earnslaw'),
+         ('route-aspiring', '5-route-aspiring'), ('walk-gillespie', '6-walk-gillespie'), ('region', '7-region')]
 
 def main():
     ios, play, out = sys.argv[1:4]

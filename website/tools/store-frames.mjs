@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const at = (p) => fileURLToPath(new URL(`../../${p}`, import.meta.url));
 const uri = (f, t) => `data:${t};base64,${readFileSync(f).toString('base64')}`;
-const SHOTS = [['1-offline', 'Offline maps<br>you paint'], ['2-topo', 'Sharp NZ<br>Topo maps'], ['3-waypoints-earnslaw', 'Waypoints<br>on the way'],
-  ['4-route-aspiring', 'Plan your<br>own routes'], ['5-walk-gillespie', 'Every DOC<br>walk and hut'], ['6-region', 'Download or print<br>any area'], ['7-paywall', 'Everything in<br>one subscription']];
+const SHOTS = [['1-offline', 'Offline maps<br>you paint'], ['2-topo', 'Sharp NZ<br>Topo maps'], ['3-recording', 'Follow and<br>record tracks'], ['4-waypoints-earnslaw', 'Waypoints<br>on the way'],
+  ['5-route-aspiring', 'Plan your<br>own routes'], ['6-walk-gillespie', 'Every DOC<br>walk and hut'], ['7-region', 'Download or print<br>any area'], ['8-paywall', 'Everything in<br>one subscription']];
 // Sizes in CSS pixels: the page, the headline, the phone (its screen is the page's shape).
 const STORES = [
   { from: 'docs/store/google-play', to: 'docs/store/google-play/framed', w: 540, h: 1080, scale: 2, top: 44, font: 54, left: 62, y: 204, width: 398, height: 796, edge: 9, round: 46 },
@@ -25,7 +25,9 @@ const browser = await chromium.launch();
 for (const s of STORES) {
   mkdirSync(at(s.to), { recursive: true });
   const page = await browser.newPage({ viewport: { width: s.w, height: s.h }, deviceScaleFactor: s.scale });
+  // Named on the command line: only those.
   for (const [name, title] of SHOTS) {
+    if (process.argv.length > 2 && !process.argv.includes(name)) continue;
     await page.setContent(`<style>${css(s)}</style><h1>${title}</h1><div class="phone"><img src="${uri(at(`${s.from}/screenshot-${name}.jpg`), 'image/jpeg')}"></div>`, { waitUntil: 'load' });
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: at(`${s.to}/screenshot-${name}.jpg`), type: 'jpeg', quality: 94 });
