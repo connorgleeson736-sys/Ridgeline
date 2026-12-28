@@ -398,16 +398,20 @@ async function recordingPage(page, line, spec) {
     const way = `Following ${spec.name} · ${togo < 995 ? `${Math.round(togo / 10) * 10} m` : `${(togo / 1000).toFixed(1)} km`} · ${climb.toLocaleString('en-NZ')} m up to go`;
     const n = (v) => Math.round(v).toLocaleString('en-NZ'), t = spec.seconds, two = (v) => String(v).padStart(2, '0');
     const time = `${Math.floor(t / 3600)}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`, dist = length(part), last = samples.at(-1).h;
-    // The graph, drawn as PlannerUi's: axis labels, dashed lines, red over its pale fill.
-    const W = 398, H = 196, L = 40, T = 20, B = 30, lo0 = Math.min(...samples.map((s) => s.h)), hi0 = Math.max(...samples.map((s) => s.h));
+    // The graph, drawn as the apps' while following: the whole route in rust, the part walked in
+    // red, a blue dot where the walk is.
+    const all = (await worker.call({ type: 'profile', points: line, max: 700 })).filter((s) => Number.isFinite(s.h)), here = dist / length(line) * all.at(-1).d;
+    const near = all.reduce((a, s) => (Math.abs(s.d - here) < Math.abs(a.d - here) ? s : a));
+    const W = 398, H = 196, L = 40, T = 20, B = 30, lo0 = Math.min(...all.map((s) => s.h)), hi0 = Math.max(...all.map((s) => s.h));
     const step = [50, 100, 200, 250, 500, 1000].find((v) => (hi0 - lo0) / v <= 3.6), lo = Math.floor(lo0 / step) * step, hi = Math.ceil(hi0 / step) * step;
-    const x = (d) => L + ((W - L) * d) / samples.at(-1).d, y = (h) => T + (H - T - B) * (1 - (h - lo) / (hi - lo));
-    const path = samples.map((s, i) => `${i ? 'L' : 'M'}${x(s.d).toFixed(1)} ${y(s.h).toFixed(1)}`).join('');
+    const x = (d) => L + ((W - 8 - L) * d) / all.at(-1).d, y = (h) => T + (H - T - B) * (1 - (h - lo) / (hi - lo));
+    const E = W - 8, path = all.map((s, i) => `${i ? 'L' : 'M'}${x(s.d).toFixed(1)} ${y(s.h).toFixed(1)}`).join('');
     let axis = '';
     for (let h = lo; h <= hi; h += step) axis += `<path d="M${L} ${y(h)}H${W}" stroke="${h === lo ? '#b9bdc4' : '#d3d6db'}" ${h === lo ? '' : 'stroke-dasharray="4 4"'}/><text x="${L - 6}" y="${y(h) + 4}" text-anchor="end">${n(h)}</text>`;
-    const km = dist / 1000, ks = km > 12 ? 5 : km > 5 ? 2 : 1;
-    for (let k = 0; k <= km; k += ks) axis += `<text x="${x(k * 1000)}" y="${H - B + 14}" text-anchor="middle">${k}</text>`;
-    const graph = `<svg class="gr" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><text x="${L}" y="10">Elevation (m)</text>${axis}<path d="${path}L${W} ${H - B}L${L} ${H - B}Z" fill="#e03e2d" fill-opacity=".14"/><path d="${path}" fill="none" stroke="#e03e2d" stroke-width="2" stroke-linejoin="round"/><path d="M${L} ${T}V${H - B}" stroke="#b9bdc4"/><text x="${(L + W) / 2}" y="${H - 3}" text-anchor="middle">Distance (km)</text></svg>`;
+    const km = dist / 1000, whole = length(line) / 1000, ks = whole > 12 ? 5 : whole > 6 ? 2 : 1;
+    for (let k = 0; k <= whole; k += ks) axis += `<text x="${x(k * 1000)}" y="${H - B + 14}" text-anchor="middle">${k}</text>`;
+    const paint = (color, fill, w) => `<path d="${path}L${E} ${H - B}L${L} ${H - B}Z" fill="${color}" fill-opacity="${fill}" stroke="none"/><path d="${path}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linejoin="round"/>`;
+    const graph = `<svg class="gr" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs><clipPath id="walked"><rect x="${L}" y="0" width="${x(near.d) - L}" height="${H - B}"/></clipPath></defs><text x="${L}" y="10">Elevation (m)</text>${axis}${paint('rgb(186,99,53)', '.13', 2)}<g clip-path="url(#walked)">${paint('#e03e2d', '.19', 2.4)}</g><path d="M${L} ${T}V${H - B}" stroke="#b9bdc4"/><circle cx="${x(near.d)}" cy="${y(near.h)}" r="7" fill="#fff" stroke="none"/><circle cx="${x(near.d)}" cy="${y(near.h)}" r="5" fill="#277ad4" stroke="none"/><text x="${(L + E) / 2}" y="${H - 3}" text-anchor="middle">Distance (km)</text></svg>`;
     const stat = (a, b) => `<div><small>${a}</small><b>${b}</b></div>`;
     document.body.insertAdjacentHTML('beforeend', `<style>${css}
       .rc .hd{display:flex;align-items:center;font:500 14px Roboto;color:#e03e2d}.rc .hd i{width:9px;height:9px;border-radius:50%;background:#e03e2d;margin-right:7px}.rc .hd span{flex:1}.rc .hd em{font:400 12px Roboto;color:#62676f}
