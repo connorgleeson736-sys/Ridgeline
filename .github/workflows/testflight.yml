@@ -148,6 +148,13 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/export.log" | grep -vE "^\s*$" | tail -40
           grep -qE "\*\* EXPORT SUCCEEDED \*\*|Upload succeeded" "$RUNNER_TEMP/export.log"
           echo "::notice title=TestFlight::Razorback Maps $VERSION (${{ github.run_number }}) uploaded. It appears in App Store Connect > TestFlight once Apple has processed it (usually 5-30 minutes)."
+      - name: Why Apple refused to sign
+        if: failure()
+        run: |
+          find "${TMPDIR:-/tmp}" /var/folders -name '*.xcdistributionlogs' -maxdepth 6 2>/dev/null | sort -u | while read -r d; do
+            grep -rhaE 'resultString|userString|"(title|detail|code|status)"|HTTP/|status code|statusCode|NSLocalizedDescription|NSLocalizedRecoverySuggestion|Authentication failed|App Group|application-groups' "$d" \
+              | sed -E 's/eyJ[A-Za-z0-9._-]+/JWT/g; s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/EMAIL/g' | cut -c1-400 | awk '!seen[$0]++' | head -80
+          done
       - name: Remove the API key
         if: always()
         run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8
