@@ -325,6 +325,7 @@ final class ScreenshotTests: XCTestCase {
         for name in ["Show my location", "Centre on my location"] where element(app, "BEGINSWITH", name).exists { element(app, "BEGINSWITH", name).tap(); sleep(5) }
         for i in 0..<24 { stand(i); sleep(i % 8 < 4 ? 2 : 4) }
         keep("60-recording-bar", app)
+        XCTAssertTrue(element(app, "BEGINSWITH", "Following my location").exists, "Find me stopped following without the map being moved")
         lockScreenCard(app, ["60a-card-island", "60c-card-island-open", "60b-card-lock-screen"], pausing: true)
         if #available(iOS 17.0, *) {
             let resume = app.buttons["Resume"].firstMatch

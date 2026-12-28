@@ -90,7 +90,8 @@ final class LocationUi: NSObject, CLLocationManagerDelegate {
         let first = last == nil
         slow?.cancel(); last = location
         view.accuracy = location.horizontalAccuracy; view.latitude = p.latitude
-        terrain.me(p); camera()
+        // Not camera(): a new position far from the last is not the map having been moved.
+        terrain.me(p); turnView()
         if following && !terrain.gestures.active { centre(location, near: first) }
         show()
     }
@@ -134,9 +135,10 @@ final class LocationUi: NSObject, CLLocationManagerDelegate {
     }
     /// The camera moved.
     func camera() {
-        guard on else { return }
-        let p = terrain.pose; view.turn(Double(p.bearing), Double(p.pitch), p.zoom); watch()
+        guard on, !terrain.settling else { return }
+        turnView(); watch()
     }
+    private func turnView() { let p = terrain.pose; view.turn(Double(p.bearing), Double(p.pitch), p.zoom) }
     func stop() {
         on = false; following = false; last = nil; rest(); terrain.me(nil); view.heading = nil; show()
     }
