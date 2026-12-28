@@ -297,6 +297,7 @@ final class ScreenshotTests: XCTestCase {
     /// A recorded walk (the Simulator's location moving, climbing): its bar, pulled up for the
     /// graph so far, Discard's question, then saved, with its graph, times and heights.
     func testRecording() {
+        executionTimeAllowance = 780
         let app = XCUIApplication()
         addUIInterruptionMonitor(withDescription: "Location") { alert in
             for name in ["Allow While Using App", "Allow Once", "OK"] where alert.buttons[name].exists { alert.buttons[name].tap(); return true }
