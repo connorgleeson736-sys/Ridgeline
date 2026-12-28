@@ -61,3 +61,14 @@ jobs:
                       for c in rows(f"/v1/subscriptionOfferCodes/{o['id']}/customCodes?limit=50"): print("       custom codes:", {k: v for k, v in c["attributes"].items() if k != "customCode"})
                       ts = [t["id"] for t in get(f"/v1/subscriptionOfferCodes/{o['id']}/prices?limit=200&include=territory").get("included") or [] if t["type"] == "territories"]
                       print("       countries:", len(ts), "| New Zealand:", "NZL" in ts, "| Australia:", "AUS" in ts)
+          # Signing: the App IDs (the app and its Lock Screen card), what they may do, and what signs them.
+          print("== signing")
+          def look(path):
+              r = requests.get("https://api.appstoreconnect.apple.com" + path, headers={"Authorization": f"Bearer {jwt.encode({'iss': os.environ['ASC_ISSUER_ID'].strip(), 'iat': int(time.time()), 'exp': int(time.time()) + 600, 'aud': 'appstoreconnect-v1'}, os.environ['ASC_PRIVATE_KEY'], algorithm='ES256', headers={'kid': os.environ['ASC_KEY_ID'].strip(), 'typ': 'JWT'})}"})
+              if r.status_code >= 400: print(path.split("?")[0], "HTTP", r.status_code, "; ".join(str(e.get("detail", ""))[:300] for e in r.json().get("errors", []))); return []
+              return r.json().get("data", [])
+          for b in look("/v1/bundleIds?limit=200"):
+              if not b["attributes"]["identifier"].startswith("nz."): continue
+              print(b["attributes"]["identifier"], b["attributes"]["platform"], [(c["attributes"]["capabilityType"], c["attributes"].get("settings")) for c in look(f"/v1/bundleIds/{b['id']}/bundleIdCapabilities")])
+          for c in look("/v1/certificates?limit=50"): print("certificate", c["attributes"]["certificateType"], c["attributes"]["expirationDate"])
+          for p in look("/v1/profiles?limit=50"): print("profile", p["attributes"]["name"], p["attributes"]["profileType"], p["attributes"]["profileState"])
