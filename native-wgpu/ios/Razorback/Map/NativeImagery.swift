@@ -252,6 +252,15 @@ final class NativeImagery {
         let ez = min(z, 18), f = 1 << (z - ez)
         return esri(ez, x / f, y / f)
     }
+    /// Fetches what [loadRgba] needs, to be kept offline. Past the zooms LINZ shades, a plain tile
+    /// is one whole WebP file: nothing to decode or correct (NativeImagery.kt save).
+    func save(_ z: Int, _ x: Int, _ y: Int) throws {
+        var bytes: Data?
+        // NZ Topo that cannot be had has other printed maps to try (loadRgba); the photo has not.
+        if let other = alternate(z, x, y) { bytes = try? fetch(other) } else if z > SHADED_TO && plan(z, x, y).mode == "linz" { bytes = try fetch(linz(z, x, y)) }
+        if let b = bytes, OverviewStream.completeWebp(b) { return }
+        _ = try loadRgba(z, x, y)
+    }
     /// The tile's pixels, ready to upload (256×256 RGBA).
     func loadRgba(_ z: Int, _ x: Int, _ y: Int) throws -> [UInt8] {
         precondition((0...22).contains(z))

@@ -8,9 +8,11 @@ struct DownloadLimits: Equatable {
     static let MAX = 50
     static let DEFAULT = DownloadLimits()
     /// An offline download's files at once (DownloadLimits.kt); fewer while the map moves, which goes first.
-    static let REGION = 16, REGION_MOVING = 4
+    static let REGION = 32, REGION_MOVING = 4
+    /// The same for DOC's own files, from its website: gentler.
+    static let REGION_DOC = 16
     /// How far a download asks ahead: as many tiles as make this many files (OfflinePrefetch.kt).
-    static let REGION_AHEAD_FILES = 40, REGION_AHEAD_TILES = 32
+    static let REGION_AHEAD_FILES = 80, REGION_AHEAD_TILES = 64
     func normalized() -> DownloadLimits {
         DownloadLimits(moving: moving.coerceIn(1, DownloadLimits.MAX), stationary: stationary.coerceIn(1, DownloadLimits.MAX), background: background.coerceIn(1, DownloadLimits.MAX))
     }
@@ -22,12 +24,12 @@ struct DownloadLimits: Equatable {
     }
 }
 
-/// How fast an offline download may ask for files (DownloadLimits.kt's DownloadPace). LINZ's
-/// standard keys allow 1,000 requests a minute, for everything the app asks for: [PER_MINUTE]
-/// leaves the map room. A small download goes at full speed ([BURST]); after that the rest of
-/// the minute's requests are spread over it, so a large one keeps moving.
+/// How fast an offline download may ask for files (DownloadLimits.kt's DownloadPace). The
+/// app's LINZ key is a developer key, with no limit a minute beyond fair use: [PER_MINUTE] is a
+/// ceiling a fast connection just reaches. A small download goes at full speed ([BURST]); after
+/// that the rest of the minute's requests are spread over it.
 enum DownloadPace {
-    static let PER_MINUTE = 800, BURST = 300
+    static let PER_MINUTE = 6000, BURST = 1000
     /// Whether another may start: [recent] started in the last minute, the first [age] seconds ago.
     static func allows(_ recent: Int, _ age: Double) -> Bool { Double(recent) < Double(BURST) + Double(PER_MINUTE - BURST) * min(60, max(0, age)) / 60 }
 }

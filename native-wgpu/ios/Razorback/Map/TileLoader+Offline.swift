@@ -282,7 +282,7 @@ extension TileLoader {
             var savedPercent = -1
             var status = "Ready", full = false
             let prefetchQueue = OperationQueue(); prefetchQueue.name = "RazorbackRegionPrefetch"; prefetchQueue.qualityOfService = .utility
-            prefetchQueue.maxConcurrentOperationCount = DownloadLimits.REGION
+            prefetchQueue.maxConcurrentOperationCount = DownloadLimits.REGION_DOC
             let prefetching = DispatchGroup()
             /// [job] beside the others, its files kept in this region; [group] left once it is done or dropped.
             func aside(_ group: DispatchGroup, _ job: @escaping () -> Void) {
@@ -368,8 +368,8 @@ extension TileLoader {
                 func warm(_ tiles: [TileId], _ i: Int) {
                     if warmed[i] != nil || i >= tiles.count || state.cancelled { return }
                     let t = tiles[i], group = DispatchGroup()
-                    var jobs: [() -> Void] = [{ _ = try? downloadImagery.loadRgba(t.z, t.x, t.y) }]
-                    for more in extras { jobs.append { _ = try? more.loadRgba(t.z, t.x, t.y) } }
+                    var jobs: [() -> Void] = [{ try? downloadImagery.save(t.z, t.x, t.y) }]
+                    for more in extras { jobs.append { try? more.save(t.z, t.x, t.y) } }
                     if overlays && t.z >= 7 && t.z <= 15 { let u = self.vectorUrl(t.z, t.x, t.y); jobs.append { _ = try? get(u) } }
                     if topoRaster && t.z <= TOPO_MAX_ZOOM { let u = topoUrl(t); jobs.append { _ = try? get(u) } }
                     let dz = min(t.z, 18), f = 1 << (t.z - dz), n = 1 << dz
@@ -393,8 +393,8 @@ extension TileLoader {
                     }
                     warmed[index]?.group.wait()
                     warmed[index - 1] = nil
-                    _ = try downloadImagery.loadRgba(id.z, id.x, id.y)
-                    for more in extras { _ = try more.loadRgba(id.z, id.x, id.y) }
+                    try downloadImagery.save(id.z, id.x, id.y)
+                    for more in extras { try more.save(id.z, id.x, id.y) }
                     if overlays && id.z >= 7 && id.z <= 15 { do { _ = try get(self.vectorUrl(id.z, id.x, id.y)) } catch let e as HttpError where e.status == 404 {} }
                     if topoRaster && id.z <= TOPO_MAX_ZOOM { do { _ = try get(topoUrl(id)) } catch let e as HttpError where e.status == 404 {} }
                     let dz = min(id.z, 18), f = 1 << (id.z - dz), n = 1 << dz

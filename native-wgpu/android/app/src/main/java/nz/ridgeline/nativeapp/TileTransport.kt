@@ -10,6 +10,8 @@ internal data class ResourceKey(val url:String,val offline:Boolean){val id:Strin
 internal interface TileBackend:AutoCloseable {
     override fun close(){}
     fun awaitClosed(){}
+    /** One of an offline download's many files: spread over several connections where it can be. */
+    fun bulkNetwork(key:ResourceKey,done:(Result<TileBody>)->Unit):()->Unit=network(key,done)
     /** Local storage only; a miss MUST NOT initiate HTTP. */
     fun local(key:ResourceKey):TileBody?
     fun network(key:ResourceKey,done:(Result<TileBody>)->Unit):()->Unit
@@ -45,9 +47,9 @@ internal class TileTransport(private val backend:TileBackend,ramLimit:Long,
     private var downloadLimits=initialLimits.normalized()
     private var moving=false
     /** An offline download is running: it has its own number of transfers ([DownloadLimits.REGION]). */
-    private var region=false
-    private fun backgroundLimit()=if(!region)downloadLimits.background else maxOf(downloadLimits.background,if(moving)DownloadLimits.REGION_MOVING else DownloadLimits.REGION)
-    fun region(running:Boolean){synchronized(lock){region=running};pump()}
+    private var region=false;private var regionFiles=DownloadLimits.REGION
+    private fun backgroundLimit()=if(!region)downloadLimits.background else maxOf(downloadLimits.background,if(moving)DownloadLimits.REGION_MOVING else regionFiles)
+    fun region(running:Boolean,files:Int=DownloadLimits.REGION){synchronized(lock){region=running;regionFiles=files};pump()}
     private var foregroundLimit=downloadLimits.stationary;private var closed=false;private var demandBatch=0
     private var imageryPending=false
     private val localEpoch=System.nanoTime()
@@ -293,6 +295,7 @@ internal class TileTransport(private val backend:TileBackend,ramLimit:Long,
             if(synchronized(lock){job.stopped||job.phase!=Phase.NETWORK})continue
             val cancel=try{
                 if(job.bypassCache){synchronized(lock){bypasses++};backend.uncachedNetwork(job.key){networkDone(job,it)}}
+                else if(synchronized(lock){region&&job.background})backend.bulkNetwork(job.key){networkDone(job,it)}
                 else backend.network(job.key){networkDone(job,it)}
             }catch(e:Exception){networkDone(job,Result.failure(e));continue}
             val obsolete=synchronized(lock){job.cancel=cancel;job.stopped||job.phase!=Phase.NETWORK};if(obsolete)cancel()

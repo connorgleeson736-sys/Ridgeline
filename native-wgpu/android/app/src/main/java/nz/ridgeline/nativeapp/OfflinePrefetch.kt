@@ -31,7 +31,7 @@ internal class OfflinePrefetch(private val transport:TileTransport,private val f
     @Synchronized override fun close(){if(closed)return;closed=true;reset()}
     companion object{
         /** Files asked for ahead: over twice [DownloadLimits.REGION]. */
-        const val FILES=40
-        const val TILES=32
+        const val FILES=80
+        const val TILES=64
     }
 }

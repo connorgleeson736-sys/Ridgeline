@@ -255,6 +255,16 @@ internal class NativeImagery(
         }
         return urls.distinct()
     }
+    /** Fetches what [load] needs, to be kept offline. Past the zooms LINZ shades, a plain tile is
+     * one whole WebP file: nothing to decode or correct, which took a phone longer than fetching it. */
+    fun save(z:Int,x:Int,y:Int){
+        val other=alternate(z,x,y)
+        // NZ Topo that cannot be had has other printed maps to try (load); the photo has not.
+        val bytes=if(other!=null)try{fetch(other)}catch(_:java.io.IOException){null}
+            else if(z>SHADED_TO&&plan(z,x,y).mode=="linz")fetch(linz(z,x,y)) else null
+        if(bytes!=null&&OverviewStream.completeWebp(bytes))return
+        load(z,x,y)
+    }
     fun load(z:Int,x:Int,y:Int):IntArray=produce(z,x,y,::pixels){it}
     /** The prepared upload payload. Same source chain and pixels as load(). */
     fun loadRgba(z:Int,x:Int,y:Int):ByteBuffer=produce(z,x,y,::rgba){PixelPacking.rgbaOwned(it,checkPreparation)}

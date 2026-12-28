@@ -24,6 +24,11 @@ final class TileLoader {
     }, linz: { [unowned self] z, x, y in self.linz("aerial", TileId(z, x, y), "webp").absoluteString }, settings: { [unowned self] in self.settings }, overviewBase: overviewBase, density: density)
     var density = 3.0 { didSet { imagery.density = density } }
     let session: URLSession
+    /// An offline download's connections, the map's own among them: LINZ answers about 30 files a
+    /// second on one HTTP/2 connection (one a session) however many are asked for at once.
+    private lazy var lanes: [URLSession] = [session] + (1..<4).map { _ in URLSession(configuration: session.configuration) }
+    private var turn = 0
+    private func lane() -> URLSession { lock.lock(); defer { lock.unlock() }; turn = (turn + 1) % 4; return lanes[turn] }
     private let work = OperationQueue()
     private let lock = NSLock()
     private var jobs: [Source: Operation] = [:]
@@ -665,7 +670,7 @@ final class TileLoader {
         var result: (Data, Int)?, failure: Error?, headers: [String: String] = [:]
         let fetchStarted = CACurrentMediaTime()
         let keyed = EsriImagery.keyed(text)
-        let task = session.dataTask(with: request) { data, response, error in
+        let task = (region == nil ? session : lane()).dataTask(with: request) { data, response, error in
             if let e = error { failure = e } else {
                 let http = response as? HTTPURLResponse
                 result = (data ?? Data(), http?.statusCode ?? 0)

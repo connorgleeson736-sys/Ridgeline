@@ -55,17 +55,17 @@ class OfflinePrefetchTest {
   }finally{window.close();transport.close();server.timer.shutdownNow()}
  }
  @Test fun paceIsQuickAtFirstThenSpreadOverTheMinute(){
-  assertTrue(DownloadPace.allows(299,0));assertFalse(DownloadPace.allows(300,0))
-  assertTrue(DownloadPace.allows(549,30_000));assertFalse(DownloadPace.allows(550,30_000))
+  assertTrue(DownloadPace.allows(999,0));assertFalse(DownloadPace.allows(1000,0))
+  assertTrue(DownloadPace.allows(3499,30_000));assertFalse(DownloadPace.allows(3500,30_000))
   assertFalse(DownloadPace.allows(DownloadPace.PER_MINUTE.toLong(),90_000))
-  // Ten simulated minutes, ready to ask 40 times a second: never over the limit in any minute,
+  // Ten simulated minutes, ready to ask 200 times a second: never over the limit in any minute,
   // never still for more than a few seconds, and close to the limit overall.
   val starts=java.util.ArrayDeque<Long>();var total=0;var last=0L;var still=0L
-  for(now in 0L until 600_000L step 25){
+  for(now in 0L until 600_000L step 5){
    while(starts.isNotEmpty()&&now-starts.first>60_000)starts.removeFirst()
    if(DownloadPace.allows(starts.size.toLong(),if(starts.isEmpty())0 else now-starts.first)){still=maxOf(still,now-last);last=now;starts.addLast(now);total++}
    assertTrue(starts.size<=DownloadPace.PER_MINUTE)
   }
-  println("pace: $total in ten minutes, longest wait $still ms");assertTrue(total>=7600);assertTrue(still<5000)
+  println("pace: $total in ten minutes, longest wait $still ms");assertTrue(total>=57000);assertTrue(still<5000)
  }
 }

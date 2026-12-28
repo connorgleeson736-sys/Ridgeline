@@ -1118,7 +1118,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                     Thread.sleep(100)
                 }
             }
-            val prefetch=OfflinePrefetch(transport);regionPrefetch=prefetch;transport.region(true)
+            val prefetch=OfflinePrefetch(transport);regionPrefetch=prefetch;transport.region(true,DownloadLimits.REGION_DOC)
             /** Elevation some tile ahead has asked for: that tile comes first, so it takes it. */
             val demAsked=HashSet<Id>()
             fun forget(){prefetch.reset();demAsked.clear();regionSources.set(null)}
@@ -1214,6 +1214,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                             for(u in some){checkActive();if(stored(u)==null)runCatching{fetch(u)}}
                         }finally{regionSources.set(null);lease.release(true)}}
                 }
+                transport.region(true)
                 var index=0;val missed=ArrayList<Id>();var inRow=0
                 var aheadKeys:List<List<String>> = emptyList();var knownStored:Set<String> = emptySet()
                 // Every file a tile needs: its imagery (each map), labels, Topo and the elevation around it.
@@ -1233,8 +1234,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 fun save(at:Int,list:List<Id>){
                     val id=list[at];pace()
                     regionSources.set(prefetch.advance(at,list.size){inputs(list[it])})
-                    downloadImagery.load(id.z,id.x,id.y)
-                    for(more in extras)more.load(id.z,id.x,id.y)
+                    downloadImagery.save(id.z,id.x,id.y)
+                    for(more in extras)more.save(id.z,id.x,id.y)
                     if(overlays&&id.z in 7..15)try{fetch(vectorUrl(id.z,id.x,id.y))}catch(e:TileHttpException){if(e.code!=404)throw e}
                     if(topoRaster&&id.z<=TOPO_MAX_ZOOM)try{fetch(topoUrl(id))}catch(e:TileHttpException){if(e.code!=404)throw e}
                     val dz=min(id.z,18);val f=1 shl(id.z-dz);val n=1 shl dz

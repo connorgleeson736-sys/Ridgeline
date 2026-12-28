@@ -28,6 +28,26 @@ class HttpPathTest {
  private fun close(client:OkHttpClient,backend:HttpTileBackend?=null){
   backend?.close();backend?.awaitClosed();client.dispatcher.cancelAll();client.dispatcher.executorService.shutdownNow();client.connectionPool.evictAll();client.cache?.close()
  }
+ @Test fun anOfflineDownloadsFilesUseSeveralConnectionsAndAreNotAskedForTwice(){
+  val payload="tile".toByteArray()
+  Server{_,_->Thread.sleep(250);listOf("HTTP/1.1 200 OK") to payload}.use{server->
+   val pools=ConcurrentHashMap.newKeySet<ConnectionPool>()
+   val client=OkHttpClient.Builder().proxy(Proxy.NO_PROXY).build()
+   // Hedged after 60 ms: the map's request is sent again on a slow answer, a download's is not.
+   val backend=HttpTileBackend(client,hedgeDelayMillis=60,bulkHedgeMillis=5000){null}
+   try{
+    val lane=backend.javaClass.getDeclaredMethod("lane").apply{isAccessible=true}
+    repeat(8){pools+=(lane.invoke(backend) as OkHttpClient).connectionPool};assertEquals(4,pools.size)
+    fun get(n:Int,bulk:Boolean){val all=(0 until n).map{i->CompletableFuture<ByteArray>().also{f->
+      val key=ResourceKey(server.url("/$bulk/$i"),false);val done={r:Result<TileBody>->r.fold({f.complete(it.bytes);Unit},{f.completeExceptionally(it);Unit})}
+      if(bulk)backend.bulkNetwork(key,done)else backend.network(key,done)}}
+     for(f in all)assertArrayEquals(payload,f.get(5,TimeUnit.SECONDS))}
+    get(24,true);assertEquals(24,server.requests.get())
+    get(1,false);assertEquals(26,server.requests.get())
+    backend.networkChanged();get(4,true);assertEquals(30,server.requests.get())
+   }finally{close(client,backend)}
+  }
+ }
  @Test fun benchmarkColdWireDeliveryDoesNotWaitForHttpCachePublication(){
   val payload="identical original image response".toByteArray()
   val before=ArrayList<Double>();val after=ArrayList<Double>()

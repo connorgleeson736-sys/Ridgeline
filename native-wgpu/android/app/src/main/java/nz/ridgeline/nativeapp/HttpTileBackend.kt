@@ -12,6 +12,9 @@ internal class HttpTileBackend(private val client:OkHttpClient,
      * a fresh connection; the first answer wins. Healthy LINZ/Esri responses
      * start well within this, so it only acts on stalled connections. */
     private val hedgeDelayMillis:Long=2500,
+    /** The same for an offline download's files: on a slow connection many at once are slow to
+     * start, and asking for each twice would only slow it further. */
+    private val bulkHedgeMillis:Long=8000,
     /** Saving mobile data: a map tile past its date is used from the phone, not asked for again. */
     private val staleTiles:()->Boolean={false},
     private val offlineRead:(String)->ByteArray?):TileBackend {
@@ -57,6 +60,21 @@ internal class HttpTileBackend(private val client:OkHttpClient,
      * connection dead: on HTTP/2, new requests would otherwise keep landing on
      * that connection while its stalled streams keep it busy. */
     @Volatile private var proven:OkHttpClient?=null
+    /** An offline download's further connections: LINZ answers about 30 files a second on one
+     * HTTP/2 connection however many are asked for at once, and four together over three times that. */
+    private var lanes:List<OkHttpClient>?=null
+    private val turn=java.util.concurrent.atomic.AtomicInteger()
+    private fun lane():OkHttpClient{
+        val n=(turn.getAndIncrement() and 0xffffff)%LANES
+        if(n==0)return proven?:direct
+        return synchronized(this){lanes?:List(LANES-1){freshClient()}.also{lanes=it}}[n-1]
+    }
+    private fun dropLanes(){lanes?.forEach{it.connectionPool.evictAll()};lanes=null}
+    override fun bulkNetwork(key:ResourceKey,done:(Result<TileBody>)->Unit):()->Unit{
+        // A file the disk cache may still vouch for goes the usual way (ETag).
+        if(stored.containsKey(key))return network(key,done)
+        return network(lane(),key,bulkHedgeMillis,done)
+    }
     private fun hedgeClient():OkHttpClient=fresh?:synchronized(this){fresh?:freshClient().also{fresh=it}}
     @Volatile private var networkEpoch=0L
     private val races=java.util.concurrent.ConcurrentHashMap.newKeySet<Race>()
@@ -69,7 +87,7 @@ internal class HttpTileBackend(private val client:OkHttpClient,
      * received headers on a connection opened over the new network. */
     fun networkChanged(){
         networkChanges.incrementAndGet()
-        synchronized(this){networkEpoch++;fresh?.connectionPool?.evictAll();fresh=null;proven?.connectionPool?.evictAll();proven=null}
+        synchronized(this){networkEpoch++;fresh?.connectionPool?.evictAll();fresh=null;proven?.connectionPool?.evictAll();proven=null;dropLanes()}
         client.connectionPool.evictAll()
         for(race in races)race.hedge(force=true)
     }
@@ -91,7 +109,7 @@ internal class HttpTileBackend(private val client:OkHttpClient,
         val validate=stored.remove(key)==true
         // A genuine miss never re-enters the disk cache on its network thread.
         // Existing entries retain OkHttp's standard ETag/304/no-cache semantics.
-        return if(retired||!validate)network(proven?:direct,key,done)else network(client,key,done)
+        return if(retired||!validate)network(proven?:direct,key,done=done)else network(client,key,done=done)
     }
     fun stats():Map<String,Long> {
         val running=client.dispatcher.runningCalls();val queued=client.dispatcher.queuedCalls()
@@ -101,7 +119,7 @@ internal class HttpTileBackend(private val client:OkHttpClient,
             "escapeQueued" to if(directClient.isInitialized())direct.dispatcher.queuedCallsCount().toLong()else 0L,
             "hedgesStarted" to hedgesStarted.get(),"hedgesWon" to hedgesWon.get(),"networkChanges" to networkChanges.get())+publisher.stats()
     }
-    override fun close(){hedgeTimers.shutdownNow();for(race in races)race.cancel();for(extra in listOfNotNull(fresh,proven)){extra.dispatcher.cancelAll();extra.dispatcher.executorService.shutdown()}
+    override fun close(){hedgeTimers.shutdownNow();for(race in races)race.cancel();for(extra in listOfNotNull(fresh,proven)+synchronized(this){lanes.orEmpty().also{lanes=null}}){extra.dispatcher.cancelAll();extra.dispatcher.executorService.shutdown()}
         publisher.close();stored.clear();if(directClient.isInitialized()){
         direct.dispatcher.cancelAll();direct.dispatcher.executorService.shutdown()
     }}
@@ -113,15 +131,15 @@ internal class HttpTileBackend(private val client:OkHttpClient,
         result.getOrNull()?.let{body->runCatching{escapeWrite(key,body)}}
         done(result)
     }
-    private fun network(http:OkHttpClient,key:ResourceKey,done:(Result<TileBody>)->Unit):()->Unit{
+    private fun network(http:OkHttpClient,key:ResourceKey,hedgeAfter:Long=hedgeDelayMillis,done:(Result<TileBody>)->Unit):()->Unit{
         check(!key.offline){"Offline network request rejected"}
         publisher.lookup(key)?.let{done(Result.success(it));return{}}
-        val race=Race(key,done);race.start(http);return{race.cancel()}
+        val race=Race(key,hedgeAfter,done);race.start(http);return{race.cancel()}
     }
     /** One logical request: the primary call plus at most one hedge per network
      * epoch. The first success is delivered; a failure is delivered only once no
      * attempt remains. [done] runs exactly once, outside any lock. */
-    private inner class Race(val key:ResourceKey,val done:(Result<TileBody>)->Unit){
+    private inner class Race(val key:ResourceKey,val hedgeAfter:Long,val done:(Result<TileBody>)->Unit){
         private val calls=ArrayList<Call>()
         private var pending=0;private var finished=false;private var headers=false;private var cancelled=false
         private var hedgedEpoch=-1L;private var primaryCall:Call?=null;private var hedgePool:OkHttpClient?=null
@@ -129,7 +147,7 @@ internal class HttpTileBackend(private val client:OkHttpClient,
         fun start(http:OkHttpClient){
             races.add(this)
             launch(http,primary=true)
-            runCatching{timer=hedgeTimers.schedule({hedge(force=false)},hedgeDelayMillis,java.util.concurrent.TimeUnit.MILLISECONDS)}
+            runCatching{timer=hedgeTimers.schedule({hedge(force=false)},hedgeAfter,java.util.concurrent.TimeUnit.MILLISECONDS)}
         }
         fun hedge(force:Boolean){
             val epoch=networkEpoch
@@ -181,6 +199,7 @@ internal class HttpTileBackend(private val client:OkHttpClient,
                 synchronized(this@HttpTileBackend){
                     val winner=hedgePool
                     if(winner!=null&&fresh===winner){val old=proven;proven=winner;fresh=null;old?.connectionPool?.evictAll()}
+                    dropLanes()
                 }
                 client.connectionPool.evictAll()
             }
@@ -199,4 +218,5 @@ internal class HttpTileBackend(private val client:OkHttpClient,
         require(sink.size<=8*1024*1024)
         return TileBody(sink.readByteArray(),response.code,if(cacheOnly)Long.MAX_VALUE else HttpFreshness.deadline(response))
     }
+    private companion object{const val LANES=4}
 }
