@@ -41,8 +41,12 @@ class LocationUi(private val activity:Activity,private val terrain:TerrainView):
     /** The zoom last centred at, until the map is moved by hand. */
     private var aimed:Double?=null
     private val icon=MapControls.LocateIcon(activity)
+    private val others=ArrayList<Pair<View,MapControls.LocateIcon>>()
+    private val hold=View.OnLongClickListener{if(on){stop();Popups.toast(activity,"Location off",false)};true}
+    /** The same button again, for another place on the screen. */
+    fun another():View{val i=MapControls.LocateIcon(activity);val b=MapControls.iconButton(activity,i,"Show my location"){tapped()}.apply{setOnLongClickListener(hold)};others.add(b to i);show();return b}
     val view=LocationView(activity)
-    val button=MapControls.iconButton(activity,icon,"Show my location"){tapped()}.apply{setOnLongClickListener{if(on){stop();Popups.toast(activity,"Location off",false)};true}}
+    val button=MapControls.iconButton(activity,icon,"Show my location"){tapped()}.apply{setOnLongClickListener(hold)}
     private val slow=Runnable{if(on&&last==null)Popups.toast(activity,"Still looking for your location. It is quicker outside, with location services on.",true)}
     init{terrain.onSettle={settled()};terrain.onMe={at->view.place(at,terrain.topExtra);watch()}}
     /** Found and followed, as the button does. */
@@ -54,6 +58,7 @@ class LocationUi(private val activity:Activity,private val terrain:TerrainView):
     private fun show(){
         icon.color=if(on)0xff277ad4.toInt() else NativeUi.ink;icon.filled=on&&following;button.isSelected=on
         button.contentDescription=when{!on->"Show my location";following->"Following my location. Press and hold to turn off.";else->"Centre on my location. Press and hold to turn off."}
+        for((b,i) in others){i.color=icon.color;i.filled=icon.filled;b.isSelected=on;b.contentDescription=button.contentDescription}
     }
     private fun locate(){
         if(activity.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)!=PackageManager.PERMISSION_GRANTED){activity.requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),4201);return}

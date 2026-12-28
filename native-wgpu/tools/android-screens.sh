@@ -144,10 +144,10 @@ PY
     turn 60; sleep 3; shot lock-2-turned
     adb shell input tap $(at 50 30); sleep 1; adb shell input tap $(at 30 45); sleep 5; focus tapped; shot lock-3-tapped
     adb shell input swipe $(at 50 50) $(at 80 25) 300; sleep 3; shot lock-4-dragged
-    adb shell input tap $(at 7 6); sleep 6; shot lock-5-find-me
-    adb shell input tap $(at 94 10); sleep 2; shot lock-6-choose
+    adb shell input tap $(at 92 18); sleep 6; shot lock-5-find-me
+    adb shell input tap $(at 92 13); sleep 2; shot lock-6-choose
     tapon eq "NZ Topo · 2D" || adb shell input tap $(at 70 18); sleep 12; shot lock-7-topo
-    x=$(( W * 89 / 100 )); y=$(( H * 79 / 100 )); adb shell input swipe $x $y $x $y 1500; sleep 4; shot lock-8-paused
+    x=$(( W * 89 / 100 )); y=$(( H * 79 / 100 )); adb shell input tap $x $y; sleep 4; shot lock-8-paused
     adb shell input tap $x $y; sleep 3
     adb shell input swipe $(at 50 88) $(at 50 60) 600; sleep 4; focus swiped; shot lock-9-pin; pin; focus unlocked; shot lock-10-app
     lockwake 10; adb shell input keyevent 4; sleep 4; focus back; shot lock-11-back

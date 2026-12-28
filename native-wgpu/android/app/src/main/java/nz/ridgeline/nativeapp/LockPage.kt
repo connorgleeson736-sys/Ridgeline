@@ -29,12 +29,13 @@ import kotlin.math.roundToInt
 /** The walk over the lock screen: the app's own map, as it is, with the time, the elevation and
  * the figures. While recording, the phone locked with the app open shows the app over its lock
  * screen; until it is unlocked this lies over everything else of the app, which can be neither
- * seen nor touched: only the map itself, find me, the compass and which map it is. Back shows
+ * seen nor touched: only the map itself, the compass, which map it is and find me. Back shows
  * the phone's own lock screen. */
 @SuppressLint("ViewConstructor")
 internal class LockPage(private val activity:Activity,private val root:ViewGroup,private val mapHost:ViewGroup,private val terrain:TerrainView,private val settings:MapSettings,
-    /** The map's own buttons that still work, and what else of it still shows. */
-    private val buttons:List<View>,private val seen:List<View>,private val allowed:()->Boolean):FrameLayout(activity){
+    private val location:LocationUi,
+    /** What of the map's own still shows. */
+    private val seen:List<View>,private val allowed:()->Boolean):FrameLayout(activity){
     /** Over the lock screen now, or once the screen comes on. */
     var active=false;private set
     /** Told how much of the map its figures cover, and when it goes. */
@@ -54,7 +55,9 @@ internal class LockPage(private val activity:Activity,private val root:ViewGroup
     private lateinit var day:TextView
     private var built=false;private var inFront=false
     private var drawnAt=0L;private var drawnState=Recorder.State.IDLE;private var graphKey=0
-    private var hintUntil=0L
+    private lateinit var compass:MapControls.Compass
+    private lateinit var shade:View
+    fun turned(bearing:Float){if(active)compass.bearing=bearing}
     private val changed:()->Unit={if(active){if(Recorder.state==Recorder.State.IDLE)leave() else if(inFront)refresh(false)}}
     private val second=object:Runnable{override fun run(){if(active&&inFront){refresh(false);main.postDelayed(this,1000)}}}
     /** Unlocked: the app under this is what is wanted. */
@@ -83,12 +86,16 @@ internal class LockPage(private val activity:Activity,private val root:ViewGroup
         if(Build.VERSION.SDK_INT>=27)activity.setShowWhenLocked(on)
         else @Suppress("DEPRECATION") {if(on)activity.window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED) else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)}
     }
+    /** Dark icons in the status bar ([on]), or white ones. */
+    private fun lightBars(on:Boolean){
+        if(Build.VERSION.SDK_INT>=30){val m=android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;activity.window.insetsController?.setSystemBarsAppearance(if(on)m else 0,m)}
+    }
     private fun enter(){
         // Never at the recording's cost: without the page, the notification is still there.
         if(!built){if(runCatching{build()}.isFailure){removeAllViews();return};built=true}
         active=true;Popups.closeMenu()
         for(host in listOf(root,mapHost))for(i in 0 until host.childCount){val v=host.getChildAt(i)
-            if(v===mapHost||v in buttons||v in seen)continue
+            if(v===mapHost||v in seen)continue
             hidden.add(Triple(v,if(Build.VERSION.SDK_INT>=29)v.transitionAlpha else v.alpha,v.importantForAccessibility))
             if(Build.VERSION.SDK_INT>=29)v.transitionAlpha=0f else v.alpha=0f
             v.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS}
@@ -96,50 +103,57 @@ internal class LockPage(private val activity:Activity,private val root:ViewGroup
         terrain.quiet=true
         // Exported or not makes no difference here: only the phone itself sends this one.
         activity.registerReceiver(present,IntentFilter(Intent.ACTION_USER_PRESENT));Recorder.listen(changed)
-        refresh(true);over(true)
+        turned(terrain.bearing)
+        // Behind the status bar too, its icons white on the shade.
+        val top=terrain.topExtra;shade.layoutParams=LayoutParams(-1,dp(128)+top,Gravity.TOP).apply{topMargin=-top}
+        lightBars(false);refresh(true);over(true)
     }
     fun leave(){
         if(!active)return
         active=false;main.removeCallbacks(second);over(false)
         runCatching{activity.unregisterReceiver(present)};Recorder.unlisten(changed)
         for((v,alpha,access) in hidden){if(Build.VERSION.SDK_INT>=29)v.transitionAlpha=alpha else v.alpha=alpha;v.importantForAccessibility=access}
-        hidden.clear();terrain.quiet=false;target=null;Popups.closeMenu();root.removeView(this);onGone()
+        hidden.clear();lightBars(!NativeUi.dark);terrain.quiet=false;Popups.closeMenu();root.removeView(this);onGone()
     }
     private fun unlock(){
         val keys=activity.getSystemService(KeyguardManager::class.java)
         if(keys==null||!keys.isKeyguardLocked){leave();return}
         if(Build.VERSION.SDK_INT>=26)keys.requestDismissKeyguard(activity,object:KeyguardManager.KeyguardDismissCallback(){override fun onDismissSucceeded(){leave()}})
     }
-    // Touches beside its own views are the map's, or its buttons'; never another view's.
-    private var target:View?=null
+    // Touches beside its own views are the map's; never another view's.
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e:MotionEvent):Boolean{
-        val at=IntArray(2);getLocationInWindow(at);val to=IntArray(2)
-        if(e.actionMasked==MotionEvent.ACTION_DOWN)target=buttons.firstOrNull{it.getLocationInWindow(to)
-            val x=e.x+at[0]-to[0];val y=e.y+at[1]-to[1];x>=0&&y>=0&&x<it.width&&y<it.height}?:terrain
-        val v=target?:return true;v.getLocationInWindow(to)
-        val copy=MotionEvent.obtain(e);copy.offsetLocation((at[0]-to[0]).toFloat(),(at[1]-to[1]).toFloat());v.dispatchTouchEvent(copy);copy.recycle()
-        if(e.actionMasked==MotionEvent.ACTION_UP||e.actionMasked==MotionEvent.ACTION_CANCEL)target=null
+        val at=IntArray(2);getLocationInWindow(at);val to=IntArray(2);terrain.getLocationInWindow(to)
+        val copy=MotionEvent.obtain(e);copy.offsetLocation((at[0]-to[0]).toFloat(),(at[1]-to[1]).toFloat());terrain.dispatchTouchEvent(copy);copy.recycle()
         return true
     }
     private fun bold(v:TextView)=v.apply{setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL))}
     @SuppressLint("ClickableViewAccessibility")
     private fun build(){
-        clock=bold(NativeUi.text(activity,"",26f)).apply{includeFontPadding=false;gravity=Gravity.CENTER}
-        day=NativeUi.text(activity,"",12.5f).apply{gravity=Gravity.CENTER}
-        addView(NativeUi.column(activity).apply{setPadding(dp(16),dp(7),dp(16),dp(6));background=NativeUi.background(activity,NativeUi.glass,14);addView(clock);addView(day)},LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{topMargin=dp(10)})
-        // Where the app's Map layers button is: here, only which map.
-        addView(MapControls.iconButton(activity,MapControls.LayersIcon(activity),"Choose the map"){}.apply{setOnClickListener{v->Popups.menu(v,listOf(
-            Popups.Item("LINZ aerial · 3D"){settings.change{it.copy(base=MapSettings.Base.LINZ)}},Popups.Item("NZ Topo · 2D"){settings.change{it.copy(base=MapSettings.Base.TOPO)}}))}},
-            LayoutParams(dp(34),dp(34),Gravity.TOP or Gravity.END).apply{marginEnd=dp(10);topMargin=dp(52)})
+        // The time as on a lock screen, white on a shade that runs up behind the status bar.
+        clipChildren=false
+        shade=View(activity).apply{importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
+            background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(0xF00B1218.toInt(),0xD00B1218.toInt(),0xA80B1218.toInt(),0x000B1218))}
+        addView(shade,LayoutParams(-1,dp(128),Gravity.TOP))
+        clock=bold(NativeUi.text(activity,"",46f)).apply{includeFontPadding=false;setTextColor(0xffffffff.toInt())}
+        day=NativeUi.text(activity,"",14.5f).apply{setTextColor(0xffffffff.toInt())}
+        addView(NativeUi.column(activity).apply{addView(clock);addView(day)},LayoutParams(-2,-2,Gravity.TOP or Gravity.START).apply{marginStart=dp(20);topMargin=dp(8)})
+        // The map's buttons in one block: the compass, which map, and find me.
+        compass=MapControls.Compass(activity){terrain.compass(settings.state.threeD)}
+        val layers=MapControls.iconButton(activity,MapControls.LayersIcon(activity),"Choose the map"){}.apply{setOnClickListener{v->Popups.menu(v,listOf(
+            Popups.Item("LINZ aerial · 3D"){settings.change{it.copy(base=MapSettings.Base.LINZ)}},Popups.Item("NZ Topo · 2D"){settings.change{it.copy(base=MapSettings.Base.TOPO)}}))}}
+        addView(NativeUi.column(activity).apply{background=MapControls.tile(activity,11);elevation=dp(2).toFloat();clipToOutline=true
+            for((i,b) in listOf(compass,layers,location.another()).withIndex()){
+                if(i>0)addView(View(activity).apply{setBackgroundColor(NativeUi.line)},LinearLayout.LayoutParams(-1,1))
+                b.background=NativeUi.pressable(activity,null);b.elevation=0f;addView(b,LinearLayout.LayoutParams(dp(46),dp(46)))}},
+            LayoutParams(dp(46),-2,Gravity.TOP or Gravity.END).apply{marginEnd=dp(10);topMargin=dp(10)})
         // The figures, over the map's foot.
         title=bold(NativeUi.text(activity,"",19f)).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
         note=NativeUi.text(activity,"",14.5f).apply{setTextColor(NativeUi.muted);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
         pause=ImageView(activity).apply{scaleType=ImageView.ScaleType.CENTER
             background=NativeUi.pressable(activity,GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(0xffe8402c.toInt())})
             // Held, not tapped: a pocket must not stop the recording.
-            setOnClickListener{if(Recorder.state==Recorder.State.PAUSED)Recorder.resume(activity) else{hintUntil=SystemClock.elapsedRealtime()+4000;note.text="Hold to pause"}}
-            setOnLongClickListener{if(Recorder.state!=Recorder.State.RECORDING)false else{Recorder.pause(activity);true}}}
+            setOnClickListener{if(Recorder.state==Recorder.State.PAUSED)Recorder.resume(activity) else Recorder.pause(activity)}}
         graph=ImageView(activity).apply{scaleType=ImageView.ScaleType.FIT_XY;contentDescription="Elevation of your walk"}
         val figures=LinearLayout(activity)
         fun figure(label:String):TextView{
@@ -172,13 +186,13 @@ internal class LockPage(private val activity:Activity,private val root:ViewGroup
         val paused=Recorder.state==Recorder.State.PAUSED
         time.text=FieldGeo.duration(Recorder.elapsed())
         val at=SystemClock.elapsedRealtime()
-        if(!now&&drawnState==Recorder.state&&at-drawnAt<EVERY&&(hintUntil==0L||at<hintUntil))return
-        drawnAt=at;drawnState=Recorder.state;if(at>=hintUntil)hintUntil=0
+        if(!now&&drawnState==Recorder.state&&at-drawnAt<EVERY)return
+        drawnAt=at;drawnState=Recorder.state
         val card=RecordingCard.of(paused,Recorder.fixes,Recorder.guide,true)
-        title.text=card.title;if(hintUntil==0L||paused)note.text=card.note
+        title.text=card.title;note.text=card.note
         distance.text=FieldGeo.distance(Recorder.distance);climbed.text=FieldGeo.height(Recorder.ascent);height.text=Recorder.altitude?.let(FieldGeo::height)?:"—"
         pause.setImageResource(if(paused)R.drawable.card_resume else R.drawable.card_pause)
-        pause.contentDescription=if(paused)"Resume recording" else "Pause recording. Hold"
+        pause.contentDescription=if(paused)"Resume recording" else "Pause recording"
         graph.visibility=if(card.graph.isEmpty())View.GONE else View.VISIBLE
         val key=31*card.graph.contentHashCode()+(card.done*500).roundToInt()
         if(card.graph.isNotEmpty()&&key!=graphKey){graphKey=key
