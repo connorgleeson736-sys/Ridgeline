@@ -187,6 +187,9 @@ final class TerrainView: UIView {
         if !animate || w == 0 { pose = target; return }
         move(to: target, size: size, glide: glide)
     }
+    /// The ground under the middle has loaded at another height: the view is the same, but its
+    /// centre (pose) is now elsewhere, with nobody having moved the map.
+    var onSettle: () -> Void = {}
     /// A glide (glide(to:), focus) is under way.
     var gliding: Bool { focusAnimation != nil }
     /// Back to [view] (an earlier pose) with the same glide as a route or track opening.
@@ -990,7 +993,7 @@ final class TerrainView: UIView {
                 focusCoverDirty = false
                 if shouldRecenter {
                     recenterPending = false
-                    if let p = point, let next = CameraMath.recenter(rendered, Int(h), pixelScale, p[2]), pose == rendered { pose = next }
+                    if let p = point, let next = CameraMath.recenter(rendered, Int(h), pixelScale, p[2]), pose == rendered { pose = next; onSettle() }
                 }
             } else if surfaceFocus.pending(rendered, Int(w), Int(h), pixelScale, focusCoverDirty), focusWakeAt <= started {
                 focusWakeAt = started + 0.24

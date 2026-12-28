@@ -304,6 +304,9 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         CameraMath.shift=f;NativeBridge.viewShift(f.toFloat());labelPose=null;changed()
     }
     var onCamera:()->Unit={}
+    /** The ground under the middle has loaded at another height: the view is the same, but its
+     * centre (cameraPose) is now elsewhere, with nobody having moved the map. */
+    internal var onSettle:()->Unit={}
     var onData:()->Unit={}
     internal var onInvalidUpload:(GpuUploadQueue.Tile)->Unit={}
     var onStatus:(String)->Unit={}
@@ -591,7 +594,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
             val point=centerPoint
             post{if(point!=null&&token==gestureEpoch&&!gestureActive&&cameraPose==requested&&live&&active){
                 val recentered=CameraMath.recenter(rendered,frameHeight,pixelScale,point[2])
-                if(recentered!=null){cameraPose=recentered;groundedPose=recentered;changed()}
+                if(recentered!=null){cameraPose=recentered;groundedPose=recentered;onSettle();changed()}
                 else if(abs(point[2]-rendered.elevation)<.001)groundedPose=requested
             }}
         }

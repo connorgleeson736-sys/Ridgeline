@@ -109,8 +109,9 @@ if [[ " ${SCREENS:-} " == *" lock "* ]]; then
 import math,re,subprocess,sys
 w,h,deg=int(sys.argv[1]),int(sys.argv[2]),float(sys.argv[3])
 t=subprocess.run(['adb','shell','getevent','-pl'],capture_output=True,text=True).stdout
-dev=None
-for part in t.split('add device')[1:]:
+dev=None;parts=t.split('add device')[1:];parts.sort(key=lambda p:0 if re.search(r'touch_1"',p) else 1)
+print('devices:',[re.search(r'name:\s*(.*)',p).group(1) for p in parts if 'ABS_MT_POSITION_X' in p],file=sys.stderr)
+for part in parts:
     if 'ABS_MT_POSITION_X' in part:
         dev=re.search(r'(/dev/input/event\d+)',part).group(1);mx=int(re.search(r'ABS_MT_POSITION_X.*?max (\d+)',part).group(1));my=int(re.search(r'ABS_MT_POSITION_Y.*?max (\d+)',part).group(1));break
 def p(a,r=230): return int((w*.5+r*math.cos(a))/w*mx),int((h*.4+r*math.sin(a))/h*my)
@@ -143,14 +144,19 @@ PY
     turn 60; sleep 3; shot lock-2-turned
     adb shell input tap $(at 50 30); sleep 1; adb shell input tap $(at 30 45); sleep 5; focus tapped; shot lock-3-tapped
     adb shell input swipe $(at 50 50) $(at 80 25) 300; sleep 3; shot lock-4-dragged
-    adb shell input tap $(at 7 9); sleep 4; shot lock-5-find-me
+    adb shell input tap $(at 7 6); sleep 6; shot lock-5-find-me
     adb shell input tap $(at 94 10); sleep 2; shot lock-6-choose
     tapon eq "NZ Topo · 2D" || adb shell input tap $(at 70 18); sleep 12; shot lock-7-topo
-    x=$(( W * 89 / 100 )); y=$(( H * 73 / 100 )); adb shell input swipe $x $y $x $y 1500; sleep 4; shot lock-8-paused
+    x=$(( W * 89 / 100 )); y=$(( H * 79 / 100 )); adb shell input swipe $x $y $x $y 1500; sleep 4; shot lock-8-paused
     adb shell input tap $x $y; sleep 3
     adb shell input swipe $(at 50 88) $(at 50 60) 600; sleep 4; focus swiped; shot lock-9-pin; pin; focus unlocked; shot lock-10-app
     lockwake 10; adb shell input keyevent 4; sleep 4; focus back; shot lock-11-back
     adb shell wm dismiss-keyguard; pin; shot lock-12-app-again
+    # The walk saved, then followed on another recording: the list of routes to follow.
+    adb shell input tap $(at 85 96); sleep 5; shot lock-13-stop; tapon eq "Save" || tapon starts "Save"; sleep 6; shot lock-14-saved
+    tapon eq "×"; sleep 2; tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
+    tapon eq "Record a GPS track" && { sleep 5; tapon eq "Not now"; sleep 3; adb shell input tap $(at 50 91); sleep 3; shot lock-15-choose-route
+      tapon starts "Track" || adb shell input tap $(at 40 86); sleep 6; shot lock-16-following; lockwake 14; shot lock-17-page-following; }
   fi
   adb shell locksettings clear --old 1234
 fi

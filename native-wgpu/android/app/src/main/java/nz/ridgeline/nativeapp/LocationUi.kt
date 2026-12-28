@@ -38,11 +38,13 @@ class LocationUi(private val activity:Activity,private val terrain:TerrainView):
     private var following=false
     private var last:Location?=null
     private var glideUntil=0L
+    /** The zoom last centred at, until the map is moved by hand. */
+    private var aimed:Double?=null
     private val icon=MapControls.LocateIcon(activity)
     val view=LocationView(activity)
     val button=MapControls.iconButton(activity,icon,"Show my location"){tapped()}.apply{setOnLongClickListener{if(on){stop();Popups.toast(activity,"Location off",false)};true}}
     private val slow=Runnable{if(on&&last==null)Popups.toast(activity,"Still looking for your location. It is quicker outside, with location services on.",true)}
-    init{terrain.onMe={at->view.place(at,terrain.topExtra);watch()}}
+    init{terrain.onSettle={settled()};terrain.onMe={at->view.place(at,terrain.topExtra);watch()}}
     /** Found and followed, as the button does. */
     fun here()=tapped()
     private fun tapped(){
@@ -86,17 +88,30 @@ class LocationUi(private val activity:Activity,private val terrain:TerrainView):
         show()
     }
     /** The map onto [at]; [near]: no farther out than a walk's view of it. */
-    private fun centre(at:Location,near:Boolean){
-        val pose=terrain.cameraPose;val zoom=if(near)max(pose.zoom,13.0).coerceAtMost(terrain.maxZoom) else pose.zoom
-        glideUntil=android.os.SystemClock.uptimeMillis()+750
+    private fun centre(at:Location,near:Boolean,to:Double?=null){
+        val pose=terrain.cameraPose;val zoom=to?:if(near)max(pose.zoom,13.0).coerceAtMost(terrain.maxZoom) else pose.zoom
+        glideUntil=android.os.SystemClock.uptimeMillis()+750;aimed=zoom
         terrain.glideTo(pose.copy(longitude=at.longitude,latitude=at.latitude,zoom=zoom))
+    }
+    /** The ground's height came in after centring (from high country down to a valley, the centre
+     * moves by kilometres): onto the location again, not taken for the map having been moved. */
+    private fun settled(){
+        val at=last?:return;if(!following||terrain.gestureInProgress||terrain.gliding)return
+        val zoom=aimed?:terrain.cameraPose.zoom
+        if(off(at)<LocationRules.LEFT/3&&abs(zoom-terrain.cameraPose.zoom)<.05)return
+        centre(at,false,zoom)
+    }
+    /** How far the middle of the map is from [at], in dp on a level map. */
+    private fun off(at:Location):Double{
+        val pose=terrain.cameraPose;val world=512*2.0.pow(pose.zoom)
+        return hypot((at.longitude-pose.longitude)/360*world,(CameraMath.mercatorY(at.latitude)-CameraMath.mercatorY(pose.latitude))*world)
     }
     /** Follows no longer once the map is somewhere else (panned, or a route or hut opened). */
     private fun watch(){
-        if(!following||(android.os.SystemClock.uptimeMillis()<glideUntil&&!terrain.gestureInProgress))return
-        val at=last?:return;val pose=terrain.cameraPose;val world=512*2.0.pow(pose.zoom)
-        val dx=(at.longitude-pose.longitude)/360*world;val dy=(CameraMath.mercatorY(at.latitude)-CameraMath.mercatorY(pose.latitude))*world
-        if(hypot(dx,dy)>LocationRules.LEFT){following=false;show()}
+        if(terrain.gestureInProgress)aimed=null else if(terrain.gliding||android.os.SystemClock.uptimeMillis()<glideUntil)return
+        if(!following)return
+        val at=last?:return
+        if(off(at)>LocationRules.LEFT){following=false;show()}
     }
     private val rotation=FloatArray(9);private val turned=FloatArray(9);private val angles=FloatArray(3)
     override fun onSensorChanged(event:SensorEvent){

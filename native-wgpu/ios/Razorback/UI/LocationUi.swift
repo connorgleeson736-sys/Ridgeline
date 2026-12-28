@@ -13,6 +13,8 @@ final class LocationUi: NSObject, CLLocationManagerDelegate {
     private var asked = false
     private var last: CLLocation?
     private var glideUntil = 0.0
+    /// The zoom last centred at, until the map is moved by hand.
+    private var aimed: Double?
     private var slow: DispatchWorkItem?
     /// The dot, laid over the map where the renderer says the point is.
     let view = LocationView()
@@ -28,6 +30,7 @@ final class LocationUi: NSObject, CLLocationManagerDelegate {
         manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.distanceFilter = 1
         manager.headingFilter = 2
+        terrain.onSettle = { [weak self] in self?.settled() }
         terrain.onMe = { [weak self] at in
             guard let self = self else { return }
             self.view.place(at, CGFloat(terrain.pixelScaleValue)); self.watch()
@@ -92,17 +95,29 @@ final class LocationUi: NSObject, CLLocationManagerDelegate {
         show()
     }
     /// The map onto [at]; [near]: no farther out than a walk's view of it.
-    private func centre(_ at: CLLocation, near: Bool) {
-        let pose = terrain.pose, zoom = near ? min(max(pose.zoom, 13), terrain.gestures.maxZoom) : pose.zoom
-        glideUntil = CACurrentMediaTime() + 0.75
+    private func centre(_ at: CLLocation, near: Bool, to: Double? = nil) {
+        let pose = terrain.pose, zoom = to ?? (near ? min(max(pose.zoom, 13), terrain.gestures.maxZoom) : pose.zoom)
+        glideUntil = CACurrentMediaTime() + 0.75; aimed = zoom
         terrain.glide(to: pose.copy(longitude: at.coordinate.longitude, latitude: at.coordinate.latitude, zoom: zoom))
     }
     /// Follows no longer once the map is somewhere else (panned, or a route or hut opened).
     private func watch() {
-        guard following, let at = last, CACurrentMediaTime() >= glideUntil || terrain.gestures.active else { return }
+        if terrain.gestures.active { aimed = nil } else if terrain.gliding || CACurrentMediaTime() < glideUntil { return }
+        guard following, let at = last else { return }
+        if off(at) > LocationRules.LEFT { following = false; show() }
+    }
+    /// The ground's height came in after centring (from high country down to a valley, the centre
+    /// moves by kilometres): onto the location again, not taken for the map having been moved.
+    private func settled() {
+        guard following, let at = last, !terrain.gestures.active, !terrain.gliding else { return }
+        let zoom = aimed ?? terrain.pose.zoom
+        if off(at) < LocationRules.LEFT / 3 && abs(zoom - terrain.pose.zoom) < 0.05 { return }
+        centre(at, near: false, to: zoom)
+    }
+    /// How far the middle of the map is from [at], in points on a level map.
+    private func off(_ at: CLLocation) -> Double {
         let pose = terrain.pose, world = 512 * pow(2, pose.zoom)
-        let dx = (at.coordinate.longitude - pose.longitude) / 360 * world, dy = (CameraMath.mercatorY(at.coordinate.latitude) - CameraMath.mercatorY(pose.latitude)) * world
-        if hypot(dx, dy) > LocationRules.LEFT { following = false; show() }
+        return hypot((at.coordinate.longitude - pose.longitude) / 360 * world, (CameraMath.mercatorY(at.coordinate.latitude) - CameraMath.mercatorY(pose.latitude)) * world)
     }
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
         guard on, newHeading.headingAccuracy >= 0 else { return }
