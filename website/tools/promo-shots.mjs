@@ -89,6 +89,11 @@ export const SCENES = {
   'route-mueller': { size: [430, 932], view: '13.2/-43.72/170.08/0/60', routeWalk: ['7d8f8b98-f8a9-468e-bf9b-871859ce8828', 'Mueller Hut Route'], waypoints: 'muellerRoute', after: '13.5/-43.719/170.078/300/64' },
   // Earnslaw Burn (a drawn route), seen as on the phone: looking up the valley to the glacier, the sheet small.
   'route-earnslaw': { size: [430, 932], view: '12.8/-44.68/168.41/-8/62', route: 'earnslaw-burn.gpx', waypoints: 'earnslaw', sheet: 'compact', camera: [12.1, -44.715, 168.4117, -8.9, 58.9] },
+  // A walk being recorded (FieldUi's recording page, pulled up to its graph): the red line so
+  // far, where the walker is, and what the page shows of it.
+  // Ben Lomond from the Skyline: DOC's line ends at the saddle, the map's own track goes on to the summit.
+  'recording': { size: [430, 932], view: '12.6/-45.009/168.622/140/60', recording: { name: 'Ben Lomond Track', walk: '7a9c364e-36aa-4b4b-af32-dcdfeda9ebd1', on: [168.61552, -45.00668], km: 2.4, seconds: 4138, speed: '2.3 km/h', graph: true, turn: 14 }, camera: [12.78, -45.0125, 168.6300, 310, 57] },
+  'recording-robroy': { size: [430, 932], view: '12.4/-44.49/168.73/345/60', recording: { name: 'Rob Roy Track', walk: '93ed7d16-981f-4cf4-b015-2c3532b2a42e', snap: true, km: 3.7, seconds: 4506, speed: '2.9 km/h', graph: true, turn: 15 }, camera: [12.45, -44.4875, 168.728, 350, 60] },
   // Angelus Hut's page, Nelson Lakes.
   'hut-angelus': { size: [430, 932], view: '13.0/-41.885/172.75/200/62', hut: ['Angelus Hut', 172.74869, -41.88825], after: '13.0/-41.89/172.75/200/62' },
 };
@@ -136,6 +141,8 @@ const OPTIONS = {
   'hut-angelus': { b: { after: '12.6/-41.900/172.760/30/60' } },
   'route-routeburn': { b: { after: '11.6/-44.765/168.170/20/60' } , c: { after: '12.3/-44.728/168.180/250/66' } },
   'route-kepler': { b: { after: '11.3/-45.390/167.580/40/58' }, c: { after: '12.1/-45.388/167.600/260/66' } },
+  'recording': { b: { camera: [12.9, -45.0135, 168.630, 330, 48] }, c: { camera: [12.75, -45.0140, 168.6315, 295, 62] } },
+  'recording-robroy': { b: { camera: [12.75, -44.480, 168.7265, 352, 58] } },
   'route-roys': { b: { after: '12.5/-44.685/169.060/300/60' }, c: { after: '13.3/-44.690/169.052/180/66' } },
   'route-mueller': { b: { after: '13.1/-43.715/170.080/20/62' }, c: { after: '13.8/-43.720/170.068/250/66' } },
 };
@@ -362,6 +369,71 @@ async function pdfPage(page, spec) {
   }, spec);
 }
 
+/** The app's recording page over the map (FieldUi.renderRecord, both apps alike): time, the
+ * four figures, Follow a route, the elevation so far, and its buttons. */
+async function recordingPage(page, line, spec) {
+  const said = await page.evaluate(async ({ line, spec, css }) => {
+    const main = document.querySelector('script[src*="/map/main.js"]').getAttribute('src');
+    const { length } = await import(main.replace('map/main.js', 'core/geo.js'));
+    const { data: worker } = await import(main.replace('main.js', 'workers.js')), { stats } = await import(main.replace('main.js', 'chart.js'));
+    if (spec.reverse) line = line.slice().reverse();
+    // [on]: from the line's end along the map's own tracks, as a drawn route follows them.
+    if (spec.on) { const more = await worker.call({ type: 'follow', from: line.at(-1), to: spec.on, reach: 400 }); if (more?.length > 1) line = [...line, ...more, spec.on]; else console.log('no track on'); }
+    // [snap]: the map's own track between DOC's ends (DOC's line can lie a little off it).
+    if (spec.snap) { const own = await worker.call({ type: 'follow', from: line[0], to: line.at(-1), reach: 400 }); if (own?.length > 2) line = own; else console.log('not snapped'); }
+    // The part walked so far.
+    const part = [line[0]];
+    for (let i = 1; i < line.length && length(part) < spec.km * 1000; i++) part.push(line[i]);
+    const samples = (await worker.call({ type: 'profile', points: part, max: 700 })).filter((s) => Number.isFinite(s.h));
+    const up = stats(samples).ascent;
+    const map = window.bushlineMap, geo = { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: part } };
+    map.addSource('promo-rec', { type: 'geojson', data: geo });
+    for (const [id, color, width] of [['a', '#ffffff', 6.5], ['b', '#e03e2d', 4]]) map.addLayer({ id: 'promo-rec-' + id, type: 'line', source: 'promo-rec', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': width } });
+    // The route followed, as an open route: orange with its ends marked, beneath the red.
+    map.addSource('promo-way', { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } } });
+    map.addSource('promo-ends', { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'MultiPoint', coordinates: [line[0], line.at(-1)] } } });
+    for (const [id, color, width] of [['a', '#ffffff', 6], ['b', 'rgb(232,121,68)', 3.4]]) map.addLayer({ id: 'promo-way-' + id, type: 'line', source: 'promo-way', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': width } }, 'promo-rec-a');
+    map.addLayer({ id: 'promo-ends', type: 'circle', source: 'promo-ends', paint: { 'circle-radius': 4.5, 'circle-color': '#fff', 'circle-stroke-width': 2, 'circle-stroke-color': 'rgb(232,121,68)' } });
+    const rest = line.slice(part.length - 1), togo = length(rest), climb = Math.round(stats((await worker.call({ type: 'profile', points: rest, max: 700 })).filter((s) => Number.isFinite(s.h))).ascent / 10) * 10;
+    const way = `Following ${spec.name} · ${togo < 995 ? `${Math.round(togo / 10) * 10} m` : `${(togo / 1000).toFixed(1)} km`} · ${climb.toLocaleString('en-NZ')} m up to go`;
+    const n = (v) => Math.round(v).toLocaleString('en-NZ'), t = spec.seconds, two = (v) => String(v).padStart(2, '0');
+    const time = `${Math.floor(t / 3600)}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`, dist = length(part), last = samples.at(-1).h;
+    // The graph, drawn as PlannerUi's: axis labels, dashed lines, red over its pale fill.
+    const W = 398, H = 196, L = 40, T = 20, B = 30, lo0 = Math.min(...samples.map((s) => s.h)), hi0 = Math.max(...samples.map((s) => s.h));
+    const step = [50, 100, 200, 250, 500, 1000].find((v) => (hi0 - lo0) / v <= 3.6), lo = Math.floor(lo0 / step) * step, hi = Math.ceil(hi0 / step) * step;
+    const x = (d) => L + ((W - L) * d) / samples.at(-1).d, y = (h) => T + (H - T - B) * (1 - (h - lo) / (hi - lo));
+    const path = samples.map((s, i) => `${i ? 'L' : 'M'}${x(s.d).toFixed(1)} ${y(s.h).toFixed(1)}`).join('');
+    let axis = '';
+    for (let h = lo; h <= hi; h += step) axis += `<path d="M${L} ${y(h)}H${W}" stroke="${h === lo ? '#b9bdc4' : '#d3d6db'}" ${h === lo ? '' : 'stroke-dasharray="4 4"'}/><text x="${L - 6}" y="${y(h) + 4}" text-anchor="end">${n(h)}</text>`;
+    const km = dist / 1000, ks = km > 12 ? 5 : km > 5 ? 2 : 1;
+    for (let k = 0; k <= km; k += ks) axis += `<text x="${x(k * 1000)}" y="${H - B + 14}" text-anchor="middle">${k}</text>`;
+    const graph = `<svg class="gr" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><text x="${L}" y="10">Elevation (m)</text>${axis}<path d="${path}L${W} ${H - B}L${L} ${H - B}Z" fill="#e03e2d" fill-opacity=".14"/><path d="${path}" fill="none" stroke="#e03e2d" stroke-width="2" stroke-linejoin="round"/><path d="M${L} ${T}V${H - B}" stroke="#b9bdc4"/><text x="${(L + W) / 2}" y="${H - 3}" text-anchor="middle">Distance (km)</text></svg>`;
+    const stat = (a, b) => `<div><small>${a}</small><b>${b}</b></div>`;
+    document.body.insertAdjacentHTML('beforeend', `<style>${css}
+      .rc .hd{display:flex;align-items:center;font:500 14px Roboto;color:#e03e2d}.rc .hd i{width:9px;height:9px;border-radius:50%;background:#e03e2d;margin-right:7px}.rc .hd span{flex:1}.rc .hd em{font:400 12px Roboto;color:#62676f}
+      .rc .st{display:flex;margin:7px 0 12px}.rc .st div{flex:1;text-align:center}.rc .st small{display:block;font-size:12px;color:#62676f;margin-bottom:2px}.rc .st b{font:500 16.5px Roboto}
+      .rc .way{display:flex;align-items:center;min-height:34px;font-size:13.5px}.rc .way span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rc .way b{margin-left:10px;font-weight:500;color:#c02e1f}.rc .gr{display:block;font:11px Roboto}.rc .gr text{fill:#62676f}.rc .dc{color:#e03e2d}.rc .ss{background:#22252a;color:#fff;border-color:#22252a}
+      .rc .gr text{stroke:none}.me circle,.me path{stroke:none}
+      .me{position:fixed;z-index:30;width:0;height:0}</style>
+      <div class="pp rc" data-promo-panel><div class="grip"><i></i><b>×</b></div><div class="body">
+        <div class="hd"><i></i><span>Recording · ${time}</span><em>GPS ±4 m</em></div>
+        <div class="way"><span>${way}</span><b>Change</b></div>
+        <div class="st">${stat('Distance', `${km.toFixed(2)} km`)}${stat('Ascent', `${n(up)} m`)}${stat('Speed', spec.speed)}${stat('Elevation', `${n(last)} m`)}</div>
+        ${spec.graph ? graph : ''}
+        <div class="tools"><div class="btn dc">Discard</div><div class="btn">Pause</div><div class="btn">Waypoint</div><div class="btn ss">Stop &amp; save</div></div>
+      </div></div>`);
+    window.promoMe = part.at(-1);
+    return { way, points: line.length, km: km.toFixed(2), up: Math.round(up), last: Math.round(last), top: Math.round(document.querySelector('.rc').getBoundingClientRect().top), at: part.at(-1) };
+  }, { line, spec, css: PAINT_CSS });
+  return said;
+}
+/** The blue dot and its beam, where the walker is on the finished view. */
+const putMe = (page, turn) => page.evaluate((turn) => {
+  const p = window.bushlineMap.project(window.promoMe), box = document.createElement('div'); box.className = 'me'; box.style.cssText = `left:${p.x}px;top:${p.y}px`;
+  box.innerHTML = `<svg width="90" height="90" viewBox="-45 -45 90 90" style="position:absolute;left:-45px;top:-45px"><defs><radialGradient id="beam" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="40"><stop offset=".15" stop-color="#2277dd" stop-opacity=".75"/><stop offset="1" stop-color="#2277dd" stop-opacity="0"/></radialGradient></defs><path transform="rotate(${turn})" d="M0 0L-17 -36A40 40 0 0 1 17 -36Z" fill="url(#beam)"/><circle r="10.5" fill="#fff"/><circle r="7.6" fill="#2277dd"/></svg>`;
+  document.body.append(box); return [Math.round(p.x), Math.round(p.y)];
+}, turn);
+
 async function ready(page, quiet = 2500, limit = 240_000) {
   const start = Date.now(); let since = 0;
   while (Date.now() - start < limit) {
@@ -395,7 +467,7 @@ for (const [name, scene] of Object.entries(SCENES)) {
   if (w < 800) await page.addStyleTag({ content: APP_CSS });
   await ready(page);
   let gpx = null, line = null;
-  const walkGuid = scene.routeWalk?.[0] || (scene.open?.[0] === 'walk' && scene.waypoints ? scene.open[1] : null);
+  const walkGuid = scene.recording?.walk || scene.routeWalk?.[0] || (scene.open?.[0] === 'walk' && scene.waypoints ? scene.open[1] : null);
   if (walkGuid) {
     const guid = walkGuid;
     line = await page.evaluate(async (guid) => {
@@ -449,6 +521,13 @@ for (const [name, scene] of Object.entries(SCENES)) {
     const info = await regionOffline(page, scene.region);
     console.log(name, 'region:', info);
     await ready(page);
+  }
+  if (scene.recording) {
+    console.log(name, 'recording:', JSON.stringify(await recordingPage(page, line, scene.recording)));
+    await page.evaluate(([zoom, lat, lng, bearing, pitch]) => window.bushlinePromo.view([zoom, lat, lng, bearing, pitch].join('/')), scene.camera);
+    // The finest photos arrive a while after the view has come to rest.
+    await page.waitForTimeout(12_000); await ready(page, 6000);
+    console.log(name, 'walker at', await putMe(page, scene.recording.turn || 0));
   }
   if (scene.pdf) { await pdfPage(page, scene.pdf); await ready(page); }
   if (scene.offline) {
