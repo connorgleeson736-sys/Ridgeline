@@ -284,7 +284,6 @@ final class OfflineUi: NSObject {
     /// A draft in the menu: its painted shape, name and when it was saved; tap to paint on, ⋯ for the rest.
     private func draftCard(_ d: Draft, _ close: @escaping () -> Void) -> UIView {
         let row = TapRow { [weak self] in close(); self?.openDraft(d) }
-        row.isAccessibilityElement = true; row.accessibilityTraits = .button; row.accessibilityLabel = "\(d.name), draft"
         let line = NativeUi.row(spacing: 10)
         let image = UIImageView(); image.contentMode = .scaleAspectFill; image.clipsToBounds = true; image.layer.cornerRadius = 8
         image.backgroundColor = NativeUi.chip; image.layer.borderWidth = 1; image.layer.borderColor = NativeUi.line.cgColor
@@ -299,6 +298,7 @@ final class OfflineUi: NSObject {
         let name = NativeUi.text(d.name, 13.5, bold: true); name.numberOfLines = 1; name.lineBreakMode = .byTruncatingTail
         details.addArrangedSubview(name)
         details.addArrangedSubview(NativeUi.text("Draft · saved \(NativeUi.ago(d.saved))", 11.5, color: NativeUi.detail))
+        details.isAccessibilityElement = true; details.accessibilityTraits = .button; details.accessibilityLabel = "\(d.name), draft"
         details.setContentHuggingPriority(.defaultLow, for: .horizontal); details.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         line.addArrangedSubview(details)
         let more = ActionButton(type: .custom); more.setTitle("⋯", for: .normal)
@@ -328,7 +328,10 @@ final class OfflineUi: NSObject {
     var onCover: (CGFloat) -> Void = { _ in }
     var onInset: (CGFloat) -> Void = { _ in }
     var isOpen: Bool { bar != nil }
+    /// The saved region whose page is open.
+    private var openRegion: String?
     private func closeBar(endEdit: Bool = true) {
+        openRegion = nil
         if !reopening { dropParked() }
         reopen = nil
         if endEdit { endEditing(); paintMapBack(); discardDraft() }
@@ -1278,6 +1281,7 @@ final class OfflineUi: NSObject {
     private func deleteRegion(_ id: String, _ done: @escaping () -> Void = {}) {
         thumbCache[id] = nil
         if activeRegion() == id { loader.cancelDownload() }
+        if openRegion == id { closeBar() }
         loader.removeRegion(id) { [weak self] in
             self?.refreshRegions()
             self?.loader.storedCoverage { c in self?.stored = c; self?.refreshOverlay(true) }
@@ -1346,8 +1350,6 @@ final class OfflineUi: NSObject {
         let meta = region.metadata
         let size = String(format: "%.0f MB", Double(region.bytes) / 1048576)
         let row = TapRow { [weak self] in if let m = meta { close(); self?.viewRegion(region, m) } }
-        row.isAccessibilityElement = true; row.accessibilityTraits = .button
-        row.accessibilityLabel = "\(region.name), \(size)\(unfinished(region) ? ", unfinished" : "")"
         let line = NativeUi.row(spacing: 10)
         let image = UIImageView(); image.contentMode = .scaleAspectFill; image.clipsToBounds = true; image.layer.cornerRadius = 8
         image.backgroundColor = NativeUi.chip; image.layer.borderWidth = 1; image.layer.borderColor = NativeUi.line.cgColor
@@ -1359,6 +1361,9 @@ final class OfflineUi: NSObject {
         let partial = unfinished(region)
         let sub = partial ? "\(size) · " + (percentOf(region).map { "\($0)% downloaded" } ?? "part downloaded") : meta?.saved.map { "\(size) · saved \(NativeUi.ago($0))" } ?? size
         details.addArrangedSubview(NativeUi.text(sub, 11.5, color: partial ? NativeUi.orange : NativeUi.detail))
+        // The words stand for the row, not the row itself: that would hide its ⋯ from VoiceOver.
+        details.isAccessibilityElement = true; details.accessibilityTraits = .button
+        details.accessibilityLabel = "\(region.name), \(size)\(partial ? ", unfinished" : "")"
         details.setContentHuggingPriority(.defaultLow, for: .horizontal); details.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         line.addArrangedSubview(details)
         let active = downloading && region.status.hasPrefix("Downloading")
@@ -1401,7 +1406,7 @@ final class OfflineUi: NSObject {
     /// A saved region on the map: framed, its area shaded in the detail colours it was
     /// saved at (as on the Paint tab), with its name and a key. ✕ or Back closes.
     private func viewRegion(_ region: OfflineStore.Region, _ meta: OfflineStore.Metadata) {
-        closeBar()
+        closeBar(); openRegion = region.id
         let b = meta.bounds
         let cells = meta.cells.flatMap { PaintedArea.decode($0) }
         let whole = max(0, PaintedArea.detailForZoom(meta.zoom))

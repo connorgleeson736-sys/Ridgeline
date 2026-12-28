@@ -137,6 +137,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     fun back():Boolean{if(bar==null)return false;if(bar===regionBar)closeRegion() else{closeBar();discardDraft()};return true}
     /** The Paint and Region page's bar (null when another page shows). */
     private var regionBar:View?=null
+    /** The saved region whose page is open. */
+    private var openRegion:String?=null
     /** Closing the Paint and Region page: with a painting not yet downloaded or saved, asks first. */
     private fun closeRegion(){
         // Nothing painted, or a draft or saved painting left as it was opened: closes without asking.
@@ -248,7 +250,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** A saved region's detail key, on the map above its bar. */
     private var mapKey:View?=null
     private fun closeBar(endEdit:Boolean=true){
-        regionBar=null
+        regionBar=null;openRegion=null
         if(!reopening)dropParked()
         reopen=null
         if(endEdit){endEditing();paintMapBack();discardDraft()}
@@ -530,7 +532,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** A saved region on the map: framed, its area shaded in the detail colours it
      * was saved at (as on the Paint tab), with its name and a key. ✕ or Back closes. */
     private fun viewRegion(region:OfflineStore.Region,meta:OfflineStore.Metadata){
-        closeBar()
+        closeBar();openRegion=region.id
         val b=meta.bounds
         val cells=meta.cells?.let{PaintedArea.decode(it)}
         val whole=PaintedArea.detailForZoom(meta.zoom).coerceAtLeast(0)
@@ -651,6 +653,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     /** Deletes a saved region (stopping its download, if that is running): its card goes at once. */
     private fun deleteRegion(id:String,done:()->Unit={}){
         if(activeRegion()==id)loader.cancelDownload()
+        if(openRegion==id)closeBar()
         loader.removeRegion(id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)};done()}
         loader.knownRegions?.let{drawRegions(it)}
     }
