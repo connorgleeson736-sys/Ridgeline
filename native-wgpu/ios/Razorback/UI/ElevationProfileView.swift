@@ -44,7 +44,7 @@ final class ElevationProfileView: UIView {
         guard walkOn, let at = walkAt, at >= lo, at <= hi, let h = NativeGeo.profileAt(plotted, at)?.height else { return }
         let p = CGPoint(x: x(at), y: y(h))
         UIColor.white.setFill(); c.fillEllipse(in: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14))
-        LocationUi.BLUE.setFill(); c.fillEllipse(in: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10))
+        LocationView.BLUE.setFill(); c.fillEllipse(in: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10))
     }
     /// Speed is drawn over the hills: the elevation in grey behind it, its scale on the right.
     private var hills = false

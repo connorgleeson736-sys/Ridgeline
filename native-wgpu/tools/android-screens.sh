@@ -339,7 +339,7 @@ if tapon eq "Record a GPS track"; then sleep 3
   # Record first, then choose the route to follow from the recording's bar (by position: its
   # clock never lets the UI dump settle).
   adb shell input keyevent 4; sleep 2; adb shell input keyevent 111
-  { tapon ends "open planner" || tapon contains "Saved routes"; } && { sleep 2; tapon eq "Create new" && sleep 1; }
+  { tapon ends "open planner" || tapon contains "Saved routes"; } && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
   tapon eq "Record a GPS track" && { sleep 5; tapon eq "Not now"; sleep 3; shot 39i-recording-follow-button
     adb shell input tap $(at 50 91); sleep 3; shot 39j-choose-route
     { tapon starts "Track" || tapon starts "Untitled" || adb shell input tap $(at 40 90); }; sleep 6; shot 39k-following
