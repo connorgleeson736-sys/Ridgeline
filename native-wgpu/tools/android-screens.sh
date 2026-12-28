@@ -256,7 +256,7 @@ if open_offline; then
   tapon eq "Close offline maps"; sleep 2
   # Deleted from the menu: its card is gone in the next picture, a second later.
   tapon ends "open planner"; sleep 2; tapon starts "Offline maps"; sleep 2; shot 24f-before-delete
-  tapon starts "Unfinished. More for" && { sleep 1; tapon eq "Delete"; sleep 2; shot 24g-delete-asked; tapon eq "Delete"; sleep 1; shot 24h-deleted; }
+  tapon contains "ore for Region" && { sleep 1; tapon eq "Delete"; sleep 2; shot 24g-delete-asked; tapon eq "Delete"; sleep 1; shot 24h-deleted; }
   tapon eq "Close saved routes"; sleep 1
 fi
 fi
