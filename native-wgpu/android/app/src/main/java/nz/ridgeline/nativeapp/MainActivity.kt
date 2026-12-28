@@ -409,7 +409,7 @@ class MainActivity:Activity(){
         fun cover(cover:Int){for(view in listOf(scale,info,attribution))view.translationY=-cover.toFloat();val hideScale=cover>mapHost.height*.7f;if(scale.tag!=hideScale){scale.tag=hideScale;scale.animate().alpha(if(hideScale)0f else 1f).setDuration(150).start()};terrain.cover(cover)}
         planner.onMapCover={covered=it;if(!lock.active)cover(it)}
         // The phone locked while recording: the map over its lock screen (LockPage).
-        lock=LockPage(this,root,mapHost,terrain,loader.mapSettings,location,listOf(terrain,location.view,scale)){
+        lock=LockPage(this,root,mapHost,terrain,loader.mapSettings,field.waypoints,location,listOf(terrain,location.view,scale)){
             paywall?.showing!=true&&!planner.controller.state.drawing&&!Popups.asking()}
         var insetBefore=-1
         lock.onCover={if(insetBefore<0)insetBefore=terrain.bottomInset;terrain.bottomInset=it;cover(it)}

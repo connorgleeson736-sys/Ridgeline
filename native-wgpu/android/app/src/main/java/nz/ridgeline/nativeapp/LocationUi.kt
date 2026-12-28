@@ -51,6 +51,8 @@ class LocationUi(private val activity:Activity,private val terrain:TerrainView):
     init{terrain.onSettle={settled()};terrain.onMe={at->view.place(at,terrain.topExtra);watch()}}
     /** Found and followed, as the button does. */
     fun here()=tapped()
+    /** Where the phone is, if that is known now: a good position no more than 20 seconds old. */
+    fun now():Coordinate?=last?.takeIf{on&&it.accuracy<=50f&&(android.os.SystemClock.elapsedRealtimeNanos()-it.elapsedRealtimeNanos)<20_000_000_000L}?.let{runCatching{Coordinate(it.longitude,it.latitude)}.getOrNull()}
     private fun tapped(){
         if(!on){locate();return}
         following=true;show();last?.let{centre(it,true)}
@@ -74,7 +76,7 @@ class LocationUi(private val activity:Activity,private val terrain:TerrainView):
             if(providers.isEmpty()){Popups.toast(activity,if(fine)"Enable location services to locate yourself."else"Allow precise location or enable network location.",true);return false}
             listening=true
             providers.mapNotNull{manager.getLastKnownLocation(it)}.filter{System.currentTimeMillis()-it.time<60_000&&it.accuracy<100}.minByOrNull{it.accuracy}?.let(::onLocationChanged)
-            for(provider in providers)manager.requestLocationUpdates(provider,1000,1f,this,Looper.getMainLooper())
+            for(provider in providers)manager.requestLocationUpdates(provider,1000,0f,this,Looper.getMainLooper())
             sensors?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let{sensors.registerListener(this,it,SensorManager.SENSOR_DELAY_UI)}
             return on
         }catch(_:SecurityException){Popups.toast(activity,"Location permission is needed.",true);return false}
@@ -86,6 +88,8 @@ class LocationUi(private val activity:Activity,private val terrain:TerrainView):
         val p=runCatching{Coordinate(location.longitude,location.latitude)}.getOrNull()?:return
         if(!p.inNewZealand()){stop();Popups.toast(activity,"Your location is outside the New Zealand map area.",true);return}
         last?.let{if(!LocationRules.better(it.accuracy,location.accuracy,(location.elapsedRealtimeNanos-it.elapsedRealtimeNanos)/1_000_000,it.provider==location.provider))return}
+        // Standing still: the position is as fresh, and nothing on the map moves for it.
+        last?.let{if(it.accuracy==location.accuracy&&it.distanceTo(location)<1f){location.latitude=it.latitude;location.longitude=it.longitude;last=location;return}}
         val first=last==null;main.removeCallbacks(slow);last=location
         view.accuracy=if(location.hasAccuracy())location.accuracy.toDouble() else 0.0;view.latitude=p.latitude
         terrain.me(p)

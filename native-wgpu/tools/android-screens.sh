@@ -149,12 +149,14 @@ PY
     tapon eq "NZ Topo · 2D" || adb shell input tap $(at 70 18); sleep 12; shot lock-7-topo
     x=$(( W * 89 / 100 )); y=$(( H * 79 / 100 )); adb shell input tap $x $y; sleep 4; shot lock-8-paused
     adb shell input tap $x $y; sleep 3
+    adb emu geo fix 170.1125 -43.7285 962 >/dev/null 2>&1; sleep 3
+    adb shell input tap $(at 74 79); sleep 2; shot lock-8b-waypoint; sleep 8; adb shell input tap $(at 74 79); sleep 2; adb shell input tap $(at 88 66); sleep 1; shot lock-8c-undone
     adb shell input swipe $(at 50 88) $(at 50 60) 600; sleep 4; focus swiped; shot lock-9-pin; pin; focus unlocked; shot lock-10-app
     lockwake 10; adb shell input keyevent 4; sleep 4; focus back; shot lock-11-back
     adb shell wm dismiss-keyguard; pin; shot lock-12-app-again
     # The walk saved, then followed on another recording: the list of routes to follow.
     adb shell input tap $(at 85 96); sleep 5; shot lock-13-stop; tapon eq "Save" || tapon starts "Save"; sleep 6; shot lock-14-saved
-    tapon eq "×"; sleep 2; tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; }
+    tapon eq "×"; sleep 2; tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 1; shot lock-14b-list; tapon contains "Create new"; sleep 2; }
     tapon eq "Record a GPS track" && { sleep 5; tapon eq "Not now"; sleep 3; adb shell input tap $(at 50 91); sleep 3; shot lock-15-choose-route
       tapon starts "Track" || adb shell input tap $(at 40 86); sleep 6; shot lock-16-following; lockwake 14; shot lock-17-page-following; }
   fi

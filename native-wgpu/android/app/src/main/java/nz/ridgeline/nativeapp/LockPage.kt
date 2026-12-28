@@ -32,7 +32,7 @@ import kotlin.math.roundToInt
  * seen nor touched: only the map itself, the compass, which map it is and find me. Back shows
  * the phone's own lock screen. */
 @SuppressLint("ViewConstructor")
-internal class LockPage(private val activity:Activity,private val root:ViewGroup,private val mapHost:ViewGroup,private val terrain:TerrainView,private val settings:MapSettings,
+internal class LockPage(private val activity:Activity,private val root:ViewGroup,private val mapHost:ViewGroup,private val terrain:TerrainView,private val settings:MapSettings,private val waypoints:WaypointStore,
     private val location:LocationUi,
     /** What of the map's own still shows. */
     private val seen:List<View>,private val allowed:()->Boolean):FrameLayout(activity){
@@ -110,7 +110,7 @@ internal class LockPage(private val activity:Activity,private val root:ViewGroup
     }
     fun leave(){
         if(!active)return
-        active=false;main.removeCallbacks(second);over(false)
+        active=false;main.removeCallbacks(second);main.removeCallbacks(unsay);unsay.run();over(false)
         runCatching{activity.unregisterReceiver(present)};Recorder.unlisten(changed)
         for((v,alpha,access) in hidden){if(Build.VERSION.SDK_INT>=29)v.transitionAlpha=alpha else v.alpha=alpha;v.importantForAccessibility=access}
         hidden.clear();lightBars(!NativeUi.dark);terrain.quiet=false;Popups.closeMenu();root.removeView(this);onGone()
@@ -152,8 +152,17 @@ internal class LockPage(private val activity:Activity,private val root:ViewGroup
         note=NativeUi.text(activity,"",14.5f).apply{setTextColor(NativeUi.muted);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
         pause=ImageView(activity).apply{scaleType=ImageView.ScaleType.CENTER
             background=NativeUi.pressable(activity,GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(0xffe8402c.toInt())})
-            // Held, not tapped: a pocket must not stop the recording.
             setOnClickListener{if(Recorder.state==Recorder.State.PAUSED)Recorder.resume(activity) else Recorder.pause(activity)}}
+        // One tap: a waypoint here, named by the time; its name and symbol can be changed in the app.
+        val mark=ImageView(activity).apply{scaleType=ImageView.ScaleType.CENTER;setImageResource(R.drawable.card_waypoint);setColorFilter(NativeUi.ink);contentDescription="Save a waypoint here"
+            background=NativeUi.pressable(activity,GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(NativeUi.surface);setStroke(dp(1),NativeUi.line)})
+            setOnClickListener{waypoint()}}
+        savedText=NativeUi.text(activity,"",15f).apply{maxLines=2}
+        savedUndo=bold(NativeUi.text(activity,"Undo",15f)).apply{setTextColor(NativeUi.link);gravity=Gravity.CENTER;minWidth=dp(64);minHeight=dp(48);isClickable=true;contentDescription="Undo the waypoint"
+            setOnClickListener{savedId?.let{waypoints.delete(it)};savedId=null;say("Waypoint removed",null)}}
+        saved=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(48);setPadding(dp(16),0,dp(4),0);background=NativeUi.background(activity,NativeUi.paper,14);elevation=dp(6).toFloat();visibility=GONE;isClickable=true
+            accessibilityLiveRegion=ACCESSIBILITY_LIVE_REGION_POLITE
+            addView(savedText,LinearLayout.LayoutParams(0,-2,1f));addView(savedUndo)}
         graph=ImageView(activity).apply{scaleType=ImageView.ScaleType.FIT_XY;contentDescription="Elevation of your walk"}
         val figures=LinearLayout(activity)
         fun figure(label:String):TextView{
@@ -172,15 +181,38 @@ internal class LockPage(private val activity:Activity,private val root:ViewGroup
             background=GradientDrawable().apply{setColor(NativeUi.paper);val r=dp(26).toFloat();cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)}
             addView(LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL
                 addView(NativeUi.column(activity).apply{addView(title);addView(note)},LinearLayout.LayoutParams(0,-2,1f))
+                addView(mark,LinearLayout.LayoutParams(dp(52),dp(52)).apply{marginStart=dp(12)})
                 addView(pause,LinearLayout.LayoutParams(dp(52),dp(52)).apply{marginStart=dp(12)})})
             addView(graph,LinearLayout.LayoutParams(-1,dp(54)).apply{topMargin=dp(8)})
             addView(figures,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
             addView(open,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})}
         addView(sheet,LayoutParams(-1,-2,Gravity.BOTTOM))
-        sheet.addOnLayoutChangeListener{_,_,t,_,b,_,_,_,_->if(active)onCover(b-t)}
+        sheet.addOnLayoutChangeListener{_,_,t,_,b,_,_,_,_->if(active)onCover(b-t)
+            // Above the scale bar.
+            val up=b-t+dp(44);val p=saved.layoutParams as LayoutParams;if(p.bottomMargin!=up)saved.post{p.bottomMargin=up;saved.layoutParams=p}}
+        addView(saved,LayoutParams(-1,-2,Gravity.BOTTOM).apply{marginStart=dp(12);marginEnd=dp(12);bottomMargin=dp(300)})
     }
+    private lateinit var saved:LinearLayout
+    private lateinit var savedText:TextView
+    private lateinit var savedUndo:TextView
+    private var savedId:String?=null;private var savedAt=0L
+    private val unsay=Runnable{saved.visibility=GONE;savedId=null}
+    private fun say(words:String,id:String?){
+        savedText.text=words;savedId=id;savedUndo.visibility=if(id==null)GONE else VISIBLE;saved.visibility=VISIBLE
+        main.removeCallbacks(unsay);main.postDelayed(unsay,if(id==null)3000 else 7000)
+    }
+    private fun waypoint(){
+        // Tapped twice by a cold finger: one waypoint.
+        val at=SystemClock.elapsedRealtime();if(savedId!=null&&at-savedAt<1500)return
+        // Where the phone is now, else where the recording last was, if only just.
+        val here=location.now()?:Recorder.fixes.lastOrNull()?.takeIf{System.currentTimeMillis()-it.time<20_000}?.point
+        if(here==null){say("Still looking for your position. Try again in a moment.",null);return}
+        val w=Waypoint(java.util.UUID.randomUUID().toString(),"Waypoint ${timeNow()}",Waypoint.KINDS.indexOf("Flag"),"",here,Recorder.altitude,System.currentTimeMillis())
+        waypoints.save(w);savedAt=at;say("Saved ${w.name}",w.id)
+    }
+    private fun timeNow()=java.text.SimpleDateFormat(if(android.text.format.DateFormat.is24HourFormat(activity))"H:mm" else "h:mm",java.util.Locale.getDefault()).format(java.util.Date())
     private fun refresh(now:Boolean){
-        val date=java.util.Date();clock.text=java.text.SimpleDateFormat(if(android.text.format.DateFormat.is24HourFormat(activity))"H:mm" else "h:mm",java.util.Locale.getDefault()).format(date)
+        val date=java.util.Date();clock.text=timeNow()
         val battery=activity.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?:0
         day.text=java.text.SimpleDateFormat("EEE d MMM",java.util.Locale.getDefault()).format(date)+if(battery in 1..100)" · $battery%" else ""
         val paused=Recorder.state==Recorder.State.PAUSED
