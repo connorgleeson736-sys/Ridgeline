@@ -16,8 +16,13 @@ final class RouteGuide {
     private var furthest = 0.0, px = 0.0, py = 0.0, moved = false
     /// Metres done in the direction walked.
     var done: Double? { along.map { back ? length - $0 : $0 } }
+    /// It has heights to draw a graph from.
+    let measured: Bool
+    /// On the route at the last fix, not off to its side.
+    var on: Bool { along != nil && away <= RouteGuide.REACH }
     init(_ id: String, _ name: String, _ line: [NativeGeo.ProfilePoint], _ huts: [(Double, String)]) {
         self.id = id; self.name = name; self.line = line; self.huts = huts; length = line.last?.distance ?? 0
+        measured = line.filter { $0.height != nil }.count >= 2
         // Local metres (equirectangular about the route).
         let latitude = line.isEmpty ? 0 : line.reduce(0.0) { $0 + $1.point.latitude } / Double(line.count)
         let k = RouteGuide.METRES * cos(latitude * .pi / 180)

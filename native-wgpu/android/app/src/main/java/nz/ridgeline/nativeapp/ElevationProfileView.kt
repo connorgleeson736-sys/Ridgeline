@@ -67,6 +67,23 @@ class ElevationProfileView(context:Context):View(context){
     internal var metric=ProfileMetric.ELEVATION;set(value){if(field!=value){field=value;plot()}}
     /** The line's colour (a recorded route's is red, as on the map). */
     var tint=END;set(value){if(field!=value){field=value;dirty=true;invalidate()}}
+    /** A walk along this line under way: how far along it is, the part walked in red ([back]: from
+     * the line's end), and a blue dot where it is now ([on]: not while off to the line's side). */
+    private var walk:Double?=null;private var walkBack=false;private var walkOn=false
+    fun walk(at:Double?,back:Boolean=false,on:Boolean=true){if(walk==at&&walkBack==back&&walkOn==on)return;walk=at;walkBack=back;walkOn=on;invalidate()}
+    private fun drawWalked(canvas:Canvas){
+        val at=walk?:return;val from=if(walkBack)x(at) else left;val to=if(walkBack)right else x(at)
+        if(to<=from)return
+        canvas.save();canvas.clipRect(max(from,left),0f,min(to,right),bottom)
+        paint.style=Paint.Style.FILL;paint.color=(FieldUi.RECORD_LINE and 0xffffff) or 0x30000000;canvas.drawPath(fill,paint)
+        paint.style=Paint.Style.STROKE;paint.strokeWidth=2.4f*density;paint.color=FieldUi.RECORD_LINE;paint.strokeJoin=Paint.Join.ROUND;canvas.drawPath(path,paint)
+        canvas.restore()
+    }
+    private fun drawHere(canvas:Canvas){
+        val at=walk?.takeIf{walkOn&&it in lo..hi}?:return;val h=NativeGeo.profileAt(plotted,at)?.height?:return
+        paint.style=Paint.Style.FILL;paint.color=Color.WHITE;canvas.drawCircle(x(at),y(h),7*density,paint)
+        paint.color=HERE;canvas.drawCircle(x(at),y(h),5*density,paint)
+    }
     /** Speed is drawn over the hills: the elevation in grey behind it, its scale on the right. */
     private var hills=false
     private fun plot(){
@@ -254,6 +271,7 @@ class ElevationProfileView(context:Context):View(context){
         if(dirty)rebuild()
         base?.let{canvas.drawBitmap(it,0f,0f,null)}?:canvas.drawColor(NativeUi.paper)
         if(!measured)return
+        drawWalked(canvas)
         val selected=range
         if(selected!=null){
             val a=x(min(selected.first,selected.second));val b=x(max(selected.first,selected.second))
@@ -266,7 +284,7 @@ class ElevationProfileView(context:Context):View(context){
                 canvas.drawText(label,px,top+3.5f*density,text);text.isFakeBoldText=false
             }
         }
-        drawMarkers(canvas)
+        drawMarkers(canvas);drawHere(canvas)
         val p=cursor
         if(p!=null&&selected==null){
             paint.style=Paint.Style.STROKE;paint.strokeWidth=density;paint.color=NativeUi.ink;canvas.drawLine(x(p.distance),top,x(p.distance),bottom,paint)
@@ -378,7 +396,7 @@ class ElevationProfileView(context:Context):View(context){
         };return super.onKeyDown(key,event)
     }
     override fun onDetachedFromWindow(){super.onDetachedFromWindow();base?.recycle();base=null;highlight?.recycle();highlight=null;dirty=true}
-    internal companion object{val START=Color.rgb(72,115,88);val END=Color.rgb(186,99,53)
+    internal companion object{val START=Color.rgb(72,115,88);val END=Color.rgb(186,99,53);private val HERE=Color.rgb(34,119,221)
         /** Narrowest zoomed window, in metres. */
         const val MIN_SPAN=60.0
         /** Steepness is taken over this far either way: closer, it is mostly the GPS heights wandering. */

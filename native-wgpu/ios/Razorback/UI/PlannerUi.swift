@@ -283,7 +283,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         }
         if state.dragging { if change == .preview { loader.cancelProfile(); onProfilePoint(nil); profileDirty = true } }
         else if state.points != profilePoints || profileDirty {
-            profileDirty = false; profilePoints = state.points; chart.data([]); chart.markers = []; chart.pins = []; onProfilePoint(nil); terrain.rangeMarkers([])
+            profileDirty = false; profilePoints = state.points; chart.data([]); drawn = []; refreshWalk(); chart.markers = []; chart.pins = []; onProfilePoint(nil); terrain.rangeMarkers([])
             for i in 1...3 { stats[i].value(nil) }
             chart.message = state.points.count >= 2 ? "Loading elevation profile…" : "Elevation will appear here"
             loader.cancelProfile()
@@ -349,7 +349,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     }
     private func showRecorded(_ points: [Coordinate]) {
         guard let values = recorded, let l = log else { return }
-        chart.data(values); chart.pins = nearWaypoints(points)
+        chart.data(values); drawn = values; refreshWalk(); chart.pins = nearWaypoints(points)
         stats[1].value(TrackSheet.metres(l.ascent)); stats[2].value(TrackSheet.metres(l.descent)); stats[3].value(l.highest.map(TrackSheet.metres))
         chart.refreshInspection(); markHuts(points, values)
     }
@@ -373,6 +373,15 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         if let p = profiled, p.points == st.points, p.values.count >= 2 { return RouteGuide(st.id ?? "", name, p.values, p.huts) }
         return RouteGuide(st.id ?? "", name, RouteGuide.flat(st.points), [])
     }
+    /// The open route's graph as it is drawn.
+    private var drawn: [NativeGeo.ProfilePoint] = []
+    /// Where the walk being recorded along the open route is, on its graph.
+    func refreshWalk() {
+        guard Recorder.shared.state != .IDLE, let g = Recorder.shared.guide, let along = g.along, g.length > 0,
+              let a = g.line.first?.point, let b = drawn.first?.point, a == b, let y = g.line.last?.point, let z = drawn.last,
+              FieldGeo.meters(y, z.point) < 1, abs(g.length - z.distance) < g.length * 0.02 + 5 else { chart.walk(nil); return }
+        chart.walk(along / g.length * z.distance, back: g.back, on: g.on)
+    }
     /// The open route's heights and huts have come.
     var onGuide: () -> Void = {}
     private func focusBounds() -> RouteProfile.Bounds? {
@@ -384,7 +393,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         if recorded != nil { showRecorded(points); return }
         loader.profile(points, detail, focus, previewFirst) { [weak self] values, _ in
             guard let self = self, !self.closed, self.profilePoints == points, self.recorded == nil else { return }
-            self.chart.data(values); self.chart.pins = self.nearWaypoints(points)
+            self.chart.data(values); self.drawn = values; self.refreshWalk(); self.chart.pins = self.nearWaypoints(points)
             let totals = NativeGeo.totals(values.map { $0.height })
             let measured = values.filter { $0.height != nil }.count >= 2
             self.stats[1].value(measured && totals.complete ? TrackSheet.metres(totals.ascent) : nil)

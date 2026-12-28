@@ -27,6 +27,10 @@ internal class RouteGuide(val id:String,val name:String,val line:List<NativeGeo.
     private var furthest=0.0;private var px=0.0;private var py=0.0;private var moved=false
     /** Metres done in the direction walked. */
     val done get()=along?.let{if(back)length-it else it}
+    /** It has heights to draw a graph from. */
+    val measured=line.count{it.height!=null}>=2
+    /** On the route at the last fix, not off to its side. */
+    val on get()=along!=null&&away<=REACH
     fun move(p:Coordinate){
         if(line.size<2)return
         val x=p.longitude*kx;val y=p.latitude*METRES

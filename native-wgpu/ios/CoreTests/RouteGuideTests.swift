@@ -56,6 +56,7 @@ final class RouteGuideTests: XCTestCase {
     func testBeforeAndOffTheRoute() {
         let g = pass(); g.move(at(10, 1200)); XCTAssertNil(g.done); XCTAssertEqual("1.2 km to the route", g.ahead().note)
         walk(g, 10, 20); g.move(at(21, 320)); XCTAssertEqual(Ahead(name: "Mid Hut", note: "320 m off the route"), g.ahead()); XCTAssertEqual(20 * step, g.done!, accuracy: 2)
+        XCTAssertFalse(g.on); XCTAssertTrue(g.measured); XCTAssertFalse(RouteGuide("r", "n", RouteGuide.flat([at(0), at(1)]), []).measured)
         g.move(at(60)); XCTAssertEqual(60 * step, g.done!, accuracy: 2); XCTAssertFalse(g.back)
     }
     func testKeptOnDisk() {

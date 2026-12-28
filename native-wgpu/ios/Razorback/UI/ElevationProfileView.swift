@@ -23,6 +23,29 @@ final class ElevationProfileView: UIView {
     var metric = ProfileMetric.elevation { didSet { if metric != oldValue { plot() } } }
     /// The line's colour (a recorded route's is red, as on the map).
     var tint = ElevationProfileView.END { didSet { if tint != oldValue { dirty = true; setNeedsDisplay() } } }
+    /// A walk along this line under way: how far along it is, the part walked in red ([back]: from
+    /// the line's end), and a blue dot where it is now ([on]: not while off to the line's side).
+    private var walkAt: Double?, walkBack = false, walkOn = false
+    func walk(_ at: Double?, back: Bool = false, on: Bool = true) {
+        if walkAt == at && walkBack == back && walkOn == on { return }
+        walkAt = at; walkBack = back; walkOn = on; setNeedsDisplay()
+    }
+    private func drawWalked(_ c: CGContext) {
+        guard let at = walkAt else { return }
+        let from = walkBack ? max(left, x(at)) : left, to = walkBack ? right : min(right, x(at))
+        if to <= from { return }
+        let red = NativeUi.argb(FieldUi.RECORD_LINE)
+        c.saveGState(); c.clip(to: CGRect(x: from, y: 0, width: to - from, height: bottom))
+        red.withAlphaComponent(0.19).setFill(); fillPath.fill()
+        red.setStroke(); linePath.lineWidth = 2.4; linePath.stroke()
+        c.restoreGState()
+    }
+    private func drawHere(_ c: CGContext) {
+        guard walkOn, let at = walkAt, at >= lo, at <= hi, let h = NativeGeo.profileAt(plotted, at)?.height else { return }
+        let p = CGPoint(x: x(at), y: y(h))
+        UIColor.white.setFill(); c.fillEllipse(in: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14))
+        LocationUi.BLUE.setFill(); c.fillEllipse(in: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10))
+    }
     /// Speed is drawn over the hills: the elevation in grey behind it, its scale on the right.
     private var hills = false
     /// Steepness is taken over this far either way: closer, it is mostly the GPS heights wandering.
@@ -262,6 +285,7 @@ final class ElevationProfileView: UIView {
         guard let c = UIGraphicsGetCurrentContext() else { return }
         if let b = base { b.draw(at: .zero) } else { NativeUi.paper.setFill(); c.fill(bounds) }
         if !measured { return }
+        drawWalked(c)
         if let selected = range {
             let a = x(min(selected.0, selected.1)), b = x(max(selected.0, selected.1))
             if let h = highlight { c.saveGState(); c.clip(to: CGRect(x: floor(a), y: 0, width: ceil(b) - floor(a), height: bounds.height)); h.draw(at: .zero); c.restoreGState() }
@@ -272,7 +296,7 @@ final class ElevationProfileView: UIView {
                 let l = label(text, 10, .white, bold: true); l.draw(at: CGPoint(x: px - l.size().width / 2, y: top - l.size().height / 2))
             }
         }
-        drawMarkers(c)
+        drawMarkers(c); drawHere(c)
         if let p = cursor, range == nil {
             NativeUi.ink.setStroke(); c.setLineWidth(1); c.move(to: CGPoint(x: x(p.distance), y: top)); c.addLine(to: CGPoint(x: x(p.distance), y: bottom)); c.strokePath()
             if let h = NativeGeo.profileAt(plotted, p.distance)?.height { tint.setFill(); c.fillEllipse(in: CGRect(x: x(p.distance) - 4, y: y(h) - 4, width: 8, height: 8)) }

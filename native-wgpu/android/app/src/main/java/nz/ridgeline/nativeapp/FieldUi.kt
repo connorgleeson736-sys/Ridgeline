@@ -274,7 +274,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
     /** Holds it at its full height, showing as much as the bar is pulled up. */
     private val graphBox by lazy{FrameLayout(activity).apply{visibility=View.GONE;addView(graphView,FrameLayout.LayoutParams(-1,dp(GRAPH_DP-10)))}}
     private var graph=0f;private var graphOpen=false
-    private var graphCount=0;private var graphOf=0L;private var graphAt=0L
+    private var graphCount=0;private var graphOf=0L;private var graphWay="";private var graphAt=0L
     private fun graphFull()=if(mode==Mode.RECORD&&!choosing)dp(GRAPH_DP) else 0
     private fun showGraph(px:Float){
         if(px==graph)return
@@ -283,9 +283,15 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         graphBox.visibility=if(px>0f)View.VISIBLE else View.GONE
         graphBox.layoutParams?.let{it.height=px.roundToInt();graphBox.layoutParams=it}
     }
-    /** The graph with what has been recorded since, every few seconds while it shows. */
+    /** The graph with what has been recorded since, every few seconds while it shows; following a
+     * route, the whole of that route with what is walked of it and where the walk is now. */
     private fun feedGraph(now:Boolean=false){
-        val fixes=Recorder.fixes;val at=android.os.SystemClock.uptimeMillis();val same=graphOf==Recorder.started
+        val route=Recorder.guide?.takeIf{it.measured};val way=route?.let{"${it.id}|${it.back}|${it.length}"}.orEmpty();val turned=way!=graphWay;graphWay=way
+        if(route!=null){
+            if(turned){graphView.tint=ElevationProfileView.END;graphView.data(route.walked())}
+            graphView.walk(route.done,false,route.on);return}
+        if(turned){graphView.tint=RECORD_LINE;graphView.walk(null);graphCount=0}
+        val fixes=Recorder.fixes;val at=android.os.SystemClock.uptimeMillis();val same=!turned&&graphOf==Recorder.started
         if(same&&fixes.size==graphCount||!now&&graphCount>2&&at-graphAt<3000)return
         graphView.data(TrackLog.profile(fixes),same&&graphCount>=2&&fixes.size>graphCount)
         graphOf=Recorder.started;graphCount=fixes.size;graphAt=at
@@ -734,6 +740,7 @@ internal class FieldUi(private val activity:Activity,private val root:FrameLayou
         updateRecordButton()
         main.removeCallbacks(tick);if(!front)return;if(Recorder.state!=Recorder.State.IDLE)main.post(tick)
         if(mode==Mode.RECORD)fillRecording()
+        planner.refreshWalk()
         drawRecording()
     }
     /** The line and dot, at most every 2 s; the tick catches up when several fixes came at once. */

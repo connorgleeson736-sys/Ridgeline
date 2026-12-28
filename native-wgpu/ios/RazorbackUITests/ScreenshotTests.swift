@@ -371,6 +371,11 @@ final class ScreenshotTests: XCTestCase {
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Follow Track")).firstMatch.tap(); sleep(4); keep("77d-following-chosen", app)
             XCTAssertTrue(app.buttons["Pause"].exists, "The recording did not go on") } else { XCTFail("No way to change the route followed") }
         for i in 2..<12 { stand(i); sleep(2) }
+        // The followed route's whole graph: what is walked of it, and where the walk is now.
+        let pause = app.buttons["Discard recording"].frame
+        place(0.4, pause.minY - 75).press(forDuration: 0.05, thenDragTo: place(0.4, pause.minY - 260)); sleep(2)
+        keep("78-following-graph", app)
+        place(0.4, pause.minY - 262).press(forDuration: 0.05, thenDragTo: place(0.4, pause.minY - 90)); sleep(2)
         lockScreenCard(app, ["76a-following-island", "76c-following-island-open", "76b-following-lock-screen"], map: true)
         app.buttons["Discard recording"].tap(); sleep(1); app.buttons["Discard"].firstMatch.tap(); sleep(2)
         paintMaps(app)

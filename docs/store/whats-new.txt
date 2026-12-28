@@ -1,4 +1,4 @@
 • Offline maps download much faster
 • Your walk on the lock screen while recording: map, climb and distance
-• Follow a saved route while you record
+• Follow a saved route while you record, with your place on its elevation graph
 • Find me stays on you as the map loads

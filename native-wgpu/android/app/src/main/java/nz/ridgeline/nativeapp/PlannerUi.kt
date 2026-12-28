@@ -367,7 +367,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
             if(change==RouteController.Change.OPENED&&state.points.isNotEmpty()){if(state.id!=restoreId){if(fitOpenedPending)fitOpened()else terrain.focus(state.points,animate=true,glide=true)};restoreId=null}
             if(state.dragging){if(change==RouteController.Change.PREVIEW){loader.cancelProfile();onProfilePoint(null);profileDirty=true}}
             else if(state.points!=profilePoints||profileDirty){
-                profileDirty=false;profilePoints=state.points;profileValues=emptyList();chart.data(emptyList());chart.markers=emptyList();chart.pins=emptyList();onProfilePoint(null);terrain.rangeMarkers(emptyList())
+                profileDirty=false;profilePoints=state.points;profileValues=emptyList();chart.data(emptyList());chart.walk(null);chart.markers=emptyList();chart.pins=emptyList();onProfilePoint(null);terrain.rangeMarkers(emptyList())
                 for(i in 1..3)stats[i].text=listOf("","Ascent","Descent","Highest")[i]+"\n—"
                 chart.message=if(state.points.size>=2)"Loading elevation profile…"else"Elevation will appear here"
                 loader.cancelProfile()
@@ -382,7 +382,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     private fun showRecorded(points:List<Coordinate>){
         val values=recorded?:return;val l=log?:return
-        profileValues=values;chart.data(values);chart.pins=nearWaypoints(points)
+        profileValues=values;chart.data(values);refreshWalk();chart.pins=nearWaypoints(points)
         stats[1].text="Ascent\n"+metres(l.ascent);stats[2].text="Descent\n"+metres(l.descent);stats[3].text="Highest\n${l.highest?.let(::metres)?:"—"}"
         chart.refreshInspection();markHuts(points,values)
     }
@@ -397,6 +397,12 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         val measured=profilePoints==st.points&&profileValues.size>=2
         return RouteGuide(st.id?:"",st.name.trim().ifBlank{"Untitled route"},if(measured)profileValues else RouteGuide.flat(st.points),if(measured)chart.markers else emptyList())
     }
+    /** Where the walk being recorded along the open route is, on its graph. */
+    internal fun refreshWalk(){
+        val g=Recorder.guide?.takeIf{Recorder.state!=Recorder.State.IDLE};val l=profileValues
+        val same=g!=null&&l.size>=2&&g.line.first().point==l.first().point&&FieldGeo.meters(g.line.last().point,l.last().point)<1&&abs(g.length-l.last().distance)<g.length*.02+5
+        chart.walk(if(same)g!!.along?.let{it/g.length*l.last().distance} else null,g?.back==true,g?.on==true)
+    }
     /** The open route's heights and huts have come. */
     internal var onGuide:()->Unit={}
     private fun focusBounds()=RouteProfile.focusBounds(terrain.cameraPose,(terrain.width/terrain.pixelScale).roundToInt(),(terrain.height/terrain.pixelScale).roundToInt())
@@ -406,7 +412,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         if(recorded!=null){showRecorded(points);return}
         loader.profile(points,detail,focus,previewFirst){values,_->
             if(closed||profilePoints!=points||recorded!=null)return@profile
-            profileValues=values;chart.data(values);chart.pins=nearWaypoints(points);val totals=NativeGeo.totals(values.map{it.height})
+            profileValues=values;chart.data(values);refreshWalk();chart.pins=nearWaypoints(points);val totals=NativeGeo.totals(values.map{it.height})
             val measured=values.count{it.height!=null}>=2
             stats[1].text="Ascent\n"+if(measured&&totals.complete)metres(totals.ascent)else"—";stats[2].text="Descent\n"+if(measured&&totals.complete)metres(totals.descent)else"—";stats[3].text="Highest\n${totals.high?.let(::metres)?:"—"}"
             if(values.count{it.height!=null}<2)chart.message="Elevation unavailable";chart.refreshInspection()

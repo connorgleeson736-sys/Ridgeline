@@ -45,9 +45,10 @@ class RouteGuideTest{
         assertEquals("${RouteGuide.short(h.length-h.done!!)} to go",h.ahead().note) // no heights: distance alone
     }
     @Test fun beforeAndOffTheRoute(){
-        val g=pass();g.move(at(10.0,1200.0));assertNull(g.done);assertEquals("1.2 km to the route",g.ahead().note)
-        g.walk(10.0,20.0);g.move(at(21.0,320.0));assertEquals(RouteGuide.Ahead("Mid Hut","320 m off the route"),g.ahead());assertEquals(20*step,g.done!!,2.0)
-        g.move(at(60.0));assertEquals(60*step,g.done!!,2.0);assertFalse(g.back) // back on it further along
+        val g=pass();assertTrue(g.measured);assertFalse(RouteGuide("r","n",RouteGuide.flat(listOf(at(0.0),at(1.0))),emptyList()).measured)
+        g.move(at(10.0,1200.0));assertNull(g.done);assertFalse(g.on);assertEquals("1.2 km to the route",g.ahead().note)
+        g.walk(10.0,20.0);g.move(at(21.0,320.0));assertEquals(RouteGuide.Ahead("Mid Hut","320 m off the route"),g.ahead());assertFalse(g.on);assertEquals(20*step,g.done!!,2.0)
+        g.move(at(60.0));assertTrue(g.on);assertEquals(60*step,g.done!!,2.0);assertFalse(g.back) // back on it further along
     }
     @Test fun keptOnDisk(){
         val g=pass();val h=RouteGuide.decode(g.encode())!!

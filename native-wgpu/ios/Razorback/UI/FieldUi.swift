@@ -210,7 +210,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
         v.pin(graphView, top: 0, leading: 0, trailing: 0, height: FieldUi.GRAPH - 10); return v
     }()
     private lazy var graphHeight: NSLayoutConstraint = { let c = graphBox.heightAnchor.constraint(equalToConstant: 0); c.isActive = true; return c }()
-    private var graphOpen = false, graphCount = 0, graphOf: Int64 = 0, graphAt = 0.0
+    private var graphOpen = false, graphCount = 0, graphOf: Int64 = 0, graphAt = 0.0, graphWay = ""
     private var graphFull: CGFloat { mode == .record && !choosing ? FieldUi.GRAPH : 0 }
     private func showGraph(_ h: CGFloat) {
         if h == graphHeight.constant { return }
@@ -227,9 +227,17 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
             self.graphView.clearInspection(); self.graphBox.isHidden = true
         }
     }
-    /// The graph with what has been recorded since, every few seconds while it shows.
+    /// The graph with what has been recorded since, every few seconds while it shows; following a
+    /// route, the whole of that route with what is walked of it and where the walk is now.
     private func feedGraph(now: Bool = false) {
-        let n = recorder.fixes.count, at = CACurrentMediaTime(), same = graphOf == recorder.started
+        let route = recorder.guide.flatMap { $0.measured ? $0 : nil }, way = route.map { "\($0.id)|\($0.back)|\($0.length)" } ?? "", turned = way != graphWay
+        graphWay = way
+        if let route = route {
+            if turned { graphView.tint = ElevationProfileView.END; graphView.data(route.walked()) }
+            graphView.walk(route.done, on: route.on); return
+        }
+        if turned { graphView.tint = NativeUi.argb(FieldUi.RECORD_LINE); graphView.walk(nil); graphCount = 0 }
+        let n = recorder.fixes.count, at = CACurrentMediaTime(), same = !turned && graphOf == recorder.started
         if same && n == graphCount || !now && graphCount > 2 && at - graphAt < 3 { return }
         graphView.data(TrackLog.profile(recorder.fixes), grown: same && graphCount >= 2 && n > graphCount)
         graphOf = recorder.started; graphCount = n; graphAt = at
@@ -819,7 +827,7 @@ final class FieldUi: NSObject, UIDocumentPickerDelegate, UIGestureRecognizerDele
     }
     private func recordingChanged() {
         if !inSight { return }
-        redrawButtons()
+        redrawButtons(); planner.refreshWalk()
         if recorder.state != .IDLE {
             if tick == nil {
                 let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
