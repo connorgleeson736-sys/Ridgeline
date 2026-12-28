@@ -5,10 +5,13 @@
 import { el } from '../map/ui.js';
 import { clamp } from '../core/light.js';
 import { reducedMotion } from './basics.js';
+import config from '../map/config.js';
 
 const RAD = Math.PI / 180, TOP = 46, BOTTOM = -62; // as panoramas.py draws them
+// The pictures are with the map's own on the tiles host, which serves them without the site's Worker.
+const HOST = (config.overviewUrl || '').replace(/\/$/, '');
 // Squares across and down, by a view's `d`: 57 pixels a degree, or the first ones' 28.
-const SIZES = { 1: { root: '/sky/v1', cols: 10, rows: 3, kept: 20 }, 2: { root: '/sky/v2', cols: 20, rows: 6, kept: 40 } };
+const SIZES = { 1: { root: `${HOST}/sky/v1`, cols: 10, rows: 3, kept: 20 }, 2: { root: `${HOST}/sky/v2`, cols: 20, rows: 6, kept: 40 } };
 const STEP = 24; // a square's mesh
 const wide = () => clamp(innerWidth < innerHeight ? 58 : 44, 20, 70);
 export const idOf = (p) => `${Math.floor(p[0] * 1e4 + 0.5)}-${Math.floor(-p[1] * 1e4 + 0.5)}`;

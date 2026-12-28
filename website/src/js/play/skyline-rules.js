@@ -6,7 +6,7 @@
 import { meters } from '../core/geo.js';
 
 export const ROUNDS = 5, MOST = 5000, CLUES = [500, 1000], RING = 90_000;
-const FIRST = Date.UTC(2026, 11, 23); // day 1
+const FIRST = Date.UTC(2026, 11, 28); // day 1
 
 /** Repeatable random numbers from a seed. */
 export function random(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -30,7 +30,7 @@ function take(pool, count, day, seed) {
 /** The day's five: two with a known mountain or in a national park, one more from the North
  * Island and two from the south, opening on a known one. */
 export function daily(views, day) {
-  // A day set by hand (panoramas.py mark DAY), in the order an easy one opens it.
+  // A day already set (tools/skyline/schedule.mjs), in the order an easy one opens it.
   const set = views.filter((v) => v.o === day);
   if (set.length === ROUNDS) return [...set].sort((a, b) => a.l - b.l);
   const known = views.filter((v) => v.l < 3), wild = views.filter((v) => v.l === 3);

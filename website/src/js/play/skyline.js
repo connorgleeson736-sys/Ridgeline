@@ -1,4 +1,4 @@
-// Wop Wops (/play/wopwops/, a prototype): you stand somewhere in New Zealand's
+// Wop Wops (/play/wopwops/): you stand somewhere in New Zealand's
 // hills, look around, and pin where you are on the map. Five views a day, the same for
 // everyone, or as many random ones as you like. The rules are in skyline-rules.js, the
 // view in skyline-pano.js, the guess map in skyline-map.js; the views are found and drawn
@@ -10,6 +10,8 @@ import { idOf, makeViewer } from './skyline-pano.js';
 import { CLUES, MOST, ROUNDS, anyFive, away, daily, dayNumber, distanceOf, firstClue, points, record, ringFor, said, share, tier, title, untilNext, where } from './skyline-rules.js';
 
 const body = document.body, num = (n) => n.toLocaleString('en-NZ'), roomy = matchMedia('(min-width: 800px)');
+/** The place on the 3D map, looking the way the view does. */
+const onMap = (v) => `/#14/${v.p[1]}/${v.p[0]}/${v.f}/68`;
 const views = fetch(dataUrl('/data/skyline.json')).then((r) => { if (!r.ok) throw new Error(`Views ${r.status}`); return r.json(); });
 let all = null, game = null, look = null, guessMap = null, map = null, at = 0, clues = 0, phase = 'start', ticker = 0;
 
@@ -32,7 +34,7 @@ async function start() {
   look.stand(game.views[Math.min(game.rounds.length, ROUNDS - 1)]);
   card();
   window.skyline = { all, look, get game() { return game; }, get map() { return map; } }; // for checks by hand
-  look.seen.then(() => body.classList.add('ready'), () => {});
+  look.seen.then(() => body.classList.add('ready'), trouble);
   // The guess map after the view: it is not needed until a guess.
   await Promise.race([look.seen.catch(() => {}), wait(1500)]);
   ({ guessMap } = await import('./skyline-map.js'));
@@ -54,11 +56,14 @@ async function round() {
   go('look');
   // Mist until there is a picture, unless there already is.
   let clear = false;
-  const done = look.seen.then(() => { clear = true; }, () => { clear = true; });
+  let failed = false;
+  const done = look.seen.then(() => { clear = true; }, () => { failed = clear = true; });
   await wait(30);
   if (!clear) { body.classList.add('misty'); await done; }
   if (look.view !== v) return;
   body.classList.remove('misty');
+  if (failed) { trouble(); return; }
+  body.classList.add('ready');
   $('hint').hidden = at > 0 || store.get('skyline.turned', false);
   look.ahead(game.views[at + 1]);
 }
@@ -99,7 +104,8 @@ function result(v, got) {
   $('result').replaceChildren(
     el('div', { class: 'verdict' }, el('p', { class: `points t${tier(got.points)}` }, count, el('span', {}, ' points')), el('div', { class: `bar t${tier(got.points)}` }, bar),
       el('p', { class: 'off' }, el('strong', {}, `${said(got.m, got.clues)}. `), `${away(got.m)} away`, got.clues ? el('span', {}, ` · ${got.clues} ${got.clues === 1 ? 'clue' : 'clues'}`) : '')),
-    el('div', { class: 'place' }, el('h2', {}, v.n), el('p', {}, `${where(v)} · ${num(v.g)} m`), seen.length ? el('p', { class: 'quiet' }, `In view: ${seen.join(', ')}`) : ''),
+    el('div', { class: 'place' }, el('h2', {}, v.n), el('p', {}, `${where(v)} · ${num(v.g)} m`), seen.length ? el('p', { class: 'quiet' }, `In view: ${seen.join(', ')}`) : '',
+      el('a', { class: 'link', href: onMap(v), target: '_blank', rel: 'noopener' }, 'Explore it on the 3D map')),
     el('div', { class: 'row' },
       el('button', { class: 'b ghost', type: 'button', onclick: () => { if (v.v.length) look.faceTo(nearest(v)); go('view'); } }, v.v.length ? 'Name the peaks' : 'See the view'),
       el('button', { class: 'b', type: 'button', id: 'next', onclick: next }, last ? 'See your score' : 'Next view')));
@@ -124,7 +130,7 @@ function next() {
 
 // ---- The start and the end ----
 function rows() {
-  return el('ol', { class: 'rows' }, game.rounds.map((r, i) => el('li', {}, el('span', { class: `dot t${tier(r.points)}` }, i + 1), el('span', { class: 'name' }, game.views[i].n, el('small', {}, `${where(game.views[i])} · ${away(r.m)} away`)), el('b', {}, num(r.points)))));
+  return el('ol', { class: 'rows' }, game.rounds.map((r, i) => el('li', {}, el('span', { class: `dot t${tier(r.points)}` }, i + 1), el('a', { class: 'name', href: onMap(game.views[i]), target: '_blank', rel: 'noopener' }, game.views[i].n, el('small', {}, `${where(game.views[i])} · ${away(r.m)} away`)), el('b', {}, num(r.points)))));
 }
 function finish() {
   go('end'); pips();
@@ -134,9 +140,10 @@ function finish() {
     el('p', { class: 'eyebrow' }, game.day ? `Wop Wops #${game.day}` : 'Random five'),
     el('h1', {}, title(total)),
     el('p', { class: 'total' }, count, el('span', {}, ` / ${num(ROUNDS * MOST)}`)),
+    // Sharing before the rounds: in sight on a phone without scrolling.
+    el('div', { class: 'row' }, el('button', { class: 'b ghost', type: 'button', onclick: random }, game.day ? 'Random views' : 'Five more'), sharing),
     rows(),
     game.day ? el('dl', { class: 'stats' }, [['Played', rec.played], ['Streak', rec.streak], ['Best', rec.best], ['Average', rec.played ? Math.round(rec.sum / rec.played) : 0]].map(([k, n]) => el('div', {}, el('dd', {}, num(n || 0)), el('dt', {}, k)))) : '',
-    el('div', { class: 'row' }, el('button', { class: 'b ghost', type: 'button', onclick: random }, game.day ? 'Play random views' : 'Play five more'), sharing),
     game.day ? el('p', { class: 'quiet' }, 'Next Wop Wops in ', wait24) : el('p', { class: 'quiet' }, el('button', { class: 'link', type: 'button', onclick: () => location.reload() }, 'Back to today’s five'))));
   $('card').hidden = false; $('card').scrollTop = 0;
   countUp(count, total, 1300);
@@ -218,7 +225,11 @@ addEventListener('keydown', (e) => {
 });
 
 const ready = start();
-ready.catch((e) => {
-  console.error(e);
-  $('trouble').hidden = false; $('play').textContent = 'Try again'; $('play').disabled = false; $('play').onclick = () => location.reload();
-});
+/** No picture to play with: says so, over whatever was showing, and offers to try again. The day's guesses are kept. */
+function trouble(e) {
+  if (e) console.error(e);
+  if (!$('play').isConnected) { location.reload(); return; }
+  $('card').hidden = false; $('trouble').hidden = false; $('random').hidden = true;
+  $('play').textContent = 'Try again'; $('play').disabled = false; $('play').onclick = () => location.reload();
+}
+ready.catch(trouble);

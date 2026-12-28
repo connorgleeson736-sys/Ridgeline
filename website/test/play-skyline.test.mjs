@@ -32,7 +32,7 @@ test('a day has five views, the same each time, apart, and new ones for months',
   assert.ok(seen.size > 60 * R.ROUNDS * 0.8, `${seen.size} different in 60 days`);
 });
 test('a day set by hand is that day’s round, opening on the best known', () => {
-  const set = views.slice(0, 5).map((v, i) => ({ ...v, o: 9, l: [3, 2, 1, 3, 2][i] })), pool = [...set, ...views.slice(5)];
+  const free = views.map(({ o, ...v }) => v), set = free.slice(0, 5).map((v, i) => ({ ...v, o: 9, l: [3, 2, 1, 3, 2][i] })), pool = [...set, ...free.slice(5)];
   assert.deepEqual(new Set(R.daily(pool, 9).map((v) => v.n)), new Set(set.map((v) => v.n)));
   assert.equal(R.daily(pool, 9)[0].l, 1);
   assert.equal(R.daily(pool, 10).length, R.ROUNDS);
@@ -48,10 +48,19 @@ test('the views drawn so far make twelve days', () => {
   }
   assert.ok(seen.size > 12 * R.ROUNDS * 0.8, `${seen.size} different in 12 days`);
 });
+test('the days set are whole, drawn and one after another', () => {
+  const set = Map.groupBy(views.filter((v) => v.o), (v) => v.o);
+  for (let day = 1; day <= set.size; day++) {
+    const d = set.get(day);
+    assert.equal(d?.length, R.ROUNDS, `day ${day}`);
+    assert.ok(d.every((v) => v.d), `day ${day} is drawn`);
+    for (const a of d) for (const b of d) if (a !== b) assert.ok(meters(a.p, b.p) > 60_000, `day ${day}: ${a.n}, ${b.n}`);
+  }
+});
 test('the day turns over at midnight in New Zealand', () => {
-  assert.equal(R.dayNumber(new Date('2026-12-22T11:00:00Z')), 1); // 00:00 NZDT on the 23rd
-  assert.equal(R.dayNumber(new Date('2026-12-23T10:59:59Z')), 1);
-  assert.equal(R.dayNumber(new Date('2026-12-23T11:00:00Z')), 2);
+  assert.equal(R.dayNumber(new Date('2026-12-27T11:00:00Z')), 1); // 00:00 NZDT on the 28th
+  assert.equal(R.dayNumber(new Date('2026-12-28T10:59:59Z')), 1);
+  assert.equal(R.dayNumber(new Date('2026-12-28T11:00:00Z')), 2);
   assert.equal(R.untilNext(new Date('2026-12-23T10:59:59Z')), 1000);
   assert.equal(R.dayNumber(new Date('2027-07-01T12:00:00Z')) - R.dayNumber(new Date('2027-07-01T11:59:59Z')), 1); // NZST
 });

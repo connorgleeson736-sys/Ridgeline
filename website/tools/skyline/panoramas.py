@@ -11,7 +11,8 @@ The first draws COUNT views, of each kind a day needs (or a share of them, to ru
 side); more later adds to them. The second draws the ones named; the
 third, those only drawn at the first, smaller size. The last notes in data/skyline.json
 which are drawn ("d": 2, this size; 1, the first ones, half of it): the game uses only those; with
-a DAY, OUT_DIR's are that day's round ("o"). Then upload OUT_DIR (tools/upload-r2.mjs) as sky/v2. OUT_DIR gets <id>/0.webp (small), 1.webp (medium) and <column>-<row>.webp
+a DAY, OUT_DIR's are that day's round ("o"). Then set the days (schedule.mjs) and upload OUT_DIR (tools/upload-r2.mjs) as sky/v2, before the
+website is published: it reads them from the tiles host. OUT_DIR gets <id>/0.webp (small), 1.webp (medium) and <column>-<row>.webp
 (full, in 1024-pixel squares). Finished views are skipped. The ground is LINZ's elevation, the
 photographs the website's own (aerial.mjs); run a build first. Needs numpy, Pillow, gcc, Playwright.
 """

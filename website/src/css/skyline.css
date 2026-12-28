@@ -129,6 +129,8 @@ body:not([data-phase="result"]) #result, body:not([data-phase="view"]) #tomap { 
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); padding: 10px 0; border-block: 1px solid var(--line); text-align: center; }
 .stats dd { font-weight: 800; font-size: 19px; font-variant-numeric: tabular-nums; } .stats dt { color: var(--muted); font-size: 12px; } .stats div { display: flex; flex-direction: column; }
 .end .quiet { text-align: center; } .end .quiet b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.place .link { display: inline-block; padding: 6px 0 0; font-size: 14px; font-weight: 600; }
+a.name { color: inherit; text-decoration: none; } a.name:hover { text-decoration: underline; }
 .link { border: 0; background: none; padding: 6px; color: #ff9c8a; text-decoration: underline; cursor: pointer; }
 [data-phase="end"] #card { background: none; pointer-events: none; padding-top: 38dvh; }
 [data-phase="end"] .sheet { pointer-events: auto; background: rgb(15 24 36 / 96%); }
