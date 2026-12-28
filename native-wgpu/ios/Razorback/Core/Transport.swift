@@ -7,6 +7,10 @@ struct DownloadLimits: Equatable {
     var moving = 15, stationary = 20, background = 2
     static let MAX = 50
     static let DEFAULT = DownloadLimits()
+    /// An offline download's files at once (DownloadLimits.kt); fewer while the map moves, which goes first.
+    static let REGION = 16, REGION_MOVING = 4
+    /// How far a download asks ahead: as many tiles as make this many files (OfflinePrefetch.kt).
+    static let REGION_AHEAD_FILES = 40, REGION_AHEAD_TILES = 32
     func normalized() -> DownloadLimits {
         DownloadLimits(moving: moving.coerceIn(1, DownloadLimits.MAX), stationary: stationary.coerceIn(1, DownloadLimits.MAX), background: background.coerceIn(1, DownloadLimits.MAX))
     }
@@ -16,6 +20,16 @@ struct DownloadLimits: Equatable {
         switch mode { case .moving: c.moving = value; case .stationary: c.stationary = value; case .background: c.background = value }
         return c.normalized()
     }
+}
+
+/// How fast an offline download may ask for files (DownloadLimits.kt's DownloadPace). LINZ's
+/// standard keys allow 1,000 requests a minute, for everything the app asks for: [PER_MINUTE]
+/// leaves the map room. A small download goes at full speed ([BURST]); after that the rest of
+/// the minute's requests are spread over it, so a large one keeps moving.
+enum DownloadPace {
+    static let PER_MINUTE = 800, BURST = 300
+    /// Whether another may start: [recent] started in the last minute, the first [age] seconds ago.
+    static func allows(_ recent: Int, _ age: Double) -> Bool { Double(recent) < Double(BURST) + Double(PER_MINUTE - BURST) * min(60, max(0, age)) / 60 }
 }
 
 /// A retained blurry parent is not a successful fine-tile load: a still-wanted tile is

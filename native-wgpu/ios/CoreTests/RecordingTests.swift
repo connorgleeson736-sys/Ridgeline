@@ -109,6 +109,8 @@ final class RecordingTests: XCTestCase {
         XCTAssertTrue(Axis.ticks(5, 5, 3).isEmpty)
     }
     func testDownloadsWaitOutWhatPasses() {
+        XCTAssertTrue(DownloadPace.allows(299, 0)); XCTAssertFalse(DownloadPace.allows(300, 0))
+        XCTAssertTrue(DownloadPace.allows(549, 30)); XCTAssertFalse(DownloadPace.allows(550, 30)); XCTAssertFalse(DownloadPace.allows(DownloadPace.PER_MINUTE, 90))
         XCTAssertEqual(30, DownloadRetry.wait(status: 429, network: false, 0)); XCTAssertEqual(300, DownloadRetry.wait(status: 429, network: false, 9))
         XCTAssertNil(DownloadRetry.wait(status: 404, network: false, 0)); XCTAssertNil(DownloadRetry.wait(status: 403, network: false, 0))
         XCTAssertEqual(3, DownloadRetry.wait(status: 503, network: false, 0)); XCTAssertNil(DownloadRetry.wait(status: 503, network: false, 5))

@@ -33,9 +33,6 @@ extension TileLoader {
     }
     /// Image tiles in one region.
     static let MAX_REGION_TILES = 30_000
-    /// Network requests a minute while a region downloads: under LINZ's standard-key
-    /// limit (1,000 a minute), shared with the visible map.
-    static let DOWNLOAD_REQUESTS_PER_MINUTE = 900
     static let KEEP_BATCH = 48
     /// A walker's extras ask for "\(STEP)3/12" to report their progress (nothing is fetched).
     static let STEP = "razorback-step:"
@@ -284,8 +281,20 @@ extension TileLoader {
             }
             var savedPercent = -1
             var status = "Ready", full = false
-            let prefetchQueue = DispatchQueue(label: "RazorbackRegionPrefetch", qos: .utility, attributes: .concurrent)
+            let prefetchQueue = OperationQueue(); prefetchQueue.name = "RazorbackRegionPrefetch"; prefetchQueue.qualityOfService = .utility
+            prefetchQueue.maxConcurrentOperationCount = DownloadLimits.REGION
             let prefetching = DispatchGroup()
+            /// [job] beside the others, its files kept in this region; [group] left once it is done or dropped.
+            func aside(_ group: DispatchGroup, _ job: @escaping () -> Void) {
+                group.enter(); prefetching.enter()
+                let op = BlockOperation {
+                    Thread.current.threadDictionary[TileLoader.REGION] = batch
+                    job()
+                    Thread.current.threadDictionary[TileLoader.REGION] = nil
+                }
+                op.completionBlock = { group.leave(); prefetching.leave() }
+                prefetchQueue.addOperation(op)
+            }
             do {
                 if resume == nil { try gate(whole) }
                 // The walker's extras first (small): usable offline even if the map stops part way.
@@ -344,23 +353,27 @@ extension TileLoader {
                 }
                 try active()
                 for line in profiles { for fine in [false, true] {
-                    for t in RouteProfile.plan(line, fine, nil).tiles {
-                        if fine && t.z > detail { continue }
-                        try active(); _ = try? get(self.linz("elevation", t, "png").absoluteString)
+                    let tiles = RouteProfile.plan(line, fine, nil).tiles.filter { !fine || $0.z <= detail }
+                    for start in stride(from: 0, to: tiles.count, by: DownloadLimits.REGION_AHEAD_FILES) {
+                        try active()
+                        let group = DispatchGroup()
+                        for t in tiles[start..<min(tiles.count, start + DownloadLimits.REGION_AHEAD_FILES)] {
+                            let u = self.linz("elevation", t, "png").absoluteString; aside(group) { _ = try? get(u) }
+                        }
+                        group.wait()
                     }
                 } }
                 var missed: [TileId] = [], inRow = 0
-                // Every file of this tile and the next is fetched at once (OfflinePrefetch.kt):
+                // The files of this tile and those after it are fetched side by side (OfflinePrefetch.kt):
                 // imagery of each map, labels, NZ Topo and the elevation around it, each on its own
-                // thread within the same pace. The tile's own steps below then find them stored or
+                // thread within the same pace, so one slow answer holds nothing up. The tile's own steps below then find them stored or
                 // cached, rather than waiting for one request after another (a dozen round trips
                 // a tile). A tile's files are waited for before its steps; none is fetched twice.
-                var warmed: [Int: DispatchGroup] = [:]
+                var warmed: [Int: (group: DispatchGroup, files: Int)] = [:]
                 var warmedDem = Set<TileId>()
                 func warm(_ tiles: [TileId], _ i: Int) {
                     if warmed[i] != nil || i >= tiles.count || state.cancelled { return }
                     let t = tiles[i], group = DispatchGroup()
-                    warmed[i] = group
                     var jobs: [() -> Void] = [{ _ = try? downloadImagery.loadRgba(t.z, t.x, t.y) }]
                     for more in extras { jobs.append { _ = try? more.loadRgba(t.z, t.x, t.y) } }
                     if overlays && t.z >= 7 && t.z <= 15 { let u = self.vectorUrl(t.z, t.x, t.y); jobs.append { _ = try? get(u) } }
@@ -371,22 +384,20 @@ extension TileLoader {
                         if demDone.contains(d) || !warmedDem.insert(d).inserted { continue }
                         let u = self.linz("elevation", d, "png").absoluteString; jobs.append { _ = try? get(u) }
                     } } }
-                    for job in jobs {
-                        group.enter(); prefetching.enter()
-                        prefetchQueue.async {
-                            Thread.current.threadDictionary[TileLoader.REGION] = batch
-                            job()
-                            Thread.current.threadDictionary[TileLoader.REGION] = nil
-                            group.leave(); prefetching.leave()
-                        }
-                    }
+                    warmed[i] = (group, jobs.count)
+                    for job in jobs { aside(group, job) }
                 }
-                func forget() { prefetching.wait(); warmed.removeAll(); warmedDem.removeAll() }
+                func forget() { prefetchQueue.cancelAllOperations(); prefetching.wait(); warmed.removeAll(); warmedDem.removeAll() }
                 func save(_ tiles: [TileId], _ index: Int) throws {
                     let id = tiles[index]
                     try active()
-                    warm(tiles, index); warm(tiles, index + 1)
-                    warmed[index]?.wait()
+                    let most = self.moving ? DownloadLimits.REGION_MOVING : DownloadLimits.REGION
+                    if prefetchQueue.maxConcurrentOperationCount != most { prefetchQueue.maxConcurrentOperationCount = most }
+                    var at = index, asked = 0
+                    while at < tiles.count && at < index + DownloadLimits.REGION_AHEAD_TILES && (at == index || asked < DownloadLimits.REGION_AHEAD_FILES) {
+                        warm(tiles, at); asked += warmed[at]?.files ?? 0; at += 1
+                    }
+                    warmed[index]?.group.wait()
                     warmed[index - 1] = nil
                     _ = try downloadImagery.loadRgba(id.z, id.x, id.y)
                     for more in extras { _ = try more.loadRgba(id.z, id.x, id.y) }
@@ -421,6 +432,7 @@ extension TileLoader {
             } catch {
                 full = batch.full && !state.cancelled
                 status = (state.cancelled ? "Partial · cancelled" : full ? "Partial · storage full" : (error as? MissingTiles).map { "Partial · \($0.count) tiles missing" } ?? "Partial · source unavailable") + (savedPercent >= 0 ? " · \(savedPercent)%" : "")
+                prefetchQueue.cancelAllOperations()
                 NSLog("Razorback: region download stopped: %@", "\(error)")
             }
             prefetching.wait()
@@ -547,10 +559,11 @@ final class DownloadState {
         while true {
             lock.lock()
             let now = Date()
-            starts.removeAll { now.timeIntervalSince($0) > 60 }
-            if starts.count < TileLoader.DOWNLOAD_REQUESTS_PER_MINUTE || stopped { starts.append(now); lock.unlock(); return }
+            // In order: only the oldest can have passed out of the minute.
+            if let keep = starts.firstIndex(where: { now.timeIntervalSince($0) <= 60 }) { if keep > 0 { starts.removeFirst(keep) } } else { starts.removeAll() }
+            if stopped || DownloadPace.allows(starts.count, starts.first.map { now.timeIntervalSince($0) } ?? 0) { starts.append(now); lock.unlock(); return }
             lock.unlock()
-            Thread.sleep(forTimeInterval: 1)
+            Thread.sleep(forTimeInterval: 0.1)
         }
     }
 }

@@ -397,7 +397,6 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         const val MAX_REGION_TILES=30_000
         /** Network requests a minute while a region downloads: under LINZ's
          * standard-key limit (1,000 a minute), shared with the visible map. */
-        private const val DOWNLOAD_REQUESTS_PER_MINUTE=900
         private const val KEEP_BATCH=48
         private const val PARK_MILLIS=1500L
         private val WARM_ORIGINS=listOf("https://basemaps.linz.govt.nz/",if(EsriImagery.key.isEmpty())"https://services.arcgisonline.com/" else EsriImagery.KEYED_ORIGIN)
@@ -1115,18 +1114,21 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                     check(!dead&&!downloadCancel.get()){ "Download cancelled" }
                     val now=android.os.SystemClock.elapsedRealtime();val total=transport.stats().getValue("networkStarts")
                     starts.addLast(now to total);while(starts.size>1&&now-starts.first.first>60_000)starts.removeFirst()
-                    if(total-starts.first.second<DOWNLOAD_REQUESTS_PER_MINUTE)return
-                    Thread.sleep(1000)
+                    if(DownloadPace.allows(total-starts.first.second,now-starts.first.first))return
+                    Thread.sleep(100)
                 }
             }
-            val prefetch=OfflinePrefetch(transport);regionPrefetch=prefetch
+            val prefetch=OfflinePrefetch(transport);regionPrefetch=prefetch;transport.region(true)
+            /** Elevation some tile ahead has asked for: that tile comes first, so it takes it. */
+            val demAsked=HashSet<Id>()
+            fun forget(){prefetch.reset();demAsked.clear();regionSources.set(null)}
             fun checkActive(){check(!dead&&!downloadCancel.get()){ "Download cancelled" }}
             fun inputs(id:Id):List<ResourceKey>{
-                val urls=ArrayList(downloadImagery.inputs(id.z,id.x,id.y))
+                val urls=ArrayList(downloadImagery.inputs(id.z,id.x,id.y));for(more in extras)urls+=more.inputs(id.z,id.x,id.y)
                 if(overlays&&id.z in 7..15)urls+=vectorUrl(id.z,id.x,id.y)
                 if(topoRaster&&id.z<=TOPO_MAX_ZOOM)urls+=topoUrl(id)
                 val dz=min(id.z,18);val f=1 shl(id.z-dz);val n=1 shl dz
-                if(display.base!=MapSettings.Base.TOPO)for(dy in -1..1)for(dx in -1..1){val dem=Id(dz,Math.floorMod(id.x/f+dx,n),(id.y/f+dy).coerceIn(0,n-1));if(dem !in demDone)urls+=linz("elevation",dem,"png")}
+                if(display.base!=MapSettings.Base.TOPO)for(dy in -1..1)for(dx in -1..1){val dem=Id(dz,Math.floorMod(id.x/f+dx,n),(id.y/f+dy).coerceIn(0,n-1));if(dem !in demDone&&demAsked.add(dem))urls+=linz("elevation",dem,"png")}
                 return urls.distinct().map{ResourceKey(it,false)}
             }
             fun dem(id:Id){
@@ -1153,7 +1155,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 while(true)try{return work()}catch(e:Exception){
                     checkActive()
                     val wait=(if(tries<most)DownloadRetry.wait(e,tries) else null)?:throw e
-                    tries++;prefetch.reset();regionSources.set(null)
+                    tries++;forget()
                     val why=if(e is TileHttpException)"Map server busy, trying again" else "Waiting for a connection"
                     if(tries>1||wait>4000)view.post{if(!dead){progress(if(stageText.isEmpty())why else "$stageText · $why");DownloadKeeper.progress(context,why,null)}}
                     val until=android.os.SystemClock.elapsedRealtime()+wait
@@ -1204,7 +1206,13 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 }
                 for(line in profiles)for(fine in listOf(false,true)){
                     val plan=RouteProfile.plan(line,fine,null)
-                    for(t in plan.tiles){if(fine&&t.z>detail)continue;checkActive();val url=linz("elevation",Id(t.z,t.x,t.y),"png");if(stored(url)==null)runCatching{fetch(url)}}
+                    val urls=plan.tiles.filter{!fine||it.z<=detail}.map{linz("elevation",Id(it.z,it.x,it.y),"png")}
+                    for(some in urls.chunked(OfflinePrefetch.FILES)){pace()
+                        val keys=offline.keysOf(some);val have=offline.existing(keys);val lease=transport.consumer(1000,true)
+                        try{for((u,k) in some.zip(keys))if(k !in have)lease.acquire(resourceKey(u))
+                            regionSources.set(lease)
+                            for(u in some){checkActive();if(stored(u)==null)runCatching{fetch(u)}}
+                        }finally{regionSources.set(null);lease.release(true)}}
                 }
                 var index=0;val missed=ArrayList<Id>();var inRow=0
                 var aheadKeys:List<List<String>> = emptyList();var knownStored:Set<String> = emptySet()
@@ -1224,7 +1232,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 }
                 fun save(at:Int,list:List<Id>){
                     val id=list[at];pace()
-                    regionSources.set(prefetch.advance(at,list.subList(at,minOf(at+2,list.size)).map(::inputs)))
+                    regionSources.set(prefetch.advance(at,list.size){inputs(list[it])})
                     downloadImagery.load(id.z,id.x,id.y)
                     for(more in extras)more.load(id.z,id.x,id.y)
                     if(overlays&&id.z in 7..15)try{fetch(vectorUrl(id.z,id.x,id.y))}catch(e:TileHttpException){if(e.code!=404)throw e}
@@ -1250,7 +1258,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                     catch(e:Exception){checkActive();if(DownloadRetry.storageFull(e)||++inRow>=12)throw e;missed+=id}
                     say(index);index++
                 }
-                prefetch.reset();regionSources.set(null)
+                forget()
                 // A tile the source does not have (404) is as complete as it will be.
                 val lost=missed.indices.count{i->try{patient(3){save(i,missed)};false}catch(e:Exception){checkActive();if(DownloadRetry.storageFull(e))throw e;(e as? TileHttpException)?.code!=404}}
                 flushBatch(region)
@@ -1267,7 +1275,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 // An edit that did not finish: the region it was to replace stays as it was; this
                 // copy says what it is (Resume finishes it).
                 if(replaces!=null&&replaces!=region)runCatching{offline.rename(region,name.removeSuffix(UNSAVED)+UNSAVED)}}
-            finally{lastChoice=choice.get()?.let{android.os.SystemClock.elapsedRealtime() to it};regionBatch.remove();regionJoin.remove();regionSources.remove();prefetch.close();if(regionPrefetch===prefetch)regionPrefetch=null;regionContext.remove();refreshSavedDetail()
+            finally{lastChoice=choice.get()?.let{android.os.SystemClock.elapsedRealtime() to it};regionBatch.remove();regionJoin.remove();regionSources.remove();prefetch.close();transport.region(false);if(regionPrefetch===prefetch)regionPrefetch=null;regionContext.remove();refreshSavedDetail()
                 val app=context.applicationContext;val how=when(lastDownloadOutcome){"Ready"->"Saved for offline use";"full"->"Stopped: the phone's storage is full";"cancelled"->null;else->"Stopped${if(savedPercent>=0)" at $savedPercent%" else ""}. Open Razorback to resume."}
                 android.os.Handler(android.os.Looper.getMainLooper()).post{DownloadKeeper.end(app,how);if(!dead)done()}}
         }

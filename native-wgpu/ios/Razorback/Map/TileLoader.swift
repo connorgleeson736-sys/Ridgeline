@@ -182,7 +182,7 @@ final class TileLoader {
     /// Saving now: nothing loaded ahead, new detail waits for the map to stop where something
     /// already covers the ground, and tiles kept on the phone are not checked for newer ones.
     private(set) var dataSaving = false
-    private var moving = false
+    private(set) var moving = false
     private func readNetwork() {
         let now = DataSaver.saving(on: saveData, system: lowData, metered: metered)
         if now != dataSaving { dataSaving = now; if now { clearWarm() }; onReady() }

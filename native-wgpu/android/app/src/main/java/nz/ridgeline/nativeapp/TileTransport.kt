@@ -44,6 +44,10 @@ internal class TileTransport(private val backend:TileBackend,ramLimit:Long,
     private var bytes=0L;private var networkActive=0;private var backgroundActive=0
     private var downloadLimits=initialLimits.normalized()
     private var moving=false
+    /** An offline download is running: it has its own number of transfers ([DownloadLimits.REGION]). */
+    private var region=false
+    private fun backgroundLimit()=if(!region)downloadLimits.background else maxOf(downloadLimits.background,if(moving)DownloadLimits.REGION_MOVING else DownloadLimits.REGION)
+    fun region(running:Boolean){synchronized(lock){region=running};pump()}
     private var foregroundLimit=downloadLimits.stationary;private var closed=false;private var demandBatch=0
     private var imageryPending=false
     private val localEpoch=System.nanoTime()
@@ -265,7 +269,7 @@ internal class TileTransport(private val backend:TileBackend,ramLimit:Long,
         synchronized(lock){
             if(closed||demandBatch>0)return
             while(true){
-                if(networkActive>=foregroundLimit+downloadLimits.background)break
+                if(networkActive>=foregroundLimit+backgroundLimit())break
                 var best:Job?=null;var bestRank=Int.MAX_VALUE
                 val reserve=imageryPending||jobs.values.any{it.phase!=Phase.DONE&&it.imagery()}
                 val nonImageActive=if(reserve)jobs.values.count{it.phase==Phase.NETWORK&&!it.background&&!it.imagery()}else 0
@@ -273,7 +277,7 @@ internal class TileTransport(private val backend:TileBackend,ramLimit:Long,
                 // One scan, no temporary filtered lists per admitted transfer.
                 for(candidate in jobs.values){
                     if(candidate.phase!=Phase.QUEUED||candidate.stopped||candidate.users.isEmpty())continue
-                    if(if(candidate.speculative())backgroundActive>=downloadLimits.background else networkActive-backgroundActive>=foregroundLimit)continue
+                    if(if(candidate.speculative())backgroundActive>=backgroundLimit() else networkActive-backgroundActive>=foregroundLimit)continue
                     // A one-slot setting must still allow terrain to progress.
                     if(reserve&&!candidate.speculative()&&!candidate.imagery()&&nonImageActive>=foregroundLimit-imageReserve)continue
                     val rank=candidate.rank()
