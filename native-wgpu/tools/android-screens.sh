@@ -101,6 +101,25 @@ if [[ " ${SCREENS:-} " == *" lines "* ]]; then
     basemap "NZ Topo · 2D"; sleep 10; shot lines-recording-2d
   fi
 fi
+# "[screens: follow]" only: a short walk saved, then followed on another recording: the followed
+# route's whole graph, with where the walk is. By position while recording: its clock never lets the
+# UI dump settle.
+if [[ " ${SCREENS:-} " == *" follow "* ]]; then
+  adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null; adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null
+  stand(){ adb emu geo fix $(python3 -c "import math;i=$1;print(round(170.10+i*0.0003,6), round(-43.72-i*0.0002,6), round(900+90*math.sin(i/6)))") >/dev/null 2>&1; sleep 1.5; }
+  record(){ tapon ends "open planner"; sleep 2; tapon eq "Routes"; sleep 1; tapon contains "Create new"; sleep 2; tapon eq "Record a GPS track" && { sleep 3; tapon eq "Not now"; sleep 2; }; }
+  for i in 0 0 0; do stand 0; done
+  record; for i in $(seq 1 30); do stand $i; done
+  adb shell input tap $(at 85 96); sleep 5; tapon eq "Save" || tapon starts "Save"; sleep 10; shot follow-1-saved
+  for i in 2 1 0; do stand $i; done
+  record; sleep 2; shot follow-2-started
+  for i in $(seq 1 12); do stand $i; done
+  adb shell input tap $(at 8 12); sleep 4
+  adb shell input swipe $(at 50 88) $(at 50 58) 500; sleep 3; shot follow-3-graph
+  adb emu geo fix 170.1036 -43.7270 900 >/dev/null 2>&1; sleep 4; shot follow-4-off-route
+  for i in 14 15 16; do stand $i; done; shot follow-5-back-on
+  adb shell pidof "$PKG" >/dev/null && echo "running after following a route" || { echo "The app closed while following a route" >> "$OUT/../failed.txt"; }
+fi
 # "[screens: lock]" only: the map over the lock screen of a phone with a PIN, while recording.
 if [[ " ${SCREENS:-} " == *" lock "* ]]; then
   focus(){ echo "lock: $1 $(adb shell dumpsys window | grep -E 'mCurrentFocus|isKeyguardShowing' | tr -s ' ' | tr -d '\n')"; }
