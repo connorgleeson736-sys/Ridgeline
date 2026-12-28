@@ -1,5 +1,6 @@
-# App Store Connect, read only: the app's versions and builds, what each review submission
-# held, and the subscriptions' states. Changes nothing; prints no key.
+# App Store Connect, the app's versions and builds, what each review submission
+# held, the subscriptions' states and what signs the app. Prints no key, and changes nothing
+# unless `register` is ticked (the Lock Screen card's App ID and App Groups).
 name: App Store status
 on:
   workflow_dispatch:
