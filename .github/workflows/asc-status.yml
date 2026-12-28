@@ -3,6 +3,8 @@
 name: App Store status
 on:
   workflow_dispatch:
+    inputs:
+      register: {description: 'Register the Lock Screen card with Apple, and App Groups for it and the app', type: boolean, default: false}
   push:
     branches: [claude/youthful-hypatia-lrzouw]
     paths: [.github/workflows/asc-status.yml]
@@ -15,6 +17,7 @@ jobs:
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
       BUNDLE: nz.razorbackmaps.app
+      REGISTER: ${{ inputs.register }}
     steps:
       - run: pip install -q "pyjwt[crypto]" requests
       - shell: python
@@ -67,6 +70,18 @@ jobs:
               r = requests.get("https://api.appstoreconnect.apple.com" + path, headers={"Authorization": f"Bearer {jwt.encode({'iss': os.environ['ASC_ISSUER_ID'].strip(), 'iat': int(time.time()), 'exp': int(time.time()) + 600, 'aud': 'appstoreconnect-v1'}, os.environ['ASC_PRIVATE_KEY'], algorithm='ES256', headers={'kid': os.environ['ASC_KEY_ID'].strip(), 'typ': 'JWT'})}"})
               if r.status_code >= 400: print(path.split("?")[0], "HTTP", r.status_code, "; ".join(str(e.get("detail", ""))[:300] for e in r.json().get("errors", []))); return []
               return r.json().get("data", [])
+          if os.environ.get("REGISTER") == "true":
+              def send(path, data):
+                  r = requests.post("https://api.appstoreconnect.apple.com" + path, headers={"Authorization": f"Bearer {tok}"}, json={"data": data})
+                  print("register", data["attributes"], "HTTP", r.status_code, "; ".join(str(e.get("detail", ""))[:300] for e in r.json().get("errors", [])) if r.status_code >= 400 else "")
+              have = {b["attributes"]["identifier"]: b["id"] for b in look("/v1/bundleIds?limit=200")}
+              app_id = os.environ["BUNDLE"]; card = app_id + ".card"
+              if app_id in have and card not in have:
+                  send("/v1/bundleIds", {"type": "bundleIds", "attributes": {"identifier": card, "name": "Razorback Maps recording card", "platform": "IOS"}})
+                  have = {b["attributes"]["identifier"]: b["id"] for b in look("/v1/bundleIds?limit=200")}
+              for name in (app_id, card):
+                  if name not in have or any(c["attributes"]["capabilityType"] == "APP_GROUPS" for c in look(f"/v1/bundleIds/{have[name]}/bundleIdCapabilities")): continue
+                  send("/v1/bundleIdCapabilities", {"type": "bundleIdCapabilities", "attributes": {"capabilityType": "APP_GROUPS"}, "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": have[name]}}}})
           for b in look("/v1/bundleIds?limit=200"):
               if not b["attributes"]["identifier"].startswith("nz."): continue
               print(b["attributes"]["identifier"], b["attributes"]["platform"], [(c["attributes"]["capabilityType"], c["attributes"].get("settings")) for c in look(f"/v1/bundleIds/{b['id']}/bundleIdCapabilities")])

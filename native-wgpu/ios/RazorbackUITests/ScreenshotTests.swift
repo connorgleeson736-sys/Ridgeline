@@ -460,7 +460,16 @@ final class ScreenshotTests: XCTestCase {
         if region.waitForExistence(timeout: 3) { region.tap(); sleep(3) }
         let download = app.buttons["Download"]
         XCTAssertTrue(download.waitForExistence(timeout: 5)); download.tap()
-        XCTAssertTrue(download.waitForExistence(timeout: 90)); download.tap(); sleep(4)
+        // The first may be done within seconds, and its region's own page then takes the place of this one.
+        XCTAssertTrue(download.waitForExistence(timeout: 90)); sleep(3)
+        if !download.exists {
+            element(app, "BEGINSWITH", "Close Region").tap(); sleep(2)
+            if !download.exists {
+                guard openOffline(app) else { return XCTFail("The offline page did not open again") }
+                if region.waitForExistence(timeout: 3) { region.tap(); sleep(3) }
+            }
+        }
+        XCTAssertTrue(download.waitForExistence(timeout: 5)); download.tap(); sleep(4)
         // The new region's own page may have opened by now (its close is named after the region).
         element(app, "BEGINSWITH", "Close ").tap(); sleep(2)
         if app.buttons["Close offline maps"].exists { app.buttons["Close offline maps"].tap(); sleep(2) }
