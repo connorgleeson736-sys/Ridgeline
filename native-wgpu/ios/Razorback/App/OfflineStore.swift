@@ -180,13 +180,13 @@ final class OfflineStore {
     func reopen(_ id: String) -> String { status(id, "Downloading"); return id }
     func status(_ id: String, _ status: String) {
         lock.lock(); defer { lock.unlock() }
-        guard let s = prepare("UPDATE regions SET status=? WHERE id=?") else { return }
+        guard let s = prepare("UPDATE regions SET status=? WHERE id=? AND status<>'Deleted'") else { return }
         bind(s, 1, status); bind(s, 2, id); sqlite3_step(s); sqlite3_finalize(s)
     }
     /// One region's metadata.
     func metadataOf(_ id: String) -> Metadata? {
         lock.lock(); defer { lock.unlock() }
-        guard let s = prepare("SELECT metadata FROM regions WHERE id=?") else { return nil }
+        guard let s = prepare("SELECT metadata FROM regions WHERE id=? AND status<>'Deleted'") else { return nil }
         defer { sqlite3_finalize(s) }
         bind(s, 1, id)
         return sqlite3_step(s) == SQLITE_ROW ? decode(text(s, 0)) : nil
@@ -201,7 +201,7 @@ final class OfflineStore {
     /// Saved regions' metadata only (no size sums over every stored tile).
     func metadata() -> [Metadata] {
         lock.lock(); defer { lock.unlock() }
-        guard let s = prepare("SELECT metadata FROM regions") else { return [] }
+        guard let s = prepare("SELECT metadata FROM regions WHERE status<>'Deleted'") else { return [] }
         defer { sqlite3_finalize(s) }
         var out: [Metadata] = []
         while sqlite3_step(s) == SQLITE_ROW { if let m = decode(text(s, 0)) { out.append(m) } }
@@ -209,7 +209,7 @@ final class OfflineStore {
     }
     func regions() -> [Region] {
         lock.lock(); defer { lock.unlock() }
-        guard let s = prepare("SELECT r.id,r.name,r.status,COALESCE(SUM(length(b.body)),0),COUNT(m.key),r.metadata FROM regions r LEFT JOIN membership m ON m.region=r.id LEFT JOIN resources b ON b.key=m.key GROUP BY r.id ORDER BY r.rowid DESC") else { return [] }
+        guard let s = prepare("SELECT r.id,r.name,r.status,COALESCE(SUM(length(b.body)),0),COUNT(m.key),r.metadata FROM regions r LEFT JOIN membership m ON m.region=r.id LEFT JOIN resources b ON b.key=m.key WHERE r.status<>'Deleted' GROUP BY r.id ORDER BY r.rowid DESC") else { return [] }
         defer { sqlite3_finalize(s) }
         var out: [Region] = []
         while sqlite3_step(s) == SQLITE_ROW {
@@ -222,6 +222,12 @@ final class OfflineStore {
     /// again) move to [new]. Images and vector tiles are binary, never text.
     func replace(_ old: String, _ new: String) {
         lock.lock(); defer { lock.unlock() }
+        // The edit was itself deleted while it downloaded: the region it was of stays.
+        guard let there = prepare("SELECT 1 FROM regions WHERE id=? AND status<>'Deleted'") else { return }
+        bind(there, 1, new)
+        let kept = sqlite3_step(there) == SQLITE_ROW
+        sqlite3_finalize(there)
+        guard kept else { return }
         guard exec("BEGIN IMMEDIATE") else { return }
         var ok = false
         if let s = prepare("INSERT OR IGNORE INTO membership(region,key) SELECT ?,m.key FROM membership m JOIN resources r ON r.key=m.key WHERE m.region=? AND hex(substr(r.body,1,1)) IN ('7B','5B','3C','20','09','0A','0D','EF')") {
@@ -234,15 +240,53 @@ final class OfflineStore {
         ok = ok && exec("DELETE FROM resources WHERE NOT EXISTS(SELECT 1 FROM membership m WHERE m.key=resources.key)")
         if ok && exec("COMMIT") { resourceState = -1 } else { exec("ROLLBACK") }
     }
+    /// Deletes a region at once: only its row is marked, and it is listed and drawn no more.
+    /// Its files go in [sweep], as erasing thousands takes a while.
     func delete(_ id: String) {
         lock.lock(); defer { lock.unlock() }
-        guard exec("BEGIN IMMEDIATE") else { return }
-        var ok = true
-        for sql in ["DELETE FROM membership WHERE region=?", "DELETE FROM regions WHERE id=?"] {
-            guard let s = prepare(sql) else { ok = false; break }
-            bind(s, 1, id); ok = ok && sqlite3_step(s) == SQLITE_DONE; sqlite3_finalize(s)
+        guard let s = prepare("UPDATE regions SET status='Deleted' WHERE id=?") else { return }
+        bind(s, 1, id); sqlite3_step(s); sqlite3_finalize(s)
+    }
+    /// Erases deleted regions' files that no other region uses, a few at a time so that the map
+    /// can still read; what an app closed part way leaves goes next time. Never alongside a
+    /// download, which counts on the files it finds staying (TileLoader.downloadQueue).
+    func sweep() {
+        var ids: [String] = []
+        lock.lock()
+        if let s = prepare("SELECT id FROM regions WHERE status='Deleted'") {
+            while sqlite3_step(s) == SQLITE_ROW { if let id = text(s, 0) { ids.append(id) } }
+            sqlite3_finalize(s)
         }
-        ok = ok && exec("DELETE FROM resources WHERE NOT EXISTS(SELECT 1 FROM membership m WHERE m.key=resources.key)")
-        if ok && exec("COMMIT") { resourceState = -1 } else { exec("ROLLBACK") }
+        lock.unlock()
+        // The pause lets the map's reads in: the lock is not a fair one.
+        for id in ids { while sweepSome(id) { usleep(2000) } }
+    }
+    /// Files erased in one transaction.
+    private static let SWEEP = 100
+    /// False when nothing is left to erase, or it could not be.
+    private func sweepSome(_ id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard exec("BEGIN IMMEDIATE") else { return false }
+        var keys: [String] = [], ok = false
+        if let s = prepare("SELECT key FROM membership WHERE region=? LIMIT \(OfflineStore.SWEEP)") {
+            bind(s, 1, id); ok = true
+            while sqlite3_step(s) == SQLITE_ROW { if let k = text(s, 0) { keys.append(k) } }
+            sqlite3_finalize(s)
+        }
+        if keys.isEmpty {
+            if ok, let s = prepare("DELETE FROM regions WHERE id=? AND status='Deleted'") { bind(s, 1, id); sqlite3_step(s); sqlite3_finalize(s) }
+        } else if let m = prepare("DELETE FROM membership WHERE region=? AND key=?"),
+                  let r = prepare("DELETE FROM resources WHERE key=? AND NOT EXISTS(SELECT 1 FROM membership m WHERE m.key=resources.key)") {
+            for k in keys {
+                sqlite3_reset(m); bind(m, 1, id); bind(m, 2, k)
+                guard sqlite3_step(m) == SQLITE_DONE else { ok = false; break }
+                sqlite3_reset(r); bind(r, 1, k)
+                guard sqlite3_step(r) == SQLITE_DONE else { ok = false; break }
+            }
+            sqlite3_finalize(m); sqlite3_finalize(r)
+        } else { ok = false }
+        guard ok, exec("COMMIT") else { exec("ROLLBACK"); return false }
+        resourceState = -1
+        return !keys.isEmpty
     }
 }

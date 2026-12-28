@@ -254,6 +254,10 @@ if open_offline; then
   tapon field "Region name" && { sleep 2; shot 22-region-keyboard; adb shell input keyevent 111; sleep 1; }
   if tapon eq "Download"; then sleep 8; shot 23-region-downloading; tapon eq "Stop the download"; sleep 3; shot 24-region-stopped; fi
   tapon eq "Close offline maps"; sleep 2
+  # Deleted from the menu: its card is gone in the next picture, a second later.
+  tapon ends "open planner"; sleep 2; tapon starts "Offline maps"; sleep 2; shot 24f-before-delete
+  tapon starts "Unfinished. More for" && { sleep 1; tapon eq "Delete"; sleep 2; shot 24g-delete-asked; tapon eq "Delete"; sleep 1; shot 24h-deleted; }
+  tapon eq "Close saved routes"; sleep 1
 fi
 fi
 if want drafts; then

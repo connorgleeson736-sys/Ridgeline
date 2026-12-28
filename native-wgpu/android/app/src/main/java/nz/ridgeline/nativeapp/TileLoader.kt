@@ -1062,9 +1062,20 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         }
         if(estimated>=5)sizeFactor=(actual/estimated).coerceIn(.5,8.0)
     }
-    fun regions(callback:(List<OfflineStore.Region>)->Unit){offlineQueries.execute{val rows=offline.regions();runCatching{calibrate(rows)};runCatching{savedDetail=SavedDetail.of(rows.mapNotNull{it.metadata})};view.post{if(!dead)callback(rows)}}}
+    fun regions(callback:(List<OfflineStore.Region>)->Unit){offlineQueries.execute{val rows=offline.regions();runCatching{calibrate(rows)};runCatching{savedDetail=SavedDetail.of(rows.mapNotNull{it.metadata})};view.post{if(!dead){val left=rows.filter{it.id !in goneRegions};knownRegions=left;callback(left)}}}}
     fun renameRegion(id:String,name:String,callback:()->Unit){offlineQueries.execute{offline.rename(id,name);view.post{if(!dead)callback()}}}
-    fun removeRegion(id:String,callback:()->Unit){downloadJobs.execute{offline.delete(id);refreshSavedDetail();view.post{if(!dead)callback()}}}
+    /** Regions deleted since the app started: never listed again, even by a list read just before. */
+    private val goneRegions=HashSet<String>()
+    /** The saved regions as last listed, without deleted ones (null before the first list). Main thread. */
+    var knownRegions:List<OfflineStore.Region>?=null;private set
+    /** Deletes a region: gone from [regions] and [knownRegions] at once, whatever is downloading;
+     * its files are erased after, behind any download. Main thread. */
+    fun removeRegion(id:String,callback:()->Unit){
+        goneRegions+=id;knownRegions=knownRegions?.filter{it.id!=id}
+        // Its own thread: not behind the list's size sums, and not dropped if the app closes now.
+        Thread({runCatching{offline.delete(id)};refreshSavedDetail();view.post{if(!dead)callback()};sweepRegions()},"RidgelineRegionDelete").start()
+    }
+    private fun sweepRegions(){runCatching{downloadJobs.execute{runCatching{offline.sweep()}}}}
     fun cancelDownload(){downloadCancel.set(true);regionPrefetch?.close();downloadLease?.release(true)}
     /** How the last region download ended: "Ready", "cancelled" (Stop) or "failed". Read in
      * its done callback (a download in parts goes on only after "Ready"). */
@@ -1393,7 +1404,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
     init{
         readNetwork()
         runCatching{connectivity?.registerDefaultNetworkCallback(networkCallback)}
-        refreshSavedDetail()
+        refreshSavedDetail();sweepRegions()
         // DNS, TCP and TLS for both providers overlap start-up instead of
         // delaying the first visible tiles.
         if(!offlineOnly)runCatching{scheduler.execute{if(!dead&&!offlineOnly)backend.warm(WARM_ORIGINS)}}

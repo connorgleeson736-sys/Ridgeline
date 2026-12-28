@@ -483,6 +483,20 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); sleep(3)
         field.typeText("Mueller Hut"); sleep(4)
         keep("45-search-after-download", app)
+        // The first area deleted with the second perhaps still downloading: its card goes at once.
+        let clear = app.buttons["Clear search"]
+        if clear.exists && clear.isHittable { clear.tap(); sleep(1) }
+        element(app, "BEGINSWITH", "Offline maps").tap(); sleep(2)
+        let menus = app.buttons.matching(NSPredicate(format: "label CONTAINS 'ore for '"))
+        let before = menus.count
+        XCTAssertGreaterThan(before, 0, "No saved area to delete")
+        if before > 0 {
+            menus.element(boundBy: before - 1).tap(); sleep(1)
+            app.buttons["Delete"].firstMatch.tap(); sleep(1)
+            app.buttons["Delete"].firstMatch.tap(); sleep(1)
+            keep("46-area-deleted", app)
+            XCTAssertEqual(menus.count, before - 1, "The deleted area is still listed")
+        }
         XCTAssertEqual(app.state, .runningForeground)
     }
     /// The routes menu's Offline maps tab, then Create new: the offline bar's Paint page.

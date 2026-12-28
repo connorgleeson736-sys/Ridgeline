@@ -561,7 +561,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             NativeUi.button(activity,"Edit area",primary=true){editRegion(region,meta)}.apply{contentDescription="Edit ${region.name}"},
             NativeUi.button(activity,"Rename"){Popups.input(activity,"Rename region",region.name,60){name->loader.renameRegion(region.id,name){refreshRegions()};closeBar();viewRegion(region.copy(name=name),meta)}},
             NativeUi.button(activity,"Delete"){Popups.confirm(activity,"Delete ${region.name} from this device?","Delete",danger=true){
-                closeBar();loader.removeRegion(region.id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}}}.apply{setTextColor(NativeUi.link)})
+                closeBar();deleteRegion(region.id)}}.apply{setTextColor(NativeUi.link)})
         for(i in 0 until buttons.childCount)buttons.getChildAt(i).minimumHeight=0
         // Unfinished, or downloading now: how far it got and Resume (Stop while it runs), as the
         // other offline pages' footers.
@@ -647,6 +647,13 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun tabsAfterEdit(){if(bar!=null)startRegion()}
     /** Saved regions, refreshed after downloads and edits (the drawer's list). */
     private var refreshRegions:()->Unit={}
+    private var drawRegions:(List<OfflineStore.Region>)->Unit={}
+    /** Deletes a saved region (stopping its download, if that is running): its card goes at once. */
+    private fun deleteRegion(id:String,done:()->Unit={}){
+        if(activeRegion()==id)loader.cancelDownload()
+        loader.removeRegion(id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)};done()}
+        loader.knownRegions?.let{drawRegions(it)}
+    }
     /** Saved downloads' weather, updated where older than 3 hours (Weather.refreshRegions). */
     fun refreshWeather(){Weather.refreshRegions(activity,loader){refreshRegions()}}
     private val thumbs=java.util.concurrent.Executors.newSingleThreadExecutor{r->Thread({android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);r.run()},"RidgelineRegionThumbs").apply{isDaemon=true}}
@@ -656,8 +663,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
      * closes the drawer (before View). */
     fun fillSavedRegions(list:LinearLayout,close:()->Unit){
         refreshRegions={fillSavedRegions(list,close)}
-        loader.regions{rows->
-            if(!list.isAttachedToWindow&&list.parent==null)return@regions
+        drawRegions=draw@{rows->
+            if(!list.isAttachedToWindow&&list.parent==null)return@draw
             list.removeAllViews()
             // Unfinished (stopped, interrupted or failed part way): flagged in the sidebar.
             onUnfinished(rows.count{unfinished(it)})
@@ -670,11 +677,12 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             if(rows.isEmpty()){
                 // Nothing saved: what goes here, and a button to start a download.
                 if(saved.isEmpty())list.addView(NativeUi.emptyState(activity,NativeUi.EmptyIcon.Kind.MAP,"No offline maps yet","Download an area before you go. The map, terrain and track weather then work with no signal.","Download an area"){close();startRegion()})
-                return@regions
+                return@draw
             }
             list.addView(NativeUi.text(activity,"Saved regions",17f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setPadding(0,dp(16),0,dp(2))})
             for(region in rows)list.addView(regionCard(region,close))
         }
+        loader.regions(drawRegions)
     }
     /** Stopped, interrupted or failed part way (not the one downloading now). */
     private fun unfinished(region:OfflineStore.Region)=region.status.startsWith("Partial")||region.status.startsWith("Downloading")&&!downloading
@@ -725,7 +733,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             if(meta!=null&&!downloading&&unfinished(region))Popups.Item("Resume"){resume(region,meta)} else null,
             Popups.Item("Rename"){Popups.input(activity,"Rename region",region.name,60){name->loader.renameRegion(region.id,name){refreshRegions()}}},
             Popups.Item("Delete",danger=true){Popups.confirm(activity,"Delete ${region.name} from this device?","Delete",danger=true){
-                loader.removeRegion(region.id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)}}}}))
+                deleteRegion(region.id)}}))
     }
     /** A small overview: the region's imagery (from its own saved tiles) with
      * the painted cells or the region's outline on top. */
@@ -796,7 +804,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             // A discarded edit goes, and the region it was an edit of shows (unchanged).
             fun show(target:String?){if(target!=null&&bar!=null&&!taBarOpen&&editing==null)loader.regions{rows->
                 if(!downloading&&bar!=null&&!taBarOpen&&editing==null)rows.firstOrNull{it.id==target&&it.metadata!=null}?.let{viewRegion(it,it.metadata!!)}}}
-            if(discard&&id!=null)loader.removeRegion(id){refreshRegions();loader.storedCoverage{stored=it;refreshOverlay(true)};show(original);Popups.toast(activity,"Changes discarded",false)}
+            if(discard&&id!=null)deleteRegion(id){show(original);Popups.toast(activity,"Changes discarded",false)}
             else show(id)
         }
         if(outcome=="full")Popups.toast(activity,"The phone's storage is full. Free some space, then resume $downloadTitle.",true)

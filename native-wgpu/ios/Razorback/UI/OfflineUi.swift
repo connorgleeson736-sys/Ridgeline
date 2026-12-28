@@ -1273,6 +1273,18 @@ final class OfflineUi: NSObject {
 
     // ---- Saved regions (the routes drawer's list) ----
     private var refreshRegions: () -> Void = {}
+    private var drawRegions: ([OfflineStore.Region]) -> Void = { _ in }
+    /// Deletes a saved region (stopping its download, if that is running): its card goes at once.
+    private func deleteRegion(_ id: String, _ done: @escaping () -> Void = {}) {
+        thumbCache[id] = nil
+        if activeRegion() == id { loader.cancelDownload() }
+        loader.removeRegion(id) { [weak self] in
+            self?.refreshRegions()
+            self?.loader.storedCoverage { c in self?.stored = c; self?.refreshOverlay(true) }
+            done()
+        }
+        if let rows = loader.knownRegions { drawRegions(rows) }
+    }
     /// Saved downloads' weather, updated where older than 3 hours (Weather.refreshRegions).
     func refreshWeather() { Weather.refreshRegions(loader) { [weak self] in self?.refreshRegions() } }
     private let thumbs = DispatchQueue(label: "RazorbackRegionThumbs", qos: .utility)
@@ -1281,7 +1293,7 @@ final class OfflineUi: NSObject {
     /// View, Resume, Rename and Delete. [close] closes the drawer (before View).
     func fillSavedRegions(_ list: UIStackView, _ close: @escaping () -> Void) {
         refreshRegions = { [weak self, weak list] in if let l = list { self?.fillSavedRegions(l, close) } }
-        loader.regions { [weak self, weak list] rows in
+        drawRegions = { [weak self, weak list] rows in
             guard let self = self, let list = list, list.window != nil || list.superview != nil else { return }
             list.arrangedSubviews.forEach { $0.removeFromSuperview() }
             // Unfinished (stopped, interrupted or failed part way): flagged in the sidebar.
@@ -1304,6 +1316,7 @@ final class OfflineUi: NSObject {
             let wrap = UIView(); wrap.pin(heading, top: 16, leading: 0, bottom: 2, trailing: 0); list.addArrangedSubview(wrap)
             for region in rows { list.addArrangedSubview(self.regionCard(region, close)) }
         }
+        loader.regions(drawRegions)
     }
     /// Stopped, interrupted or failed part way (not the one downloading now).
     private func unfinished(_ region: OfflineStore.Region) -> Bool { region.status.hasPrefix("Partial") || region.status.hasPrefix("Downloading") && !downloading }
@@ -1380,11 +1393,7 @@ final class OfflineUi: NSObject {
         items.append(Popups.Item("Delete", danger: true) { [weak self] in
             self?.confirm("Delete \(region.name) from this device?", "Delete", destructive: true) {
                 guard let self = self else { return }
-                self.thumbCache[region.id] = nil
-                self.loader.removeRegion(region.id) { [weak self] in
-                    self?.refreshRegions()
-                    self?.loader.storedCoverage { c in self?.stored = c; self?.refreshOverlay(true) }
-                }
+                self.deleteRegion(region.id)
             }
         })
         Popups.menu(anchor, items)
@@ -1442,11 +1451,7 @@ final class OfflineUi: NSObject {
         let delete = smallButton("Delete", height: 40) { [weak self] in
             self?.confirm("Delete \(region.name) from this device?", "Delete", destructive: true) {
                 guard let self = self else { return }
-                self.closeBar(); self.thumbCache[region.id] = nil
-                self.loader.removeRegion(region.id) { [weak self] in
-                    self?.refreshRegions()
-                    self?.loader.storedCoverage { c in self?.stored = c; self?.refreshOverlay(true) }
-                }
+                self.closeBar(); self.deleteRegion(region.id)
             }
         }
         delete.setTitleColor(NativeUi.link, for: .normal)
@@ -1648,12 +1653,7 @@ final class OfflineUi: NSObject {
                 }
             }
             if discard, let id = id {
-                thumbCache[id] = nil
-                loader.removeRegion(id) { [weak self] in
-                    guard let self = self else { return }
-                    self.refreshRegions(); self.loader.storedCoverage { [weak self] c in self?.stored = c; self?.refreshOverlay(true) }
-                    show(original); self.toast("Changes discarded", long: false)
-                }
+                deleteRegion(id) { [weak self] in show(original); self?.toast("Changes discarded", long: false) }
             } else { show(id) }
         }
         if outcome == "full" { toast("The phone's storage is full. Free some space, then resume \(downloadTitle).") }

@@ -88,6 +88,10 @@ final class TileLoader {
     /// How the last region download ended: "Ready", "cancelled" or "failed" (set before its done runs).
     var lastDownloadOutcome = "Ready"
     /// The saved region the latest download writes to (main thread; set once it has begun).
+    /// Regions deleted since the app started: never listed again, even by a list read just before (main thread).
+    var goneRegions = Set<String>()
+    /// The saved regions as last listed, without deleted ones (nil before the first list; main thread).
+    var knownRegions: [OfflineStore.Region]?
     var downloadRegionId: String?
     /// Added to an edit's copy whose download stopped (the original is left as it was).
     static let UNSAVED = " · unsaved changes"
@@ -256,7 +260,7 @@ final class TileLoader {
         limits = DownloadLimits.DEFAULT
         work.maxConcurrentOperationCount = limits.stationary + limits.background
         _ = imagery // Created here, once: planning (main thread) and workers both read it.
-        refreshSavedDetail()
+        refreshSavedDetail(); sweepRegions()
         watchNetwork()
         CardMapImage.source = { [weak self] z, x, y, local in self?.cardTile(z, x, y, local) }
     }

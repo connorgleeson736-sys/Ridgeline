@@ -1,6 +1,7 @@
 // The map's style: LINZ aerial photography (with the app's overview imagery
 // for zooms 5–12), LINZ Topo50, LINZ elevation in 3D, and the app's topographic
 // layers over them (LINZ topographic-v2 vector tiles).
+import { hutLayer } from './huts.js';
 import config from './config.js';
 
 const LINZ = 'https://basemaps.linz.govt.nz/v1';
@@ -120,6 +121,8 @@ function buildStyle({ topography, settings, dark, topoSize = 256, topoSwitch = 1
       // would leave the near ground with no lines for a zoom level.
       if (l.type === 'line') layer.minzoom = 9;
     }
+    if (l.id === 'nz-huts-dot') return hutLayer(layer);
+    if (l.id === 'nz-huts-label') layer.layout['text-offset'] = [0.95, 0]; // Clear of the symbol.
     return layer;
   });
   // Names and lines go above routes' lines but labels stay on top: split the app's

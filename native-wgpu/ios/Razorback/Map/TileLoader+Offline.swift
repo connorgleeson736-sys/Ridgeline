@@ -159,14 +159,28 @@ extension TileLoader {
 
     // ---- Saved regions (callbacks on the main thread) ----
     func regions(_ callback: @escaping ([OfflineStore.Region]) -> Void) {
-        offlineQueries.async { let rows = self.offline.regions(); self.calibrate(rows); DispatchQueue.main.async { callback(rows) } }
+        offlineQueries.async { let rows = self.offline.regions(); self.calibrate(rows)
+            DispatchQueue.main.async {
+                let left = rows.filter { !self.goneRegions.contains($0.id) }
+                self.knownRegions = left; callback(left)
+            }
+        }
     }
     func renameRegion(_ id: String, _ name: String, _ callback: @escaping () -> Void) {
         offlineQueries.async { self.offline.rename(id, name); DispatchQueue.main.async { callback() } }
     }
+    /// Deletes a region: gone from [regions] and [knownRegions] at once, whatever is downloading;
+    /// its files are erased after, behind any download. Main thread.
     func removeRegion(_ id: String, _ callback: @escaping () -> Void) {
-        downloadQueue.async { self.offline.delete(id); self.refreshSavedDetail(); DispatchQueue.main.async { callback() } }
+        goneRegions.insert(id); knownRegions?.removeAll { $0.id == id }
+        // Not on offlineQueries: that would wait for the list's size sums.
+        DispatchQueue.global(qos: .userInitiated).async {
+            self.offline.delete(id); self.refreshSavedDetail()
+            DispatchQueue.main.async { callback() }
+            self.sweepRegions()
+        }
     }
+    func sweepRegions() { downloadQueue.async { [weak self] in self?.offline.sweep() } }
     func cancelDownload() { downloadState.cancel() }
 
     /// Downloads a region ([painted]: exactly its cells, each to its own detail).

@@ -31,6 +31,7 @@ import { openWalk, openTrack, openHut, openHunting, openTeAraroa, openTeAraroaPl
 import * as teAraroa from './te-araroa.js';
 import { attach as attachField } from './field.js';
 import { addFoodImages } from './food.js';
+import { addHutImages, HUT_ICONS, hutKeys } from './huts.js';
 import { walkFor } from '../core/walks.js';
 import { el, icon, store, toast } from './ui.js';
 import { dataUrl } from './data-url.js';
@@ -192,9 +193,10 @@ async function main() {
   const images = () => {
     if (!map.hasImage('hatch')) { const h = hatch(2); map.addImage('hatch', h.image, { pixelRatio: h.pixelRatio }); }
     addFoodImages(map);
+    addHutImages(map);
   };
   map.on('style.load', images);
-  map.on('styleimagemissing', (e) => { if (e.id === 'hatch' || e.id.startsWith('food-')) images(); });
+  map.on('styleimagemissing', (e) => { if (e.id === 'hatch' || HUT_ICONS.includes(e.id) || e.id.startsWith('food-')) images(); });
   map.addControl(new ScaleControl({ maxWidth: 100, unit: 'metric' }), 'bottom-left');
   map.addControl(new AttributionControl({ compact: true, customAttribution: '<a href="/about/#credits">Data credits</a>' }), 'bottom-right');
 
@@ -842,7 +844,7 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     ...(testing ? [treesBox] : []),
     el('h3', {}, 'Topographic overlays'),
     topoNote,
-    ...toggles.map(([key, label, keyClass]) => el('label', { class: 'check' }, el('span', {}, keyClass ? el('i', { class: `key ${keyClass}`, 'aria-hidden': 'true' }) : null, label), el('input', { type: 'checkbox', 'data-toggle': key, checked: settings[key], onchange: (e) => setGroup(key, e.target.checked) }))),
+    ...toggles.map(([key, label, keyClass]) => el('label', { class: 'check' }, el('span', {}, ...(keyClass === 'huts' ? hutKeys() : [keyClass ? el('i', { class: `key ${keyClass}`, 'aria-hidden': 'true' }) : null]), label), el('input', { type: 'checkbox', 'data-toggle': key, checked: settings[key], onchange: (e) => setGroup(key, e.target.checked) }))),
     // The detail sliders, folded away under Advanced as in the app.
     el('details', { class: 'advanced' }, el('summary', {}, 'Advanced'),
       el('label', { class: 'relief' }, el('span', {}, 'Terrain relief'), reliefValue, relief),
