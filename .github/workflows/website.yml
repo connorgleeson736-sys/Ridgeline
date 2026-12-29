@@ -11,6 +11,9 @@ on:
     branches: [claude/youthful-hypatia-lrzouw]
     paths: [website/**, .github/workflows/website.yml]
   workflow_dispatch:
+    inputs:
+      base: {description: 'Publish this commit of the website (the live one) with only the files below from the branch; empty: the whole branch', default: ''}
+      files: {description: 'Files to take from the branch over the base, with spaces between', default: ''}
 concurrency:
   group: website
   cancel-in-progress: false
@@ -29,6 +32,14 @@ jobs:
         working-directory: website
     steps:
       - uses: actions/checkout@v4
+      - name: Only some files over the live version
+        if: inputs.base != ''
+        working-directory: .
+        env: {BASE: "${{ inputs.base }}", FILES: "${{ inputs.files }}"}
+        run: |
+          set -f; git fetch -q --depth 1 origin "$BASE"
+          rm -rf website; git checkout "$BASE" -- website; git checkout "$GITHUB_SHA" -- $FILES
+          git diff --stat "$BASE" -- website
       - uses: actions/setup-node@v4
         with:
           node-version: 22
