@@ -9,8 +9,8 @@ const climb = (...legs) => { const out = [{ d: 0, h: 500 }]; for (const [m, g] o
 const lv = (g) => Math.min(LEVELS - 1, Math.floor((g / FULL) * LEVELS));
 const contiguous = (r) => { for (let i = 1; i < r.length; i++) assert.equal(r[i].from, r[i - 1].to); };
 
-test('yellow at 0%, orange half way, red from 30%, the same up and down', () => {
-  assert.equal(colour(0), 'rgb(255,220,50)'); assert.equal(colour(15), 'rgb(255,138,20)');
+test('green at 0%, then yellow and orange, red from 30%, the same up and down', () => {
+  assert.equal(colour(0), 'rgb(64,214,84)'); assert.equal(colour(10), 'rgb(255,220,50)'); assert.equal(colour(20), 'rgb(255,138,20)');
   assert.equal(colour(30), 'rgb(220,30,30)'); assert.equal(colour(80), colour(30)); assert.equal(colour(-12), colour(12));
 });
 test('a steady climb has one colour', () => {
@@ -23,7 +23,7 @@ test('from flat to steep the colour moves one shade at a time', () => {
   for (let i = 1; i < r.length; i++) assert.ok(Math.abs(r[i].k - r[i - 1].k) <= 1, `${r[i - 1].k} to ${r[i].k}`);
   assert.equal(r[0].k, 0); assert.equal(r.find((x) => x.from <= 1500 && x.to > 1500).k, LEVELS - 1);
 });
-test('a few metres of noise leaves a flat track yellow', () => {
+test('a few metres of noise leaves a flat track green', () => {
   const s = climb([4000, 0]).map((x, i) => ({ ...x, h: x.h + (i % 3 - 1) * 4 }));
   assert.ok(Math.max(...grades(s).flat().slice(5, -5).map((x) => Math.abs(x.g))) < 3);
 });

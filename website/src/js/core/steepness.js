@@ -1,11 +1,11 @@
-// How steep a line is along its way, as one colour that runs from yellow (flat) through
-// orange to red (steep), up or down alike. From the profile's samples [{ d, h }]: the grade
+// How steep a line is along its way, as one colour that runs from green (flat) through
+// yellow and orange to red (steep), up or down alike. From the profile's samples [{ d, h }]: the grade
 // over WINDOW metres about each, then evened over SMOOTH, so a height that is a little off (a
 // track drawn a few metres from where it runs on a steep hillside) does not show as a pinch.
 import { meters } from './geo.js';
 
-/** Yellow at 0%, orange at 15%, red from 30%. No green, which the bush would hide. */
-export const STOPS = [[0, [255, 220, 50]], [15, [255, 138, 20]], [30, [220, 30, 30]]];
+/** Green at 0%, yellow at 10%, orange at 20%, red from 30%. The green is far brighter than bush, and the line has a dark edge. */
+export const STOPS = [[0, [64, 214, 84]], [10, [255, 220, 50]], [20, [255, 138, 20]], [30, [220, 30, 30]]];
 export const FULL = STOPS[STOPS.length - 1][0];
 /** Colours the map draws between the two ends: too close together to tell apart. */
 export const LEVELS = 48;
