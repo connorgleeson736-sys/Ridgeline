@@ -297,7 +297,7 @@ if want hut; then
 tapon ends "open planner"; sleep 2
 if tapon eq "Search places, huts and tracks"; then sleep 1; type_text "Mueller Hut"; sleep 5; adb shell input keyevent 111; sleep 1
   tapon ends "Mueller Hut" && { sleep 8; shot 25-hut; gripdown "Expand track summary" && { sleep 2; shot 25b-hut-swiped-closed; }; }
-  tapon eq "Close track summary"; sleep 2
+  tapon eq "Close track summary"; sleep 12; shot 25c-hut-symbol
   # The menu keeps the search; clear it so the menu shows the Tools row and routes again.
   tapon ends "open planner" && { sleep 2; tapon eq "Clear search"; adb shell input keyevent 111; sleep 1; tapon eq "Close saved routes"; sleep 1; }
 fi
