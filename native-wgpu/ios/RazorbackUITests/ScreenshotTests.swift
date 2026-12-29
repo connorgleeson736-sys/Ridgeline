@@ -491,11 +491,13 @@ final class ScreenshotTests: XCTestCase {
         let before = menus.count
         XCTAssertGreaterThan(before, 0, "No saved area to delete")
         if before > 0 {
+            // By its own name: a download that finishes meanwhile gets a menu too (a ring until then).
+            let gone = menus.element(boundBy: before - 1).label
             menus.element(boundBy: before - 1).tap(); sleep(1)
             app.buttons["Delete"].firstMatch.tap(); sleep(1)
             app.buttons["Delete"].firstMatch.tap(); sleep(1)
             keep("46-area-deleted", app)
-            XCTAssertEqual(menus.count, before - 1, "The deleted area is still listed")
+            XCTAssertFalse(app.buttons[gone].exists, "The deleted area is still listed: \(gone)")
         }
         XCTAssertEqual(app.state, .runningForeground)
     }
