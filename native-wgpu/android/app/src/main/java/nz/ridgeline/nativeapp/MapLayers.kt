@@ -90,6 +90,10 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         }
         /** A tap this close (dp) to a hut's dot locks onto the hut. */
         const val HUT_TAP_DP=24.0
+        /** The same on NZ Topo, where tracks are often beside the hut's small printed square. */
+        const val PRINTED_HUT_TAP_DP=16.0
+        /** What taps on NZ Topo need of the map's tiles: its tracks and huts. */
+        private val PRINTED_LAYERS=setOf("streets","pois")
         /** A dragged point slides along track this close to where the drag began (finely split). */
         const val DRAG_SPLIT_METERS=2000.0
         /** Leases older than [limit] at [now], given their start times. */
@@ -235,9 +239,22 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
             out.add(PlacedHut(px,py,floatArrayOf(x,y,x+row.width*p.scale,y+row.height*p.scale),name,row.label.point))}
         return out
     }
+    /** The huts of the tiles in view on NZ Topo, whose own map draws them. */
+    @Volatile private var printedHuts=emptyList<PlacedHut>()
+    private fun hutsPrinted(zoom:Double):List<PlacedHut> = tiles.values.flatMap{it.features}.filter{it.layer=="pois"&&(it.properties["building"]=="hut"||it.properties["amenity"]=="bivouac")}.mapNotNull{f->
+        val name=(f.properties["name"] as? String)?.trim().orEmpty();val at=f.paths.firstOrNull()?.firstOrNull()
+        if(at==null||name.isEmpty()&&zoom<13)null else PlacedHut(0f,0f,FloatArray(4),name.ifEmpty{if(f.properties["amenity"]=="bivouac")"Bivouac" else "Hut"},at)}
+    /** The printed hut under a tap: the map lies flat, so the tap's place is its place on the ground. */
+    private fun printedHutAt(x:Double,y:Double):Pair<String,Coordinate>?{
+        val pose=view.cameraPose;val at=CameraMath.anchor(pose,view.width,view.height,view.pixelScale,x,y)?:return null
+        val reach=PRINTED_HUT_TAP_DP/(512.0*2.0.pow(pose.zoom))
+        val hit=printedHuts.minByOrNull{hypot(it.point.x-at.mx,it.point.y-at.my)}?.takeIf{hypot(it.point.x-at.mx,it.point.y-at.my)<=reach}?:return null
+        return hit.name to Coordinate(hit.point.x*360-180,CameraMath.latitude(hit.point.y))
+    }
     /** The hut whose dot or name is under a tap (within a finger's [HUT_TAP_DP]),
      * nearest dot first: its name and exact place. */
     fun hutAt(x:Double,y:Double):Pair<String,Coordinate>?{
+        if(loader.mapSettings.state.base==MapSettings.Base.TOPO)return printedHutAt(x,y)
         val margin=HUT_TAP_DP*view.pixelScale
         val hit=placedHuts.filter{val r=it.box;hypot(it.x-x,it.y-y)<=margin||x>=r[0]-margin/2&&x<=r[2]+margin/2&&y>=r[1]-margin/2&&y<=r[3]+margin/2}
             .minByOrNull{hypot(it.x-x,it.y-y)}?:return null
@@ -498,8 +515,10 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
     private var docWanted=emptyList<GpuUploadQueue.Id>()
     private var docRevision=0L
     private fun releaseDoc(){for((_,owned)in docLeases)owned.release(true);docLeases.clear()}
+    /** Whether tracks can be tapped: those drawn, or those printed on NZ Topo (whatever is ticked). */
+    private fun tapTracks(state:MapSettings.State)=state.base==MapSettings.Base.TOPO||state.tracks&&state.overlays()
     /** DOC's walks drawn as lines where the map's tracks are not yet (zoom 9 to 12). */
-    private fun farTracks(state:MapSettings.State,zoom:Double)=state.tracks&&state.overlays()&&zoom>=FAR_TRACKS_ZOOM&&zoom<NEAR_TRACKS_ZOOM
+    private fun farTracks(state:MapSettings.State,zoom:Double)=tapTracks(state)&&zoom>=FAR_TRACKS_ZOOM&&zoom<NEAR_TRACKS_ZOOM
     private fun updateDocWalks(on:Boolean,view:List<GpuUploadQueue.Id>){
         val z=DocWalks.DATA_ZOOM
         // Coarser view tiles (zoomed out past zoom 10): their zoom-10 data tiles.
@@ -572,7 +591,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         val wait=(every-(android.os.SystemClock.uptimeMillis()-lastSelectionAt)).coerceIn(0,every)
         timer=worker.schedule({lastSelectionAt=android.os.SystemClock.uptimeMillis();try{update()}catch(_:Exception){diagnostics="Topographic view selection failed; imagery and routes remain available."}},wait,TimeUnit.MILLISECONDS)
     }}}
-    private fun mask(state:MapSettings.State)=style.sourceLayers(state,view.planningPose.zoom)
+    private fun mask(state:MapSettings.State)=if(state.base!=MapSettings.Base.TOPO)style.sourceLayers(state,view.planningPose.zoom)else if(view.planningPose.zoom>=NEAR_TRACKS_ZOOM)PRINTED_LAYERS else emptySet()
     fun setActive(value:Boolean){active=value;if(value)refresh()else{releaseAll();timer?.cancel(false);publication?.cancel(false);retryWake?.cancel(false)}}
     private fun update(){
         if(closed||!active||view.width==0||view.height==0)return
@@ -593,7 +612,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         updateHunting(if(hunting)HuntingAreas.dataZoom(pose.zoom)else -1,wanted)
         val trailWanted=if(trail){val z=taZoom(pose.zoom);wanted.map{id->if(id.z>=z)GpuUploadQueue.Id(z,id.x shr(id.z-z),id.y shr(id.z-z))else id}.distinct().take(96)}else emptyList()
         if(trailWanted!=taWanted){taWanted=trailWanted;lastKey=null}
-        updateDocWalks(state.tracks&&state.overlays()&&pose.zoom>=DocWalks.MIN_ZOOM||farTracks,wanted)
+        updateDocWalks(tapTracks(state)&&pose.zoom>=DocWalks.MIN_ZOOM||farTracks,wanted)
         schedulePublication();pump()
     }
     // ---- DOC hunting permit areas: served live by DOC (HuntingAreas), one
@@ -663,7 +682,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
     fun trackAt(longitude:Double,latitude:Double,zoom:Double,callback:(TrackHit?)->Unit){runCatching{worker.execute{
         val state=loader.mapSettings.state
         var found:TrackHit?=null
-        if(state.tracks&&state.overlays()&&zoom>=FAR_TRACKS_ZOOM){
+        if(tapTracks(state)&&zoom>=FAR_TRACKS_ZOOM){
             val x=(longitude+180)/360;val y=CameraMath.mercatorY(latitude)
             val reach=TAP_DP/(512.0*2.0.pow(zoom))
             if(zoom>=NEAR_TRACKS_ZOOM){
@@ -864,9 +883,10 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         val start=System.nanoTime();val groups=ArrayList<LineGroup>();val labels=ArrayList<TopographyStyle.Label>();val enabled=mask(state)
         val patches=LayerCover.display(ordered,tiles.keys)
         trimTiles(current.toSet()+patches.map{it.source})
+        // NZ Topo prints its own tracks and huts: read for taps, not drawn.
+        printedHuts=if(state.base==MapSettings.Base.TOPO){for((id,tile)in tiles)complete(id,tile,enabled);hutsPrinted(zoom)}else emptyList()
         if(state.overlays())for(patch in patches){val id=patch.source;val tile=tiles[id]?:continue
-            val missing=enabled-tile.mask
-            if(missing.isNotEmpty()){tile.features=tile.features+VectorTile.decode(tile.body.bytes,id.z,id.x,id.y,missing);tile.mask=tile.mask+missing;tile.styles.clear();tile.walkLabels.clear();tile.marked=null;tile.markedRevision=-1;decoded++}
+            complete(id,tile,enabled)
             // MapLibre evaluates ["zoom"] in filters at the tile's own zoom, layer
             // ranges and paint at the camera zoom.
             // Track sections named by their DOC walk (circuits) when the walk data is in.
@@ -883,7 +903,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
                 for(line in output.lines)for(path in clip(line.points,b))if(path.size>=2)clipped.add(line.copy(points=path))
                 group(id.z,id.x,id.y,b,clipped)
             })
-            labels.addAll(names.filter{it.point.x>=b[0]&&it.point.x<b[2]&&it.point.y>=b[1]&&it.point.y<b[3]})
+            for(l in names)if(l.point.x>=b[0]&&l.point.x<b[2]&&l.point.y>=b[1]&&l.point.y<b[3])labels.add(if(l.symbol.isEmpty())l else l.copy(circle=false,sprite=HutIcons.bitmap(l.symbol,zoom)))
         }
         if(state.borders&&state.base==MapSettings.Base.LINZ&&zoom>=8){
             val parts=boundary?:BoundaryIndex(readBoundary()).also{boundary=it}
@@ -898,7 +918,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         }else borderGroups.clear()
         // DOC's walks where the map's tracks are not drawn yet: the track style, and
         // from FAR_NAMES_ZOOM the names of large walks (as the map names them from 12).
-        if(farTracks(state,zoom)){
+        if(state.overlays()&&farTracks(state,zoom)){
             farGroups.keys.retainAll(docWanted.toSet())
             val all=if(zoom>=FAR_NAMES_ZOOM)infos()else emptyMap()
             for(id in docWanted){val index=docTiles[id]?:continue
@@ -989,6 +1009,11 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         }
         diagnostics="Topography tiles: ${tiles.size} prepared (${current.count{it in tiles}}/${current.size} in view) · downloading ${leases.size}/$PARALLEL_TILES · oldest ${leaseStarted.values.minOrNull()?.let{(System.currentTimeMillis()-it)/1000}?:0} s · stale releases $staleReleases · refused $refused · decoded $decoded · hunting ${huntingTiles.size}/${huntingWanted.size} tiles, ${huntingLeases.size} loading, $huntingFailures failed\nVector decode: $lastDecodeMs ms · layer build: $lastBuildMs ms · font atlas: $lastAtlasMs ms\nLine groups: ${groups.size} · lines ${groups.sumOf{it.lines}} · label candidates ${atlas.labels.size} · atlas ${atlas.width}×${atlas.height}"
         main.post{if(!closed)view.mapLayers(batch)}
+    }
+    /** Reads the layers of [tile] now wanted that were not when it was decoded. */
+    private fun complete(id:GpuUploadQueue.Id,tile:Tile,enabled:Set<String>){
+        val missing=enabled-tile.mask;if(missing.isEmpty())return
+        tile.features=tile.features+VectorTile.decode(tile.body.bytes,id.z,id.x,id.y,missing);tile.mask=tile.mask+missing;tile.styles.clear();tile.walkLabels.clear();tile.marked=null;tile.markedRevision=-1;decoded++
     }
     private fun readBoundary():List<List<VectorTile.Point>>{
         val json=view.context.assets.open("imagery-boundary.geojson").bufferedReader().use{JSONObject(it.readText())};val result=ArrayList<List<VectorTile.Point>>()

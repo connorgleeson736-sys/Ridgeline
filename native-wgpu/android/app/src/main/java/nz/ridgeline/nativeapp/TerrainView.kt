@@ -209,13 +209,14 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     }
     fun projectedWaypoints()=projected
     /** [shape]: the first path's points along a followed track (drawn as line,
-     * no waypoint dot, not selectable); empty for none. */
-    fun routes(paths:List<Triple<List<Coordinate>,Int,Int>>,shape:List<Boolean> = emptyList()){
+     * no waypoint dot, not selectable); empty for none. [gradient]: over them, a line in its colours. */
+    internal fun routes(paths:List<Triple<List<Coordinate>,Int,Int>>,shape:List<Boolean> = emptyList(),gradient:Steepness.Painted?=null){
         val flags=shape.takeIf{f->f.any{it}&&paths.isNotEmpty()&&f.size==paths[0].first.size}
-        val buffer=ByteBuffer.allocateDirect(4+paths.sumOf{12+it.first.size*16}+(flags?.let{4+it.size}?:0)).order(ByteOrder.LITTLE_ENDIAN)
+        val buffer=ByteBuffer.allocateDirect(4+paths.sumOf{12+it.first.size*16}+(flags?.let{4+it.size}?:if(gradient!=null)4 else 0)+(gradient?.let{4+it.points.size*20}?:0)).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(paths.size)
         for((points,color,selected)in paths){buffer.putInt(points.size);buffer.putInt(color);buffer.putInt(selected);for(p in points){buffer.putDouble(p.longitude);buffer.putDouble(p.latitude)}}
-        if(flags!=null){buffer.putInt(flags.size);for(f in flags)buffer.put(if(f)1 else 0)}
+        if(flags!=null){buffer.putInt(flags.size);for(f in flags)buffer.put(if(f)1 else 0)}else if(gradient!=null)buffer.putInt(0)
+        if(gradient!=null){buffer.putInt(gradient.points.size);for((i,p)in gradient.points.withIndex()){buffer.putDouble(p.longitude);buffer.putDouble(p.latitude);buffer.putInt(gradient.colors[i])}}
         waypointShape=flags.orEmpty()
         buffer.rewind();routePacket=buffer;requestFrame()
     }

@@ -31,6 +31,29 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     private val trackColor=Color.rgb(255,201,74)
     private val trackDim=Color.argb(150,255,214,120)
     private var compareLines=emptyList<List<Coordinate>>()
+    /** The open track's line with the heights along it, for its gradient. */
+    private var trackHeights:Pair<List<Coordinate>,List<NativeGeo.ProfilePoint>>?=null
+    fun trackHeights(line:List<Coordinate>,values:List<NativeGeo.ProfilePoint>){trackHeights=line to values;syncRoutes()}
+    /** Where the shown part of the track ([trackPart]) is along it. */
+    var trackSpans:()->List<Pair<Double,Double>> = {emptyList()}
+    /** Whether a line on the map is in its gradient's colours (their key shows then). */
+    var onGradient:(Boolean)->Unit={}
+    private var painted:Steepness.Painted?=null
+    private var paintedFrom:List<Any>?=null
+    private var lastPainted:Steepness.Painted?=null
+    /** The open track's or route's gradient, or null (not ticked in Map layers, or no heights yet). */
+    private fun gradient():Steepness.Painted?{
+        if(!loader.mapSettings.state.gradient)return null
+        val state=controller.state;val track=trackLine
+        val (line,values)=if(track!=null)trackHeights?.takeIf{it.first===track}?:return null
+            else if(!state.dragging&&state.points.size>=2&&profilePoints==state.points)state.points to profileValues else return null
+        val spans=if(track!=null&&trackPart!=null)trackSpans()else emptyList()
+        val from=paintedFrom
+        if(from==null||from[0]!==line||from[1]!==values||from[2]!=spans){paintedFrom=listOf(line,values,spans);painted=Steepness.paint(line,values,spans)}
+        return painted
+    }
+    /** Track gradient ticked or unticked in Map layers. */
+    fun gradientChanged(){chart.gradient=loader.mapSettings.state.gradient;syncRoutes()}
     fun overlayPaths(paths:List<Triple<List<Coordinate>,Int,Int>>){if(paths==extraPaths)return;extraPaths=paths;syncRoutes()}
     /** First refusal of a map tap while no route is drawn (the ruler takes them). */
     var interceptTap:((Double,Double)->Boolean)?=null
@@ -382,7 +405,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     private fun showRecorded(points:List<Coordinate>){
         val values=recorded?:return;val l=log?:return
-        profileValues=values;chart.data(values);refreshWalk();chart.pins=nearWaypoints(points)
+        profileValues=values;chart.data(values);refreshWalk();chart.pins=nearWaypoints(points);syncRoutes()
         stats[1].text="Ascent\n"+metres(l.ascent);stats[2].text="Descent\n"+metres(l.descent);stats[3].text="Highest\n${l.highest?.let(::metres)?:"—"}"
         chart.refreshInspection();markHuts(points,values)
     }
@@ -412,7 +435,7 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         if(recorded!=null){showRecorded(points);return}
         loader.profile(points,detail,focus,previewFirst){values,_->
             if(closed||profilePoints!=points||recorded!=null)return@profile
-            profileValues=values;chart.data(values);refreshWalk();chart.pins=nearWaypoints(points);val totals=NativeGeo.totals(values.map{it.height})
+            profileValues=values;chart.data(values);refreshWalk();chart.pins=nearWaypoints(points);syncRoutes();val totals=NativeGeo.totals(values.map{it.height})
             val measured=values.count{it.height!=null}>=2
             stats[1].text="Ascent\n"+if(measured&&totals.complete)metres(totals.ascent)else"—";stats[2].text="Descent\n"+if(measured&&totals.complete)metres(totals.descent)else"—";stats[3].text="Highest\n${totals.high?.let(::metres)?:"—"}"
             if(values.count{it.height!=null}<2)chart.message="Elevation unavailable";chart.refreshInspection()
@@ -549,7 +572,8 @@ class PlannerUi(private val activity:Activity,private val root:FrameLayout,priva
         // Compare's lines: all of them highlighted while its page is up (as a tapped track).
         for(l in compareLines)paths.add(Triple(DocTracks.simplify(l),trackColor,-1))
         paths.addAll(extraPaths)
-        if(paths!=lastPaths||state.shape!=lastShape){lastPaths=paths;lastShape=state.shape;terrain.routes(paths,state.shape)}
+        val gradient=gradient()
+        if(paths!=lastPaths||state.shape!=lastShape||gradient!==lastPainted){lastPaths=paths;lastShape=state.shape;lastPainted=gradient;terrain.routes(paths,state.shape,gradient);onGradient(gradient!=null)}
     }
     /** [points] highlighted; [part] (a section of it) brighter, the rest dimmed. */
     fun highlightTrack(points:List<Coordinate>?,part:List<Coordinate>?=null){

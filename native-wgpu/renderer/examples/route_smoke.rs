@@ -96,6 +96,7 @@ async fn run() {
         color: [232. / 255., 121. / 255., 68. / 255., 1.],
         selected: Some(0),
         shape: vec![],
+        colors: vec![],
     }]);
     r.render(&target, center, 11., 0., 0., 500.);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -140,6 +141,7 @@ async fn run() {
         color: [224. / 255., 62. / 255., 45. / 255., 1.],
         selected: None,
         shape: vec![],
+        colors: vec![],
     }]);
     let began = std::time::Instant::now();
     while r.route_uploads() == uploads {

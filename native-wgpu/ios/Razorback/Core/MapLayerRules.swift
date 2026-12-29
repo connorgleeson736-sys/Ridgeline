@@ -27,6 +27,8 @@ enum MapLayerRules {
         }
     }
     /// A food badge (FoodIcons, set by the app) [size] points across; nil: a plain dot.
+    /// A hut's or bivouac's symbol at a map zoom, drawn by the app (HutIcons); nil in tests: a dot.
+    static var hutSymbol: ((String, Double) -> MapSpriteImage?)? = nil
     static var foodBadge: ((String, Int) -> MapSpriteImage?)? = nil
     /// Label keys: taps on them open Te Araroa's pages ([TA_NAME]: the trail).
     static let TA_NAME = "te-araroa-name", TA_STOP = "te-araroa-stop", TA_SHOP = "te-araroa-shop", TA_PLACE = "te-araroa-place"
@@ -70,6 +72,10 @@ enum MapLayerRules {
     static let FOLLOW_ZOOMS = [14, 13, 12]
     /// A tap this close (dp) to a hut's dot locks onto the hut.
     static let HUT_TAP_DP = 24.0
+    /// The same on NZ Topo, where tracks are often beside the hut's small printed square.
+    static let PRINTED_HUT_TAP_DP = 16.0
+    /// What taps on NZ Topo need of the map's tiles: its tracks and huts.
+    static let PRINTED_LAYERS: Set<String> = ["streets", "pois"]
     /// A dragged point slides along track this close to where the drag began.
     static let DRAG_SPLIT_METERS = 2000.0
 

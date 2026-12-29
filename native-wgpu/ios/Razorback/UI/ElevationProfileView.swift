@@ -3,8 +3,8 @@ import UIKit
 /// What the graph shows. Speed needs a recording's times.
 enum ProfileMetric: Int, CaseIterable {
     case elevation, speed, slope
-    var label: String { ["Elevation", "Speed", "Steepness"][rawValue] }
-    var axis: String { ["Elevation (m)", "Speed (km/h)", "Steepness (%)"][rawValue] }
+    var label: String { ["Elevation", "Speed", "Gradient"][rawValue] }
+    var axis: String { ["Elevation (m)", "Speed (km/h)", "Gradient (%)"][rawValue] }
 }
 
 /// The elevation chart (ElevationProfileView.kt): inspect a point, drag a section
@@ -23,6 +23,25 @@ final class ElevationProfileView: UIView {
     var metric = ProfileMetric.elevation { didSet { if metric != oldValue { plot() } } }
     /// The line's colour (a recorded route's is red, as on the map).
     var tint = ElevationProfileView.END { didSet { if tint != oldValue { dirty = true; setNeedsDisplay() } } }
+    /// The line in the colours of its gradient (Track gradient in Map layers); of the elevation only.
+    var gradient = false { didSet { if gradient != oldValue { dirty = true; setNeedsDisplay() } } }
+    private var gradesOf: [[Steepness.At]]?
+    /// The line again in its gradient's colours, the ground under it tinted (as the website's).
+    private func drawGradient(_ c: CGContext, _ visible: [NativeGeo.ProfilePoint], _ line: UIBezierPath, _ fill: UIBezierPath) {
+        guard let from = visible.first?.distance, let to = visible.last?.distance else { return }
+        let grades = gradesOf ?? Steepness.grades(samples); gradesOf = grades
+        let at = grades.flatMap { $0 }.filter { $0.d >= from && $0.d <= to }
+        guard at.count > 1, let a = at.first?.d, let b = at.last?.d, b > a else { return }
+        let colours = at.map { NativeUi.argb(Int32(bitPattern: Steepness.colour($0.g))).cgColor } as CFArray
+        guard let shade = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colours, locations: at.map { CGFloat(($0.d - a) / (b - a)) }) else { return }
+        func paint(_ path: CGPath, _ alpha: CGFloat) {
+            c.saveGState(); c.addPath(path); c.clip(); c.setAlpha(alpha)
+            c.drawLinearGradient(shade, start: CGPoint(x: x(a), y: 0), end: CGPoint(x: x(b), y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            c.restoreGState()
+        }
+        if !fill.isEmpty { paint(fill.cgPath, 0.3) }
+        if !line.isEmpty { paint(line.cgPath.copy(strokingWithWidth: 3, lineCap: .butt, lineJoin: .round, miterLimit: 10), 1) }
+    }
     /// A walk along this line under way: how far along it is, the part walked in red ([back]: from
     /// the line's end), and a blue dot where it is now ([on]: not while off to the line's side).
     private var walkAt: Double?, walkBack = false, walkOn = false
@@ -126,7 +145,7 @@ final class ElevationProfileView: UIView {
     func data(_ value: [NativeGeo.ProfilePoint], grown: Bool = false) {
         let same = grown || samples.count == value.count && zip(samples, value).allSatisfy { $0.point == $1.point && $0.distance == $1.distance }
         let distance = cursor?.distance
-        samples = value; index = ProfileIndex(value); plot()
+        samples = value; gradesOf = nil; index = ProfileIndex(value); plot()
         if same { cursor = distance.flatMap { NativeGeo.profileAt(value, $0) }; section = range.flatMap { directed($0.0, $0.1) } }
         else { cursor = nil; range = nil; start = nil; section = nil; v0 = 0; v1 = 0; picked = -1; bands = [] }
         dirty = true; setNeedsDisplay()
@@ -215,6 +234,7 @@ final class ElevationProfileView: UIView {
             NativeUi.argb(0x1F587d62).setFill(); for (a, b) in bands { c.fill(CGRect(x: x(a), y: top, width: x(b) - x(a), height: bottom - top)) }
             if !behind { (tint == ElevationProfileView.END ? NativeUi.argb(0x22e87944) : tint.withAlphaComponent(0.13)).setFill(); fill.fill() }
             tint.setStroke(); line.lineWidth = 2; line.lineJoinStyle = .round; line.stroke()
+            if gradient && metric == .elevation { drawGradient(c, visible, line, fill) }
             c.restoreGState()
         }
         highlight = renderer.image { r in
@@ -323,9 +343,9 @@ final class ElevationProfileView: UIView {
         } else {
             guard let p = p else { return }
             // Whole per cent: tenths suggest more than the terrain's heights can say.
-            var slope = "Grade unavailable"
+            var slope = "Gradient unavailable"
             func percent(_ g: Double) -> String { let n = Int(g.rounded()); return "\(n > 0 ? "+" : n < 0 ? "−" : "")\(abs(n))%" }
-            if let g = index.grade(p.distance) { slope = "Grade " + percent(g) }
+            if let g = index.grade(p.distance) { slope = "Gradient " + percent(g) }
             let head: String
             switch metric {
             case .elevation: head = p.height.map { ElevationProfileView.grouped(Int($0.rounded())) + " m" } ?? "Elevation unavailable"

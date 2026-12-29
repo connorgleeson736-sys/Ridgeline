@@ -96,12 +96,12 @@ final class LayersUi {
         parent.addArrangedSubview(wrap)
     }
     /// Capacitor's ".setting" row: label on the left, checkbox on the right.
-    private func check(_ parent: UIStackView, _ label: String, _ value: Bool, key: ((CGContext, CGRect) -> Void)? = nil, _ change: @escaping (Bool) -> Void) {
+    private func check(_ parent: UIStackView, _ label: String, _ value: Bool, key: ((CGContext, CGRect) -> Void)? = nil, keyWidth: CGFloat = 22, keyHeight: CGFloat = 14, bar: UIView? = nil, _ change: @escaping (Bool) -> Void) {
         let box = CheckBox(); box.isChecked = value; box.accessibilityLabel = label; box.onChange = change
         let row = TapRow { box.toggle() }
         row.heightAnchor.constraint(greaterThanOrEqualToConstant: 42).isActive = true
         let line = NativeUi.row(spacing: 6)
-        if let k = key { let v = DrawnView(k); v.widthAnchor.constraint(equalToConstant: 22).isActive = true; v.heightAnchor.constraint(equalToConstant: 14).isActive = true; line.addArrangedSubview(v) }
+        if let v = bar ?? key.map({ DrawnView($0) }) { v.widthAnchor.constraint(equalToConstant: keyWidth).isActive = true; v.heightAnchor.constraint(equalToConstant: keyHeight).isActive = true; line.addArrangedSubview(v) }
         let text = NativeUi.text(label, 14); text.setContentHuggingPriority(.defaultLow, for: .horizontal)
         // The boxes line up at the right edge (a fixed width; long labels wrap).
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -165,11 +165,12 @@ final class LayersUi {
         check(parent, "Roads & road names", state.roads, set { $0.roads = $1 })
         check(parent, "Place, peak & water names", state.names, set { $0.names = $1; $0.peaks = $1 })
         check(parent, "Mapped walking tracks", state.tracks, key: LayersUi.trackKey, set { $0.tracks = $1 })
-        check(parent, "Huts & bivouacs", state.huts, key: LayersUi.hutKey, set { $0.huts = $1 })
+        check(parent, "Huts & bivouacs", state.huts, key: HutIcons.key, keyWidth: 38, keyHeight: 18, set { $0.huts = $1 })
         check(parent, "Contour lines & heights", state.contours, set { $0.contours = $1 })
         check(parent, "Hunting permit areas", state.hunting, key: LayersUi.huntingKey, set { $0.hunting = $1 })
         check(parent, "Te Araroa", state.teAraroa, key: LayersUi.teAraroaKey, set { $0.teAraroa = $1 })
         check(parent, "My waypoints", state.waypoints, key: LayersUi.waypointKey, set { $0.waypoints = $1 })
+        check(parent, "Track gradient", state.gradient, keyHeight: 5, bar: MapControls.gradientBar(), set { $0.gradient = $1 })
     }
     /// A small orange teardrop, as the waypoint pins.
     static let waypointKey: (CGContext, CGRect) -> Void = { c, b in
@@ -202,7 +203,7 @@ final class LayersUi {
         note(parent, String(format: "The map is at zoom %.1f.", terrain.pose.zoom))
         if state.topoSwitch.isFinite { link(parent, "Reset to LINZ's") { [weak self] in self?.settings.change { var s = $0; s.topoSwitch = .nan; return s }; self?.render() } }
     }
-    /// Capacitor legend keys: dashed orange track, ochre hut dot, blaze-orange outline, the trail's red line.
+    /// Capacitor legend keys: dashed orange track, blaze-orange outline, the trail's red line.
     static let trackKey: (CGContext, CGRect) -> Void = { c, b in
         let y = b.midY, w = b.width / 5
         c.setStrokeColor(NativeUi.rgb(201, 122, 46).cgColor); c.setLineWidth(2)
@@ -217,11 +218,6 @@ final class LayersUi {
         c.setLineCap(.round)
         c.setStrokeColor(NativeUi.argb(MapLayerRules.TA_HALO).cgColor); c.setLineWidth(4); c.move(to: CGPoint(x: a, y: y)); c.addLine(to: CGPoint(x: e, y: y)); c.strokePath()
         c.setStrokeColor(NativeUi.argb(MapLayerRules.TA_LINE).cgColor); c.setLineWidth(2); c.move(to: CGPoint(x: a, y: y)); c.addLine(to: CGPoint(x: e, y: y)); c.strokePath()
-    }
-    static let hutKey: (CGContext, CGRect) -> Void = { c, b in
-        let r: CGFloat = 5, cx = b.minX + r + 1, cy = b.midY, dot = CGRect(x: cx - r, y: cy - r, width: 2 * r, height: 2 * r)
-        c.setFillColor(NativeUi.rgb(196, 160, 58).cgColor); c.fillEllipse(in: dot)
-        c.setStrokeColor(NativeUi.rgb(60, 60, 40).cgColor); c.setLineWidth(1); c.strokeEllipse(in: dot)
     }
     /// Only what is worth changing: everything else keeps its tested default.
     /// The stored-detail colours (Little to Detailed), on the map above the scale bar while

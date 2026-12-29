@@ -222,8 +222,31 @@ final class MapLayers {
         }
         return out
     }
+    /// The huts of the tiles in view on NZ Topo, whose own map draws them.
+    private var printedHuts: [PlacedHut] = []
+    private func hutsPrinted(_ zoom: Double) -> [PlacedHut] {
+        var out: [PlacedHut] = []
+        for t in tiles.values { for f in t.features where f.layer == "pois" {
+            let bivouac = (f.properties["amenity"] as? String) == "bivouac"
+            guard bivouac || (f.properties["building"] as? String) == "hut", let at = f.paths.first?.first else { continue }
+            let name = ((f.properties["name"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
+            if name.isEmpty && zoom < 13 { continue }
+            out.append(PlacedHut(x: 0, y: 0, box: [], name: name.isEmpty ? (bivouac ? "Bivouac" : "Hut") : name, point: at))
+        } }
+        return out
+    }
+    /// The printed hut under a tap: the map lies flat, so the tap's place is its place on the ground.
+    private func printedHutAt(_ x: Double, _ y: Double) -> (String, Coordinate)? {
+        let v = view
+        guard let at = CameraMath.anchor(v.pose, v.width, v.height, v.scale, x, y) else { return nil }
+        placedLock.lock(); let huts = printedHuts; placedLock.unlock()
+        func away(_ h: PlacedHut) -> Double { hypot(h.point.x - at.mx, h.point.y - at.my) }
+        guard let h = huts.minByOrNull(away), away(h) <= R.PRINTED_HUT_TAP_DP / (512.0 * pow(2.0, v.pose.zoom)) else { return nil }
+        return (h.name, R.lonLat(h.point))
+    }
     /// The hut whose dot or name is under a tap (pixels), nearest dot first: its name and place.
     func hutAt(_ x: Double, _ y: Double) -> (String, Coordinate)? {
+        if deps.settings().base == .TOPO { return printedHutAt(x, y) }
         let margin = R.HUT_TAP_DP * view.scale
         placedLock.lock(); let huts = placedHuts; placedLock.unlock()
         let hit = huts.filter { h in let r = h.box.map(Double.init)
@@ -516,8 +539,10 @@ final class MapLayers {
     private var docWanted: [TileId] = []
     private var docRevision: Int64 = 0
     private func releaseDoc() { for (_, c) in docLeases { c() }; docLeases.removeAll() }
+    /// Whether tracks can be tapped: those drawn, or those printed on NZ Topo (whatever is ticked).
+    private func tapTracks(_ state: MapSettings.State) -> Bool { state.base == .TOPO || state.tracks && state.overlays() }
     /// DOC's walks drawn as lines where the map's tracks are not yet (zoom 9 to 12).
-    private func farTracks(_ state: MapSettings.State, _ zoom: Double) -> Bool { state.tracks && state.overlays() && zoom >= R.FAR_TRACKS_ZOOM && zoom < R.NEAR_TRACKS_ZOOM }
+    private func farTracks(_ state: MapSettings.State, _ zoom: Double) -> Bool { tapTracks(state) && zoom >= R.FAR_TRACKS_ZOOM && zoom < R.NEAR_TRACKS_ZOOM }
     private func dataTiles(_ view: [TileId], _ z: Int) -> [TileId] {
         var out: [TileId] = [], seen = Set<TileId>()
         for id in view {
@@ -600,7 +625,10 @@ final class MapLayers {
             }
         }
     }
-    private func mask(_ state: MapSettings.State) -> Set<String> { style.sourceLayers(state, view.pose.zoom) }
+    private func mask(_ state: MapSettings.State) -> Set<String> {
+        if state.base != .TOPO { return style.sourceLayers(state, view.pose.zoom) }
+        return view.pose.zoom >= R.NEAR_TRACKS_ZOOM ? R.PRINTED_LAYERS : []
+    }
     func setActive(_ value: Bool) {
         worker.async { [self] in
             active = value
@@ -635,7 +663,7 @@ final class MapLayers {
         var trailWanted: [TileId] = []
         if trail { let z = R.taZoom(pose.zoom); var seen = Set<TileId>(); for id in wanted { let t = R.parent(id, z); if seen.insert(t).inserted { trailWanted.append(t) } }; trailWanted = Array(trailWanted.prefix(96)) }
         if trailWanted != taWanted { taWanted = trailWanted; lastKey = nil }
-        updateDocWalks(state.tracks && state.overlays() && pose.zoom >= DocWalks.MIN_ZOOM || far, wanted)
+        updateDocWalks(tapTracks(state) && pose.zoom >= DocWalks.MIN_ZOOM || far, wanted)
         schedulePublication(); pump()
     }
 
@@ -712,7 +740,7 @@ final class MapLayers {
         worker.async { [self] in
             let state = deps.settings()
             var found: TrackHit?
-            if state.tracks && state.overlays() && zoom >= R.FAR_TRACKS_ZOOM {
+            if tapTracks(state) && zoom >= R.FAR_TRACKS_ZOOM {
                 let x = (longitude + 180) / 360, y = CameraMath.mercatorY(latitude)
                 let reach = R.TAP_DP / (512.0 * pow(2.0, zoom))
                 if zoom >= R.NEAR_TRACKS_ZOOM {
@@ -936,6 +964,14 @@ final class MapLayers {
     }
     /// For tests: publishes now (worker queue).
     func publishNow() { worker.sync { lastKey = nil; publish() } }
+    /// Reads the layers of [tile] now wanted that were not when it was decoded.
+    private func complete(_ id: TileId, _ tile: Tile, _ enabled: Set<String>) {
+        let missing = enabled.subtracting(tile.mask)
+        if missing.isEmpty { return }
+        if let more = try? VectorTile.decode(tile.body, id.z, id.x, id.y, missing) {
+            tile.features += more; tile.mask.formUnion(missing); tile.styles.removeAll(); tile.walkLabels.removeAll(); tile.marked = nil; tile.markedRevision = -1; decoded += 1
+        }
+    }
     private func publish() {
         if closed || !active { return }
         let v = view
@@ -957,14 +993,15 @@ final class MapLayers {
         let enabled = mask(state)
         let patches = LayerCover.display(ordered, tileOrder)
         trimTiles(Set(current).union(patches.map { $0.source }))
+        // NZ Topo prints its own tracks and huts: read for taps, not drawn.
+        var printed: [PlacedHut] = []
+        if state.base == .TOPO { for (id, tile) in tiles { complete(id, tile, enabled) }; printed = hutsPrinted(zoom) }
+        placedLock.lock(); printedHuts = printed; placedLock.unlock()
         if state.overlays() {
             for patch in patches {
                 let id = patch.source
                 guard let tile = tiles[id] else { continue }
-                let missing = enabled.subtracting(tile.mask)
-                if !missing.isEmpty, let more = try? VectorTile.decode(tile.body, id.z, id.x, id.y, missing) {
-                    tile.features += more; tile.mask.formUnion(missing); tile.styles.removeAll(); tile.walkLabels.removeAll(); tile.marked = nil; tile.markedRevision = -1; decoded += 1
-                }
+                complete(id, tile, enabled)
                 // Track sections named by their DOC walk when the walk data is in; lines never depend on DOC's walks.
                 let walks = state.tracks && zoom >= DocWalks.MIN_ZOOM && !docInfos.isEmpty
                 let styleKey = StyleKey(state: state, zoom: zoom, tileZoom: patch.zoom, doc: -1)
@@ -984,7 +1021,9 @@ final class MapLayers {
                     styled.groups[b] = group(id.z, id.x, id.y, b, clipped)
                 }
                 if let g = styled.groups[b] { groups.append(g) }
-                for l in names where l.point.x >= b[0] && l.point.x < b[2] && l.point.y >= b[1] && l.point.y < b[3] { labels.append(l) }
+                for l in names where l.point.x >= b[0] && l.point.x < b[2] && l.point.y >= b[1] && l.point.y < b[3] {
+                    if !l.symbol.isEmpty, let image = R.hutSymbol?(l.symbol, zoom) { var s = l; s.circle = false; s.sprite = image; labels.append(s) } else { labels.append(l) }
+                }
             }
         }
         if state.borders && state.base == .LINZ && zoom >= 8 {
@@ -1006,7 +1045,7 @@ final class MapLayers {
             }
         } else { borderGroups.removeAll() }
         // DOC's walks where the map's tracks are not drawn yet, and from FAR_NAMES_ZOOM the names of large walks.
-        if farTracks(state, zoom) {
+        if state.overlays() && farTracks(state, zoom) {
             farGroups = farGroups.filter { docWanted.contains($0.key) }
             let all = zoom >= R.FAR_NAMES_ZOOM ? infos() : [:]
             for id in docWanted {

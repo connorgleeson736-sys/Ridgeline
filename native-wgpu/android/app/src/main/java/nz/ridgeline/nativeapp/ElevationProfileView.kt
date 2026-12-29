@@ -53,7 +53,7 @@ internal class ProfileIndex(private val samples:List<NativeGeo.ProfilePoint>){
 }
 
 /** What the graph shows. Speed needs a recording's times. */
-internal enum class ProfileMetric(val label:String,val axis:String){ELEVATION("Elevation","Elevation (m)"),SPEED("Speed","Speed (km/h)"),SLOPE("Steepness","Steepness (%)")}
+internal enum class ProfileMetric(val label:String,val axis:String){ELEVATION("Elevation","Elevation (m)"),SPEED("Speed","Speed (km/h)"),SLOPE("Gradient","Gradient (%)")}
 
 /** Capacitor chart semantics: inspect a point, drag a section (A to B),
  * preserve missing gaps. The static chart is cached as a bitmap, so a drag
@@ -61,12 +61,16 @@ internal enum class ProfileMetric(val label:String,val axis:String){ELEVATION("E
 class ElevationProfileView(context:Context):View(context){
     private var samples=emptyList<NativeGeo.ProfilePoint>()
     private var index=ProfileIndex(samples)
+    private var gradesOf:List<List<Steepness.At>>?=null
+    private val grades get()=gradesOf?:Steepness.grades(samples).also{gradesOf=it}
     private var measured=false
     /** What is drawn: [samples] with the shown figure (elevation, speed, steepness) as the height. */
     private var plotted=samples
     internal var metric=ProfileMetric.ELEVATION;set(value){if(field!=value){field=value;plot()}}
     /** The line's colour (a recorded route's is red, as on the map). */
     var tint=END;set(value){if(field!=value){field=value;dirty=true;invalidate()}}
+    /** The line in the colours of its gradient (Track gradient in Map layers); of the elevation only. */
+    var gradient=false;set(value){if(field!=value){field=value;dirty=true;invalidate()}}
     /** A walk along this line under way: how far along it is, the part walked in red ([back]: from
      * the line's end), and a blue dot where it is now ([on]: not while off to the line's side). */
     private var walk:Double?=null;private var walkBack=false;private var walkOn=false
@@ -155,7 +159,7 @@ class ElevationProfileView(context:Context):View(context){
     /** [grown]: the same line with more on its end (a recording under way), so what is being looked at stays. */
     fun data(value:List<NativeGeo.ProfilePoint>,grown:Boolean=false){
         val sameGeometry=grown||samples.size==value.size&&samples.indices.all{samples[it].point==value[it].point&&samples[it].distance==value[it].distance}
-        val distance=cursor?.distance;samples=value;index=ProfileIndex(value);plot()
+        val distance=cursor?.distance;samples=value;index=ProfileIndex(value);gradesOf=null;plot()
         if(sameGeometry){cursor=distance?.let{NativeGeo.profileAt(value,it)};section=range?.let{directed(it.first,it.second)}}
         else{cursor=null;range=null;start=null;section=null;v0=0.0;v1=0.0;picked=-1;bands=emptyList()}
         dirty=true;invalidate()
@@ -214,11 +218,21 @@ class ElevationProfileView(context:Context):View(context){
         paint.style=Paint.Style.FILL;paint.color=0x1F587d62;for((a,b) in bands)canvas.drawRect(x(a),top,x(b),bottom,paint)
         if(!behind){paint.color=if(tint==END)0x22e87944 else (tint and 0xffffff) or 0x22000000;canvas.drawPath(fill,paint)}
         paint.style=Paint.Style.STROKE;paint.strokeWidth=2*density;paint.color=tint;paint.strokeJoin=Paint.Join.ROUND;canvas.drawPath(path,paint)
+        if(gradient&&metric==ProfileMetric.ELEVATION)drawGradient(canvas,visible)
         canvas.restore()
         // The selected-section fill, cut to the range at draw time.
         val h=highlight?.takeIf{it.width==width&&it.height==height}?:Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888).also{highlight?.recycle();highlight=it}
         h.eraseColor(Color.TRANSPARENT);paint.style=Paint.Style.FILL;paint.color=0x52587d62
         Canvas(h).apply{clipRect(left,0f,right,bottom);drawPath(fill,paint)}
+    }
+    /** The line again in its gradient's colours, the ground under it tinted (as the website's). */
+    private fun drawGradient(canvas:Canvas,visible:List<NativeGeo.ProfilePoint>){
+        val from=visible.first().distance;val to=visible.last().distance;val at=grades.flatten().filter{it.d in from..to}
+        if(at.size<2||at.last().d<=at.first().d)return
+        val a=at.first().d;val length=at.last().d-a
+        paint.shader=LinearGradient(x(a),0f,x(a+length),0f,IntArray(at.size){Steepness.colour(at[it].g)},FloatArray(at.size){((at[it].d-a)/length).toFloat()},Shader.TileMode.CLAMP)
+        paint.color=Color.BLACK;paint.style=Paint.Style.FILL;paint.alpha=77;canvas.drawPath(fill,paint)
+        paint.alpha=255;paint.style=Paint.Style.STROKE;paint.strokeWidth=3*density;canvas.drawPath(path,paint);paint.shader=null
     }
     /** The elevation of samples [first]..[last] as a grey shape, its heights down the right. */
     private fun drawHills(canvas:Canvas,first:Int,last:Int){
@@ -315,10 +329,10 @@ class ElevationProfileView(context:Context):View(context){
             val head=when(metric){
                 ProfileMetric.ELEVATION->p.height?.let{String.format(java.util.Locale.ROOT,"%,d m",it.roundToInt())}?:"Elevation unavailable"
                 ProfileMetric.SPEED->p.speed?.let(FieldGeo::speed)?:"Speed unavailable"
-                ProfileMetric.SLOPE->NativeGeo.profileAt(plotted,p.distance)?.height?.let{percent(it)+if(it>=.5)" uphill" else if(it<=-.5)" downhill" else ""}?:"Steepness unavailable"}
+                ProfileMetric.SLOPE->NativeGeo.profileAt(plotted,p.distance)?.height?.let{percent(it)+if(it>=.5)" uphill" else if(it<=-.5)" downhill" else ""}?:"Gradient unavailable"}
             listOf(head to NativeUi.ink,
                 distance(p.distance)+" from start" to NativeUi.muted,
-                p.time?.let{t->TrackLog.clock(t)+" · "+TrackLog.time(t-(samples.first().time?:t))+" in" to NativeUi.muted}?:(if(grade==null)"Grade unavailable" else "Grade "+percent(grade)) to NativeUi.muted)}
+                p.time?.let{t->TrackLog.clock(t)+" · "+TrackLog.time(t-(samples.first().time?:t))+" in" to NativeUi.muted}?:(if(grade==null)"Gradient unavailable" else "Gradient "+percent(grade)) to NativeUi.muted)}
         text.textSize=11*scaled;text.textAlign=Paint.Align.LEFT
         val w=lines.maxOf{text.measureText(it.first)}+16*density;val line=15*density;val h=lines.size*line+8*density
         // Beside the bar being moved, never over it: outside the section if it fits, else inside, else the roomier side.

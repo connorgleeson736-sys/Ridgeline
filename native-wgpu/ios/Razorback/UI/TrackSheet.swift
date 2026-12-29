@@ -9,6 +9,11 @@ final class TrackSheet: NSObject {
     let loader: TileLoader
     // ---- Wiring (MainActivity) ----
     var onLine: ([Coordinate]?, [Coordinate]?) -> Void = { _, _ in }
+    /// The line's heights are in (for its gradient on the map).
+    var onHeights: ([Coordinate], [NativeGeo.ProfilePoint]) -> Void = { _, _ in }
+    /// Where the part shown alone is along the line (empty: the whole line).
+    func shownSpans() -> [(Double, Double)] { parts.getOrNull(selected)?.spans ?? [] }
+    func gradient(_ on: Bool) { chart.gradient = on }
     var onCover: (CGFloat) -> Void = { _ in }
     var onInset: (CGFloat) -> Void = { _ in }
     var onClosed: () -> Void = {}
@@ -699,7 +704,7 @@ final class TrackSheet: NSObject {
                     self.lineFound(id, line.reversed(), turned, oriented: true, pieces: pieces); return
                 }
             }
-            self.chart.data(values)
+            self.chart.data(values); self.onHeights(line, values)
             let totals = NativeGeo.totals(values.map { $0.height })
             let measured = values.filter { $0.height != nil }.count >= 2
             self.avalanche.update(line, totals.high)

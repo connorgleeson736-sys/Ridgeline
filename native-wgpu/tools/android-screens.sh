@@ -120,6 +120,23 @@ if [[ " ${SCREENS:-} " == *" follow "* ]]; then
   for i in 14 15 16; do stand $i; done; shot follow-5-back-on
   adb shell pidof "$PKG" >/dev/null && echo "running after following a route" || { echo "The app closed while following a route" >> "$OUT/../failed.txt"; }
 fi
+# "[screens: gradient]": Track gradient on an opened track (graph, map line and key), hut and
+# bivouac symbols on the aerial map, and NZ Topo's printed huts and tracks tapped.
+if [[ " ${SCREENS:-} " == *" gradient "* ]]; then
+  findplace(){ tapon ends "open planner"; sleep 2; tapon eq "Clear search" 2>/dev/null; tapon eq "Search places, huts and tracks" || tapon field "Search places, huts, tracks" || return 1; sleep 1; type_text "$1"; sleep 6; adb shell input keyevent 111; sleep 1; tapon "$2" "$1"; sleep "${3:-15}"; }
+  tapon eq "Map layers" && { sleep 2; shot gradient-0-layers; tapon eq "Track gradient"; sleep 1; shot gradient-1-layers-on; tapon eq "NZ Topo · 2D"; sleep 1; adb shell input tap $(at 20 50); sleep 2; }
+  findplace "Rob Roy Glacier Track" starts 30; shot gradient-2-track-topo
+  p=$(find starts "Expand track summary"); [ -n "$p" ] && { read x y <<<"$p"; adb shell input swipe $x $y $x $(( H * 45 / 100 )) 700; sleep 3; shot gradient-3-graph; }
+  tapon eq "Close track summary"; sleep 3
+  # Its printed line, tapped (somewhere along a row across the map).
+  hit=; for row in 40 50 30; do for c in $(seq 10 4 90); do adb shell input tap $(at $c $row); sleep 2; [ -n "$(find eq "Close track summary")" ] && { hit=1; break 2; }; done; done
+  sleep 12; shot gradient-4-topo-track-tapped; [ -z "$hit" ] && echo "no printed track was hit"
+  tapon eq "Close track summary"; sleep 2
+  findplace "Liverpool Hut" ends 15; shot gradient-5-topo-hut; tapon eq "Close track summary"; sleep 3; shot gradient-5b-topo-hut-closed
+  basemap "LINZ aerial"; sleep 40; shot gradient-6-aerial-huts
+  findplace "Rob Roy Glacier Track" starts 45; shot gradient-7-track-aerial
+  exit 0
+fi
 # "[screens: lock]" only: the map over the lock screen of a phone with a PIN, while recording.
 if [[ " ${SCREENS:-} " == *" lock "* ]]; then
   focus(){ echo "lock: $1 $(adb shell dumpsys window | grep -E 'mCurrentFocus|isKeyguardShowing' | tr -s ' ' | tr -d '\n')"; }
@@ -355,7 +372,7 @@ if tapon eq "Record a GPS track"; then sleep 3
     read x1 y1 x2 y2 <<<"$(find starts "Route elevation profile" box)"
     [ -n "${x2:-}" ] && { adb shell input tap $(( x1 + (x2-x1)*6/10 )) $(( (y1+y2)/2 )); sleep 2; shot 39d-saved-graph-touched; }
     # Its other graphs, a section dragged on the speed, and the red picture in the list.
-    tapon eq "Steepness" && { sleep 2; shot 39e-saved-steepness; }
+    tapon eq "Gradient" && { sleep 2; shot 39e-saved-gradient; }
     tapon eq "Speed" && { sleep 2; shot 39f-saved-speed
       [ -n "${x2:-}" ] && { adb shell input swipe $(( x1 + (x2-x1)*3/10 )) $(( (y1+y2)/2 )) $(( x1 + (x2-x1)*7/10 )) $(( (y1+y2)/2 )) 700; sleep 1; shot 39g-saved-speed-section; }; }
     tapon ends "open planner" && { sleep 2; tapon eq "Routes"; sleep 2; shot 39h-recording-in-list; tapon eq "Close saved routes"; sleep 1; }; }

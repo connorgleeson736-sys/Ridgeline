@@ -11,6 +11,7 @@ final class MapViewController: UIViewController {
     private var layersUi: LayersUi!
     private var location: LocationUi!
     private let scale = MapControls.Scale()
+    private let gradientKey = MapControls.gradientKey()
     private var compass: MapControls.Compass!
     private let status = PaddedLabel()
     private let topNotes = UIStackView()
@@ -43,7 +44,7 @@ final class MapViewController: UIViewController {
     private var settleScale: DispatchWorkItem?
 
     override func loadView() {
-        FoodIcons.install()
+        FoodIcons.install(); HutIcons.install()
         DocSummaries.preload(MapViewController.assets)
         let root = RootView()
         root.backgroundColor = NativeUi.paper
@@ -90,6 +91,7 @@ final class MapViewController: UIViewController {
         attribution.layer.cornerRadius = 12; attribution.textContainerInset = UIEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
         attribution.attributedText = MapViewController.credits(); attribution.linkTextAttributes = [.foregroundColor: NativeUi.ink, .underlineStyle: NSUnderlineStyle.single.rawValue]
         attribution.isHidden = true
+        mapHost.pin(gradientKey, bottom: 13, trailing: 44, guide: root.safeAreaLayoutGuide)
         mapHost.pin(attribution, bottom: 8, trailing: 44, guide: root.safeAreaLayoutGuide)
         attribution.leadingAnchor.constraint(greaterThanOrEqualTo: mapHost.leadingAnchor, constant: 60).isActive = true
         let info = MapControls.iconButton("Show map attribution", MapControls.infoIcon) { attribution.isHidden.toggle() }
@@ -285,6 +287,7 @@ final class MapViewController: UIViewController {
         terrain.onStyle = { [weak self] after in
             guard let self = self else { return }
             self.field?.showWaypoints = after.waypoints
+            self.planner?.gradientChanged(); self.trackSheet.gradient(after.gradient)
         }
         terrain.onCamera = { [weak self] in self?.updateChrome(); self?.location.camera(); self?.planner?.cameraChanged() }
         updateChrome()
@@ -345,6 +348,10 @@ final class MapViewController: UIViewController {
         planner.onMapCover = { [weak self] in self?.mapCover($0, strip: true) }
         planner.onMapInset = { [weak self] in guard let self = self else { return }; terrain.bottomInset = Int(Double(self.belowSafeArea($0)) * terrain.pixelScaleValue) }
         sheet.onLine = { line, part in planner.highlightTrack(line, part) }
+        sheet.onHeights = { [weak planner] line, values in planner?.trackHeights(line, values) }
+        planner.trackSpans = { [weak sheet] in sheet?.shownSpans() ?? [] }
+        planner.onGradient = { [weak self] on in self?.gradientKey.isHidden = !on }
+        sheet.gradient(terrain.loader.mapSettings.state.gradient); planner.gradientChanged()
         // Not while Compare is up: the route Compare was opened over stays put away under it.
         sheet.onClosed = { [weak self, weak planner] in
             if self?.comparePanel?.showing != true && self?.compareOpening != true { planner?.returnToRoute() }
@@ -429,7 +436,7 @@ final class MapViewController: UIViewController {
         sheet.onFit = { line in DispatchQueue.main.async { terrain.focus(line, animate: true) } }
         // The scale bar, "i" and credits ride on the sheet's top edge; the map's centre
         // of perspective moves to the map above it.
-        coverViews = [scale, info, attribution]
+        coverViews = [scale, info, attribution, gradientKey]
         sheet.onCover = { [weak self] cover in self?.mapCover(cover, strip: true) }
         sheet.onInset = { [weak self] in guard let self = self else { return }; terrain.bottomInset = Int(Double(self.belowSafeArea($0)) * terrain.pixelScaleValue) }
         if let layers = terrain.layers {

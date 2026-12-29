@@ -34,6 +34,8 @@ final class TopographyStyle {
         /// The space (points) between the point and an anchored name (-1: half the text size),
         /// to clear a badge drawn on the point.
         var gap: Float = -1
+        /// A hut's place, drawn as its symbol ("hut" or "bivouac"; "" for none).
+        var symbol = ""
         /// A name written along a curve (as MapLibre's line labels): rows of the same
         /// [path] are its curve's points ([vertex], no sprite of their own, projected to
         /// find the curve on screen) and its letters ([glyph], in reading order, all
@@ -86,6 +88,8 @@ final class TopographyStyle {
     static let HUT_LABELS = "nz-huts-label"
     /// Hut dots (circles at the hut's place, under its name).
     static let HUT_DOTS = "nz-huts-dot"
+    /// From a hut's place to its name (points): clear of its symbol.
+    static let HUT_NAME_GAP: Float = 12
     /// Large DOC walks rank with the style's Great Walks.
     static let WALK_PRIORITY = 15.0
     /// At most this many candidates per track name per tile.
@@ -366,7 +370,9 @@ final class TopographyStyle {
                     if (TopographyStyle.ONE_PER_NAME.contains(id) || spacing > 0) && !named.insert(id + "\u{0}" + text).inserted { continue }
                     guard let point = f.type == 3 ? polygonAnchor(f.paths) : anchorOf(path) else { continue }
                     labels.append(Label(point: point, text: TopographyStyle.take256(text), size: size, color: c, priority: priority, bold: bold, circle: kind == "circle",
-                                        key: labelKey(id, text, point), anchor: anchor, variable: layout["text-variable-anchor"] != nil, spacing: spacing))
+                                        key: labelKey(id, text, point), anchor: anchor, variable: layout["text-variable-anchor"] != nil, spacing: spacing,
+                                        gap: id == TopographyStyle.HUT_LABELS ? TopographyStyle.HUT_NAME_GAP : -1,
+                                        symbol: id != TopographyStyle.HUT_DOTS ? "" : (f.properties["amenity"] as? String) == "bivouac" ? "bivouac" : "hut"))
                 }
             }
         }

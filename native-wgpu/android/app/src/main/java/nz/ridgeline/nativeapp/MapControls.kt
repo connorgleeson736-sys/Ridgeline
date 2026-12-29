@@ -98,6 +98,17 @@ internal object MapControls {
     /** MapLibre ScaleControl (max 100 CSS px, metric) measured at the map centre.
      * Fixed size: the bar is drawn inside, so camera changes only redraw it and
      * never re-lay-out the map screen. */
+    /** The gradient's colours, flat to steep. */
+    fun gradientBar(radius:Float)=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,Steepness.STOPS.map{Steepness.colour(it.first.toDouble())}.toIntArray()).apply{cornerRadius=radius}
+    /** The key to the gradient's colours, on the map across from the scale while a line is in them. */
+    fun gradientKey(context:Context)=android.widget.LinearLayout(context).apply{
+        gravity=android.view.Gravity.CENTER_VERTICAL;setPadding(dp(context,8),dp(context,3),dp(context,8),dp(context,3));background=NativeUi.background(context,NativeUi.glass,8)
+        fun word(t:String)=addView(NativeUi.text(context,t,11f).apply{setTextColor(NativeUi.ink)})
+        word("0%")
+        addView(View(context).apply{background=gradientBar(dp(context,3).toFloat())},android.widget.LinearLayout.LayoutParams(dp(context,74),dp(context,6)).apply{marginStart=dp(context,7);marginEnd=dp(context,7)})
+        word("${Steepness.FULL.toInt()}%+")
+        contentDescription="Gradient: green is flat, red is ${Steepness.FULL.toInt()}% or steeper";visibility=View.GONE
+    }
     class Scale(context:Context):View(context){
         private val border=Paint().apply{color=Color.WHITE;style=Paint.Style.STROKE}
         private val fill=Paint().apply{color=0x33000000}

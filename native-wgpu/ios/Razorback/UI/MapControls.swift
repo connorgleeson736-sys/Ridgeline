@@ -84,6 +84,23 @@ enum MapControls {
     }
 
     /// MapLibre's ScaleControl (at most 100 pt, metric) measured at the map centre.
+    /// The gradient's colours, flat to steep.
+    static func gradientBar() -> UIView {
+        let bar = GradientView(Steepness.STOPS.map { NativeUi.argb(Int32(bitPattern: Steepness.colour($0.0))) })
+        (bar.layer as? CAGradientLayer)?.startPoint = CGPoint(x: 0, y: 0.5); (bar.layer as? CAGradientLayer)?.endPoint = CGPoint(x: 1, y: 0.5)
+        bar.layer.cornerRadius = 2.5; bar.clipsToBounds = true
+        return bar
+    }
+    /// The key to the gradient's colours, on the map across from the scale while a line is in them.
+    static func gradientKey() -> UIView {
+        let row = NativeUi.row(spacing: 7), bar = gradientBar(), full = "\(Int(Steepness.FULL))%"
+        bar.widthAnchor.constraint(equalToConstant: 74).isActive = true; bar.heightAnchor.constraint(equalToConstant: 6).isActive = true
+        row.addArrangedSubview(NativeUi.text("0%", 11)); row.addArrangedSubview(bar); row.addArrangedSubview(NativeUi.text(full + "+", 11))
+        let key = UIView(); key.backgroundColor = NativeUi.glass; key.layer.cornerRadius = 8; key.isUserInteractionEnabled = false; key.isHidden = true
+        key.pin(row, top: 3, leading: 8, bottom: 3, trailing: 8)
+        key.isAccessibilityElement = true; key.accessibilityLabel = "Gradient: green is flat, red is \(full) or steeper"
+        return key
+    }
     final class Scale: UIView {
         private var label = "", bar: CGFloat = 0
         override init(frame: CGRect) { super.init(frame: frame); backgroundColor = .clear; isUserInteractionEnabled = false }

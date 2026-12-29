@@ -139,13 +139,15 @@ final class TerrainView: UIView {
     private var lastRoutes: [UInt8]?
     /// Lines drawn over the map: points, colour (ARGB) and selected waypoint (-1 none);
     /// [shape]: the first path's points along a followed track (TerrainView.routes).
-    func routes(_ paths: [([Coordinate], Int32, Int32)], _ shape: [Bool] = []) {
+    func routes(_ paths: [([Coordinate], Int32, Int32)], _ shape: [Bool] = [], _ gradient: Steepness.Painted? = nil) {
         let flags: [Bool]? = shape.contains(true) && !paths.isEmpty && shape.count == paths[0].0.count ? shape : nil
         waypointShape = flags ?? []
         var w = ByteWriter()
         w.int(paths.count)
         for (points, color, selected) in paths { w.int(points.count); w.int(color); w.int(selected); for p in points { w.double(p.longitude); w.double(p.latitude) } }
-        if let f = flags { w.int(f.count); w.append(f.map { $0 ? UInt8(1) : 0 }) }
+        if let f = flags { w.int(f.count); w.append(f.map { $0 ? UInt8(1) : 0 }) } else if gradient != nil { w.int(0) }
+        // Over them, a line in the colours of its gradient.
+        if let g = gradient { w.int(g.points.count); for (p, c) in zip(g.points, g.colors) { w.double(p.longitude); w.double(p.latitude); w.int(Int32(bitPattern: c)) } }
         routePacket = w.bytes; lastRoutes = w.bytes
         requestFrame()
     }

@@ -22,6 +22,11 @@ import kotlin.math.*
 internal class TrackSheet(private val activity:Activity,private val root:FrameLayout,private val loader:TileLoader,private val map:FrameLayout){
     /** The tapped track ([line]) and the section in view ([part]) on the map. */
     var onLine:(List<Coordinate>?,List<Coordinate>?)->Unit={_,_->}
+    /** The line's heights are in (for its gradient on the map). */
+    var onHeights:(List<Coordinate>,List<NativeGeo.ProfilePoint>)->Unit={_,_->}
+    /** Where the part shown alone is along the line (empty: the whole line). */
+    fun shownSpans()=parts.getOrNull(selected)?.spans.orEmpty()
+    fun gradient(on:Boolean){chart.gradient=on}
     /** Height of the map the sheet covers now, following it as it moves (0 when closed). */
     var onCover:(Int)->Unit={}
     /** Height of the map the sheet covers at the stop it is at or going to (0 when closed). */
@@ -770,7 +775,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
                     val total=DocTracks.length(line)
                     lineFound(id,line.reversed(),found.map{p->Part(p.title,p.detail,p.spans.map{(a,b)->total-b to total-a}.reversed(),p.blocks)},true,pieces);return@trackProfile}
             }
-            chart.data(values);val totals=NativeGeo.totals(values.map{it.height});val measured=values.count{it.height!=null}>=2
+            chart.data(values);onHeights(line,values);val totals=NativeGeo.totals(values.map{it.height});val measured=values.count{it.height!=null}>=2
             wholeStats=arrayOf(values.lastOrNull()?.let{distance(it.distance)}?:wholeStats[0],if(measured&&totals.complete)metres(totals.ascent)else null,
                 if(measured&&totals.complete)metres(totals.descent)else null,totals.high?.let(::metres))
             if(selected<0)for(i in 0..3)stats[i].value(wholeStats[i])else select(selected,false)

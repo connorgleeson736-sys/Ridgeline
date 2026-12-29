@@ -28,7 +28,9 @@ internal class TopographyStyle(json:String){
         val sprite:android.graphics.Bitmap?=null,
         /** The space (dp) between the point and an anchored name (-1: half the text size), to
          * clear a badge drawn on the point. */
-        val gap:Float=-1f)
+        val gap:Float=-1f,
+        /** A hut's place, drawn as its symbol (HutIcons.HUT or BIVOUAC; "" for none). */
+        val symbol:String="")
     data class Output(val lines:List<Line>,val labels:List<Label>)
     private val specs=JSONArray(json).let{rows->List(rows.length()){rows.getJSONObject(it)}}.onEach{spec->
         // Performance: river names start later than in Capacitor (1.5 zooms for
@@ -83,6 +85,8 @@ internal class TopographyStyle(json:String){
         const val HUT_LABELS="nz-huts-label"
         /** Hut dots (circles at the hut's place, under its name). */
         const val HUT_DOTS="nz-huts-dot"
+        /** From a hut's place to its name (dp): clear of its symbol. */
+        const val HUT_NAME_GAP=12f
         /** Large DOC walks rank with the style's Great Walks. */
         const val WALK_PRIORITY=15.0
         /** At most this many candidates per track name per tile. */
@@ -201,7 +205,8 @@ internal class TopographyStyle(json:String){
                     // pieces the road or river is split into.
                     if((id in ONE_PER_NAME||spacing>0f)&&!named.add(id+"\u0000"+text))continue
                     val point=(if(f.type==3)polygonAnchor(f.paths)else anchor(path))?:continue
-                    labels.add(Label(point,text.take(256),size,c,priority,bold,kind=="circle",labelKey(id,text,point),layout.optString("text-anchor","center"),layout.has("text-variable-anchor"),spacing))
+                    labels.add(Label(point,text.take(256),size,c,priority,bold,kind=="circle",labelKey(id,text,point),layout.optString("text-anchor","center"),layout.has("text-variable-anchor"),spacing,
+                        gap=if(id==HUT_LABELS)HUT_NAME_GAP else -1f,symbol=if(id==HUT_DOTS)(if(f.properties["amenity"]=="bivouac")HutIcons.BIVOUAC else HutIcons.HUT)else ""))
                 }
             }
         }

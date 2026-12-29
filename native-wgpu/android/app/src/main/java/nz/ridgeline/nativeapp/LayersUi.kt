@@ -61,10 +61,10 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
     }
     private fun note(parent:LinearLayout,text:String){parent.addView(NativeUi.text(activity,text,12.5f).apply{setTextColor(NativeUi.muted);setPadding(0,dp(4),0,dp(4))})}
     /** Capacitor ".setting" row: label on the left, checkbox on the right. */
-    private fun check(parent:LinearLayout,label:String,value:Boolean,key:android.graphics.drawable.Drawable?=null,change:(Boolean)->Unit){
+    private fun check(parent:LinearLayout,label:String,value:Boolean,key:android.graphics.drawable.Drawable?=null,keyWidth:Int=22,keyHeight:Int=14,change:(Boolean)->Unit){
         val box=CheckBox(activity).apply{isChecked=value;buttonTintList=android.content.res.ColorStateList.valueOf(NativeUi.ink);contentDescription=label;setOnCheckedChangeListener{_,checked->change(checked)}}
         val row=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(42);isClickable=true;background=NativeUi.pressable(activity,null);setOnClickListener{box.toggle()}}
-        if(key!=null)row.addView(ImageView(activity).apply{setImageDrawable(key)},LinearLayout.LayoutParams(dp(22),dp(14)).apply{marginEnd=dp(6)})
+        if(key!=null)row.addView(ImageView(activity).apply{setImageDrawable(key)},LinearLayout.LayoutParams(dp(keyWidth),dp(keyHeight)).apply{marginEnd=dp(6)})
         row.addView(NativeUi.text(activity,label,14f),LinearLayout.LayoutParams(0,-2,1f));row.addView(box)
         parent.addView(row)
     }
@@ -128,11 +128,12 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         check(parent,"Roads & road names",state.roads){v->settings.change{it.copy(roads=v)}}
         check(parent,"Place, peak & water names",state.names){v->settings.change{it.copy(names=v,peaks=v)}}
         check(parent,"Mapped walking tracks",state.tracks,trackKey()){v->settings.change{it.copy(tracks=v)}}
-        check(parent,"Huts & bivouacs",state.huts,hutKey()){v->settings.change{it.copy(huts=v)}}
+        check(parent,"Huts & bivouacs",state.huts,HutIcons.key(),38,18){v->settings.change{it.copy(huts=v)}}
         check(parent,"Contour lines & heights",state.contours){v->settings.change{it.copy(contours=v)}}
         check(parent,"Hunting permit areas",state.hunting,huntingKey()){v->settings.change{it.copy(hunting=v)}}
         check(parent,"Te Araroa",state.teAraroa,teAraroaKey()){v->settings.change{it.copy(teAraroa=v)}}
         check(parent,"My waypoints",state.waypoints,waypointKey()){v->settings.change{it.copy(waypoints=v)}}
+        check(parent,"Track gradient",state.gradient,MapControls.gradientBar(dp(3).toFloat()),keyHeight=5){v->settings.change{it.copy(gradient=v)}}
     }
     /** A small orange teardrop, as the waypoint pins. */
     private fun waypointKey()=object:android.graphics.drawable.Drawable(){
@@ -144,7 +145,7 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:android.graphics.ColorFilter?){}
         @Deprecated("Drawable API") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
     }
-    /** Capacitor legend keys: dashed orange track, ochre hut dot. */
+    /** Capacitor legend key: dashed orange track. */
     private fun trackKey()=object:android.graphics.drawable.Drawable(){
         private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=Color.rgb(201,122,46);strokeWidth=dp(2).toFloat()}
         override fun draw(canvas:android.graphics.Canvas){val y=bounds.exactCenterY();val w=bounds.width()/5f;canvas.drawLine(bounds.left.toFloat(),y,bounds.left+w*2,y,paint);canvas.drawLine(bounds.left+w*3,y,bounds.left+w*5,y,paint)}
@@ -163,12 +164,6 @@ internal class LayersUi(private val activity:Activity,private val root:FrameLayo
         private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{strokeCap=android.graphics.Paint.Cap.ROUND}
         override fun draw(canvas:android.graphics.Canvas){val y=bounds.exactCenterY();val a=bounds.left+dp(2).toFloat();val b=bounds.right-dp(2).toFloat()
             paint.color=MapLayers.TA_HALO;paint.strokeWidth=dp(4).toFloat();canvas.drawLine(a,y,b,y,paint);paint.color=MapLayers.TA_LINE;paint.strokeWidth=dp(2).toFloat();canvas.drawLine(a,y,b,y,paint)}
-        override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:android.graphics.ColorFilter?){}
-        @Deprecated("Drawable API") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
-    }
-    private fun hutKey()=object:android.graphics.drawable.Drawable(){
-        private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        override fun draw(canvas:android.graphics.Canvas){val r=dp(5).toFloat();val cx=bounds.left+r+dp(1);val cy=bounds.exactCenterY();paint.style=android.graphics.Paint.Style.FILL;paint.color=Color.rgb(196,160,58);canvas.drawCircle(cx,cy,r,paint);paint.style=android.graphics.Paint.Style.STROKE;paint.strokeWidth=dp(1).toFloat();paint.color=Color.rgb(60,60,40);canvas.drawCircle(cx,cy,r,paint)}
         override fun setAlpha(alpha:Int){};override fun setColorFilter(filter:android.graphics.ColorFilter?){}
         @Deprecated("Drawable API") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
     }

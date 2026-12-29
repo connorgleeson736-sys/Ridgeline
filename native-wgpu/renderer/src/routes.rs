@@ -188,6 +188,10 @@ pub struct RoutePath {
     /// Per point: true for a point along a followed track, drawn as line only
     /// (no waypoint dot). Empty: every point of the first path has a dot.
     pub shape: Vec<bool>,
+    /// A line in many colours (the track gradient): one colour for each point's segment
+    /// to the next, alpha 0 for none and below 1 for a dimmed part (drawn solid, without
+    /// the dark edge). Over the other lines, under the waypoint dots. Empty: [color].
+    pub colors: Vec<[f32; 4]>,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -662,6 +666,8 @@ pub(crate) struct RouteOutput {
     waypoints: Vec<Option<[f64; 3]>>,
     exact_sources: std::collections::HashSet<TileId>,
 }
+/// The dark edge yellow shows against (the website's #24180c).
+const GRADIENT_EDGE: [f32; 4] = [36. / 255., 24. / 255., 12. / 255., 1.];
 fn build_routes(job: RouteJob, valid: &dyn Fn() -> bool) -> Option<RouteOutput> {
     let anchor = job
         .paths
@@ -690,6 +696,9 @@ fn build_routes(job: RouteJob, valid: &dyn Fn() -> bool) -> Option<RouteOutput> 
     let mut vertices = Vec::new();
     let mut halos = Vec::new();
     let mut active = Vec::new();
+    // The gradient: its dimmed parts, then the dark edge of the rest, then its colours.
+    let (mut dimmed, mut edges, mut coloured) = (Vec::new(), Vec::new(), Vec::new());
+    let mut dots = Vec::new();
     let mut waypoints = Vec::new();
     let local = |p: [f64; 3]| {
         [
@@ -699,12 +708,14 @@ fn build_routes(job: RouteJob, valid: &dyn Fn() -> bool) -> Option<RouteOutput> 
         ]
     };
     let mut quad = |a: [f64; 3], b: [f64; 3], radius: f32, color: [f32; 4], layer: u8| {
-        let target = if layer == 1 {
-            &mut halos
-        } else if layer == 2 {
-            &mut active
-        } else {
-            &mut vertices
+        let target = match layer {
+            1 => &mut halos,
+            2 => &mut active,
+            3 => &mut dimmed,
+            4 => &mut edges,
+            5 => &mut coloured,
+            6 => &mut dots,
+            _ => &mut vertices,
         };
         target.push(Vertex {
             start: local(a),
@@ -715,9 +726,13 @@ fn build_routes(job: RouteJob, valid: &dyn Fn() -> bool) -> Option<RouteOutput> 
         });
     };
     for (index, path) in job.paths.iter().enumerate() {
-        for segment in path.points.windows(2) {
+        for (at, segment) in path.points.windows(2).enumerate() {
             if !valid() {
                 return None;
+            }
+            let own = path.colors.get(at).copied();
+            if own.is_some_and(|c| c[3] <= 0.) {
+                continue;
             }
             let reach = [
                 segment[0][0].min(segment[1][0]),
@@ -753,6 +768,13 @@ fn build_routes(job: RouteJob, valid: &dyn Fn() -> bool) -> Option<RouteOutput> 
                 for pair in values.windows(2) {
                     let world =
                         |p: [f64; 3]| [bounds[0] + p[0] * span, bounds[1] + p[1] * span, p[2]];
+                    if let Some([r, g, b, a]) = own {
+                        if a >= 1. {
+                            quad(world(pair[0]), world(pair[1]), -3.5, GRADIENT_EDGE, 4);
+                        }
+                        quad(world(pair[0]), world(pair[1]), -2., [r, g, b, 1.], if a < 1. { 3 } else { 5 });
+                        continue;
+                    }
                     if index == 0 {
                         quad(world(pair[0]), world(pair[1]), -3., [1., 1., 1., 0.85], 1);
                     }
@@ -794,7 +816,7 @@ fn build_routes(job: RouteJob, valid: &dyn Fn() -> bool) -> Option<RouteOutput> 
                         } else {
                             [216. / 255., 117. / 255., 73. / 255., 1.]
                         },
-                        2,
+                        6,
                     );
                     quad(
                         p,
@@ -805,15 +827,15 @@ fn build_routes(job: RouteJob, valid: &dyn Fn() -> bool) -> Option<RouteOutput> 
                         } else {
                             [250. / 255., 250. / 255., 245. / 255., 1.]
                         },
-                        2,
+                        6,
                     );
                 }
             }
         }
     }
-    vertices.reserve(halos.len() + active.len());
-    vertices.extend(halos);
-    vertices.extend(active);
+    for part in [halos, active, dimmed, edges, coloured, dots] {
+        vertices.extend(part);
+    }
     Some(RouteOutput {
         anchor,
         vertices: vertices.into(),
@@ -1008,5 +1030,42 @@ impl crate::Renderer {
                 [0., 0., 0.]
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The gradient's parts lie over the lines and under the dots, dimmed parts lowest and
+    /// without an edge; a segment without a colour is not drawn.
+    #[test]
+    fn gradient_is_layered_between_line_and_dots() {
+        let source = TileId { z: 11, x: 1991, y: 1300 };
+        let b = source.bounds();
+        let at = |t: f64| [b[0] + (b[2] - b[0]) * t, b[1] + (b[3] - b[1]) * 0.5];
+        let field = ridgeline_core::heightfield::Heightfield::new(128, vec![500.; 129 * 129].into_boxed_slice()).unwrap();
+        let (green, dim, none) = ([0., 1., 0., 1.], [0.5, 0.5, 0.5, 0.5], [0.; 4]);
+        let line = |points: Vec<[f64; 2]>, colors: Vec<[f32; 4]>| RoutePath { points, color: [1., 0., 0., 1.], selected: None, shape: vec![], colors };
+        let job = RouteJob {
+            paths: vec![
+                line(vec![at(0.1), at(0.9)], vec![]),
+                line(vec![at(0.1), at(0.3), at(0.5), at(0.7)], vec![green, dim, none, none]),
+            ].into(),
+            patches: vec![RoutePatch { source, bounds: b, clip: b, field: Arc::new(field) }],
+            relief: 1.,
+            flat: true,
+        };
+        let out = build_routes(job, &|| true).unwrap();
+        let mut order: Vec<(f32, [f32; 4])> = vec![];
+        for v in out.vertices.iter() {
+            if order.last() != Some(&(v.corner[2], v.color)) {
+                order.push((v.corner[2], v.color));
+            }
+        }
+        let kinds: Vec<f32> = order.iter().map(|o| o.0).collect();
+        assert_eq!(kinds, [-3., -1.5, -2., -3.5, -2., 5., 4., 5., 4.]);
+        assert_eq!(order[2].1, [0.5, 0.5, 0.5, 1.], "dimmed, solid");
+        assert_eq!(order[3].1, GRADIENT_EDGE);
+        assert_eq!(order[4].1, green);
     }
 }

@@ -29,6 +29,8 @@ final class MapSettings {
         var topoSwitch: Float = .nan
         /// The user's own waypoints as pins on the map.
         var waypoints = true
+        /// The opened track or route, and its graph, coloured by how steep it is (Steepness).
+        var gradient = false
 
         func needsElevation() -> Bool { threeD || hillshade && base != .TOPO }
         func overlays() -> Bool { base != .TOPO && (names || peaks || roads || tracks || huts || contours) }
@@ -42,13 +44,13 @@ final class MapSettings {
             return a.base == b.base && a.natural == b.natural && a.names == b.names && a.peaks == b.peaks && a.roads == b.roads && a.tracks == b.tracks
                 && a.huts == b.huts && a.contours == b.contours && a.borders == b.borders && a.hillshade == b.hillshade && same(a.relief, b.relief)
                 && a.sky == b.sky && a.threeD == b.threeD && a.lastPhoto == b.lastPhoto && a.hunting == b.hunting && a.teAraroa == b.teAraroa
-                && same(a.topoSwitch, b.topoSwitch) && a.waypoints == b.waypoints
+                && same(a.topoSwitch, b.topoSwitch) && a.waypoints == b.waypoints && a.gradient == b.gradient
         }
         /// Consistent with [==] (NaN hashes as NaN).
         func hash(into h: inout Hasher) {
             func f(_ x: Float) -> UInt32 { x.isNaN ? Float.nan.bitPattern : (x == 0 ? 0 : x.bitPattern) }
             h.combine(base); h.combine(natural); h.combine(names); h.combine(peaks); h.combine(roads); h.combine(tracks); h.combine(huts); h.combine(contours)
-            h.combine(borders); h.combine(hillshade); h.combine(f(relief)); h.combine(sky); h.combine(threeD); h.combine(lastPhoto); h.combine(hunting); h.combine(teAraroa); h.combine(f(topoSwitch)); h.combine(waypoints)
+            h.combine(borders); h.combine(hillshade); h.combine(f(relief)); h.combine(sky); h.combine(threeD); h.combine(lastPhoto); h.combine(hunting); h.combine(teAraroa); h.combine(f(topoSwitch)); h.combine(waypoints); h.combine(gradient)
         }
     }
     private let prefs: UserDefaults
@@ -80,7 +82,7 @@ final class MapSettings {
             lastPhoto: base("lastPhoto") == .TOPO ? .LINZ : base("lastPhoto"),
             hunting: bool("hunting", false), teAraroa: bool("teAraroa", false),
             topoSwitch: topo.isFinite ? topo.coerceIn(TopoLayers.MIN_SWITCH, TopoLayers.MAX_SWITCH) : .nan,
-            waypoints: bool("waypoints", true))
+            waypoints: bool("waypoints", true), gradient: bool("gradient", false))
         s.threeD = s.base != .TOPO
         // Natural colour, no soft shading and the clear sky (night in dark mode: TerrainView)
         // are fixed; peak names follow the place names switch.
@@ -107,7 +109,7 @@ final class MapSettings {
         for (k, v) in [("natural", after.natural), ("names", after.names), ("peaks", after.peaks), ("roads", after.roads), ("tracks", after.tracks),
                        ("huts", after.huts), ("contours", after.contours), ("hunting", after.hunting), ("teAraroa", after.teAraroa),
                        ("imageryBorders", after.borders), ("hillshade", after.hillshade),
-                       ("waypoints", after.waypoints)] { prefs.set(v, forKey: k) }
+                       ("waypoints", after.waypoints), ("gradient", after.gradient)] { prefs.set(v, forKey: k) }
         prefs.removeObject(forKey: "threeD"); prefs.removeObject(forKey: "slope"); prefs.removeObject(forKey: "avalanche")
         prefs.set(after.topoSwitch, forKey: "topoSwitch")
         prefs.set(after.relief, forKey: "relief")

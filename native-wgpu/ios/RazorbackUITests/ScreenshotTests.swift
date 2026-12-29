@@ -140,6 +140,47 @@ final class ScreenshotTests: XCTestCase {
             keep("14-route-drawing", app)
         }
     }
+    /// Track gradient on an opened track (graph, map line and key), hut and bivouac symbols on
+    /// the aerial map, and NZ Topo's printed tracks tapped.
+    func testGradient() {
+        let app = XCUIApplication()
+        app.launch()
+        let map = app.otherElements["map"]
+        XCTAssertTrue(map.waitForExistence(timeout: 20)); sleep(5)
+        func layers(_ rows: [String], _ shot: String? = nil) {
+            app.buttons["Map layers"].tap(); sleep(2)
+            for r in rows { let e = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", r)).firstMatch; if e.waitForExistence(timeout: 3) { e.tap(); sleep(1) } }
+            if let s = shot { keep(s, app) }
+            map.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap(); sleep(2)
+        }
+        func open(_ name: String) {
+            app.buttons["Razorback Maps — open planner"].tap(); sleep(2)
+            let field = app.textFields["Search places, huts and tracks"]
+            guard field.waitForExistence(timeout: 5) else { return }
+            field.tap()
+            if let old = field.value as? String, !old.hasPrefix("Search") { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count)) }
+            field.typeText(name); sleep(5)
+            let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND NOT label BEGINSWITH 'Search'", name)).element(boundBy: 1)
+            if row.waitForExistence(timeout: 5) { row.tap() }
+        }
+        let close = app.buttons["Close track summary"]
+        layers(["Track gradient"], "80-gradient-layers")
+        open("Rob Roy Glacier Track"); sleep(35); keep("81-gradient-track", app)
+        let grip = element(app, "BEGINSWITH", "Expand track summary")
+        if grip.exists { grip.press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))); sleep(3); keep("82-gradient-graph", app) }
+        if close.exists { close.tap(); sleep(2) }
+        open("Liverpool Hut"); sleep(15); if close.exists { close.tap(); sleep(10) }
+        keep("83-hut-symbols", app)
+        layers(["NZ Topo · 2D"]); sleep(12)
+        // The hut's place is in the middle: its printed square, tapped.
+        open("Liverpool Hut"); sleep(10); if close.exists { close.tap(); sleep(3) }
+        rows: for y in [0.35, 0.45, 0.55] { for x in stride(from: 0.1, to: 0.95, by: 0.05) {
+            map.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+            if close.waitForExistence(timeout: 1.5) { break rows }
+        } }
+        XCTAssertTrue(close.exists, "a printed track or hut opened")
+        sleep(12); keep("84-topo-tapped", app)
+    }
     /// More pages, on a fresh launch: the route sheet and its chart (A and B), the Region page's
     /// pickers, size card, keyboard and a started download, a hut, then the same in dark.
     func testMorePages() {
@@ -352,7 +393,7 @@ final class ScreenshotTests: XCTestCase {
         keep("66-saved-graph", app)
         let chart = element(app, "BEGINSWITH", "Route elevation profile")
         if chart.waitForExistence(timeout: 3) { chart.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap(); sleep(2); keep("67-saved-graph-touched", app) }
-        for (name, shot) in [("Speed", "67b-saved-speed"), ("Steepness", "67c-saved-steepness")] {
+        for (name, shot) in [("Speed", "67b-saved-speed"), ("Gradient", "67c-saved-gradient")] {
             let b = app.buttons[name].firstMatch
             XCTAssertTrue(b.waitForExistence(timeout: 3)); b.tap(); sleep(2); keep(shot, app)
         }

@@ -127,6 +127,7 @@ async fn run() {
         color: [1., 0.1, 0.1, 1.],
         selected: Some(0),
         shape: vec![],
+        colors: vec![],
     }]);
     render(&mut r, &target, center, 11., 0., 0., 500.);
     let after = read(&r, &output);
@@ -182,6 +183,7 @@ async fn run() {
         color: [1., 0., 0., 1.],
         selected: Some(0),
         shape: vec![],
+        colors: vec![],
     }]);
     render(&mut r, &target, center, 11., 0., 0., 500.);
     assert_eq!(

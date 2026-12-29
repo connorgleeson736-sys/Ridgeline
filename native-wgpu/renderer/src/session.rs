@@ -929,6 +929,7 @@ pub(crate) unsafe fn routes(handle: i64, input: Buf) -> u8 {
                         None
                     },
                     shape: vec![],
+                    colors: vec![],
                 });
             }
             // Optional: the first path's followed-track flags (u32 count, then one
@@ -936,7 +937,9 @@ pub(crate) unsafe fn routes(handle: i64, input: Buf) -> u8 {
             if offset + 4 <= size && !paths.is_empty() {
                 let n = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
                 offset += 4;
-                if n != first_count || offset + n > size {
+                // None here, but a gradient after it.
+                let shaped = n != 0;
+                if shaped && n != first_count || offset + n > size {
                     return Ok(0);
                 }
                 let mut shape = Vec::with_capacity(n);
@@ -947,9 +950,37 @@ pub(crate) unsafe fn routes(handle: i64, input: Buf) -> u8 {
                     shape.push(b == 1);
                 }
                 offset += n;
-                if paths[0].points.len() == n {
+                if shaped && paths[0].points.len() == n {
                     paths[0].shape = shape;
                 }
+            }
+            // Optional, last: the line in the colours of its gradient (u32 count, then for each
+            // point its longitude, latitude and the ARGB colour of the way to the next;
+            // see RoutePath.colors).
+            if offset + 4 <= size && !paths.is_empty() {
+                let n = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+                offset += 4;
+                if n > 20000 || offset + n * 20 > size {
+                    return Ok(0);
+                }
+                let (mut points, mut colors) = (Vec::with_capacity(n), Vec::with_capacity(n));
+                for row in bytes[offset..offset + n * 20].chunks_exact(20) {
+                    let lon = f64::from_le_bytes(row[..8].try_into().unwrap());
+                    let lat = f64::from_le_bytes(row[8..16].try_into().unwrap());
+                    if !(165.0..=180.0).contains(&lon) || !(-49.0..=-33.0).contains(&lat) {
+                        return Ok(0);
+                    }
+                    let c = u32::from_le_bytes(row[16..].try_into().unwrap());
+                    points.push(mercator(lon, lat));
+                    colors.push([
+                        ((c >> 16) & 255) as f32 / 255.,
+                        ((c >> 8) & 255) as f32 / 255.,
+                        (c & 255) as f32 / 255.,
+                        ((c >> 24) & 255) as f32 / 255.,
+                    ]);
+                }
+                offset += n * 20;
+                paths.push(RoutePath { points, color: [0.; 4], selected: None, shape: vec![], colors });
             }
             if offset != size {
                 return Ok(0);

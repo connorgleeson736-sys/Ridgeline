@@ -131,6 +131,8 @@ class MainActivity:Activity(){
         }
         // Capacitor compact attribution: an "i" button toggles the credits.
         val info=MapControls.iconButton(this,MapControls.InfoIcon(this),"Show map attribution"){attribution.visibility=if(attribution.visibility==View.VISIBLE)View.GONE else View.VISIBLE}.apply{background=NativeUi.pressable(this@MainActivity,null);elevation=0f}
+        val gradientKey=MapControls.gradientKey(this)
+        mapHost.addView(gradientKey,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END).apply{marginEnd=dp(44);bottomMargin=dp(13)})
         mapHost.addView(attribution,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END).apply{marginStart=dp(60);marginEnd=dp(44);bottomMargin=dp(8)})
         mapHost.addView(info,FrameLayout.LayoutParams(dp(36),dp(36),Gravity.BOTTOM or Gravity.END).apply{marginEnd=dp(6);bottomMargin=dp(6)})
         val scale=MapControls.Scale(this)
@@ -179,6 +181,9 @@ class MainActivity:Activity(){
         loader.onMeteredDownload={mb,answer->Popups.dialog(this,"Use mobile data?","This download is about $mb MB.",cancelable=false,buttons=listOf(
             Popups.Button("Download now"){answer(DataSaver.Choice.NOW)},Popups.Button("Wait for Wi-Fi",Popups.Kind.PRIMARY){answer(DataSaver.Choice.WIFI)}))}
         trackSheet.onLine={line,part->planner.highlightTrack(line,part)}
+        trackSheet.onHeights={line,values->planner.trackHeights(line,values)};planner.trackSpans={trackSheet.shownSpans()}
+        planner.onGradient={gradientKey.visibility=if(it)android.view.View.VISIBLE else android.view.View.GONE}
+        trackSheet.gradient(loader.mapSettings.state.gradient);planner.gradientChanged()
         // Not while Compare is up: the route Compare was opened over stays put away under it.
         trackSheet.onClosed={if(comparePanel?.showing!=true&&!compareOpening)planner.returnToRoute();planner.relayout()}
         trackSheet.onPoint={terrain.inspect(it)}
@@ -406,7 +411,7 @@ class MainActivity:Activity(){
         // They ride on the sheet's top edge as it moves (a translation: no relayout).
         trackSheet.onCover={cover->planner.onMapCover(cover)}
         var covered=0
-        fun cover(cover:Int){for(view in listOf(scale,info,attribution))view.translationY=-cover.toFloat();val hideScale=cover>mapHost.height*.7f;if(scale.tag!=hideScale){scale.tag=hideScale;scale.animate().alpha(if(hideScale)0f else 1f).setDuration(150).start()};terrain.cover(cover)}
+        fun cover(cover:Int){for(view in listOf(scale,info,attribution,gradientKey))view.translationY=-cover.toFloat();val hideScale=cover>mapHost.height*.7f;if(scale.tag!=hideScale){scale.tag=hideScale;for(view in listOf(scale,gradientKey))view.animate().alpha(if(hideScale)0f else 1f).setDuration(150).start()};terrain.cover(cover)}
         planner.onMapCover={covered=it;if(!lock.active)cover(it)}
         // The phone locked while recording: the map over its lock screen (LockPage).
         lock=LockPage(this,root,mapHost,terrain,loader.mapSettings,field.waypoints,location,listOf(terrain,location.view,scale)){
@@ -434,7 +439,7 @@ class MainActivity:Activity(){
         }
         updateChrome()
         terrain.onCamera={updateChrome();location.camera();loader.cameraChanged();mapLayers.refresh();planner.cameraChanged()}
-        loader.mapSettings.onChange={before,after->field.showWaypoints=after.waypoints;terrain.maxZoom=if(after.base==MapSettings.Base.TOPO)16.0 else 19.0;if(before.threeD!=after.threeD)terrain.dimension(after.threeD);loader.changeMapStyle(before,after);mapLayers.refresh()}
+        loader.mapSettings.onChange={before,after->field.showWaypoints=after.waypoints;if(before.gradient!=after.gradient){planner.gradientChanged();trackSheet.gradient(after.gradient)};terrain.maxZoom=if(after.base==MapSettings.Base.TOPO)16.0 else 19.0;if(before.threeD!=after.threeD)terrain.dimension(after.threeD);loader.changeMapStyle(before,after);mapLayers.refresh()}
         loader.externalDiagnostics={mapLayers.snapshot()}
         if(!loader.mapSettings.state.threeD)terrain.dimension(false)
         if(loader.mapSettings.state.base==MapSettings.Base.TOPO)terrain.maxZoom=16.0

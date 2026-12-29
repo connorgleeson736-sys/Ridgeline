@@ -106,6 +106,28 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     /// A tapped DOC track drawn over the map while its summary is open.
     private var trackLine: [Coordinate]?, trackPart: [Coordinate]?
     private static let trackColor = Int32(bitPattern: 0xFFFFC94A), trackDim = Int32(bitPattern: 0x96FFD678)
+    /// The open track's line with the heights along it, for its gradient.
+    private var trackHeights: ([Coordinate], [NativeGeo.ProfilePoint])?
+    func trackHeights(_ line: [Coordinate], _ values: [NativeGeo.ProfilePoint]) { trackHeights = (line, values); syncRoutes() }
+    /// Where the shown part of the track ([trackPart]) is along it.
+    var trackSpans: () -> [(Double, Double)] = { [] }
+    /// Whether a line on the map is in its gradient's colours (their key shows then).
+    var onGradient: (Bool) -> Void = { _ in }
+    private var painted: Steepness.Painted?, lastPainted: Steepness.Painted?
+    private var paintedFrom: (line: [Coordinate], values: [NativeGeo.ProfilePoint], spans: [(Double, Double)])?
+    /// The open track's or route's gradient, or nil (not ticked in Map layers, or no heights yet).
+    private func gradient() -> Steepness.Painted? {
+        if !loader.mapSettings.state.gradient { return nil }
+        let state = controller.state, line: [Coordinate], values: [NativeGeo.ProfilePoint]
+        if let t = trackLine { guard let h = trackHeights, h.0 == t else { return nil }; (line, values) = h }
+        else { if state.dragging || state.points.count < 2 || profilePoints != state.points { return nil }; (line, values) = (state.points, drawn) }
+        let spans = trackLine != nil && trackPart != nil ? trackSpans() : []
+        if let f = paintedFrom, f.line == line, f.values == values, f.spans.elementsEqual(spans, by: ==) { return painted }
+        paintedFrom = (line, values, spans); painted = Steepness.paint(line, values, spans)
+        return painted
+    }
+    /// Track gradient ticked or unticked in Map layers.
+    func gradientChanged() { chart.gradient = loader.mapSettings.state.gradient; syncRoutes() }
     private var lastPaths: [([Coordinate], Int32, Int32)] = [], lastShape: [Bool] = []
     /// A tap within this distance (pt on screen) of a track follows it.
     static let FOLLOW_DP = 22.0
@@ -349,7 +371,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
     }
     private func showRecorded(_ points: [Coordinate]) {
         guard let values = recorded, let l = log else { return }
-        chart.data(values); drawn = values; refreshWalk(); chart.pins = nearWaypoints(points)
+        chart.data(values); drawn = values; refreshWalk(); chart.pins = nearWaypoints(points); syncRoutes()
         stats[1].value(TrackSheet.metres(l.ascent)); stats[2].value(TrackSheet.metres(l.descent)); stats[3].value(l.highest.map(TrackSheet.metres))
         chart.refreshInspection(); markHuts(points, values)
     }
@@ -393,7 +415,7 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         if recorded != nil { showRecorded(points); return }
         loader.profile(points, detail, focus, previewFirst) { [weak self] values, _ in
             guard let self = self, !self.closed, self.profilePoints == points, self.recorded == nil else { return }
-            self.chart.data(values); self.drawn = values; self.refreshWalk(); self.chart.pins = self.nearWaypoints(points)
+            self.chart.data(values); self.drawn = values; self.refreshWalk(); self.chart.pins = self.nearWaypoints(points); self.syncRoutes()
             let totals = NativeGeo.totals(values.map { $0.height })
             let measured = values.filter { $0.height != nil }.count >= 2
             self.stats[1].value(measured && totals.complete ? TrackSheet.metres(totals.ascent) : nil)
@@ -568,7 +590,11 @@ final class PlannerUi: NSObject, UITextFieldDelegate, UIDocumentPickerDelegate {
         for l in compareLines { paths.append((DocTracks.simplify(l), PlannerUi.trackColor, -1)) }
         paths.append(contentsOf: extraPaths)
         let same = paths.count == lastPaths.count && zip(paths, lastPaths).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 && $0.2 == $1.2 }
-        if !same || state.shape != lastShape { lastPaths = paths; lastShape = state.shape; terrain.routes(paths, state.shape) }
+        let gradient = self.gradient()
+        if !same || state.shape != lastShape || gradient != lastPainted {
+            lastPaths = paths; lastShape = state.shape; lastPainted = gradient
+            terrain.routes(paths, state.shape, gradient); onGradient(gradient != nil)
+        }
     }
     private var compareLines: [[Coordinate]] = []
     /// Every compared line highlighted (empty: none), while Compare is up.

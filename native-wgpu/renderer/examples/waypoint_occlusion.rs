@@ -81,6 +81,7 @@ async fn scene(instance: &wgpu::Instance, heights: &[f32], shape: Vec<bool>) -> 
         color: [232. / 255., 121. / 255., 68. / 255., 1.],
         selected: None,
         shape,
+        colors: vec![],
     }]);
     settle(&mut r, &target, center);
     let dot = r.project_waypoints()[0];
