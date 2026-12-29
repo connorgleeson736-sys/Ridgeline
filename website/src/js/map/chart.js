@@ -311,7 +311,7 @@ export class Chart {
       const outR = anchor >= other;
       let bx = outR ? (fitsR ? right : fitsL ? left : null) : (fitsL ? left : fitsR ? right : null);
       if (bx == null) bx = b.right - anchor > anchor - b.left ? Math.min(right, b.right - w) : Math.max(left, b.left);
-      const by = b.top + 12;
+      const by = b.top + (this.noteTop || 12);
       g.fillStyle = this.range ? chip : surface; roundRect(g, bx, by, w, h, 6); g.fill();
       g.strokeStyle = this.range ? 'rgb(128,161,138)' : line; g.lineWidth = 1; g.stroke();
       lines.forEach(([text, color], i) => { g.fillStyle = color; g.fillText(text, bx + 8, by + lh * (i + 1)); });
