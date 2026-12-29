@@ -1,5 +1,5 @@
 // The opened track or route coloured by how steep it is (core/steepness.js), on the map and
-// its elevation chart: off until "Gradient" on the chart is pressed, then kept for the next one.
+// its elevation chart: off until "Track gradient" is ticked in Map layers, then kept.
 // The key to its colours is on the map, across from the scale bar.
 import { grades, runs, pieces, colour, levelColour, STOPS, FULL } from '../core/steepness.js';
 import { el, store } from './ui.js';
@@ -36,20 +36,20 @@ export function attach(map, key) {
   };
 }
 
-/** The top corner of the chart its line leaves freer: true for the left. */
-const leftFreer = (samples) => {
-  const total = samples[samples.length - 1]?.d || 0;
-  const top = (a, b) => samples.reduce((m, s) => (s.h != null && s.d >= a * total && s.d <= b * total ? Math.max(m, s.h) : m), -Infinity);
-  return top(0, 0.3) < top(0.7, 1);
-};
-/** The button inside a chart, in its freer top corner. `load(points, samples)` once the heights are in. */
-export function steepSwitch(ctx, chart) {
+const charts = new Set();
+/** A chart's side. `load(points, samples)` once the heights are in. */
+export function steepChart(ctx, chart) {
   let list = null;
-  const show = () => { chart.steep = on && list ? list : null; chart.draw(); node.setAttribute('aria-pressed', String(on)); };
-  const node = el('button', { class: 'steep-button', type: 'button', title: 'Colour by gradient', onclick: () => { on = !on; store.set(KEY, on); show(); ctx.steep.draw(); } }, colourBar(), 'Gradient');
-  node.load = (points, samples) => { list = points ? grades(samples) : null; if (points) node.classList.toggle('left', leftFreer(samples)); ctx.steep.set(points, samples); show(); };
-  // The chart's notes at the cursor keep below it.
-  chart.noteTop = 28;
-  show();
-  return node;
+  const show = () => { chart.steep = on && list ? list : null; chart.draw(); };
+  const entry = { chart, show };
+  for (const c of charts) if (!c.chart.canvas.isConnected) charts.delete(c);
+  charts.add(entry);
+  return { load(points, samples) { list = points ? grades(samples) : null; charts.add(entry); ctx.steep.set(points, samples); show(); } };
+}
+
+/** Its row in Map layers. */
+export function steepToggle(ctx) {
+  const input = el('input', { type: 'checkbox', checked: on, onchange: () => { on = input.checked; store.set(KEY, on); for (const c of charts) c.show(); ctx.steep.draw(); } });
+  const bar = colourBar(); bar.className = 'key-steep';
+  return el('label', { class: 'check' }, el('span', {}, bar, 'Track gradient'), input);
 }

@@ -31,7 +31,7 @@ import { openWalk, openTrack, openHut, openHunting, openTeAraroa, openTeAraroaPl
 import * as teAraroa from './te-araroa.js';
 import { attach as attachField } from './field.js';
 import { addFoodImages } from './food.js';
-import { attach as attachSteep, steepKey } from './steep.js';
+import { attach as attachSteep, steepKey, steepToggle } from './steep.js';
 import { addHutImages, HUT_ICONS, hutKeys } from './huts.js';
 import { walkFor } from '../core/walks.js';
 import { el, icon, store, toast } from './ui.js';
@@ -768,7 +768,7 @@ async function main() {
       if (first && !told) { told = true; toast('Still looking for your location. It is quicker outside, with location services on.', 5000); }
     }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 10000 });
   });
-  const layersPanel = layers(map, $('layers-panel'), $('layers-button'), { setThreeD, overlays, labels, resize, closeDrawer });
+  const layersPanel = layers(map, $('layers-panel'), $('layers-button'), { setThreeD, overlays, labels, resize, closeDrawer, gradient: steepToggle(ctx) });
   import('./compare.js').then((m) => m.mapButton(ctx));
 
   dark.addEventListener('change', () => { map.setSky(sky(dark.matches)); map.setPaintProperty('background', 'background-color', dark.matches ? '#16211d' : '#dfe7e1'); });
@@ -795,7 +795,7 @@ async function main() {
 }
 
 /** The layers card, with the app's wording; only the settings that matter. */
-function layers(map, panel, button, { setThreeD, overlays, labels, resize, closeDrawer }) {
+function layers(map, panel, button, { setThreeD, overlays, labels, resize, closeDrawer, gradient }) {
   const toggles = [['roads', 'Roads & road names'], ['names', 'Place & water names'], ['tracks', 'Mapped walking tracks', 'tracks'], ['huts', 'Huts & bivouacs', 'huts'], ['contours', 'Contour lines & heights'], ['hunting', 'Hunting permit areas', 'hunting'], ['teAraroa', 'Te Araroa trail', 'te-araroa'], ['peaks', 'Peak labels']];
   const base = (id, label) => el('button', { class: 'base', type: 'button', 'data-base': id, onclick: () => setBase(id) }, el('span', { class: `swatch swatch-${id}` }), el('span', { class: 'name' }, label));
   const reliefValue = el('output', {}, `${(+settings.relief).toFixed(1)}×`);
@@ -852,7 +852,7 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     ...(testing ? [treesBox] : []),
     el('h3', {}, 'Topographic overlays'),
     topoNote,
-    ...toggles.map(([key, label, keyClass]) => el('label', { class: 'check' }, el('span', {}, ...(keyClass === 'huts' ? hutKeys() : [keyClass ? el('i', { class: `key ${keyClass}`, 'aria-hidden': 'true' }) : null]), label), el('input', { type: 'checkbox', 'data-toggle': key, checked: settings[key], onchange: (e) => setGroup(key, e.target.checked) }))),
+    ...toggles.flatMap(([key, label, keyClass]) => [el('label', { class: 'check' }, el('span', {}, ...(keyClass === 'huts' ? hutKeys() : [keyClass ? el('i', { class: `key ${keyClass}`, 'aria-hidden': 'true' }) : null]), label), el('input', { type: 'checkbox', 'data-toggle': key, checked: settings[key], onchange: (e) => setGroup(key, e.target.checked) })), key === 'tracks' ? gradient : null].filter(Boolean)),
     // The detail sliders, folded away under Advanced as in the app.
     el('details', { class: 'advanced' }, el('summary', {}, 'Advanced'),
       el('label', { class: 'relief' }, el('span', {}, 'Terrain relief'), reliefValue, relief),

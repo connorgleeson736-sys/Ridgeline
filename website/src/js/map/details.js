@@ -4,7 +4,7 @@
 import { el, icon, distance, height, escape, offlineInApp, flyoverButton } from './ui.js';
 import { compareButton } from './compare.js';
 import { Chart, stats } from './chart.js';
-import { steepSwitch } from './steep.js';
+import { steepChart } from './steep.js';
 import { foodBadge } from './food.js';
 import { route as docRoute, stated } from '../core/docroute.js';
 import { matchHut, guidOf, walkHuts } from '../core/walks.js';
@@ -112,7 +112,7 @@ function alertsBox(guid, page) {
 export function profileBlock(ctx, line, alive, { onReady } = {}) {
   const grid = el('div', { class: 'stats' }, statBox('Distance', distance(length(line))), statBox('Ascent', '…'), statBox('Descent', '…'), statBox('Highest', '…'));
   const canvas = el('canvas', { class: 'chart' });
-  const chart = new Chart(canvas, chartEvents(ctx, () => chart)), steep = steepSwitch(ctx, chart);
+  const chart = new Chart(canvas, chartEvents(ctx, () => chart)), steep = steepChart(ctx, chart);
   worker.call({ type: 'profile', points: line, max: 700 }).then((samples) => {
     if (!alive() || !samples) return;
     chart.set(samples, chart.markers);
@@ -122,7 +122,7 @@ export function profileBlock(ctx, line, alive, { onReady } = {}) {
     node.setStats();
     onReady?.(samples, s);
   }).catch(() => { if (alive()) chart.set([{ d: 0, h: null, p: line[0] }]); });
-  const node = el('div', { class: 'profile' }, grid, el('div', { class: 'chart-wrap' }, canvas, steep));
+  const node = el('div', { class: 'profile' }, grid, el('div', { class: 'chart-wrap' }, canvas));
   node.chart = chart;
   let whole = null;
   /** Stats for a part (or, with no arguments, the whole line). */

@@ -802,15 +802,10 @@ body.fly-live-open .notes > :not(.message), body.fly-open .notes > :not(.message
 .offline-card p { margin: 0; color: var(--muted); line-height: 1.4; }
 .offline-actions { display: flex; gap: 8px; margin-top: 8px; width: 100%; }
 .offline-actions .btn { flex: 1; }
-/* Track gradient: its button in the chart, and the colours' key on the map across from the scale bar. */
-.chart-wrap { position: relative; }
-.steep-button { position: absolute; top: 28px; right: 18px; display: flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border: 1px solid var(--line); border-radius: 9px; background: var(--glass); color: var(--ink); font-family: inherit; font-size: 10px; font-weight: 500; line-height: 1; cursor: pointer; }
-.steep-button.left { right: auto; left: 46px; }
-.steep-button::before { content: ''; position: absolute; inset: -9px -8px; }
-.steep-button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
-.steep-button i, .steep-key i { display: block; width: 16px; height: 5px; border-radius: 3px; }
+/* Track gradient: its row in Map layers, and the colours' key on the map across from the scale bar. */
+.check .key-steep { display: inline-block; width: 18px; height: 5px; border-radius: 3px; vertical-align: middle; margin-right: 8px; }
 .steep-key { position: absolute; right: 12px; bottom: 14px; z-index: 2; display: flex; align-items: center; gap: 7px; padding: 5px 9px; border-radius: 8px; background: var(--glass); color: var(--ink); font-size: 11px; line-height: 1; pointer-events: none; transition: opacity .15s; }
-.steep-key i { width: 74px; height: 6px; }
+.steep-key i { display: block; width: 74px; height: 6px; border-radius: 3px; }
 .steep-key[hidden], body.promo .steep-key { display: none; }
 .steep-key.scale-hidden { opacity: 0; }
 /* Beside the credits button, which a phone hides under an open panel. */
