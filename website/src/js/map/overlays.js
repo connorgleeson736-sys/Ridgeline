@@ -159,7 +159,7 @@ export function attach(map, settings) {
   }
   function update() {
     const s = settings(), v = view();
-    if (s.tracks && s.base !== 'topo' && v.zoom >= WALK_MIN - 0.5) walkSet.want(tilesFor(clampTo(v.box, v.center, 4), WALK_ZOOM), v.center, 80); else walkSet.want([], v.center);
+    if ((s.tracks || s.base === 'topo') && v.zoom >= WALK_MIN - 0.5) walkSet.want(tilesFor(clampTo(v.box, v.center, 4), WALK_ZOOM), v.center, 80); else walkSet.want([], v.center);
     if (s.hunting && v.zoom >= HUNT_MIN) { huntZ = huntZoom(v.zoom); huntSet.want(tilesFor(clampTo(v.box, v.center, 8 / 2 ** (huntZ - 8)), huntZ), v.center, 64); if (huntZ !== lastHuntZ) { lastHuntZ = huntZ; huntDirty = true; schedule(); } } else huntSet.want([], v.center);
   }
   const clampTo = (box, c, deg) => [Math.max(box[0], c[0] - deg), Math.max(box[1], c[1] - deg), Math.min(box[2], c[0] + deg), Math.min(box[3], c[1] + deg)];

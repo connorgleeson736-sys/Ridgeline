@@ -411,7 +411,7 @@ async function main() {
   };
   const refreshOverlays = overlays.refresh;
   overlays.refresh = () => { refreshOverlays(); syncTeAraroa(); };
-  attachVector(map, () => shown('nz-tracks', settings));
+  attachVector(map, () => shown('nz-tracks', settings) || settings.base === 'topo');
   const labels = attachLabels(map, style.metadata.labels);
   ctx.overlays = overlays;
   const planner = attachPlanner(ctx);
@@ -638,8 +638,10 @@ async function main() {
     };
     // Tapped while on Te Araroa: Back returns to it (and leaves the map where it is).
     const push = /^te-araroa/.test(sheet.current?.kind || '');
-    if (shown('nz-huts-dot', settings)) {
-      const hut = nearestFeature(point, ['nz-huts-dot', 'nz-huts-label'], 24);
+    // On NZ Topo, the tracks and huts of its picture (style.js topoTaps).
+    const onTopo = settings.base === 'topo';
+    if (onTopo || shown('nz-huts-dot', settings)) {
+      const hut = nearestFeature(point, onTopo ? ['topo-huts'] : ['nz-huts-dot', 'nz-huts-label'], onTopo ? 14 : 24);
       if (hut) { openHut(ctx, hut.properties.name || '', hut.geometry.type === 'Point' ? hut.geometry.coordinates : lngLat, { push }); return; }
     }
     if (shown('te-araroa', settings) && teAraroa.loaded()) {
@@ -653,7 +655,7 @@ async function main() {
       const place = nearestFeature(point, ['te-araroa-places'], 12);
       if (place) { const i = place.properties.i; pickOnTeAraroa(ctx, 'place', i).then((done) => { if (!done) openTeAraroaPlace(ctx, i, { push }); }); return; }
       const ta = nearestFeature(point, ['te-araroa', 'te-araroa-option'], 16);
-      const other = ta && shown('nz-tracks', settings) ? nearestFeature(point, ['nz-tracks', 'doc-walks'], 18) : null;
+      const other = ta && (onTopo || shown('nz-tracks', settings)) ? nearestFeature(point, onTopo ? ['topo-tracks', 'topo-walks'] : ['nz-tracks', 'doc-walks'], 18) : null;
       // Te Araroa when its line is nearest (it is drawn over the tracks it follows).
       if (ta && (!other || pixelDistance(map, ta.geometry, point) <= pixelDistance(map, other.geometry, point) + 4)) {
         const piece = ta.properties.kind === 'main' ? d.pieces[ta.properties.i] : null;
@@ -668,8 +670,8 @@ async function main() {
         return;
       }
     }
-    if (shown('nz-tracks', settings)) {
-      const track = nearestFeature(point, ['nz-tracks', 'nz-tracks-label', 'doc-walks', 'doc-walk-names'], 18);
+    if (onTopo || shown('nz-tracks', settings)) {
+      const track = nearestFeature(point, onTopo ? ['topo-tracks', 'topo-walks'] : ['nz-tracks', 'nz-tracks-label', 'doc-walks', 'doc-walk-names'], 18);
       if (track) {
         const walkName = (guid) => overlays.infos()[guid]?.name || 'Walk';
         if (track.source === 'doc-walks' || track.layer.id === 'doc-walk-names') {
@@ -707,7 +709,7 @@ async function main() {
   }
   const sameAsWalk = (a, b) => !!b && a.toLowerCase() === b.toLowerCase();
   // Pointer cursor over what can be tapped.
-  const tappable = ['nz-huts-dot', 'nz-huts-label', 'te-araroa', 'te-araroa-name', 'te-araroa-option', 'te-araroa-places', 'te-araroa-food', 'te-araroa-shops', 'nz-tracks', 'nz-tracks-label', 'doc-walks', 'doc-walk-names', 'field-waypoints', 'routes-open-line'];
+  const tappable = ['nz-huts-dot', 'nz-huts-label', 'te-araroa', 'te-araroa-name', 'te-araroa-option', 'te-araroa-places', 'te-araroa-food', 'te-araroa-shops', 'nz-tracks', 'nz-tracks-label', 'doc-walks', 'doc-walk-names', ...GROUPS.topoTaps, 'field-waypoints', 'routes-open-line'];
   for (const l of tappable) {
     map.on('mouseenter', l, () => { if (!planner.drawing) map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', l, () => { if (!planner.drawing) map.getCanvas().style.cursor = ''; });

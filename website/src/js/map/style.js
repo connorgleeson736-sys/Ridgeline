@@ -57,11 +57,14 @@ export const GROUPS = {
   contours: ['nz-contours-minor', 'nz-contours-index', 'nz-contours-label'],
   hunting: ['hunting-fill', 'hunting-line', 'hunting-names'],
   teAraroa: ['te-araroa-halo', 'te-araroa-option', 'te-araroa', 'te-araroa-places', 'te-araroa-places-label', 'te-araroa-food', 'te-araroa-food-label', 'te-araroa-name', 'te-araroa-shops', 'te-araroa-shops-label'],
+  // NZ Topo's picture already has its tracks and huts: these, not drawn, are what a tap there finds.
+  topoTaps: ['topo-tracks', 'topo-walks', 'topo-huts'],
 };
 
 /** Whether a layer shows: its switch is on, and on Topo50 (which has its own tracks,
  * huts and names) only hunting areas are drawn over it, as in the app. */
 export function shown(id, settings) {
+  if (GROUPS.topoTaps.includes(id)) return settings.base === 'topo';
   for (const [group, ids] of Object.entries(GROUPS)) if (ids.includes(id)) return !!settings[group] && (group === 'hunting' || group === 'teAraroa' || settings.base !== 'topo');
   return true;
 }
@@ -129,6 +132,13 @@ function buildStyle({ topography, settings, dark, topoSize = 256, topoSwitch = 1
   // layers into lines and symbols so DOC walks and routes sit between them.
   const lines = topoLayers.filter((l) => l.type !== 'symbol' && l.type !== 'circle');
   const symbols = topoLayers.filter((l) => l.type === 'symbol' || l.type === 'circle');
+  // Wider than they are drawn elsewhere, so the pointer shows a track can be opened.
+  const tap = (id, from, type, minzoom, paint) => { const l = topography.find((x) => x.id === from); return { id, type, source: 'ridgeline-tracks', 'source-layer': l['source-layer'], minzoom, ...(l.filter ? { filter: l.filter } : {}), layout: { visibility: visible(shown(id, settings)) }, paint }; };
+  const topoTaps = [
+    tap('topo-tracks', 'nz-tracks', 'line', 9, { 'line-width': 10, 'line-opacity': 0 }),
+    { id: 'topo-walks', type: 'line', source: 'doc-walks', minzoom: 9, filter: ['<', ['zoom'], 13], layout: { visibility: visible(shown('topo-walks', settings)) }, paint: { 'line-width': 10, 'line-opacity': 0 } },
+    tap('topo-huts', 'nz-huts-dot', 'circle', 11, { 'circle-radius': 9, 'circle-opacity': 0 }),
+  ];
   return {
     version: 8,
     name: 'Razorback Maps',
@@ -201,6 +211,7 @@ function buildStyle({ topography, settings, dark, topoSize = 256, topoSwitch = 1
       { id: 'doc-walks-line', type: 'line', source: 'doc-walks-drawn', minzoom: 9, filter: ['<', ['zoom'], 13], layout: { visibility: visible(shown('doc-walks', settings)), 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#f6db94', 'line-width': 1.2, 'line-dasharray': [3, 2] } },
       // Every walk's whole line, not drawn: what a tap finds.
       { id: 'doc-walks', type: 'line', source: 'doc-walks', minzoom: 9, filter: ['<', ['zoom'], 13], layout: { visibility: visible(shown('doc-walks', settings)), 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-width': 1.2, 'line-opacity': 0 } },
+      ...topoTaps,
       // Te Araroa, the length of the country: red over the tracks it follows.
       { id: 'te-araroa-halo', type: 'line', source: 'te-araroa', filter: ['==', ['get', 'kind'], 'main'], layout: { visibility: visible(shown('te-araroa', settings)), 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': 'rgba(40,10,16,.75)', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 2.6, 12, 4.4, 16, 6] } },
       // The options beside it (bypasses, water and ferry legs): dashed.
