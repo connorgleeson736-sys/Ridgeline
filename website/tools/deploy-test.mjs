@@ -23,7 +23,8 @@ async function call(method, url, body, headers = {}) {
     if (r.ok) return r;
     // Retry server errors and rate limits (429), backing off.
     if (attempt >= 5 || (r.status < 500 && r.status !== 429)) throw new Error(`${method} ${url.replace(api, '')}: ${r.status} ${(await r.text()).slice(0, 300)}`);
-    await new Promise((s) => setTimeout(s, 1500 * 2 ** attempt));
+    // Over Cloudflare's limit it stays refused for a while: wait as long as it says.
+    await new Promise((s) => setTimeout(s, r.status === 429 ? 1000 * Math.min(300, +r.headers.get('retry-after') || 60) : 1500 * 2 ** attempt));
   }
 }
 
@@ -44,13 +45,24 @@ const changed = files.filter((key) => previous[key] !== manifest[key]);
 // Pages last: they name the new scripts, styles and data, so a page put up before those
 // would open half loaded until the rest arrived.
 const page = (key) => key.endsWith('.html');
+// Cloudflare takes 1,200 API calls in five minutes: a larger deploy keeps under that, one
+// upload each 270 ms, and notes what is up as it goes, so one cut short carries on from there.
+const pace = changed.length > 1000 ? 270 : 0;
+let turn = Date.now();
+const wait = async () => { if (!pace) return; turn = Math.max(turn + pace, Date.now()); await new Promise((s) => setTimeout(s, turn - Date.now())); };
+const up = { ...previous };
+const note = () => call('PUT', objectUrl('_deploy-manifest.json'), JSON.stringify(up), { 'Content-Type': 'application/json' });
+let done = 0;
 for (const batch of [changed.filter((k) => !page(k)), changed.filter(page)]) {
   let next = 0;
   await Promise.all(Array.from({ length: 16 }, async () => {
     while (next < batch.length) {
       const key = batch[next++];
       const type = TYPES[extname(key)] || 'application/octet-stream';
+      await wait();
       await call('PUT', objectUrl(key), readFileSync(join(dist, key)), { 'Content-Type': type });
+      up[key] = manifest[key];
+      if (++done % 200 === 0) { console.log(`${done} of ${changed.length}`); await note(); }
     }
   }));
 }
