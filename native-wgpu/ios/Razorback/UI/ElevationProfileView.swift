@@ -62,6 +62,8 @@ final class ElevationProfileView: UIView {
     private var low = 0.0, high = 1.0
     private var cursor: NativeGeo.ProfilePoint?
     private var start: Double?, range: (Double, Double)?, downX: CGFloat = 0, moved = false
+    /// The section before the touch, which a pinch or a double tap keeps.
+    private var kept: (Double, Double)?, tapKept: (Double, Double)?
     private var grabEnd = -1, grabOther = 0.0
     /// The end being dragged (0 A, 1 B): the tooltip keeps clear of its bar.
     private var moving = 1
@@ -287,10 +289,12 @@ final class ElevationProfileView: UIView {
         if !measured { return }
         drawWalked(c)
         if let selected = range {
-            let a = x(min(selected.0, selected.1)), b = x(max(selected.0, selected.1))
-            if let h = highlight { c.saveGState(); c.clip(to: CGRect(x: floor(a), y: 0, width: ceil(b) - floor(a), height: bounds.height)); h.draw(at: .zero); c.restoreGState() }
+            // Zoomed in, only what is in view.
+            let a = inPlot(x(min(selected.0, selected.1))), b = inPlot(x(max(selected.0, selected.1)))
+            if b > a, let h = highlight { c.saveGState(); c.clip(to: CGRect(x: floor(a), y: 0, width: ceil(b) - floor(a), height: bounds.height)); h.draw(at: .zero); c.restoreGState() }
             for (d, text, color) in [(selected.0, "A", ElevationProfileView.START), (selected.1, "B", ElevationProfileView.END)] {
                 let px = x(d)
+                if !inView(px) { continue }
                 color.setStroke(); c.setLineWidth(1.5); c.move(to: CGPoint(x: px, y: top)); c.addLine(to: CGPoint(x: px, y: bottom)); c.strokePath()
                 color.setFill(); c.fillEllipse(in: CGRect(x: px - 8, y: top - 8, width: 16, height: 16))
                 let l = label(text, 10, .white, bold: true); l.draw(at: CGPoint(x: px - l.size().width / 2, y: top - l.size().height / 2))
@@ -305,8 +309,9 @@ final class ElevationProfileView: UIView {
     }
     private func tooltip(_ c: CGContext, _ p: NativeGeo.ProfilePoint?, _ selected: (Double, Double)?) {
         var lines: [(String, UIColor)]
-        if selected != nil {
+        if let r = selected {
             guard let s = section else { return }
+            if max(x(r.0), x(r.1)) < left || min(x(r.0), x(r.1)) > right { return }
             lines = [("Distance " + ElevationProfileView.distance(s.distance), NativeUi.ink),
                      ("↑ Ascent " + (s.complete ? "\(Int(s.ascent.rounded())) m" : "unavailable"), NativeUi.greenLink),
                      ("↓ Descent " + (s.complete ? "\(Int(s.descent.rounded())) m" : "unavailable"), ElevationProfileView.END)]
@@ -335,8 +340,8 @@ final class ElevationProfileView: UIView {
         let texts = lines.map { label($0.0, 11, $0.1) }
         let w = (texts.map { $0.size().width }.max() ?? 0) + 16, line: CGFloat = 15, h = CGFloat(lines.count) * line + 8
         // Beside the bar being moved, never over it: outside the section if it fits, else inside, else the roomier side.
-        let anchor = selected.map { x(moving == 0 ? $0.0 : $0.1) } ?? x(p!.distance)
-        let other = selected.map { x(moving == 0 ? $0.1 : $0.0) } ?? anchor - 1
+        let anchor = selected.map { inPlot(x(moving == 0 ? $0.0 : $0.1)) } ?? x(p!.distance)
+        let other = selected.map { inPlot(x(moving == 0 ? $0.1 : $0.0)) } ?? anchor - 1
         let rx = anchor + 12, lx = anchor - 12 - w, fitsR = rx + w <= right, fitsL = lx >= left
         let side: CGFloat? = anchor >= other ? (fitsR ? rx : fitsL ? lx : nil) : (fitsL ? lx : fitsR ? rx : nil)
         let bx = side ?? (right - anchor > anchor - left ? min(rx, right - w) : max(lx, left)), by = top + 12
@@ -374,20 +379,24 @@ final class ElevationProfileView: UIView {
     // ---- Touch: the page does not scroll while the chart is touched ----
     private var scrollHost: UIScrollView? { var v = superview; while let s = v { if let sv = s as? UIScrollView { return sv }; v = s.superview }; return nil }
     private func hold(_ on: Bool) { scrollHost?.isScrollEnabled = !on }
+    private func inView(_ px: CGFloat) -> Bool { px >= left - 1 && px <= right + 1 }
+    private func inPlot(_ px: CGFloat) -> CGFloat { min(right, max(left, px)) }
     override func touchesBegan(_ set: Set<UITouch>, with event: UIEvent?) {
         if samples.count < 2 || bounds.width == 0 || !measured { return }
         for t in set where !touches.contains(where: { $0 === t }) { touches.append(t) }
         hold(true)
         if touches.count == 1 {
             let e = touches[0].location(in: self)
-            pinching = false; grabEnd = -1
+            pinching = false; grabEnd = -1; kept = range
             if let r = range {
-                let da = abs(x(r.0) - e.x), db = abs(x(r.1) - e.x)
+                func away(_ d: Double) -> CGFloat { let px = x(d); return inView(px) ? abs(px - e.x) : .greatestFiniteMagnitude }
+                let da = away(r.0), db = away(r.1)
                 if min(da, db) <= 22 { grabEnd = da <= db ? 0 : 1; moving = grabEnd; grabOther = grabEnd == 0 ? r.1 : r.0; start = nil; return }
             }
             let d = distanceAt(e.x); start = d; downX = e.x; moved = false; moving = 1; range = nil; section = nil; onRange(nil); inspect(d)
         } else if touches.count == 2 {
-            pinching = true; grabEnd = -1; start = nil; range = nil; section = nil; cursor = nil; picked = -1; onRange(nil); onLeave()
+            pinching = true; grabEnd = -1; start = nil; cursor = nil; picked = -1; onLeave()
+            if let k = kept { select(k.0, k.1) } else { range = nil; section = nil; onRange(nil) }
             if !zoomed { v0 = 0; v1 = total }
             anchorA = distanceAt(touches[0].location(in: self).x); anchorB = distanceAt(touches[1].location(in: self).x); setNeedsDisplay()
         }
@@ -423,8 +432,8 @@ final class ElevationProfileView: UIView {
         let d = distanceAt(e.x)
         if moved { picked = -1; select(from, d); return }
         let now = CACurrentMediaTime()
-        if zoomed && now - lastTapAt < 0.3 && abs(e.x - lastTapX) < 30 { lastTapAt = 0; resetZoom(); cursor = nil; picked = -1; onLeave(); setNeedsDisplay(); return }
-        lastTapAt = now; lastTapX = e.x
+        if zoomed && now - lastTapAt < 0.3 && abs(e.x - lastTapX) < 30 { lastTapAt = 0; resetZoom(); cursor = nil; picked = -1; onLeave(); if let k = tapKept { select(k.0, k.1) }; setNeedsDisplay(); return }
+        lastTapAt = now; lastTapX = e.x; tapKept = kept
         let hit = markerHit(e.x, e.y)
         if hit >= 0 { picked = hit; cursor = nil; range = nil; section = nil; onRange(nil); if let p = NativeGeo.profileAt(samples, marks[hit].0) { onInspect(p, false) }; setNeedsDisplay(); return }
         picked = -1; range = nil; section = nil; onRange(nil); inspect(d)

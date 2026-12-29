@@ -70,11 +70,13 @@ export class Chart {
     let start = null, downX = 0, moved = false, pinch = null, lastTap = 0, lastTapX = 0;
     // A chosen section's A or B end, picked up to move it (the other end stays).
     let grab = null;
+    // The section as it was before the touch, which a pinch or a double tap keeps.
+    let kept = null, tapKept = null;
     const endAt = (px, touch) => {
       if (!this.range) return -1;
       const tol = touch ? 20 : 9;
       let best = -1, bd = Infinity;
-      this.range.forEach((d, k) => { const dx = Math.abs(this.x(d) - px); if (dx <= tol && dx < bd) { bd = dx; best = k; } });
+      this.range.forEach((d, k) => { if (!this.inView(d)) return; const dx = Math.abs(this.x(d) - px); if (dx <= tol && dx < bd) { bd = dx; best = k; } });
       return best;
     };
     const local = (e) => e.clientX - canvas.getBoundingClientRect().left;
@@ -82,9 +84,11 @@ export class Chart {
       if (!this.measured) return;
       canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, local(e));
+      if (pointers.size === 1) kept = this.range;
       if (pointers.size === 2) {
         const [xa, xb] = [...pointers.values()];
-        start = null; this.range = null; this.sec = null; this.cursor = null; this.picked = -1; this.onRange(null); this.onInspect(null);
+        start = null; grab = null; this.cursor = null; this.picked = -1;
+        if (kept) this.select(...kept); else { this.range = null; this.sec = null; this.onRange(null); this.onInspect(null); }
         if (!this.zoomed) { this.v0 = 0; this.v1 = this.total; }
         pinch = { a: this.dAt(xa), b: this.dAt(xb) };
         this.draw();
@@ -124,9 +128,9 @@ export class Chart {
       const from = start, d = this.dAt(local(e));
       start = null;
       if (moved) { this.picked = -1; this.select(from, d); return; }
-      const now = performance.now();
-      if (this.zoomed && now - lastTap < 300 && Math.abs(local(e) - lastTapX) < 30) { lastTap = 0; this.v0 = this.v1 = 0; this.cursor = null; this.picked = -1; this.onInspect(null); this.draw(); return; }
-      lastTap = now; lastTapX = local(e);
+      const now = e.timeStamp; // when it was tapped, not when a busy page got to it
+      if (this.zoomed && now - lastTap < 300 && Math.abs(local(e) - lastTapX) < 30) { lastTap = 0; this.v0 = this.v1 = 0; this.cursor = null; this.picked = -1; this.onInspect(null); if (tapKept) this.select(...tapKept); else this.draw(); return; }
+      lastTap = now; lastTapX = local(e); tapKept = kept;
       const hit = this.markerHit(local(e), e.clientY - canvas.getBoundingClientRect().top);
       if (hit >= 0) { this.picked = hit; this.cursor = null; this.range = null; this.sec = null; this.onRange(null); this.onInspect(at(this.samples, this.markers[hit][0])); this.draw(); return; }
       this.picked = -1; this.range = null; this.sec = null; this.onRange(null); this.inspect(d);
@@ -164,6 +168,8 @@ export class Chart {
   box() { const w = this.canvas.clientWidth, h = this.canvas.clientHeight; return { left: 38, right: Math.max(39, w - 12), top: 22, bottom: Math.max(23, h - 30), w, h }; }
   dAt(px) { const b = this.box(); return this.lo + Math.min(1, Math.max(0, (px - b.left) / (b.right - b.left))) * (this.hi - this.lo); }
   x(d) { const b = this.box(); return b.left + ((d - this.lo) / Math.max(1e-6, this.hi - this.lo)) * (b.right - b.left); }
+  /** Whether the point d metres along is in the part zoomed to. */
+  inView(d) { return d >= this.lo - 0.5 && d <= this.hi + 0.5; }
   set(samples, markers = this.markers) { this.samples = samples || []; if (markers !== this.markers) { this.huts = markers || []; this.pins = []; } this.markers = markers || []; this.bands = []; this.cursor = null; this.range = null; this.sec = null; this.v0 = this.v1 = 0; this.picked = -1; this.draw(); }
   /** Huts: [[along, name]]. Waypoints near the line ([setPins]): [[along, name, kind]]. */
   setMarkers(markers) { this.huts = markers || []; this.markers = [...this.huts, ...(this.pins || [])]; this.picked = -1; this.draw(); }
@@ -257,9 +263,10 @@ export class Chart {
     g.restore();
     // The chosen section, A where the drag started and B where it is now.
     if (this.range) {
-      const a = this.x(Math.min(...this.range)), bb = this.x(Math.max(...this.range));
-      g.save(); g.beginPath(); g.rect(a, 0, bb - a, b.bottom); g.clip(); g.fillStyle = 'rgba(88,125,98,0.32)'; g.fill(fill); g.restore();
+      const a = Math.max(b.left, this.x(Math.min(...this.range))), bb = Math.min(b.right, this.x(Math.max(...this.range)));
+      if (bb > a) { g.save(); g.beginPath(); g.rect(a, 0, bb - a, b.bottom); g.clip(); g.fillStyle = 'rgba(88,125,98,0.32)'; g.fill(fill); g.restore(); }
       for (const [d, label, color] of [[this.range[0], 'A', START], [this.range[1], 'B', END]]) {
+        if (!this.inView(d)) continue;
         const px = this.x(d);
         g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath(); g.moveTo(px, b.top); g.lineTo(px, b.bottom); g.stroke();
         g.fillStyle = color; g.beginPath(); g.arc(px, b.top, 8, 0, Math.PI * 2); g.fill();
@@ -293,6 +300,7 @@ export class Chart {
     }
     // The tooltip: height, distance and grade at the cursor, or the section's distance, ascent and descent.
     let lines = null;
+    const seen = this.range && Math.min(...this.range) <= hi && Math.max(...this.range) >= lo;
     if (this.range && this.sec) {
       const s = this.sec, dark = matchMedia('(prefers-color-scheme: dark)').matches;
       lines = [[`Distance ${fmt(s.distance)}`, ink], [`↑ Ascent ${s.complete ? `${Math.round(s.ascent)} m` : 'unavailable'}`, dark ? 'rgb(126,196,146)' : 'rgb(60,120,83)'], [`↓ Descent ${s.complete ? `${Math.round(s.descent)} m` : 'unavailable'}`, END]];
@@ -300,13 +308,15 @@ export class Chart {
       const gr = grade(this.samples, p.d);
       lines = [[p.h != null ? `${comma(p.h)} m` : 'Elevation unavailable', ink], [`${fmt(p.d)} from start`, muted], [gr == null ? 'Gradient unavailable' : `Gradient ${gr > 0 ? '+' : ''}${gr.toFixed(1)}%`, muted]];
     }
-    if (lines) {
+    if (lines && (!this.range || seen)) {
       g.font = font(11); g.textAlign = 'left';
       const w = Math.max(...lines.map((l) => g.measureText(l[0]).width)) + 16, lh = 15, h = lines.length * lh + 8;
       // Beside the bar being moved, never over it: outside the section if it fits, else inside, else the roomier side.
       const end = this.range ? (this.moving ?? 1) : 0;
-      const anchor = this.range ? this.x(this.range[end]) : this.x(p.d);
-      const other = this.range ? this.x(this.range[1 - end]) : anchor - 1;
+      // An end zoomed out of view counts as at the edge.
+      const edge = (d) => Math.min(b.right, Math.max(b.left, this.x(d)));
+      const anchor = this.range ? edge(this.range[end]) : this.x(p.d);
+      const other = this.range ? edge(this.range[1 - end]) : anchor - 1;
       const right = anchor + 12, left = anchor - 12 - w, fitsR = right + w <= b.right, fitsL = left >= b.left;
       const outR = anchor >= other;
       let bx = outR ? (fitsR ? right : fitsL ? left : null) : (fitsL ? left : fitsR ? right : null);

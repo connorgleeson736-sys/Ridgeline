@@ -97,7 +97,10 @@ class ElevationProfileView(context:Context):View(context){
     private val path=Path();private val fill=Path();private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
     private val text=Paint(Paint.ANTI_ALIAS_FLAG)
     private var low=0.0;private var high=1.0;private var cursor:NativeGeo.ProfilePoint?=null
-    private var start:Double?=null;private var range:Pair<Double,Double>?=null;private var downX=0f;private var moved=false
+    private var start:Double?=null;private var range:Pair<Double,Double>?=null
+    /** The section before the touch, which a pinch or a double-tap keeps. */
+    private var kept:Pair<Double,Double>?=null;private var tapKept:Pair<Double,Double>?=null
+    private var downX=0f;private var moved=false
     /** A chosen section's A (0) or B (1) end, picked up to move it; the other end stays. */
     private var grabEnd=-1;private var grabOther=0.0
     /** The end being dragged (0 A, 1 B): the tooltip keeps clear of its bar. */
@@ -274,11 +277,13 @@ class ElevationProfileView(context:Context):View(context){
         drawWalked(canvas)
         val selected=range
         if(selected!=null){
-            val a=x(min(selected.first,selected.second));val b=x(max(selected.first,selected.second))
-            highlight?.let{clip.set(floor(a).toInt(),0,ceil(b).toInt(),height);canvas.drawBitmap(it,clip,clip,null)}
+            // Zoomed in, only what is in view.
+            val a=x(min(selected.first,selected.second)).coerceIn(left,right);val b=x(max(selected.first,selected.second)).coerceIn(left,right)
+            if(b>a)highlight?.let{clip.set(floor(a).toInt(),0,ceil(b).toInt(),height);canvas.drawBitmap(it,clip,clip,null)}
             // A marks where the drag started, B where it is now, as on the map.
             for((d,label,color) in listOf(Triple(selected.first,"A",START),Triple(selected.second,"B",END))){
-                val px=x(d);paint.color=color;paint.style=Paint.Style.STROKE;paint.strokeWidth=1.5f*density;canvas.drawLine(px,top,px,bottom,paint)
+                val px=x(d);if(!inView(px))continue
+                paint.color=color;paint.style=Paint.Style.STROKE;paint.strokeWidth=1.5f*density;canvas.drawLine(px,top,px,bottom,paint)
                 paint.style=Paint.Style.FILL;canvas.drawCircle(px,top,8*density,paint)
                 text.textSize=10*scaled;text.color=Color.WHITE;text.textAlign=Paint.Align.CENTER;text.isFakeBoldText=true
                 canvas.drawText(label,px,top+3.5f*density,text);text.isFakeBoldText=false
@@ -296,6 +301,7 @@ class ElevationProfileView(context:Context):View(context){
      * section's distance, ascent and descent while dragging. */
     private fun tooltip(canvas:Canvas,p:NativeGeo.ProfilePoint?,selected:Pair<Double,Double>?){
         val lines:List<Pair<String,Int>> = if(selected!=null){val s=section?:return
+            if(max(x(selected.first),x(selected.second))<left||min(x(selected.first),x(selected.second))>right)return
             // Between two places on a recording: how long it took.
             val ms=NativeGeo.profileAt(samples,s.start)?.time?.let{a->NativeGeo.profileAt(samples,s.end)?.time?.let{b->b-a}}
             val took=ms?.let{"Time "+TrackLog.time(it) to NativeUi.ink}
@@ -316,8 +322,8 @@ class ElevationProfileView(context:Context):View(context){
         text.textSize=11*scaled;text.textAlign=Paint.Align.LEFT
         val w=lines.maxOf{text.measureText(it.first)}+16*density;val line=15*density;val h=lines.size*line+8*density
         // Beside the bar being moved, never over it: outside the section if it fits, else inside, else the roomier side.
-        val anchor=if(selected!=null)x(if(moving==0)selected.first else selected.second)else x(p!!.distance)
-        val other=if(selected!=null)x(if(moving==0)selected.second else selected.first)else anchor-1
+        val anchor=if(selected!=null)x(if(moving==0)selected.first else selected.second).coerceIn(left,right)else x(p!!.distance)
+        val other=if(selected!=null)x(if(moving==0)selected.second else selected.first).coerceIn(left,right)else anchor-1
         val rx=anchor+12*density;val lx=anchor-12*density-w;val fitsR=rx+w<=right;val fitsL=lx>=left
         val bx=(if(anchor>=other){if(fitsR)rx else if(fitsL)lx else null}else{if(fitsL)lx else if(fitsR)rx else null})
             ?:(if(right-anchor>anchor-left)min(rx,right-w)else max(lx,left))
@@ -332,18 +338,21 @@ class ElevationProfileView(context:Context):View(context){
      * reverse, so its ascent and descent swap. */
     private fun directed(from:Double,to:Double)=index.section(from,to)?.let{if(to<from)it.copy(ascent=it.descent,descent=it.ascent)else it}
     private fun select(from:Double,to:Double){range=from to to;section=directed(from,to);cursor=NativeGeo.profileAt(samples,to);onRange(section);invalidate()}
+    private fun inView(px:Float)=px>=left-density&&px<=right+density
     override fun onTouchEvent(e:MotionEvent):Boolean{
         if(samples.size<2||width==0||!measured)return false
         when(e.actionMasked){
-            MotionEvent.ACTION_DOWN->{parent.requestDisallowInterceptTouchEvent(true);pinching=false;grabEnd=-1
+            MotionEvent.ACTION_DOWN->{parent.requestDisallowInterceptTouchEvent(true);pinching=false;grabEnd=-1;kept=range
                 // Near A or B of the chosen section: that end moves with the finger.
-                range?.let{r->val da=abs(x(r.first)-e.x);val db=abs(x(r.second)-e.x);val tol=22*density
+                range?.let{r->fun away(d:Double)=x(d).let{if(inView(it))abs(it-e.x)else Float.MAX_VALUE}
+                    val da=away(r.first);val db=away(r.second);val tol=22*density
                     if(min(da,db)<=tol){grabEnd=if(da<=db)0 else 1;moving=grabEnd;grabOther=if(grabEnd==0)r.second else r.first;start=null;return true}}
                 val d=distanceAt(e.x);start=d;downX=e.x;moved=false;moving=1;range=null;section=null;onRange(null);inspect(d);return true}
             // Two fingers zoom and pan the distance axis: the distances under
             // both fingers stay under them.
             MotionEvent.ACTION_POINTER_DOWN->if(e.pointerCount==2){
-                pinching=true;grabEnd=-1;start=null;range=null;section=null;cursor=null;picked=-1;onRange(null);onLeave()
+                pinching=true;grabEnd=-1;start=null;cursor=null;picked=-1;onLeave()
+                kept?.let{select(it.first,it.second)}?:run{range=null;section=null;onRange(null)}
                 if(!zoomed){v0=0.0;v1=total}
                 anchorA=distanceAt(e.getX(0));anchorB=distanceAt(e.getX(1));invalidate();return true
             }
@@ -367,8 +376,8 @@ class ElevationProfileView(context:Context):View(context){
                 if(moved){picked=-1;select(from,d);return true}
                 // Double-tap: back to the whole line.
                 val now=android.os.SystemClock.uptimeMillis()
-                if(zoomed&&now-lastTapAt<300&&abs(e.x-lastTapX)<30*density){lastTapAt=0;resetZoom();cursor=null;picked=-1;onLeave();invalidate();return true}
-                lastTapAt=now;lastTapX=e.x
+                if(zoomed&&now-lastTapAt<300&&abs(e.x-lastTapX)<30*density){lastTapAt=0;resetZoom();cursor=null;picked=-1;onLeave();tapKept?.let{select(it.first,it.second)};invalidate();return true}
+                lastTapAt=now;lastTapX=e.x;tapKept=kept
                 val hit=markerHit(e.x,e.y)
                 if(hit>=0){picked=hit;cursor=null;range=null;section=null;onRange(null);NativeGeo.profileAt(samples,marks[hit].d)?.let{onInspect(it,false)};invalidate();performClick();return true}
                 picked=-1;range=null;section=null;onRange(null);inspect(d);performClick();return true}
