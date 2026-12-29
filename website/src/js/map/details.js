@@ -744,7 +744,8 @@ export function openHut(ctx, name, point, { push = false } = {}) {
     kind: 'hut', title: name || 'Hut', subtitle: 'Hut', 
     render(body, alive) {
       const controller = new AbortController();
-      ctx.marker(point);
+      // Its symbol (or NZ Topo's own) marks it; a dot only where huts are not shown.
+      ctx.marker(ctx.hutsShown() ? null : point);
       body.append(busy());
       doc.hutDetails(point[0], point[1], controller.signal).then(({ assets, pages }) => {
         if (!alive()) return;

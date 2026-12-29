@@ -92,6 +92,12 @@ enum CameraMath {
     }
     /// Outside a held gesture, raise a buried eye by pitch/zoom, keeping the
     /// terrain pivot fixed instead of moving the whole scene vertically.
+    /// [pose] on the [ground] now loaded under its centre, if that is still the place ([longitude],
+    /// [latitude]) the map was sent to; nil once it is anywhere else.
+    static func settled(_ pose: CameraPose, _ longitude: Double, _ latitude: Double, _ ground: Float) -> CameraPose? {
+        if !ground.isFinite || abs(pose.longitude - longitude) > 1e-9 || abs(pose.latitude - latitude) > 1e-9 { return nil }
+        return abs(ground - pose.elevation) < 0.01 ? pose : pose.copy(elevation: ground)
+    }
     static func clearTerrain(_ pose: CameraPose, _ height: Int, _ scale: Double, _ lift: Double) -> CameraPose {
         if !lift.isFinite || lift <= 0.01 { return pose }
         let distance = Double(height) * 1.5 / pixelsPerMeter(pose, scale)

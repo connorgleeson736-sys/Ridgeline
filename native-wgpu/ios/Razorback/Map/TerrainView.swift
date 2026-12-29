@@ -109,7 +109,7 @@ final class TerrainView: UIView {
         onStyle(after)
     }
     /// The camera tilted (3D) or flat (2D), as Android's dimension.
-    func dimension(_ threeD: Bool) { gestures.tiltChanged(threeD ? TerrainView.TILT : 0); pose = pose.copy(pitch: threeD ? TerrainView.TILT : 0, elevation: threeD ? pose.elevation : 0) }
+    func dimension(_ threeD: Bool) { gestures.tiltChanged(threeD ? TerrainView.TILT : 0); pose = pose.copy(pitch: threeD ? TerrainView.TILT : 0, elevation: threeD ? pose.elevation : 0); if threeD { aim(at: pose) } }
     private static let TILT: Float = 58
     /// The compass tapped: north up; already north, straight down; already that, tilted again
     /// (when the map has terrain to tilt to).
@@ -132,6 +132,7 @@ final class TerrainView: UIView {
     /// Centres the map on [point], at least [minimumZoom] in.
     func goTo(_ point: Coordinate, _ minimumZoom: Double = 4) {
         pose = pose.copy(longitude: point.longitude, latitude: point.latitude, zoom: max(pose.zoom, minimumZoom).coerceIn(4.0, gestures.maxZoom))
+        aim(at: pose)
     }
     // ---- Lines over the map (routes, a tapped track), the inspected point, framing ----
     private var routePacket: [UInt8]?
@@ -166,6 +167,12 @@ final class TerrainView: UIView {
         CameraMath.shift = f; labelPose = nil; markerPose = nil; pinPose = nil; dotPose = nil; mePose = nil; cameraChanged = true
     }
     private var focusAnimation: CADisplayLink?
+    /// Where the map was last sent (a hut, a route, the location) with nobody having moved it
+    /// since: kept in the middle while the ground's height there loads (CameraMath.settled).
+    private var aim: (longitude: Double, latitude: Double)?
+    private func aim(at view: CameraPose) { aim = (view.longitude, view.latitude); lifted = nil; recenterPending = true }
+    /// The camera last lifted clear of the terrain: what was asked for, and what it became.
+    private var lifted: (from: CameraPose, to: CameraPose)?
     private var focusFrom = CameraPose(), focusTo = CameraPose(), focusStart = 0.0
     private var focusDuration = 0.9, focusDip = 0.0
     private var focusTurn: Float = 0
@@ -186,6 +193,7 @@ final class TerrainView: UIView {
         let z = span > 0 ? log(size / (512 * span)) / log(2.0) : 15
         let target = pose.copy(longitude: (minLon + maxLon) / 2, latitude: CameraMath.latitude((CameraMath.mercatorY(minLat) + CameraMath.mercatorY(maxLat)) * 0.5),
                                zoom: z.coerceIn(4, maximumZoom.coerceIn(4, gestures.maxZoom)), pitch: min(pose.pitch, 45))
+        aim(at: target)
         if !animate || w == 0 { pose = target; return }
         move(to: target, size: size, glide: glide)
     }
@@ -200,6 +208,7 @@ final class TerrainView: UIView {
     func glide(to view: CameraPose) {
         focusAnimation?.invalidate(); focusAnimation = nil
         let (w, h) = pixelDimensions
+        aim(at: view)
         if w == 0 { pose = view; return }
         let visible = Double(max(h - bottomInset, h / 3))
         move(to: view, size: min(Double(w) / pixelScale, visible / pixelScale) * 0.65, glide: true)
@@ -223,7 +232,7 @@ final class TerrainView: UIView {
         let fx = (focusFrom.longitude + 180) / 360, tx = (focusTo.longitude + 180) / 360, fy = CameraMath.mercatorY(focusFrom.latitude), ty = CameraMath.mercatorY(focusTo.latitude)
         pose = pose.copy(longitude: (fx + (tx - fx) * t) * 360 - 180, latitude: CameraMath.latitude(fy + (ty - fy) * t),
                          zoom: (focusFrom.zoom + (focusTo.zoom - focusFrom.zoom) * t - focusDip * sin(.pi * t)).coerceIn(4, gestures.maxZoom), bearing: focusFrom.bearing + focusTurn * Float(t), pitch: focusFrom.pitch + (focusTo.pitch - focusFrom.pitch) * Float(t))
-        if f >= 1 { focusAnimation?.invalidate(); focusAnimation = nil }
+        if f >= 1 { focusAnimation?.invalidate(); focusAnimation = nil; recenterPending = true; requestFrame() }
     }
     // ---- Terrain tint (stored detail, painted areas) ----
     private var coverage: (Int, [UInt8]?, [Double]?) = (0, nil, nil)
@@ -971,7 +980,19 @@ final class TerrainView: UIView {
         }
         if result.drew && (job.revision == 1 || job.revision % 300 == 0) { NSLog("Razorback: frame %lld, %d tiles resident, %d uploads", job.revision, resident.count, uploads) }
         // The camera lifted clear of the terrain, unless it has moved since.
-        if let corrected = result.corrected, pose == job.pose { pose = corrected }
+        if gestures.active || job.gestureActive { aim = nil; lifted = nil }
+        // Sent to a place: it stays in the middle, on its own ground.
+        let shouldRecenter = result.ground.isFinite && result.groundZoom >= 0 && !job.gestureActive && (result.geometryChanged || recenterPending)
+        var held = false
+        if shouldRecenter, focusAnimation == nil, pose == job.pose, let a = aim {
+            // As it was asked for, not as lifted clear of ground it took to be elsewhere.
+            let asked = lifted.flatMap { $0.to == job.pose ? $0.from : nil } ?? job.pose
+            if let next = CameraMath.settled(asked, a.longitude, a.latitude, result.ground) {
+                held = true; recenterPending = false
+                if next != asked { lifted = nil; settling = true; pose = next; settling = false; onSettle() }
+            }
+        }
+        if let corrected = result.corrected, pose == job.pose { lifted = (lifted.flatMap { $0.to == job.pose ? $0.from : nil } ?? job.pose, corrected); pose = corrected }
         if result.shown > 1 { adaptiveAt = CACurrentMediaTime() + Double(result.shown - 2) / 1000 }
         if let rendered = result.rendered {
             let (w, h) = (job.width, job.height)
@@ -986,7 +1007,6 @@ final class TerrainView: UIView {
             if result.geometryChanged { mePose = nil }
             projectMe(rendered)
             // Refined terrain changes the pivot, not the physical eye.
-            let shouldRecenter = result.ground.isFinite && result.groundZoom >= 0 && !job.gestureActive && (result.geometryChanged || recenterPending)
             // The detail focus: the ground under the view's centre, measured after frames.
             let now = TerrainView.millis(), started = CACurrentMediaTime()
             let sample = surfaceFocus.needsSample(rendered, Int(w), Int(h), pixelScale, now, focusCoverDirty, gestures.active)
@@ -995,7 +1015,7 @@ final class TerrainView: UIView {
                 // A new focus replans the terrain and the map lines (Android: onCamera).
                 if surfaceFocus.update(rendered, Int(w), Int(h), pixelScale, now, point) { cameraChanged = true; layers?.refresh() }
                 focusCoverDirty = false
-                if shouldRecenter {
+                if shouldRecenter && !held {
                     recenterPending = false
                     if let p = point, let next = CameraMath.recenter(rendered, Int(h), pixelScale, p[2]), pose == rendered { settling = true; pose = next; settling = false; onSettle() }
                 }

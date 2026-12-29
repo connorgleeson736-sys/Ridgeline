@@ -227,6 +227,10 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         return found
     }
     private var focusAnimation:android.animation.ValueAnimator?=null
+    /** Where the map was last sent (a hut, a route, the location) with nobody having moved it
+     * since: kept in the middle while the ground's height there loads (CameraMath.settled). */
+    private var aim:Coordinate?=null
+    private fun aim(at:CameraPose){aim=runCatching{Coordinate(at.longitude,at.latitude)}.getOrNull();recenterPending=true}
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
         super.onSizeChanged(w,h,oldw,oldh)
         // A sheet resizes the map from below: what was at the old view's middle stays
@@ -251,6 +255,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         val size=min(width/pixelScale,visible/pixelScale)*.65
         val z=if(span>0)ln(size/(512*span))/ln(2.0) else 15.0
         val target=(cameraPose.copy(longitude=(minLon+maxLon)/2,latitude=CameraMath.latitude((CameraMath.mercatorY(minLat)+CameraMath.mercatorY(maxLat))*.5),zoom=z.coerceIn(4.0,maximumZoom.coerceIn(4.0,maxZoom)),pitch=min(pitch,45f)))
+        aim(target)
         val from=cameraPose
         val still=abs(target.longitude-from.longitude)<1e-9&&abs(target.latitude-from.latitude)<1e-9&&abs(target.zoom-from.zoom)<1e-6&&target.pitch==from.pitch
         if(!animate||still||width==0||!active){cameraPose=target;changed();return}
@@ -263,6 +268,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     fun place(view:CameraPose){focusAnimation?.let{focusAnimation=null;it.removeAllListeners();it.cancel()};cameraPose=view;changed()}
     fun glideTo(view:CameraPose){
         focusAnimation?.let{focusAnimation=null;it.removeAllListeners();it.cancel()}
+        aim(view)
         val from=cameraPose
         val still=abs(view.longitude-from.longitude)<1e-9&&abs(view.latitude-from.latitude)<1e-9&&abs(view.zoom-from.zoom)<1e-6&&view.pitch==from.pitch&&view.bearing==from.bearing
         if(still)return
@@ -285,11 +291,11 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
                 val t=(it.animatedValue as Float).toDouble()
                 val z=from.zoom+(target.zoom-from.zoom)*t-dip*sin(PI*t)
                 cameraPose=cameraPose.copy(longitude=(fx+(tx-fx)*t)*360-180,latitude=CameraMath.latitude(fy+(ty-fy)*t),zoom=z.coerceIn(4.0,maxZoom),pitch=(from.pitch+(target.pitch-from.pitch)*t).toFloat(),bearing=from.bearing+turn*t.toFloat());changed()}
-            addListener(object:android.animation.AnimatorListenerAdapter(){override fun onAnimationEnd(animation:android.animation.Animator){if(focusAnimation===animation)focusAnimation=null}})
+            addListener(object:android.animation.AnimatorListenerAdapter(){override fun onAnimationEnd(animation:android.animation.Animator){if(focusAnimation===animation){focusAnimation=null;recenterPending=true;changed()}}})
             start()
         }
     }
-    fun goTo(point:Coordinate,minimumZoom:Double=4.0){cameraPose=(cameraPose.copy(longitude=point.longitude,latitude=point.latitude,zoom=max(zoom,minimumZoom).coerceIn(4.0,maxZoom)));changed()}
+    fun goTo(point:Coordinate,minimumZoom:Double=4.0){cameraPose=(cameraPose.copy(longitude=point.longitude,latitude=point.latitude,zoom=max(zoom,minimumZoom).coerceIn(4.0,maxZoom)));aim(cameraPose);changed()}
     /** Height of the map covered by a sheet at its stop (pixels): framing sizes to
      * the map above it (the view shift centres it there). */
     @Volatile var bottomInset=0
@@ -593,7 +599,11 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
             recenterPending=false
             val token=gestureEpoch
             val point=centerPoint
-            post{if(point!=null&&token==gestureEpoch&&!gestureActive&&cameraPose==requested&&live&&active){
+            post{if(token==gestureEpoch&&!gestureActive&&cameraPose==requested&&live&&active){
+                // Sent to a place: it stays in the middle, on its own ground.
+                val held=aim?.takeIf{focusAnimation==null}?.let{CameraMath.settled(requested,it.longitude,it.latitude,ground)}
+                if(held!=null){if(held!=requested){cameraPose=held;onSettle();changed()};groundedPose=held;return@post}
+                if(point==null)return@post
                 val recentered=CameraMath.recenter(rendered,frameHeight,pixelScale,point[2])
                 if(recentered!=null){cameraPose=recentered;groundedPose=recentered;onSettle();changed()}
                 else if(abs(point[2]-rendered.elevation)<.001)groundedPose=requested
@@ -842,7 +852,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     fun zoomBy(delta:Double){
         if(delta.isFinite())easeControls((zoom+delta).coerceIn(4.0,maxZoom),bearing,width*.5,height*.5*(1-CameraMath.shift))
     }
-    fun dimension(threeD:Boolean){cameraPose=cameraPose.copy(pitch=if(threeD)TILT else 0f,elevation=if(threeD)cameraPose.elevation else 0f);surfaceFocus.clear();changed()}
+    fun dimension(threeD:Boolean){cameraPose=cameraPose.copy(pitch=if(threeD)TILT else 0f,elevation=if(threeD)cameraPose.elevation else 0f);if(threeD)aim(cameraPose);surfaceFocus.clear();changed()}
     private fun turned()=(((bearing+180f)%360f+360f)%360f)-180f
     /** The compass tapped: north up; already north, straight down; already that, tilted again
      * ([tilts]: the map has terrain to tilt to). */
@@ -898,7 +908,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
     private var multiTouch=false
     private var tilting=false
     private fun beginGesture(x:Double,y:Double,time:Long=android.os.SystemClock.uptimeMillis(),keepHold:Boolean=false){
-        stopMotion();gestureActive=true
+        stopMotion();gestureActive=true;aim=null
         if(submittedFrom==cameraPose)submittedPose?.let{cameraPose=it}
         finishGesturePending=false
         val token=++gestureEpoch;touchX=x;touchY=y;touchZoom=zoom;touchBearing=bearing;touchPitch=pitch

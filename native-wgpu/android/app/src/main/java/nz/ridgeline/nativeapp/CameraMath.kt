@@ -67,6 +67,12 @@ object CameraMath {
     }
     /** Outside a held gesture, raise a buried eye by pitch/zoom, keeping the
      * terrain pivot fixed instead of moving the whole scene vertically. */
+    /** [pose] on the [ground] now loaded under its centre, if that is still the place ([longitude],
+     * [latitude]) the map was sent to; null once it is anywhere else. */
+    fun settled(pose:CameraPose,longitude:Double,latitude:Double,ground:Float):CameraPose?{
+        if(!ground.isFinite()||abs(pose.longitude-longitude)>1e-9||abs(pose.latitude-latitude)>1e-9)return null
+        return if(abs(ground-pose.elevation)<.01f)pose else pose.copy(elevation=ground)
+    }
     fun clearTerrain(pose:CameraPose,height:Int,scale:Double,lift:Double):CameraPose{
         if(!lift.isFinite()||lift<=.01)return pose
         val distance=height*1.5/pixelsPerMeter(pose,scale)

@@ -307,6 +307,7 @@ async function main() {
     marker: (p, fly) => marker(p),
     range, steep,
     waypointsShown: () => settings.waypoints,
+    hutsShown: () => settings.base !== 'aerial' || settings.huts,
     /** A leg of a walk: brighter, the rest dimmed (no A and B). */
     part: (pts, span = null) => { part = pts?.length > 1 ? pts : null; steep.span(part ? span : null); drawSelection(); geo('range', { type: 'FeatureCollection', features: [] }); },
     flyTo: (p, zoom) => { follow(); const pad = extraPadding(); map.flyTo({ center: p, zoom, pitch: settings.threeD ? Math.max(map.getPitch(), 45) : 0, offset: [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2], duration: reducedMotion ? 0 : 1600, essential: true }); },

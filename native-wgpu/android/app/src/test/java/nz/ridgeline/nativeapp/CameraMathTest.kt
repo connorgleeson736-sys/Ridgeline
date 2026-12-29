@@ -52,4 +52,13 @@ class CameraMathTest {
             assertEquals(plain.first,moved.first,1e-9);assertEquals(plain.second,moved.second,1e-9)
         }finally{CameraMath.shift=0.0}
     }
+    @Test fun aPlaceTheMapWasSentToStaysInTheMiddleAsItsGroundLoads(){
+        val hut=CameraPose(longitude=170.0,latitude=-43.7,zoom=15.0,pitch=45f,elevation=0f)
+        val held=CameraMath.settled(hut,170.0,-43.7,1811f)!!
+        assertEquals(hut.copy(elevation=1811f),held)
+        assertSame(held,CameraMath.settled(held,170.0,-43.7,1811f))
+        // Moved since, or no ground yet: left alone.
+        assertNull(CameraMath.settled(hut.copy(longitude=170.001),170.0,-43.7,1811f))
+        assertNull(CameraMath.settled(hut,170.0,-43.7,Float.NaN))
+    }
 }

@@ -579,7 +579,9 @@ final class TrackSheet: NSObject {
         let id = begin(hutName, true); fitNext = false
         // Opened from a track (its × goes back there): the track stays drawn under the hut.
         if returnTo != nil && trackLine.count >= 2 { onLine(trackLine, nil) }
-        onPoint(at); onTeAraroa(id, at)
+        // Its symbol (or NZ Topo's own) marks it; a dot only where huts are not shown.
+        let map = loader.mapSettings.state
+        onPoint(map.base == .TOPO || map.huts ? nil : at); onTeAraroa(id, at)
         // DOC's summary of the hut, bundled: shown at once (and offline); its live page's lead otherwise.
         let bundled = DocSummaries.get(loader.assets).hut(hutName, at)
         if !bundled.isBlank { intro.text = bundled; show(intro, true) }

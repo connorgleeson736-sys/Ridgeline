@@ -670,7 +670,9 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         val id=begin(hutName,true);fitNext=false
         // Opened from a track (its × goes back there): the track stays drawn under the hut.
         if(returnTo!=null&&trackLine.size>=2)onLine(trackLine,null)
-        onPoint(at);onTeAraroa(id,at)
+        // Its symbol (or NZ Topo's own) marks it; a dot only where huts are not shown.
+        val map=loader.mapSettings.state
+        onPoint(if(map.base==MapSettings.Base.TOPO||map.huts)null else at);onTeAraroa(id,at)
         // DOC's summary of the hut, bundled: shown at once (and offline); its live page's lead otherwise.
         DocSummaries.hut(activity,hutName,at).takeIf{it.isNotBlank()}?.let{intro.text=it;intro.visibility=View.VISIBLE}
         loader.trackProfile(listOf(at,Coordinate(at.longitude+.00002,at.latitude))){values,_->

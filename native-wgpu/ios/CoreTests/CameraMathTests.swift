@@ -56,4 +56,12 @@ final class CameraMathTests: XCTestCase {
         let moved = CameraMath.offset(400, 800, 20, 50, 130.0, 300.0)!
         XCTAssertEqual(plain.0, moved.0, accuracy: 1e-9); XCTAssertEqual(plain.1, moved.1, accuracy: 1e-9)
     }
+    func testAPlaceTheMapWasSentToStaysInTheMiddleAsItsGroundLoads() {
+        let hut = CameraPose().copy(longitude: 170.0, latitude: -43.7, zoom: 15.0, pitch: 45, elevation: 0)
+        let held = CameraMath.settled(hut, 170.0, -43.7, 1811)
+        XCTAssertEqual(held, hut.copy(elevation: 1811))
+        // Moved since, or no ground yet: left alone.
+        XCTAssertNil(CameraMath.settled(hut.copy(longitude: 170.001), 170.0, -43.7, 1811))
+        XCTAssertNil(CameraMath.settled(hut, 170.0, -43.7, .nan))
+    }
 }
