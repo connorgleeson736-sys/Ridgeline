@@ -6,7 +6,7 @@
 // distance axis, double-tap to show it all.
 import { drawWaypoint } from './field.js';
 import * as axis from '../core/axis.js';
-import { COLOURS } from '../core/steepness.js';
+import { colour } from '../core/steepness.js';
 
 const START = 'rgb(72,115,88)', END = 'rgb(186,99,53)';
 const MIN_SPAN = 60;
@@ -37,7 +37,7 @@ function at(samples, d) {
 /** Section from a to b in drag order (ProfileIndex.section, directed). */
 function section(samples, from, to) {
   const a = Math.min(from, to), b = Math.max(from, to);
-  if (b <= a) return null;
+  if (b <= a || !samples.length) return null;
   const pts = [at(samples, a), ...samples.filter((s) => s.d > a && s.d < b), at(samples, b)];
   let ascent = 0, descent = 0, complete = true;
   for (let i = 1; i < pts.length; i++) {
@@ -246,13 +246,13 @@ export class Chart {
     g.fillStyle = 'rgba(88,125,98,0.12)'; for (const [a, bb] of this.bands || []) g.fillRect(this.x(a), b.top, this.x(bb) - this.x(a), b.bottom - b.top);
     g.fillStyle = 'rgba(224,62,45,0.133)'; g.fill(fill);
     g.strokeStyle = END; g.lineWidth = 2; g.lineJoin = 'round'; g.stroke(path);
-    // By steepness (steep.js): the line again in each run's colour, the ground under it tinted.
-    for (const r of this.steep || []) {
-      const a = Math.max(b.left, this.x(r.from)), z = Math.min(b.right, this.x(r.to));
-      if (z <= a) continue;
-      g.save(); g.beginPath(); g.rect(a, 0, z - a, b.bottom); g.clip();
-      g.fillStyle = COLOURS[r.k]; g.globalAlpha = 0.3; g.fill(fill);
-      g.globalAlpha = 1; g.strokeStyle = COLOURS[r.k]; g.lineWidth = 3; g.stroke(path); g.restore();
+    // By steepness (steep.js): the line again in its colours, the ground under it tinted.
+    const steep = (this.steep || []).flat();
+    if (steep.length > 1) {
+      const a = steep[0].d, len = steep[steep.length - 1].d - a, colours = g.createLinearGradient(this.x(a), 0, this.x(a + len), 0);
+      for (const p of steep) colours.addColorStop(Math.min(1, (p.d - a) / len), colour(p.g));
+      g.fillStyle = g.strokeStyle = colours; g.lineWidth = 3;
+      g.globalAlpha = 0.3; g.fill(fill); g.globalAlpha = 1; g.stroke(path);
     }
     g.restore();
     // The chosen section, A where the drag started and B where it is now.

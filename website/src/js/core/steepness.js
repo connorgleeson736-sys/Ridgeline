@@ -1,46 +1,58 @@
-// How steep a line is along its way, in three classes: gentle, moderate and steep, up or
-// down alike. From the profile's samples [{ d, h }]: the grade over WINDOW metres about each
-// piece, so a height that is a little off (a track drawn a few metres from where it runs on
-// a steep hillside) does not make a flat piece look steep. Runs shorter than SHORTEST join
-// the one before.
+// How steep a line is along its way, as one colour that runs from yellow (flat) through
+// orange to red (steep), up or down alike. From the profile's samples [{ d, h }]: the grade
+// over WINDOW metres about each, then evened over SMOOTH, so a height that is a little off (a
+// track drawn a few metres from where it runs on a steep hillside) does not show as a pinch.
 import { meters } from './geo.js';
 
-/** From this grade (per cent) up: gentle, moderate, steep. */
-export const FROM = [0, 10, 25];
-export const NAMES = ['Gentle', 'Moderate', 'Steep'];
-/** Yellow, orange, red: no green, which the bush would hide. Each darker than the last, so they differ without colour too. */
-export const COLOURS = ['#ffdc32', '#ff8a14', '#dc1e1e'];
-const WINDOW = 200, SHORTEST = 100;
+/** Yellow at 0%, orange at 15%, red from 30%. No green, which the bush would hide. */
+export const STOPS = [[0, [255, 220, 50]], [15, [255, 138, 20]], [30, [220, 30, 30]]];
+export const FULL = STOPS[STOPS.length - 1][0];
+/** Colours the map draws between the two ends: too close together to tell apart. */
+export const LEVELS = 48;
+const WINDOW = 200, SMOOTH = 100;
 
-export const classOf = (grade) => { const g = Math.abs(grade); return g >= FROM[2] ? 2 : g >= FROM[1] ? 1 : 0; };
+export function colour(grade) {
+  const g = Math.min(FULL, Math.abs(grade));
+  const i = Math.max(1, STOPS.findIndex(([at]) => at >= g)), [a, from] = STOPS[i - 1], [b, to] = STOPS[i];
+  return `rgb(${from.map((c, n) => Math.round(c + ((to[n] - c) * (g - a)) / (b - a))).join(',')})`;
+}
+export const levelColour = (k) => colour(((k + 0.5) / LEVELS) * FULL);
 
-/** [{ from, to, k }] in metres along the line, k the class; gaps where no height is known. */
-export function runs(samples) {
-  const s = samples.filter((x) => x.h != null);
-  const out = [];
-  if (s.length < 2) return out;
-  // The height at d, between the samples about it (a and b move forward only).
-  const reader = () => { let i = 1; return (d) => { while (i < s.length - 1 && s[i].d < d) i++; const a = s[i - 1], b = s[i], t = Math.min(1, Math.max(0, (d - a.d) / Math.max(1e-9, b.d - a.d))); return a.h + (b.h - a.h) * t; }; };
-  const behind = reader(), ahead = reader(), first = s[0].d, last = s[s.length - 1].d;
-  // Heights missing between two samples: more than one step apart.
-  let j = 0;
-  const next = new Map(samples.map((x, i) => [x, samples[i + 1]]));
-  for (let i = 1; i < s.length; i++) {
-    const a = s[i - 1], b = s[i], mid = (a.d + b.d) / 2;
-    const lo = Math.max(first, mid - WINDOW / 2), hi = Math.min(last, mid + WINDOW / 2);
-    const k = hi > lo ? classOf(((ahead(hi) - behind(lo)) / (hi - lo)) * 100) : 0;
-    if (next.get(a) !== b) { j = out.length; continue; }
-    const run = out[out.length - 1];
-    if (run && out.length > j && run.k === k) run.to = b.d; else out.push({ from: a.d, to: b.d, k });
+/** The samples in stretches without a missing height: [[{ d, g }]], g the grade in per cent (up +, down -). */
+export function grades(samples) {
+  const stretches = [];
+  let s = [];
+  for (const x of [...samples, { h: null }]) if (x.h != null) s.push(x); else { if (s.length > 1) stretches.push(s); s = []; }
+  return stretches.map((s) => {
+    const first = s[0].d, last = s[s.length - 1].d;
+    // The value at d between the points about it; asked for ever larger d.
+    const reader = (key) => { let i = 1; return (d) => { while (i < s.length - 1 && s[i].d < d) i++; const a = s[i - 1], b = s[i], t = Math.min(1, Math.max(0, (d - a.d) / Math.max(1e-9, b.d - a.d))); return a[key] + (b[key] - a[key]) * t; }; };
+    const behind = reader('h'), ahead = reader('h');
+    const raw = s.map(({ d }) => { const lo = Math.max(first, d - WINDOW / 2), hi = Math.min(last, d + WINDOW / 2); return ((ahead(hi) - behind(lo)) / Math.max(1e-9, hi - lo)) * 100; });
+    let a = 0, b = 0, sum = 0;
+    return s.map(({ d }) => {
+      while (b < s.length && s[b].d <= d + SMOOTH / 2) sum += raw[b++];
+      while (s[a].d < d - SMOOTH / 2) sum -= raw[a++];
+      return { d, g: sum / (b - a) };
+    });
+  });
+}
+
+/** [{ from, to, k }] in metres along the line, k its colour (of LEVELS): cut where the colour changes, also between samples. */
+export function runs(list) {
+  const out = [], level = (g) => Math.min(LEVELS - 1, Math.floor((Math.abs(g) / FULL) * LEVELS));
+  const add = (from, to, k) => { const p = out[out.length - 1]; if (to <= from) return; if (p && p.k === k && p.to === from) p.to = to; else out.push({ from, to, k }); };
+  for (const s of list) for (let i = 1; i < s.length; i++) {
+    const a = s[i - 1], b = s[i], cuts = [0, 1];
+    if (a.g !== b.g) {
+      const lo = Math.max(-FULL, Math.min(a.g, b.g)), hi = Math.min(FULL, Math.max(a.g, b.g)), step = FULL / LEVELS;
+      for (let n = Math.ceil(lo / step); n * step <= hi; n++) { const t = (n * step - a.g) / (b.g - a.g); if (t > 0 && t < 1) cuts.push(t); }
+      cuts.sort((x, y) => x - y);
+    }
+    const d = (t) => (t === 1 ? b.d : a.d + (b.d - a.d) * t);
+    for (let c = 1; c < cuts.length; c++) add(d(cuts[c - 1]), d(cuts[c]), level(a.g + (b.g - a.g) * (cuts[c - 1] + cuts[c]) / 2));
   }
-  // Short runs join the one before (the first, the one after).
-  const tidy = [];
-  for (const r of out) {
-    const p = tidy[tidy.length - 1], joins = p && p.to === r.from;
-    if (joins && (r.k === p.k || r.to - r.from < SHORTEST)) p.to = r.to;
-    else if (joins && p.to - p.from < SHORTEST && (tidy.length === 1 || tidy[tidy.length - 2].to !== p.from)) { p.to = r.to; p.k = r.k; } else tidy.push({ ...r });
-  }
-  return tidy;
+  return out;
 }
 
 /** The line itself cut at the runs' ends, every bend kept: [{ k, line }]. [span]: only that part of it. */
@@ -62,5 +74,3 @@ export function pieces(line, list, span = null) {
   }
   return out;
 }
-/** Metres of each class. */
-export const shares = (list) => list.reduce((t, r) => { t[r.k] += r.to - r.from; return t; }, [0, 0, 0]);

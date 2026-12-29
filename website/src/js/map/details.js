@@ -220,11 +220,11 @@ export function openWalk(ctx, guid, { push = false } = {}) {
         const partText = el('div', { class: 'part-text', hidden: true });
         // As the app: DOC's short introduction first, else its page's lead.
         const intro = (info?.introduction || o.intro) ? el('p', { class: 'intro' }, info?.introduction || o.intro) : null;
-        let profile = null;
+        let profile = null, showLeg = null;
         const weatherSlot = el('span', { hidden: true });
         const alerts = alertsBox(guid, info?.page || ctx.overlays.infos()[guid]?.page);
         if (line.length >= 2) {
-          profile = profileBlock(ctx, line, alive, { onReady: (samples, st) => { alerts.snow(line, st.high); alerts.rain(line); weatherSlot.replaceWith(weather.weatherSection(samples) || weatherSlot); } });
+          profile = profileBlock(ctx, line, alive, { onReady: (samples, st) => { alerts.snow(line, st.high); alerts.rain(line); weatherSlot.replaceWith(weather.weatherSection(samples) || weatherSlot); showLeg?.(); } });
           // Sections below the profile: the distance and other figures show at the lowest stop.
           body.append(profile, partRow, partText);
         } else body.append(failed('DOC has no line for this walk.'));
@@ -270,7 +270,7 @@ export function openWalk(ctx, guid, { push = false } = {}) {
         const parts = docLegs.map((l, i) => { const a = at(located[i * 2]), b = at(located[i * 2 + 1]); return a == null || b == null || Math.abs(b - a) < 100 ? null : { ...l, span: [Math.min(a, b), Math.max(a, b)] }; }).filter(Boolean);
         if (!parts.length || parts.every((p) => p.span[1] - p.span[0] > total * 0.97)) return;
         let selected = -1;
-        const show = () => {
+        const show = (move = true) => {
           [...partRow.children].forEach((c, i) => c.setAttribute('aria-pressed', String(i - 1 === selected)));
           if (selected < 0) {
             profile.chart.showAll(); profile.setStats(); ctx.part(null); ctx.sheet.setTitle(null, subtitle);
@@ -283,7 +283,7 @@ export function openWalk(ctx, guid, { push = false } = {}) {
           profile.setStats(b - a, st?.complete ? st.ascent : null, st?.complete ? st.descent : null, st?.high);
           ctx.sheet.setTitle(null, [p.time, p.km != null && `${p.km} km`].filter(Boolean).join(' · ') || subtitle);
           const piece = slice(line, a, b);
-          ctx.part(piece, p.span); ctx.fit(piece);
+          ctx.part(piece, p.span); if (move) ctx.fit(piece);
           partText.replaceChildren(el('h3', {}, p.title), el('p', { class: 'muted' }, [p.time, p.km != null && `${p.km} km`].filter(Boolean).join(' · ')));
           fill(partText, p.blocks);
           partText.hidden = false; if (intro) intro.hidden = true;
@@ -291,6 +291,8 @@ export function openWalk(ctx, guid, { push = false } = {}) {
         partRow.append(...['Whole', ...parts.map((p) => p.title)].map((t, i) => el('button', { type: 'button', class: 'part', onclick: () => { selected = i - 1; show(); } }, t)));
         partRow.hidden = false;
         show();
+        // A leg picked before the heights were in: its figures, its part of the graph and its colours now.
+        showLeg = () => { if (selected >= 0) show(false); };
       })().catch((e) => { if (alive() && e.name !== 'AbortError') body.replaceChildren(failed('DOC’s track information could not be loaded. Check your connection and try again.')); });
       return () => { controller.abort(); ctx.select(null); ctx.marker(null); ctx.range(null); };
     },
