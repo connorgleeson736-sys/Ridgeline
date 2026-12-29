@@ -130,6 +130,7 @@ body.loading .progress { opacity: 1; }
 .check .key { display: inline-block; width: 18px; height: 0; border-top: 2.5px dashed #c79a3b; vertical-align: middle; margin-right: 8px; }
 .check .key-hut { width: 18px; height: 18px; flex: none; stroke: none; fill: none; vertical-align: -4px; margin-right: 6px; overflow: visible; }
 .check .key.te-araroa { border-top: 3px solid #ef3b5d; border-radius: 2px; box-shadow: 0 0 0 1px rgb(40 10 16 / .5); }
+.check .key.waypoint { width: 13px; height: 18px; border: 0; vertical-align: -4px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 18'%3E%3Cpath d='M6.5 17.5 2 10h9z' fill='%23e8831f'/%3E%3Ccircle cx='6.5' cy='6.5' r='6' fill='%23e8831f'/%3E%3Ccircle cx='6.5' cy='6.5' r='2.4' fill='%23fff'/%3E%3C/svg%3E") center / contain no-repeat; }
 .check .key.hunting { width: 14px; height: 10px; border: 1.5px dashed rgb(255 106 19); background: repeating-linear-gradient(-45deg, rgb(255 106 19 / 35%) 0 1.5px, transparent 1.5px 4px); }
 .relief { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px; padding: 8px 0; font-size: 14px; }
 .relief input { grid-column: 1 / -1; width: 100%; accent-color: var(--ink); }

@@ -77,7 +77,7 @@ const dark = matchMedia('(prefers-color-scheme: dark)');
 /** A finger (touch) or a mouse: tap targets are sized for it. */
 const coarse = matchMedia('(pointer: coarse)').matches;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULTS = { base: 'aerial', natural: true, trees: false, threeD: true, relief: 1, names: true, peaks: true, roads: true, tracks: true, huts: true, contours: false, hunting: false, teAraroa: false };
+const DEFAULTS = { base: 'aerial', natural: true, trees: false, threeD: true, relief: 1, names: true, peaks: true, roads: true, tracks: true, huts: true, contours: false, hunting: false, teAraroa: false, waypoints: true };
 const settings = { ...DEFAULTS, ...store.get('settings', {}) };
 // Te Araroa was on by default (saved with the rest of the settings): off, once, for everyone.
 if (!store.get('taDefaultOff')) { settings.teAraroa = false; store.set('taDefaultOff', 1); if (store.get('settings')) store.set('settings', settings); }
@@ -306,6 +306,7 @@ async function main() {
     map, sheet, select, fit, fitBox,
     marker: (p, fly) => marker(p),
     range, steep,
+    waypointsShown: () => settings.waypoints,
     /** A leg of a walk: brighter, the rest dimmed (no A and B). */
     part: (pts, span = null) => { part = pts?.length > 1 ? pts : null; steep.span(part ? span : null); drawSelection(); geo('range', { type: 'FeatureCollection', features: [] }); },
     flyTo: (p, zoom) => { follow(); const pad = extraPadding(); map.flyTo({ center: p, zoom, pitch: settings.threeD ? Math.max(map.getPitch(), 45) : 0, offset: [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2], duration: reducedMotion ? 0 : 1600, essential: true }); },
@@ -768,7 +769,7 @@ async function main() {
       if (first && !told) { told = true; toast('Still looking for your location. It is quicker outside, with location services on.', 5000); }
     }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 10000 });
   });
-  const layersPanel = layers(map, $('layers-panel'), $('layers-button'), { setThreeD, overlays, labels, resize, closeDrawer, gradient: steepToggle(ctx) });
+  const layersPanel = layers(map, $('layers-panel'), $('layers-button'), { setThreeD, overlays, labels, resize, closeDrawer, gradient: steepToggle(ctx), redrawWaypoints: () => ctx.field?.render() });
   import('./compare.js').then((m) => m.mapButton(ctx));
 
   dark.addEventListener('change', () => { map.setSky(sky(dark.matches)); map.setPaintProperty('background', 'background-color', dark.matches ? '#16211d' : '#dfe7e1'); });
@@ -795,8 +796,8 @@ async function main() {
 }
 
 /** The layers card, with the app's wording; only the settings that matter. */
-function layers(map, panel, button, { setThreeD, overlays, labels, resize, closeDrawer, gradient }) {
-  const toggles = [['roads', 'Roads & road names'], ['names', 'Place & water names'], ['tracks', 'Mapped walking tracks', 'tracks'], ['huts', 'Huts & bivouacs', 'huts'], ['contours', 'Contour lines & heights'], ['hunting', 'Hunting permit areas', 'hunting'], ['teAraroa', 'Te Araroa trail', 'te-araroa'], ['peaks', 'Peak labels']];
+function layers(map, panel, button, { setThreeD, overlays, labels, resize, closeDrawer, gradient, redrawWaypoints }) {
+  const toggles = [['roads', 'Roads & road names'], ['names', 'Place & water names'], ['tracks', 'Mapped walking tracks', 'tracks'], ['huts', 'Huts & bivouacs', 'huts'], ['contours', 'Contour lines & heights'], ['hunting', 'Hunting permit areas', 'hunting'], ['teAraroa', 'Te Araroa trail', 'te-araroa'], ['waypoints', 'My waypoints', 'waypoint'], ['peaks', 'Peak labels']];
   const base = (id, label) => el('button', { class: 'base', type: 'button', 'data-base': id, onclick: () => setBase(id) }, el('span', { class: `swatch swatch-${id}` }), el('span', { class: 'name' }, label));
   const reliefValue = el('output', {}, `${(+settings.relief).toFixed(1)}×`);
   const relief = el('input', { type: 'range', min: 1, max: 2, step: 0.1, value: settings.relief, 'aria-label': 'Terrain relief', oninput: (e) => { settings.relief = +e.target.value; reliefValue.textContent = `${settings.relief.toFixed(1)}×`; if (settings.threeD) map.setTerrain({ source: 'terrain', exaggeration: settings.relief }); saveSettings(); } });
@@ -871,6 +872,7 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     settings[key] = on; saveSettings();
     applyAll();
     overlays.refresh();
+    if (key === 'waypoints') redrawWaypoints();
     if (key === 'hunting' && on && map.getZoom() < 7) toast('Hunting areas show from closer in. Zoom in to see them.');
   }
   function sync() {
@@ -879,7 +881,7 @@ function layers(map, panel, button, { setThreeD, overlays, labels, resize, close
     const topo = settings.base === 'topo';
     naturalInput.disabled = topo; naturalBox.classList.toggle('disabled', topo);
     const bare = settings.base !== 'aerial'; treesInput.disabled = bare; treesBox.classList.toggle('disabled', bare);
-    for (const input of panel.querySelectorAll('[data-toggle]')) { const off = topo && input.dataset.toggle !== 'hunting'; input.disabled = off; input.closest('label').classList.toggle('disabled', off); }
+    for (const input of panel.querySelectorAll('[data-toggle]')) { const off = topo && !['hunting', 'teAraroa', 'waypoints'].includes(input.dataset.toggle); input.disabled = off; input.closest('label').classList.toggle('disabled', off); }
     topoNote.hidden = !topo;
     switchBox.hidden = !topo;
     if (topo) showTopoSwitch();
