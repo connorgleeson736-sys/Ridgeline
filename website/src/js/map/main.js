@@ -31,7 +31,7 @@ import { openWalk, openTrack, openHut, openHunting, openTeAraroa, openTeAraroaPl
 import * as teAraroa from './te-araroa.js';
 import { attach as attachField } from './field.js';
 import { addFoodImages } from './food.js';
-import { attach as attachSteep } from './steep.js';
+import { attach as attachSteep, steepKey } from './steep.js';
 import { addHutImages, HUT_ICONS, hutKeys } from './huts.js';
 import { walkFor } from '../core/walks.js';
 import { el, icon, store, toast } from './ui.js';
@@ -240,6 +240,9 @@ async function main() {
   // The scale bar rides on the panel's top edge, as in the apps; with the panel up
   // to its full stop (over 70% of the map) it is hidden.
   const scaleBox = document.querySelector('.maplibregl-ctrl-bottom-left');
+  // The gradient colours' key, across from it, rides with it.
+  const gradientKey = steepKey();
+  scaleBox?.after(gradientKey);
   const follow = () => {
     if (document.body.classList.contains('promo')) return;
     const raw = covered(), h = coverOf(), own = map.getPadding();
@@ -247,6 +250,8 @@ async function main() {
     if (scaleBox) {
       scaleBox.style.transform = raw ? `translateY(${-Math.round(raw)}px)` : '';
       scaleBox.classList.toggle('scale-hidden', raw > innerHeight * 0.7);
+      gradientKey.style.transform = scaleBox.style.transform;
+      gradientKey.classList.toggle('scale-hidden', raw > innerHeight * 0.7);
     }
   };
   // Each frame while it slides in or out (a transform: no resize to observe).
@@ -263,7 +268,7 @@ async function main() {
     if (part) features.push({ type: 'Feature', properties: { dim: false }, geometry: { type: 'LineString', coordinates: part } });
     geo('selection', { type: 'FeatureCollection', features });
   }
-  const steep = attachSteep(map);
+  const steep = attachSteep(map, gradientKey);
   function select(lines) { selected = lines; part = null; steep.set(null); drawSelection(); range(null); }
   /** A section measured on the profile: A and B on the map, the rest of the line dimmed. */
   function range(r) {

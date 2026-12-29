@@ -122,7 +122,7 @@ export function profileBlock(ctx, line, alive, { onReady } = {}) {
     node.setStats();
     onReady?.(samples, s);
   }).catch(() => { if (alive()) chart.set([{ d: 0, h: null, p: line[0] }]); });
-  const node = el('div', { class: 'profile' }, grid, el('div', { class: 'chart-wrap' }, canvas), steep);
+  const node = el('div', { class: 'profile' }, grid, el('div', { class: 'chart-wrap' }, canvas, steep));
   node.chart = chart;
   let whole = null;
   /** Stats for a part (or, with no arguments, the whole line). */

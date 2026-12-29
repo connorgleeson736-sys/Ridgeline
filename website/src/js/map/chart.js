@@ -298,7 +298,7 @@ export class Chart {
       lines = [[`Distance ${fmt(s.distance)}`, ink], [`↑ Ascent ${s.complete ? `${Math.round(s.ascent)} m` : 'unavailable'}`, dark ? 'rgb(126,196,146)' : 'rgb(60,120,83)'], [`↓ Descent ${s.complete ? `${Math.round(s.descent)} m` : 'unavailable'}`, END]];
     } else if (p && this.picked < 0) {
       const gr = grade(this.samples, p.d);
-      lines = [[p.h != null ? `${comma(p.h)} m` : 'Elevation unavailable', ink], [`${fmt(p.d)} from start`, muted], [gr == null ? 'Grade unavailable' : `Grade ${gr > 0 ? '+' : ''}${gr.toFixed(1)}%`, muted]];
+      lines = [[p.h != null ? `${comma(p.h)} m` : 'Elevation unavailable', ink], [`${fmt(p.d)} from start`, muted], [gr == null ? 'Gradient unavailable' : `Gradient ${gr > 0 ? '+' : ''}${gr.toFixed(1)}%`, muted]];
     }
     if (lines) {
       g.font = font(11); g.textAlign = 'left';

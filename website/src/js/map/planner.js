@@ -335,7 +335,7 @@ export function attach(ctx) {
             el('button', { class: 'btn', type: 'button', onclick: share, disabled: !many }, 'Share'),
             el('button', { class: 'btn', type: 'button', 'aria-label': 'Export GPX', title: 'Export GPX', disabled: !many, onclick: () => exportGpx(route.name, flatten(route.legs).points) }, el('span', { class: 'wide-only' }, 'Export'), 'GPX'),
             el('button', { class: 'btn', type: 'button', disabled: !many, onclick: () => { if (route?.legs.length >= 2) import('./flyover.js').then((m) => m.openFlyover(ctx, { name: route.name || 'Route', line: flatten(route.legs).points })); } }, 'Flyover'));
-        body.append(name, statsBox, el('div', { class: 'chart-wrap grow' }, canvas), steep, tools);
+        body.append(name, statsBox, el('div', { class: 'chart-wrap grow' }, canvas, steep), tools);
         if (!drawing) body.append(el('div', { class: 'app-cta route-extra' }, el('p', {}, 'Take your routes offline with the Razorback Maps app.'), el('a', { class: 'btn', href: '/about/#app' }, 'Get the app')));
         updateStats();
         updateProfile();

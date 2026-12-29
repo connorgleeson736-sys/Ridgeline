@@ -1,13 +1,18 @@
 // The opened track or route coloured by how steep it is (core/steepness.js), on the map and
-// its elevation chart: off until switched on under the chart, then kept for the next one.
+// its elevation chart: off until "Gradient" on the chart is pressed, then kept for the next one.
+// The key to its colours is on the map, across from the scale bar.
 import { grades, runs, pieces, colour, levelColour, STOPS, FULL } from '../core/steepness.js';
 import { el, store } from './ui.js';
 
 const KEY = 'steepness';
 let on = store.get(KEY, false) === true;
 
+const colourBar = () => el('i', { 'aria-hidden': 'true', style: `background:linear-gradient(90deg,${STOPS.map(([g]) => colour(g)).join(',')})` });
+/** The colours' key, shown on the map while they are. */
+export const steepKey = () => el('div', { class: 'steep-key', role: 'img', 'aria-label': `Gradient: green is flat, red is ${FULL}% or steeper`, hidden: true }, '0%', colourBar(), `${FULL}%+`);
+
 /** The map's side: `set` gives the line its samples (none: no line), `span` the part of it brought out. */
-export function attach(map) {
+export function attach(map, key) {
   let line = null, list = [], span = null;
   const feature = (properties, coordinates) => ({ type: 'Feature', properties, geometry: { type: 'LineString', coordinates } });
   /** The edge under the colours, in one piece for each stretch with heights (many short ones would show their ends). */
@@ -19,6 +24,7 @@ export function attach(map) {
   const colours = (dim, part) => pieces(line, list, part).map((p) => feature({ edge: false, dim, c: levelColour(p.k) }, p.line));
   const draw = () => {
     const features = !on || !line ? [] : span ? [...edges(true, null), ...colours(true, null), ...edges(false, span), ...colours(false, span)] : [...edges(false, null), ...colours(false, null)];
+    key.hidden = !features.length;
     map.getSource('steepness')?.setData({ type: 'FeatureCollection', features });
   };
   return {
@@ -30,13 +36,11 @@ export function attach(map) {
   };
 }
 
-/** The switch under a chart, and the key beside it while on. `load(points, samples)` once the heights are in. */
+/** The button on a chart's top corner. `load(points, samples)` once the heights are in. */
 export function steepSwitch(ctx, chart) {
   let list = null;
-  const key = el('span', { class: 'steep-key' }, '0%', el('i', { style: `background:linear-gradient(90deg,${STOPS.map(([g]) => colour(g)).join(',')})` }), `${FULL}%+`);
-  const show = () => { chart.steep = on && list ? list : null; chart.draw(); key.hidden = !on; };
-  const input = el('input', { type: 'checkbox', role: 'switch', checked: on, onchange: () => { on = input.checked; store.set(KEY, on); show(); ctx.steep.draw(); } });
-  const node = el('div', { class: 'steep-row' }, el('label', { class: 'switch' }, input, el('i', { 'aria-hidden': 'true' }), 'Colour by steepness'), key);
+  const show = () => { chart.steep = on && list ? list : null; chart.draw(); node.setAttribute('aria-pressed', String(on)); };
+  const node = el('button', { class: 'steep-button', type: 'button', title: 'Colour by gradient', onclick: () => { on = !on; store.set(KEY, on); show(); ctx.steep.draw(); } }, colourBar(), 'Gradient');
   node.load = (points, samples) => { list = points ? grades(samples) : null; ctx.steep.set(points, samples); show(); };
   show();
   return node;
