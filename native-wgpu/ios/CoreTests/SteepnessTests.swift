@@ -1,5 +1,9 @@
 import XCTest
+#if canImport(RazorbackCore)
 @testable import RazorbackCore
+#elseif !CORE_IN_TESTS
+@testable import Razorback
+#endif
 
 /// The gradient's colours along a line, the same as the website's (core/steepness.js gave the figures here).
 final class SteepnessTests: XCTestCase {
