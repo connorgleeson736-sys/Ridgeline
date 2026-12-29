@@ -160,7 +160,7 @@ final class ScreenshotTests: XCTestCase {
             field.tap()
             if let old = field.value as? String, !old.hasPrefix("Search") { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count)) }
             field.typeText(name); sleep(5)
-            let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND NOT label BEGINSWITH 'Search'", name)).element(boundBy: 1)
+            let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND NOT label BEGINSWITH 'Search'", name)).firstMatch
             if row.waitForExistence(timeout: 5) { row.tap() }
         }
         let close = app.buttons["Close track summary"]
