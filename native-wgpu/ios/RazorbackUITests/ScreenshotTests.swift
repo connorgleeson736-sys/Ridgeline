@@ -165,11 +165,11 @@ final class ScreenshotTests: XCTestCase {
         }
         let close = app.buttons["Close track summary"]
         layers(["Track gradient"], "80-gradient-layers")
-        open("Rob Roy Glacier Track"); sleep(35); keep("81-gradient-track", app)
+        open("Hooker Valley Track"); sleep(35); keep("81-gradient-track", app)
         let grip = element(app, "BEGINSWITH", "Expand track summary")
         if grip.exists { grip.press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))); sleep(3); keep("82-gradient-graph", app) }
         if close.exists { close.tap(); sleep(2) }
-        open("Liverpool Hut"); sleep(15); if close.exists { close.tap(); sleep(10) }
+        open("Mueller Hut"); sleep(25); if close.exists { close.tap(); sleep(10) }
         keep("83-hut-symbols", app)
         layers(["NZ Topo · 2D"]); sleep(12)
         // The hut's place is in the middle: its printed square, tapped.

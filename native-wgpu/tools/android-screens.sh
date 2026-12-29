@@ -125,7 +125,7 @@ fi
 if [[ " ${SCREENS:-} " == *" gradient "* ]]; then
   findplace(){ tapon ends "open planner"; sleep 2; tapon eq "Clear search" 2>/dev/null; tapon eq "Search places, huts and tracks" || tapon field "Search places, huts, tracks" || return 1; sleep 1; type_text "$1"; sleep 6; adb shell input keyevent 111; sleep 1; tapon "$2" "$1"; sleep "${3:-15}"; }
   tapon eq "Map layers" && { sleep 2; shot gradient-0-layers; tapon eq "Track gradient"; sleep 1; shot gradient-1-layers-on; tapon eq "NZ Topo · 2D"; sleep 1; adb shell input tap $(at 20 50); sleep 2; }
-  findplace "Rob Roy Glacier Track" starts 30; shot gradient-2-track-topo
+  findplace "Hooker Valley Track" starts 30; shot gradient-2-track-topo
   p=$(find starts "Expand track summary"); [ -n "$p" ] && { read x y <<<"$p"; adb shell input swipe $x $y $x $(( H * 45 / 100 )) 700; sleep 3; shot gradient-3-graph; }
   tapon eq "Close track summary"; sleep 3
   # Its printed line, tapped (somewhere along a row across the map).
@@ -133,8 +133,8 @@ if [[ " ${SCREENS:-} " == *" gradient "* ]]; then
   sleep 12; shot gradient-4-topo-track-tapped; [ -z "$hit" ] && echo "no printed track was hit"
   tapon eq "Close track summary"; sleep 2
   findplace "Liverpool Hut" ends 15; shot gradient-5-topo-hut; tapon eq "Close track summary"; sleep 3; shot gradient-5b-topo-hut-closed
-  basemap "LINZ aerial"; sleep 40; shot gradient-6-aerial-huts
-  findplace "Rob Roy Glacier Track" starts 45; shot gradient-7-track-aerial
+  basemap "LINZ aerial"; findplace "Mueller Hut" ends 40; tapon eq "Close track summary"; sleep 5; shot gradient-6-aerial-huts
+  findplace "Hooker Valley Track" starts 45; shot gradient-7-track-aerial
   exit 0
 fi
 # "[screens: lock]" only: the map over the lock screen of a phone with a PIN, while recording.
