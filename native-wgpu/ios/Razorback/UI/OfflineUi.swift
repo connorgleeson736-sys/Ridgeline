@@ -90,8 +90,10 @@ final class OfflineUi: NSObject {
         // so it never comes back unasked (an older version's saved draft is dropped too).
         prefs.removeObject(forKey: "cells")
         protectLines()
-        brush = (prefs.object(forKey: "brush") as? Int ?? 2).coerceIn(0, 3)
-        zoomChoice = (prefs.object(forKey: "regionZoom") as? Int ?? 2).coerceIn(0, 4)
+        brush = PaintedArea.CHOICES[(prefs.object(forKey: "brush") as? Int ?? 2).coerceIn(0, 3)]
+        // "regionZoom" was a place among five details (1.0.4 and earlier, "Very detailed" fourth).
+        let old = prefs.object(forKey: "regionZoom") as? Int ?? 2
+        zoomChoice = (prefs.object(forKey: "regionDetail") as? Int ?? (old > 2 ? old - 1 : old)).coerceIn(0, 3)
         regionOverlays = prefs.object(forKey: "regionOverlays") as? Bool ?? true
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
@@ -236,7 +238,7 @@ final class OfflineUi: NSObject {
     private func discardDraft() {
         draftWork?.cancel(); draftWork = nil
         if !area.isEmpty() { area.replace([:]) }
-        forgetLines(); draftId = nil; unchanged = nil; brush = (prefs.object(forKey: "brush") as? Int ?? 2).coerceIn(0, 3)
+        forgetLines(); draftId = nil; unchanged = nil; brush = PaintedArea.CHOICES[(prefs.object(forKey: "brush") as? Int ?? 2).coerceIn(0, 3)]
         prefs.removeObject(forKey: "cells")
     }
 
@@ -454,7 +456,7 @@ final class OfflineUi: NSObject {
     /// Unfinished saved regions (partial), for the warning in the sidebar.
     var onUnfinished: (Int) -> Void = { _ in }
     private var taOpenIslands: Set<String> = ["NI"], taOpenRegions: Set<String> = [], taFocus: TeAraroaOffline.Leg?
-    private var taDetail = 2, taChosen: [String] = [], taBarOpen = false, taEstimate = 0
+    private var taDetail = PaintedArea.STANDARD, taChosen: [String] = [], taBarOpen = false, taEstimate = 0
     private let taWorker = DispatchQueue(label: "RazorbackTeAraroaOffline", qos: .userInitiated)
     private var taBase: MapSettings.Base { let s = loader.settings; return s.base == .TOPO ? s.lastPhoto : s.base }
     /// Opens the Te Araroa page; with [sectionSlug], on the leg holding that section. [back]:
@@ -474,7 +476,7 @@ final class OfflineUi: NSObject {
         if let slug = sectionSlug, let s = d.bySlug[slug], let l = legs.first(where: { min($0.end, s.to) - max($0.start, s.from) > 0.3 }) {
             taChosen = [l.key]; taOpenIslands.insert(l.island); taFocus = l
         }
-        if !(1...3).contains(taDetail) { taDetail = 2 }
+        if !TeAraroaOffline.CHOICES.contains(taDetail) { taDetail = PaintedArea.STANDARD }
         let content = NativeUi.column()
         let list = NativeUi.column()
         let estimate = NativeUi.text("", 12.5); estimate.numberOfLines = 3
@@ -519,7 +521,7 @@ final class OfflineUi: NSObject {
             self.taWorker.async { [weak self] in
                 let parts = TeAraroaOffline.legParts(d, pick, detail, TileLoader.MAX_PAINTED_TILES)
                 var mib = 0.0
-                for part in parts { mib += loader.estimate(PaintedArea.tilesOf(TeAraroaOffline.legCells(d, part, detail)), base, true).mib }
+                for part in parts { mib += loader.estimate(PaintedArea.tilesOf(TeAraroaOffline.legCells(d, part, detail), TileLoader.finestOf([base])), base, true).mib }
                 DispatchQueue.main.async {
                     guard let self = self, generation == self.taEstimate, isOpen() else { return }
                     self.twoLines(estimate, String(format: "About %@ MB", TileLoader.grouped(Int(mib.rounded()))), sub + (parts.count > 1 ? " · \(parts.count) parts" : ""))
@@ -545,7 +547,7 @@ final class OfflineUi: NSObject {
         }
         if let f = taFocus { taOpenRegions.insert("\(f.island):\(regionOf(f))"); taFocus = nil }
         let savedNote: (Int) -> NSAttributedString = { detail in
-            let k = max(0, min(3, detail))
+            let k = max(0, min(PaintedArea.DETAILS.count - 1, detail))
             let s = NSMutableAttributedString(string: "● ", attributes: [.foregroundColor: OfflineUi.color(PaintedArea.COLORS[k]), .font: NativeUi.font(11.5)])
             s.append(NSAttributedString(string: "Saved · \(PaintedArea.NAMES[k])", attributes: [.foregroundColor: NativeUi.muted, .font: NativeUi.font(11.5)]))
             return s
@@ -684,8 +686,8 @@ final class OfflineUi: NSObject {
         }
         let cards = NativeUi.row(spacing: 6); cards.alignment = .fill; cards.distribution = .fillEqually
         var detailCards: [TapRow] = []
-        let styleDetails: () -> Void = { [weak self] in for (i, c) in detailCards.enumerated() { self?.styleCard(c, i + 1 == self?.taDetail) } }
-        for k in 1...3 {
+        let styleDetails: () -> Void = { [weak self] in for (i, c) in detailCards.enumerated() { self?.styleCard(c, TeAraroaOffline.CHOICES[i] == self?.taDetail) } }
+        for k in TeAraroaOffline.CHOICES {
             let c = detailCard(k) { [weak self] in self?.taDetail = k; styleDetails(); fillList(); refreshEstimate(); showOnMap(chosen(), false) }
             detailCards.append(c); cards.addArrangedSubview(c)
         }
@@ -1427,7 +1429,7 @@ final class OfflineUi: NSObject {
         if let wx = Weather.regionLine(region.id) { content.addArrangedSubview(NativeUi.text(wx, 12.5, color: NativeUi.muted)) }
         // Size, area, best detail and status between rules, as the route and track bars' stats.
         var counts: [Int: Int] = [:]
-        if let cells = cells { for d in cells.values { counts[d, default: 0] += 1 } } else { counts[whole] = 1 }
+        if let cells = cells { for d in cells.values { counts[PaintedArea.choice(d), default: 0] += 1 } } else { counts[PaintedArea.choice(whole)] = 1 }
         let km2: Double
         if let cells = cells { let side = 40075.017 * cos((b.south + b.north) / 2 * .pi / 180) / Double(PaintedArea.GRID); km2 = Double(cells.count) * side * side }
         else { let e = extentKm(b); km2 = e.0 * e.1 }
@@ -1532,7 +1534,7 @@ final class OfflineUi: NSObject {
         if meta.cells == nil, var e = editing {
             e.rect = meta.bounds; e.zoomBefore = zoomChoice; e.labelsBefore = regionOverlays
             editing = e
-            zoomChoice = zooms.firstIndex { $0 >= meta.zoom } ?? zooms.count - 1; regionOverlays = meta.overlays
+            zoomChoice = zooms.firstIndex(of: PaintedArea.DETAILS[PaintedArea.choice(max(0, PaintedArea.detailForZoom(meta.zoom)))]) ?? 1; regionOverlays = meta.overlays
             topoTab = true
         }
         // Painted along a track or route: the line stays one a lower brush leaves alone.
@@ -1727,7 +1729,7 @@ final class OfflineUi: NSObject {
 
     // ---- Paint tab ----
     private let area = PaintedArea()
-    private var brush = 2
+    private var brush = PaintedArea.CHOICES[2]
     private var erasing = false
     /// Cells painted along tracks and routes, which a lower brush leaves as they are; a
     /// brush stroke that raises one makes it the brush's.
@@ -1768,10 +1770,10 @@ final class OfflineUi: NSObject {
         let routesTab = NativeUi.column(); routesTab.isHidden = true; routesPane = routesTab
         // A card per detail colour (the brush).
         let cards = NativeUi.row(spacing: 6); cards.alignment = .fill; cards.distribution = .fillEqually
-        swatches = PaintedArea.NAMES.indices.map { i in
-            detailCard(i) { [weak self] in
+        swatches = PaintedArea.CHOICES.indices.map { i in
+            detailCard(PaintedArea.CHOICES[i]) { [weak self] in
                 guard let self = self else { return }
-                self.brush = i; self.erasing = false; self.prefs.set(i, forKey: "brush"); self.showBrush()
+                self.brush = PaintedArea.CHOICES[i]; self.erasing = false; self.prefs.set(i, forKey: "brush"); self.showBrush()
             }
         }
         for v in swatches { cards.addArrangedSubview(v) }
@@ -1856,7 +1858,7 @@ final class OfflineUi: NSObject {
         return pane
     }
     private func showBrush() {
-        for (i, v) in swatches.enumerated() { styleCard(v, !erasing && i == brush, brush: true) }
+        for (i, v) in swatches.enumerated() { styleCard(v, !erasing && PaintedArea.CHOICES[i] == PaintedArea.choice(brush), brush: true) }
         eraseChip?.backgroundColor = erasing ? NativeUi.ink : NativeUi.surface
         eraseChip?.setTitleColor(erasing ? NativeUi.onInk : NativeUi.ink, for: .normal)
         eraseChip?.accessibilityTraits = erasing ? [.button, .selected] : .button
@@ -1935,7 +1937,7 @@ final class OfflineUi: NSObject {
         let loader = self.loader
         let revision = area.revision, cells = area.snapshot(), maps = paintMaps(), labels = paintLabels
         estimator.async { [weak self] in
-            let tiles = PaintedArea.tilesOf(cells)
+            let tiles = PaintedArea.tilesOf(cells, TileLoader.finestOf(maps))
             let e = tiles.count <= TileLoader.MAX_PAINTED_TILES ? loader.estimate(tiles, maps, labels) : nil
             DispatchQueue.main.async {
                 guard let self = self, self.area.revision == revision else { return }
@@ -1996,7 +1998,7 @@ final class OfflineUi: NSObject {
         topoTab = false; startRegion()
         if !area.isEmpty() { area.clear(); forgetLines() }
         // A track's download starts at Standard, whatever the brush was last (kept for next time).
-        brush = 1; addLine(line, false)
+        brush = PaintedArea.STANDARD; addLine(line, false)
         nameField?.text = title; regionName = title
         terrain.focus(line, maximumZoom: 15, animate: true)
     }
@@ -2110,8 +2112,8 @@ final class OfflineUi: NSObject {
     private var pageSize = "A4"
     private var landscape = false
     private var refreshTopoInfo: () -> Void = {}
-    private let zooms = [13, 14, 15, 16, 17]
-    private let zoomNames = ["Overview", "Standard", "Detailed", "Very detailed", "Maximum"]
+    private let zooms = PaintedArea.CHOICES.map { PaintedArea.DETAILS[$0] }
+    private let zoomNames = PaintedArea.CHOICES.map { PaintedArea.NAMES[$0] }
     // Esri's satellite map is no longer offered (Esri fills LINZ's gaps within LINZ aerial).
     private let regionBases: [MapSettings.Base] = [.LINZ, .TOPO]
     private var zoomChoice = 2, regionOverlays = true
@@ -2227,7 +2229,7 @@ final class OfflineUi: NSObject {
         }
         detailRow = row("Detail", detailValue) { [weak self] in
             guard let self = self, !self.regionMaps().allSatisfy({ $0 == .TOPO }) else { return }
-            pick("Detail", self.zoomNames, self.zoomChoice) { [weak self] i in self?.zoomChoice = i; if self?.editing?.rect == nil { self?.prefs.set(i, forKey: "regionZoom") }; topoOnly(); self?.refreshTopoInfo() }
+            pick("Detail", self.zoomNames, self.zoomChoice) { [weak self] i in self?.zoomChoice = i; if self?.editing?.rect == nil { self?.prefs.set(i, forKey: "regionDetail") }; topoOnly(); self?.refreshTopoInfo() }
         }
         includeRow = switchRow("Labels, tracks & huts", regionOverlays, note: "Names, tracks and huts over the aerial") { [weak self] c in self?.regionOverlays = c; if self?.editing?.rect == nil { self?.prefs.set(c, forKey: "regionOverlays") }; self?.refreshTopoInfo() }
         _ = switchRow("Magnetic grid on PDF", prefs.bool(forKey: "magneticGrid")) { [weak self] c in self?.prefs.set(c, forKey: "magneticGrid") }

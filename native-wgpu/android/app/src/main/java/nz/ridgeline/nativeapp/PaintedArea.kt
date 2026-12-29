@@ -123,10 +123,11 @@ internal class PaintedArea {
         return out to doubleArrayOf(wx,wy,wx+span,wy+span)
     }
     /** Image tiles to download: every tile from zoom 0 to each cell's detail
-     * zoom that covers a painted cell, ordered coarse to fine. */
-    fun tilesOf(cells:Map<Int,Int>):List<GpuUploadQueue.Id>{
+     * zoom ([finest] at most: NZ Topo alone stops at its own) that covers a painted cell,
+     * ordered coarse to fine. */
+    fun tilesOf(cells:Map<Int,Int>,finest:Int=MAX_DETAIL_ZOOM):List<GpuUploadQueue.Id>{
         val byZoom=Array(MAX_DETAIL_ZOOM+1){HashSet<Long>()}
-        for((k,d)in cells){val x=k and 0xffff;val y=k ushr 16;val dz=DETAILS[d]
+        for((k,d)in cells){val x=k and 0xffff;val y=k ushr 16;val dz=min(DETAILS[d],finest)
             for(z in 0..min(dz,CELL_ZOOM))byZoom[z].add(pack(x shr(CELL_ZOOM-z),y shr(CELL_ZOOM-z)))
             for(z in CELL_ZOOM+1..dz){val f=1 shl(z-CELL_ZOOM);for(dy in 0 until f)for(dx in 0 until f)byZoom[z].add(pack(x*f+dx,y*f+dy))}
         }
@@ -147,12 +148,23 @@ internal class PaintedArea {
             PaintedArea().apply{corridor(points,halfWidthMeters,0)}.cells.keys.toSet()
         const val CELL_ZOOM=16
         const val GRID=1 shl CELL_ZOOM
-        /** Detail zooms for the four paint colours. */
-        val DETAILS=intArrayOf(13,14,15,17)
-        val NAMES=arrayOf("Overview","Standard","Detailed","Maximum")
+        /** Every detail a cell can have, as its imagery zoom, coarse to fine. Zooms 13 and 15 are
+         * no longer offered: areas saved with them (1.0.4 and earlier) keep them. */
+        val DETAILS=intArrayOf(13,14,15,16,17,18)
+        /** The details offered (indices in [DETAILS]): Overview, Standard, Detailed, Maximum. */
+        val CHOICES=intArrayOf(1,3,4,5)
+        const val STANDARD=3
+        val NAMES=arrayOf("Overview","Overview","Standard","Standard","Detailed","Maximum")
         /** Red, orange, yellow, green: as the stored-detail legend. */
-        val COLORS=intArrayOf(0xffe0503a.toInt(),0xffef8a2b.toInt(),0xffe8c22e.toInt(),0xff3fae5a.toInt())
-        const val MAX_DETAIL_ZOOM=17
+        val COLORS=intArrayOf(0xffe0503a.toInt(),0xffe0503a.toInt(),0xffef8a2b.toInt(),0xffef8a2b.toInt(),0xffe8c22e.toInt(),0xff3fae5a.toInt())
+        /** The offered detail of the same name as [d]. */
+        fun choice(d:Int)=CHOICES.first{NAMES[it]==NAMES[d]}
+        const val MAX_DETAIL_ZOOM=18
+        /** The finest elevation a download keeps. Terrain is drawn from elevation one zoom coarser
+         * than its imagery (DemSampling.terrainSourceZoom), so 17 is all that zoom-18 imagery uses. */
+        const val ELEVATION_ZOOM=17
+        /** Version 1's details (zooms 13, 14, 15, 17) in [DETAILS]. */
+        private val VERSION_1=intArrayOf(0,1,2,4)
         /** About 100,000 km²: more than the South Island's hill country. */
         const val MAX_CELLS=400_000
         private const val MAX_DAB_CELLS=200_000L
@@ -160,14 +172,14 @@ internal class PaintedArea {
         fun key(x:Int,y:Int)=(y shl 16) or (x and 0xffff)
         private fun pack(x:Int,y:Int)=(x.toLong() shl 32) or (y.toLong() and 0xffffffffL)
         fun metersToMercator(meters:Double,latitude:Double)=meters/(40_075_016.686*cos(Math.toRadians(latitude)))
-        /** Paint colour index for a stored imagery zoom, or -1 (below Overview). */
-        fun detailForZoom(z:Int)=when{z>=17->3;z>=15->2;z>=14->1;z>=13->0;else->-1}
+        /** Index in [DETAILS] for a stored imagery zoom, or -1 (below Overview). */
+        fun detailForZoom(z:Int)=DETAILS.indexOfLast{it<=z}
         /** Compact text form: per detail, the count and sorted key deltas as
          * varints; gzip; Base64 (no wraps). */
         fun encode(cells:Map<Int,Int>):String{
             val raw=ByteArrayOutputStream()
             fun varint(value:Long){var v=value;while(v>=0x80){raw.write(((v and 0x7f) or 0x80).toInt());v=v ushr 7};raw.write(v.toInt())}
-            raw.write(1)
+            raw.write(2)
             for(d in DETAILS.indices){
                 val keys=cells.filterValues{it==d}.keys.map{it.toLong() and 0xffffffffL}.sorted()
                 varint(keys.size.toLong());var last=0L;for(k in keys){varint(k-last);last=k}
@@ -179,9 +191,9 @@ internal class PaintedArea {
             val bytes=GZIPInputStream(java.util.Base64.getDecoder().decode(text).inputStream()).use{it.readBytes()}
             var at=0
             fun varint():Long{var shift=0;var v=0L;while(true){val b=bytes[at++].toInt() and 255;v=v or((b and 0x7f).toLong() shl shift);if(b<0x80)return v;shift+=7;require(shift<64)}}
-            require(bytes[at++].toInt()==1)
+            val version=bytes[at++].toInt();require(version==1||version==2)
             val out=HashMap<Int,Int>()
-            for(d in DETAILS.indices){val n=varint();require(n in 0..MAX_CELLS.toLong());var k=0L;repeat(n.toInt()){k+=varint();out[k.toInt()]=d}}
+            for(d in if(version==1)VERSION_1 else DETAILS.indices.toList().toIntArray()){val n=varint();require(n in 0..MAX_CELLS.toLong());var k=0L;repeat(n.toInt()){k+=varint();out[k.toInt()]=d}}
             out
         }.getOrNull()
     }

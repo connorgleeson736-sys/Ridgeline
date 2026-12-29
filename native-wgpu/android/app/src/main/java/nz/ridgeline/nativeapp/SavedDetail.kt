@@ -48,7 +48,7 @@ internal class SavedDetail(private val areas:List<Area>) {
             if(MapSettings.Base.LINZ.name in bases)zooms[Kind.AERIAL]=m.zoom
             // NZ Topo: the map itself, or with a photo map (older regions: with the overlays).
             if(MapSettings.Base.TOPO.name in bases||photo&&(m.topo?:m.overlays))zooms[Kind.TOPO]=min(m.zoom,TOPO_MAX_ZOOM)
-            if(photo)zooms[Kind.ELEVATION]=min(m.zoom,18)+1
+            if(photo)zooms[Kind.ELEVATION]=min(m.zoom,PaintedArea.ELEVATION_ZOOM)+1
             if(zooms.isEmpty())return@mapNotNull null
             val cells=m.cells?.let{PaintedArea.decode(it)}
             if(cells!=null)Area(null,cells,zooms)

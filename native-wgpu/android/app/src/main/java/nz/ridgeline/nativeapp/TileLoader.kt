@@ -367,7 +367,11 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         /** Share of the Java heap limit in use at which the RAM caches are dropped. */
         const val HEAP_HIGH=.8
         /** Image tiles in one painted download (about 1 GB of aerial imagery). */
-        const val MAX_PAINTED_TILES=30_000
+        const val MAX_PAINTED_TILES=60_000
+        /** The finest tiles a painted area of [bases] takes: NZ Topo alone has no zoom 18. */
+        internal fun finestOf(bases:List<MapSettings.Base>)=if(bases.all{it==MapSettings.Base.TOPO})TOPO_MAX_ZOOM else PaintedArea.MAX_DETAIL_ZOOM
+        /** Typical file sizes in KB, from LINZ tiles over five tramping areas (zooms 15 to 18). */
+        private const val AERIAL_KB=18.0;private const val ELEVATION_KB=66.0
         /** DOC walks saved with one download (their details, lines, pages and alerts). */
         const val MAX_REGION_WALKS=200
         /** DOC walks whose files are asked for together. */
@@ -394,7 +398,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         /** A walker's extras ask for "$STEP3/12" to report their progress (nothing is fetched). */
         const val STEP="razorback-step:"
         /** Image tiles in one region (was 2,000). */
-        const val MAX_REGION_TILES=30_000
+        const val MAX_REGION_TILES=60_000
         /** Network requests a minute while a region downloads: under LINZ's
          * standard-key limit (1,000 a minute), shared with the visible map. */
         private const val KEEP_BATCH=48
@@ -1006,7 +1010,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
             fun x(v:Double)=floor((v+180)/360*n).toInt().coerceIn(0,n-1)
             fun y(v:Double)=floor((1-asinh(tan(Math.toRadians(v)))/PI)/2*n).toInt().coerceIn(0,n-1)
             val x0=x(bounds.west);val x1=x(bounds.east);val y0=y(bounds.north);val y1=y(bounds.south)
-            require(result.size.toLong()+(x1-x0+1).toLong()*(y1-y0+1)<=MAX_REGION_TILES){"Too large: choose a smaller area or lower detail (30,000 image tiles per region)."}
+            require(result.size.toLong()+(x1-x0+1).toLong()*(y1-y0+1)<=MAX_REGION_TILES){"Too large: choose a smaller area or lower detail (60,000 image tiles per region)."}
             for(yy in y0..y1)for(xx in x0..x1)result.add(Id(z,xx,yy))
         };return result
     }
@@ -1025,8 +1029,8 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         val vectors=if(labels)tiles.count{it.z in 7..15}else 0
         val topoTiles=if(topo)tiles.count{it.z<=TOPO_MAX_ZOOM}else 0
         val dem=demCount(tiles)
-        val kb=imagery.sumOf{if(it==MapSettings.Base.SATELLITE)28.0 else 34.0}
-        return RegionEstimate(tiles.size*imagery.size,tiles.size*imagery.size+vectors+topoTiles+dem,(tiles.size*kb+vectors*18.0+topoTiles*22.0+dem*40.0)/1024*sizeFactor)
+        val kb=imagery.sumOf{if(it==MapSettings.Base.SATELLITE)28.0 else AERIAL_KB}
+        return RegionEstimate(tiles.size*imagery.size,tiles.size*imagery.size+vectors+topoTiles+dem,(tiles.size*kb+vectors*18.0+topoTiles*22.0+dem*ELEVATION_KB)/1024*sizeFactor)
     }
     /** Estimate for an explicit tile list, of one map (Te Araroa legs). */
     internal fun estimateTiles(tiles:List<GpuUploadQueue.Id>,base:MapSettings.Base,includeTopo:Boolean)=estimateIds(tiles.map{Id(it.z,it.x,it.y)},base,includeTopo)
@@ -1040,11 +1044,11 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         val vectors=if(base!=MapSettings.Base.TOPO&&includeTopo)tiles.count{it.z in 7..15}else 0
         val topo=if(base!=MapSettings.Base.TOPO&&includeTopo)tiles.filter{it.z<=TOPO_MAX_ZOOM}.size else 0
         val dem=if(base!=MapSettings.Base.TOPO)demCount(tiles)else 0
-        val imageKb=when(base){MapSettings.Base.LINZ->34.0;MapSettings.Base.SATELLITE->28.0;MapSettings.Base.TOPO->22.0}
-        return RegionEstimate(tiles.size,tiles.size+vectors+topo+dem,(tiles.size*imageKb+vectors*18.0+topo*22.0+dem*40.0)/1024)
+        val imageKb=when(base){MapSettings.Base.LINZ->AERIAL_KB;MapSettings.Base.SATELLITE->28.0;MapSettings.Base.TOPO->22.0}
+        return RegionEstimate(tiles.size,tiles.size+vectors+topo+dem,(tiles.size*imageKb+vectors*18.0+topo*22.0+dem*ELEVATION_KB)/1024)
     }
     private fun demCount(tiles:List<Id>):Int{val seen=HashSet<Long>()
-        for(t in tiles){val dz=min(t.z,18);val f=1 shl(t.z-dz);val n=1 shl dz
+        for(t in tiles){val dz=min(t.z,PaintedArea.ELEVATION_ZOOM);val f=1 shl(t.z-dz);val n=1 shl dz
             for(dy in -1..1)for(dx in -1..1){val x=Math.floorMod(t.x/f+dx,n);val y=(t.y/f+dy).coerceIn(0,n-1);seen+=(dz.toLong() shl 58) or (x.toLong() shl 29) or y.toLong()}}
         return seen.size}
     /** Real downloads against the typical sizes: the user's finished regions (one map each)
@@ -1055,7 +1059,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
         for(r in rows.filter{it.status=="Ready"&&it.bytes>0}.take(12)){
             val m=r.metadata?:continue;if(m.also.isNotEmpty()||(m.cells?.length?:0)>400_000)continue
             val base=runCatching{MapSettings.Base.valueOf(m.basemap)}.getOrDefault(MapSettings.Base.LINZ)
-            val tiles=m.cells?.let{PaintedArea.decode(it)}?.let{c->PaintedArea.tilesOf(c).map{Id(it.z,it.x,it.y)}}
+            val tiles=m.cells?.let{PaintedArea.decode(it)}?.let{c->PaintedArea.tilesOf(c,finestOf(listOf(base))).map{Id(it.z,it.x,it.y)}}
                 ?:regionTiles(m.bounds,if(base==MapSettings.Base.TOPO)minOf(m.zoom,TOPO_MAX_ZOOM)else m.zoom)
             if(tiles.isEmpty()||tiles.size>MAX_PAINTED_TILES)continue
             estimated+=rawEstimate(tiles,base,m.topo?:m.overlays).mib;actual+=r.bytes/1048576.0
@@ -1105,7 +1109,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                                 progress:(String)->Unit,done:()->Unit){
         val display=mapSettings.state.copy(base=base);val detail=if(display.base==MapSettings.Base.TOPO)minOf(maxZoom,TOPO_MAX_ZOOM)else maxZoom
         // A painted area downloads exactly its painted cells, each to its own detail.
-        val tiles=if(painted!=null)PaintedArea.tilesOf(painted).map{Id(it.z,it.x,it.y)}.also{require(it.size<=MAX_PAINTED_TILES){"Too large: paint a smaller area or lower the detail."}}else regionTiles(bounds,detail)
+        val tiles=if(painted!=null)PaintedArea.tilesOf(painted,finestOf(listOf(display.base)+also)).map{Id(it.z,it.x,it.y)}.also{require(it.size<=MAX_PAINTED_TILES){"Too large: paint a smaller area or lower the detail."}}else regionTiles(bounds,detail)
         val encoded=painted?.let{PaintedArea.encode(it)};downloadCancel.set(false);downloadRegionId=resume
         val overlays=display.base!=MapSettings.Base.TOPO&&(labels?:includeTopo)
         val topoRaster=display.base!=MapSettings.Base.TOPO&&includeTopo
@@ -1138,7 +1142,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                 val urls=ArrayList(downloadImagery.inputs(id.z,id.x,id.y));for(more in extras)urls+=more.inputs(id.z,id.x,id.y)
                 if(overlays&&id.z in 7..15)urls+=vectorUrl(id.z,id.x,id.y)
                 if(topoRaster&&id.z<=TOPO_MAX_ZOOM)urls+=topoUrl(id)
-                val dz=min(id.z,18);val f=1 shl(id.z-dz);val n=1 shl dz
+                val dz=min(id.z,PaintedArea.ELEVATION_ZOOM);val f=1 shl(id.z-dz);val n=1 shl dz
                 if(display.base!=MapSettings.Base.TOPO)for(dy in -1..1)for(dx in -1..1){val dem=Id(dz,Math.floorMod(id.x/f+dx,n),(id.y/f+dy).coerceIn(0,n-1));if(dem !in demDone&&demAsked.add(dem))urls+=linz("elevation",dem,"png")}
                 return urls.distinct().map{ResourceKey(it,false)}
             }
@@ -1233,7 +1237,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                     val urls=ArrayList(downloadImagery.inputs(id.z,id.x,id.y));for(more in extras)urls+=more.inputs(id.z,id.x,id.y)
                     if(overlays&&id.z in 7..15)urls+=vectorUrl(id.z,id.x,id.y)
                     if(topoRaster&&id.z<=TOPO_MAX_ZOOM)urls+=topoUrl(id)
-                    val dz=min(id.z,18);val f=1 shl(id.z-dz);val n=1 shl dz
+                    val dz=min(id.z,PaintedArea.ELEVATION_ZOOM);val f=1 shl(id.z-dz);val n=1 shl dz
                     if(display.base!=MapSettings.Base.TOPO)for(dy in -1..1)for(dx in -1..1)urls+=linz("elevation",Id(dz,Math.floorMod(id.x/f+dx,n),(id.y/f+dy).coerceIn(0,n-1)),"png")
                     return urls.distinct()
                 }
@@ -1249,7 +1253,7 @@ class TileLoader(private val context: Context, private val view: TerrainView) {
                     for(more in extras)more.save(id.z,id.x,id.y)
                     if(overlays&&id.z in 7..15)try{fetch(vectorUrl(id.z,id.x,id.y))}catch(e:TileHttpException){if(e.code!=404)throw e}
                     if(topoRaster&&id.z<=TOPO_MAX_ZOOM)try{fetch(topoUrl(id))}catch(e:TileHttpException){if(e.code!=404)throw e}
-                    val dz=min(id.z,18);val f=1 shl(id.z-dz);val n=1 shl dz
+                    val dz=min(id.z,PaintedArea.ELEVATION_ZOOM);val f=1 shl(id.z-dz);val n=1 shl dz
                     if(display.base!=MapSettings.Base.TOPO)for(dy in -1..1)for(dx in -1..1)dem(Id(dz,Math.floorMod(id.x/f+dx,n),(id.y/f+dy).coerceIn(0,n-1)))
                 }
                 while(index<tiles.size){val id=tiles[index]

@@ -175,7 +175,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun discardDraft(){
         root.removeCallbacks(draftRun)
         if(!area.isEmpty())area.replace(emptyMap())
-        forgetLines();draftId=null;unchanged=null;brush=prefs.getInt("brush",2).coerceIn(0,3)
+        forgetLines();draftId=null;unchanged=null;brush=savedBrush()
         runCatching{draftWriter.execute{prefs.edit().remove("cells").apply()}}
     }
 
@@ -310,7 +310,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     internal var teAraroaParts:(List<TrackSheet.TaPart>,MapSettings.Base,(Boolean,String)->Unit)->Boolean={_,_,_->false}
     /** Unfinished saved regions (partial), for the warning in the sidebar. */
     var onUnfinished:(Int)->Unit={}
-    private var taDetail=1;private val taOpenIslands=hashSetOf("NI");private val taOpenRegions=HashSet<String>();private var taFocus:TeAraroaOffline.Leg?=null;private val taChosen=LinkedHashSet<String>();private var taBarOpen=false
+    private var taDetail=PaintedArea.STANDARD;private val taOpenIslands=hashSetOf("NI");private val taOpenRegions=HashSet<String>();private var taFocus:TeAraroaOffline.Leg?=null;private val taChosen=LinkedHashSet<String>();private var taBarOpen=false
     private var taEstimate=0L
     private val taWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
     /** Opens the Te Araroa page; with [sectionSlug], on the leg holding that section. [back]:
@@ -328,7 +328,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         if(!loader.mapSettings.state.teAraroa)loader.mapSettings.change{it.copy(teAraroa=true)}
         val legs=TeAraroaOffline.legs(d)
         sectionSlug?.let{slug->d.bySlug[slug]}?.let{s->legs.firstOrNull{l->minOf(l.end,s.to)-maxOf(l.start,s.from)>.3}}?.let{l->taChosen.clear();taChosen+=l.key;taOpenIslands+=l.island;taFocus=l}
-        if(taDetail !in 1..3)taDetail=2
+        if(taDetail !in TeAraroaOffline.CHOICES)taDetail=PaintedArea.STANDARD
         val content=NativeUi.column(activity)
         val list=NativeUi.column(activity)
         val estimate=NativeUi.text(activity,"",12.5f).apply{maxLines=3}
@@ -360,7 +360,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             runCatching{taWorker.execute{
                 val parts=TeAraroaOffline.legParts(d,pick,detail,TileLoader.MAX_PAINTED_TILES)
                 var mib=0.0;var known=true
-                for(part in parts){val e=runCatching{loader.estimateTiles(PaintedArea.tilesOf(TeAraroaOffline.legCells(d,part,detail)),taBase(),true)}.getOrNull();if(e==null)known=false else mib+=e.mib}
+                for(part in parts){val e=runCatching{loader.estimateTiles(PaintedArea.tilesOf(TeAraroaOffline.legCells(d,part,detail),TileLoader.finestOf(listOf(taBase()))),taBase(),true)}.getOrNull();if(e==null)known=false else mib+=e.mib}
                 root.post{if(generation==taEstimate&&open())twoLines(estimate,if(known)String.format(java.util.Locale.ROOT,"About %,.0f MB",mib)else "Size not known yet",sub+(if(parts.size>1)" · ${parts.size} parts" else ""))}
             }}
         }
@@ -373,7 +373,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // Each island's regions in trail order, each with its legs.
         val groups=islands.map{(isl,_)->val byRegion=LinkedHashMap<String,MutableList<TeAraroaOffline.Leg>>();for(l in legs.filter{it.island==isl})byRegion.getOrPut(regionOf(l)){ArrayList()}+=l;isl to byRegion.toList()}
         taFocus?.let{f->taOpenRegions+="${f.island}:${regionOf(f)}";taFocus=null}
-        fun savedNote(detail:Int):CharSequence=android.text.SpannableStringBuilder().apply{val k=detail.coerceIn(0,3)
+        fun savedNote(detail:Int):CharSequence=android.text.SpannableStringBuilder().apply{val k=detail.coerceIn(PaintedArea.DETAILS.indices)
             append("● ");setSpan(android.text.style.ForegroundColorSpan(PaintedArea.COLORS[k]),0,1,0);append("Saved · ${PaintedArea.NAMES[k]}")}
         fun tick(state:Int)=TextView(activity).apply{textSize=14f;gravity=Gravity.CENTER;setTextColor(android.graphics.Color.WHITE);setTypeface(null,android.graphics.Typeface.BOLD)
             text=when(state){2->"✓";1->"–";else->""};importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -458,9 +458,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             root.post{returning=view!=null;startRegion(fromTab=2);returning=false;if(view!=null)root.post{terrain.glideTo(view)}}}}
         content.addView(NativeUi.text(activity,"Detail for new downloads",14.5f).apply{setTypeface(null,android.graphics.Typeface.BOLD);setTextColor(NativeUi.muted);setPadding(dp(2),dp(8),0,dp(6))})
         val cards=LinearLayout(activity).apply{isBaselineAligned=false}
-        val detailCards=(1..3).map{k->detailCard(k)}
-        fun styleDetails(){for((i,c)in detailCards.withIndex())styleCard(c,i+1==taDetail)}
-        for((i,c)in detailCards.withIndex()){c.setOnClickListener{taDetail=i+1;styleDetails();fillList();refreshEstimate();showOnMap(chosen(),false)};cards.addView(c,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(6)})}
+        val detailCards=TeAraroaOffline.CHOICES.map{k->detailCard(k)}
+        fun styleDetails(){for((i,c)in detailCards.withIndex())styleCard(c,TeAraroaOffline.CHOICES[i]==taDetail)}
+        for((i,c)in detailCards.withIndex()){c.setOnClickListener{taDetail=TeAraroaOffline.CHOICES[i];styleDetails();fillList();refreshEstimate();showOnMap(chosen(),false)};cards.addView(c,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(6)})}
         styleDetails();content.addView(cards)
         content.addView(View(activity),LinearLayout.LayoutParams(-1,dp(4)))
         val legsScroll=ScrollView(activity).apply{addView(list)}
@@ -546,7 +546,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         content.addView(NativeUi.text(activity,(listOf(maps.joinToString(" + "))+listOfNotNull(meta.saved?.let{"saved ${NativeUi.ago(it)}"})).joinToString(" · "),12.5f).apply{setTextColor(NativeUi.muted)})
         Weather.regionLine(region.id)?.let{content.addView(NativeUi.text(activity,it,12.5f).apply{setTextColor(NativeUi.muted)})}
         // Size, area, best detail and status between rules, as the route and track bars' stats.
-        val counts=cells?.values?.groupingBy{it}?.eachCount()?:mapOf(whole to 1)
+        val counts=cells?.values?.groupingBy{PaintedArea.choice(it)}?.eachCount()?:mapOf(PaintedArea.choice(whole) to 1)
         val km2=if(cells!=null){val side=40075.017*cos(Math.toRadians((b.south+b.north)/2))/PaintedArea.GRID;cells.size*side*side}else extentKm(b).let{it.first*it.second}
         val stats=LinearLayout(activity).apply{setPadding(0,dp(8),0,dp(8))}
         for((k,v) in listOf("Size" to String.format(java.util.Locale.ROOT,"%.0f MB",region.bytes/1048576.0),"Area" to "${km(km2)} km²","Best detail" to PaintedArea.NAMES[counts.keys.max()],"Status" to if(unfinished(region)||activeRegion()==region.id)"" else region.status.substringBefore(" ·").ifBlank{"Saved"})){
@@ -620,7 +620,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         // A rectangle opens on the Region tab (Paint and Te Araroa a tab away), as it was made.
         if(meta.cells==null)editing?.let{e->
             e.rect=meta.bounds;e.zoomBefore=zoomChoice;e.labelsBefore=regionOverlays
-            zoomChoice=zooms.indexOfFirst{it>=meta.zoom}.let{if(it<0)zooms.lastIndex else it};regionOverlays=meta.overlays
+            zoomChoice=zooms.indexOf(PaintedArea.DETAILS[PaintedArea.choice(PaintedArea.detailForZoom(meta.zoom).coerceAtLeast(0))]);regionOverlays=meta.overlays
             topoTab=true}
         // Painted along a track or route: the line stays one a lower brush leaves alone.
         meta.line?.let{PaintedArea.decode(it)}?.keys?.filter{it in cells}?.takeIf{it.isNotEmpty()}?.let{line->
@@ -628,7 +628,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         startRegion();scheduleEstimate()
         terrain.focus(listOf(Coordinate(meta.bounds.west,meta.bounds.south),Coordinate(meta.bounds.east,meta.bounds.north)),17.0,animate=true,glide=true)
     }
-    /** A rectangular region as painted cells, at the paint detail that keeps its zoom (zoom 16 becomes Maximum). */
+    /** A rectangular region as painted cells, at the paint detail that keeps its zoom. */
     private fun rectangleCells(meta:OfflineStore.Metadata):Map<Int,Int>{
         val b=meta.bounds;val grid=PaintedArea.GRID.toDouble()
         val detail=PaintedArea.DETAILS.indexOfFirst{it>=meta.zoom}.let{if(it<0)PaintedArea.DETAILS.lastIndex else it}
@@ -1196,7 +1196,9 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private val area=PaintedArea().also{prefs.edit().remove("cells").apply()
         // A brush over a track's line only raises its detail: a lower (or the same) detail leaves the line as it is.
         it.keep={key,detail->key in lineCells&&detail<=it.detailAt(key)}}
-    private var brush=prefs.getInt("brush",2).coerceIn(0,3)
+    /** The brush's detail (an index in PaintedArea.DETAILS), kept as its place among the four offered. */
+    private fun savedBrush()=PaintedArea.CHOICES[prefs.getInt("brush",2).coerceIn(0,3)]
+    private var brush=savedBrush()
     private var erasing=false
     /** Cells painted along tracks and routes, which a lower brush leaves as they are; a
      * brush stroke that raises one makes it the brush's. */
@@ -1227,8 +1229,8 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         val routesTab=NativeUi.column(activity).apply{visibility=View.GONE};routesPane=routesTab
         // A card per detail colour (the brush).
         val cards=LinearLayout(activity).apply{isBaselineAligned=false}
-        swatches=PaintedArea.NAMES.indices.map{i->detailCard(i).also{v->v.setOnClickListener{
-            brush=i;erasing=false;prefs.edit().putInt("brush",i).apply();showBrush()}}}
+        swatches=PaintedArea.CHOICES.indices.map{i->detailCard(PaintedArea.CHOICES[i]).also{v->v.setOnClickListener{
+            brush=PaintedArea.CHOICES[i];erasing=false;prefs.edit().putInt("brush",i).apply();showBrush()}}}
         for((i,v)in swatches.withIndex())cards.addView(v,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(6)})
         controls.addView(cards,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14)})
         // Tools: Undo, the eraser (on or off), and painting along a route.
@@ -1271,7 +1273,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     }
     private var paintDownload:Button?=null
     private fun showBrush(){
-        for((i,v)in swatches.withIndex())styleCard(v,!erasing&&i==brush,brush=true)
+        for((i,v)in swatches.withIndex())styleCard(v,!erasing&&PaintedArea.CHOICES[i]==PaintedArea.choice(brush),brush=true)
         eraseChip?.apply{setTextColor(if(erasing)NativeUi.onInk else NativeUi.ink);background=NativeUi.pressable(activity,NativeUi.background(activity,if(erasing)NativeUi.ink else NativeUi.surface,7,true))}
         cursor?.color=if(erasing)android.graphics.Color.WHITE else PaintedArea.COLORS[brush]
     }
@@ -1340,7 +1342,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     private fun scheduleEstimate(){
         val revision=area.revision;val cells=area.snapshot();val maps=paintMaps();val labels=paintLabels
         runCatching{estimator.execute{
-            val tiles=PaintedArea.tilesOf(cells)
+            val tiles=PaintedArea.tilesOf(cells,TileLoader.finestOf(maps))
             val e=if(tiles.size<=TileLoader.MAX_PAINTED_TILES)loader.estimateTiles(tiles,maps,labels)else null
             root.post{if(area.revision==revision){estimate=e;estimateTiles=tiles.size;estimateRevision=revision;updatePaintInfo()}}
         }}
@@ -1392,7 +1394,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
         topoTab=false;startRegion()
         if(!area.isEmpty()){area.clear();forgetLines()}
         // A track's download starts at Standard, whatever the brush was last (kept for next time).
-        brush=1;addLine(line,false)
+        brush=PaintedArea.STANDARD;addLine(line,false)
         paintName?.setText(title);regionName=title
         terrain.focus(line,15.0,animate=true)
     }
@@ -1469,12 +1471,13 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
     // and Save as PDF. ----
     private var topoInfo:TextView?=null
     private var refreshTopoInfo:()->Unit={}
-    private val zooms=listOf(13,14,15,16,17)
-    private val zoomNames=listOf("Overview","Standard","Detailed","Very detailed","Maximum")
+    private val zooms=PaintedArea.CHOICES.map{PaintedArea.DETAILS[it]}
+    private val zoomNames=PaintedArea.CHOICES.map{PaintedArea.NAMES[it]}
     // Esri's satellite map is no longer offered (Esri fills LINZ's gaps within LINZ aerial).
     private val regionBases=listOf(MapSettings.Base.LINZ,MapSettings.Base.TOPO)
     private fun regionMapName(base:MapSettings.Base)=when(base){MapSettings.Base.LINZ->"LINZ aerial";MapSettings.Base.SATELLITE->"Satellite";MapSettings.Base.TOPO->"NZ Topo"}
-    private var zoomChoice=prefs.getInt("regionZoom",2).coerceIn(0,4);private var regionOverlays=prefs.getBoolean("regionOverlays",true)
+    /** "regionZoom" was a place among five details (1.0.4 and earlier, "Very detailed" fourth). */
+    private var zoomChoice=prefs.getInt("regionDetail",prefs.getInt("regionZoom",2).let{if(it>2)it-1 else it}).coerceIn(0,3);private var regionOverlays=prefs.getBoolean("regionOverlays",true)
     /** The maps a region download saves (in the order aerial, satellite, Topo); the map's own layer at first. */
     private fun regionMaps():List<MapSettings.Base>{
         editing?.takeIf{it.rect!=null}?.let{return it.maps}
@@ -1544,7 +1547,7 @@ class OfflineUi(private val activity:Activity,private val root:FrameLayout,priva
             pick("Page",pageItems,pageItems.indexOf(now)){i->val item=pageItems[i]
                 if(item==CUSTOM)pageSize=CUSTOM else{pageSize=item.substringBefore(' ');landscape=item.endsWith("landscape")}
                 applyPage()}}
-        detailValue=setting("Detail"){if(!regionMaps().all{it==MapSettings.Base.TOPO})pick("Detail",zoomNames,zoomChoice){zoomChoice=it;if(editing?.rect==null)prefs.edit().putInt("regionZoom",it).apply();topoOnly();refreshTopoInfo()}}
+        detailValue=setting("Detail"){if(!regionMaps().all{it==MapSettings.Base.TOPO})pick("Detail",zoomNames,zoomChoice){zoomChoice=it;if(editing?.rect==null)prefs.edit().putInt("regionDetail",it).apply();topoOnly();refreshTopoInfo()}}
         detailRow=detailValue.parent as View
         includeRow=switch("Labels, tracks & huts",regionOverlays,"Names, tracks and huts over the aerial"){c->regionOverlays=c;if(editing?.rect==null)prefs.edit().putBoolean("regionOverlays",c).apply();refreshTopoInfo()}
         switch("Magnetic grid on PDF",prefs.getBoolean("magneticGrid",false)){c->prefs.edit().putBoolean("magneticGrid",c).apply()}

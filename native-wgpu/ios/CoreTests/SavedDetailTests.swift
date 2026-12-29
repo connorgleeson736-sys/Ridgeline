@@ -28,6 +28,14 @@ final class SavedDetailTests: XCTestCase {
         let (ox, oy) = tile(172.5, -43.5, 19)
         XCTAssertNil(d.standIn(19, ox, oy, .aerial))
     }
+    func testTheNewMaximumKeepsPhotosTo18AndTheTerrainTheyAreDrawnOn() {
+        let d = detail(18, ["LINZ"], topo: true)
+        let (x, y) = tile(171.56, -42.94, 19)
+        XCTAssertEqual(d.standIn(19, x, y, .aerial), TileId(18, x >> 1, y >> 1))
+        XCTAssertEqual(PaintedArea.ELEVATION_ZOOM, DemSampling.terrainSourceZoom(18))
+        XCTAssertNil(d.standIn(18, x >> 1, y >> 1, .elevation))
+        XCTAssertEqual(d.finest(19, x, y, .topo), 17)
+    }
     func testKindsFollowWhatTheDownloadKept() {
         let topo = detail(15, ["TOPO"], overlays: false)
         let (x, y) = tile(171.56, -42.94, 17)
@@ -40,7 +48,7 @@ final class SavedDetailTests: XCTestCase {
     }
     func testPaintedCellsKeepTheirOwnDetail() {
         let (cx, cy) = tile(171.56, -42.94, PaintedArea.CELL_ZOOM)
-        let cells = [PaintedArea.key(cx, cy): 3, PaintedArea.key(cx + 1, cy): 1]
+        let cells = [PaintedArea.key(cx, cy): 4, PaintedArea.key(cx + 1, cy): 1]
         let d = detail(17, ["LINZ"], cells: PaintedArea.encode(cells))
         XCTAssertEqual(d.finest(19, cx * 8, cy * 8, .aerial), 17)
         XCTAssertEqual(d.finest(19, (cx + 1) * 8, cy * 8, .aerial), 14)

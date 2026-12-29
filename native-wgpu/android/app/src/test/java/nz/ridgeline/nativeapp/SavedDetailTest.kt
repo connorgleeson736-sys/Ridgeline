@@ -23,6 +23,15 @@ class SavedDetailTest {
         val (ox,oy)=tile(172.5,-43.5,19)
         assertNull(d.standIn(19,ox,oy,SavedDetail.Kind.AERIAL))
     }
+    @Test fun theNewMaximumKeepsPhotosTo18AndTheTerrainTheyAreDrawnOn(){
+        val d=SavedDetail.of(listOf(OfflineStore.Metadata(box,18,"LINZ",overlays=true,topo=true)))
+        val (x,y,z)=tile(171.56,-42.94,19)
+        assertEquals(Triple(18,x shr 1,y shr 1),d.standIn(z,x,y,SavedDetail.Kind.AERIAL))
+        // Terrain under a zoom-18 photo reads elevation at 17, the finest kept.
+        assertEquals(PaintedArea.ELEVATION_ZOOM,DemSampling.terrainSourceZoom(18))
+        assertNull(d.standIn(18,x shr 1,y shr 1,SavedDetail.Kind.ELEVATION))
+        assertEquals(17,d.finest(z,x,y,SavedDetail.Kind.TOPO))
+    }
     @Test fun kindsFollowWhatTheDownloadKept(){
         // An NZ Topo region keeps no photos and no elevation (NZ Topo is always flat).
         val topo=SavedDetail.of(listOf(OfflineStore.Metadata(box,15,"TOPO",overlays=false)))
@@ -40,7 +49,7 @@ class SavedDetailTest {
     }
     @Test fun paintedCellsKeepTheirOwnDetail(){
         val (cx,cy)=tile(171.56,-42.94,PaintedArea.CELL_ZOOM)
-        val cells=mapOf(PaintedArea.key(cx,cy) to 3,PaintedArea.key(cx+1,cy) to 1)
+        val cells=mapOf(PaintedArea.key(cx,cy) to 4,PaintedArea.key(cx+1,cy) to 1)
         val d=SavedDetail.of(listOf(OfflineStore.Metadata(box,17,"LINZ",cells=PaintedArea.encode(cells))))
         assertEquals(17,d.finest(19,cx*8,cy*8,SavedDetail.Kind.AERIAL))
         assertEquals(14,d.finest(19,(cx+1)*8,cy*8,SavedDetail.Kind.AERIAL))

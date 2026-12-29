@@ -5,7 +5,7 @@ import Foundation
 /// what is stored on this device (CacheCoverage).
 extension TileLoader {
     /// Image tiles in one painted download (about 1 GB of aerial imagery).
-    static let MAX_PAINTED_TILES = 30_000
+    static let MAX_PAINTED_TILES = 60_000
     /// DOC walks saved with one download (their details, lines, pages and alerts).
     static let MAX_REGION_WALKS = 200
     /// DOC walks whose files are fetched together.
@@ -32,7 +32,11 @@ extension TileLoader {
         return false
     }
     /// Image tiles in one region.
-    static let MAX_REGION_TILES = 30_000
+    static let MAX_REGION_TILES = 60_000
+    /// The finest tiles a painted area of [bases] takes: NZ Topo alone has no zoom 18.
+    static func finestOf(_ bases: [MapSettings.Base]) -> Int { bases.contains { $0 != .TOPO } ? PaintedArea.MAX_DETAIL_ZOOM : TOPO_MAX_ZOOM }
+    /// Typical file sizes in KB, from LINZ tiles over five tramping areas (zooms 15 to 18).
+    private static let AERIAL_KB = 18.0, ELEVATION_KB = 66.0
     static let KEEP_BATCH = 48
     /// A walker's extras ask for "\(STEP)3/12" to report their progress (nothing is fetched).
     static let STEP = "razorback-step:"
@@ -92,7 +96,7 @@ extension TileLoader {
             func y(_ v: Double) -> Int { Int(floor((1 - asinh(tan(v * .pi / 180)) / .pi) / 2 * Double(n))).coerceIn(0, n - 1) }
             let x0 = x(b.west), x1 = x(b.east), y0 = y(b.north), y1 = y(b.south)
             if result.count + (x1 - x0 + 1) * (y1 - y0 + 1) > TileLoader.MAX_REGION_TILES {
-                throw DownloadError(description: "Too large: choose a smaller area or lower detail (30,000 image tiles per region).")
+                throw DownloadError(description: "Too large: choose a smaller area or lower detail (60,000 image tiles per region).")
             }
             for yy in y0...y1 { for xx in x0...x1 { result.append(TileId(z, xx, yy)) } }
         }
@@ -113,9 +117,9 @@ extension TileLoader {
         let vectors = labels ? tiles.filter { $0.z >= 7 && $0.z <= 15 }.count : 0
         let topo = bases.contains(.TOPO) ? tiles.filter { $0.z <= TOPO_MAX_ZOOM }.count : 0
         let dem = TileLoader.demCount(tiles)
-        let kb = imagery.reduce(0.0) { $0 + ($1 == .SATELLITE ? 28 : 34) }
+        let kb = imagery.reduce(0.0) { $0 + ($1 == .SATELLITE ? 28 : TileLoader.AERIAL_KB) }
         return RegionEstimate(images: tiles.count * imagery.count, files: tiles.count * imagery.count + vectors + topo + dem,
-                              mib: (Double(tiles.count) * kb + Double(vectors) * 18 + Double(topo) * 22 + Double(dem) * 40) / 1024 * TileLoader.sizeFactor)
+                              mib: (Double(tiles.count) * kb + Double(vectors) * 18 + Double(topo) * 22 + Double(dem) * TileLoader.ELEVATION_KB) / 1024 * TileLoader.sizeFactor)
     }
     /// The estimate for an explicit tile list, of one map.
     func estimate(_ tiles: [TileId], _ base: MapSettings.Base, _ includeTopo: Bool) -> RegionEstimate {
@@ -126,7 +130,7 @@ extension TileLoader {
     static func demCount(_ tiles: [TileId]) -> Int {
         var seen = Set<TileId>()
         for t in tiles {
-            let dz = min(t.z, 18), f = 1 << (t.z - dz), n = 1 << dz
+            let dz = min(t.z, PaintedArea.ELEVATION_ZOOM), f = 1 << (t.z - dz), n = 1 << dz
             for dy in -1...1 { for dx in -1...1 { seen.insert(TileId(dz, ((t.x / f + dx) % n + n) % n, min(max(t.y / f + dy, 0), n - 1))) } }
         }
         return seen.count
@@ -140,7 +144,7 @@ extension TileLoader {
             guard let m = r.metadata, m.also.isEmpty, (m.cells?.count ?? 0) <= 400_000 else { continue }
             let base = MapSettings.Base(rawValue: m.basemap) ?? .LINZ
             let tiles: [TileId]
-            if let c = m.cells.flatMap({ PaintedArea.decode($0) }) { tiles = PaintedArea.tilesOf(c) }
+            if let c = m.cells.flatMap({ PaintedArea.decode($0) }) { tiles = PaintedArea.tilesOf(c, TileLoader.finestOf([base])) }
             else { guard let t = try? regionTiles(m.bounds, base == .TOPO ? min(m.zoom, TOPO_MAX_ZOOM) : m.zoom) else { continue }; tiles = t }
             if tiles.isEmpty || tiles.count > TileLoader.MAX_PAINTED_TILES { continue }
             estimated += rawEstimate(tiles, base, m.topo ?? m.overlays).mib; actual += Double(r.bytes) / 1048576
@@ -153,8 +157,8 @@ extension TileLoader {
         let vectors = overlays ? tiles.filter { $0.z >= 7 && $0.z <= 15 }.count : 0
         let topo = overlays ? tiles.filter { $0.z <= TOPO_MAX_ZOOM }.count : 0
         let dem = base != .TOPO ? TileLoader.demCount(tiles) : 0
-        let imageKb = base == .LINZ ? 34.0 : base == .SATELLITE ? 28.0 : 22.0
-        return RegionEstimate(images: tiles.count, files: tiles.count + vectors + topo + dem, mib: (Double(tiles.count) * imageKb + Double(vectors) * 18 + Double(topo) * 22 + Double(dem) * 40) / 1024)
+        let imageKb = base == .LINZ ? TileLoader.AERIAL_KB : base == .SATELLITE ? 28.0 : 22.0
+        return RegionEstimate(images: tiles.count, files: tiles.count + vectors + topo + dem, mib: (Double(tiles.count) * imageKb + Double(vectors) * 18 + Double(topo) * 22 + Double(dem) * TileLoader.ELEVATION_KB) / 1024)
     }
 
     // ---- Saved regions (callbacks on the main thread) ----
@@ -197,7 +201,7 @@ extension TileLoader {
         let detail = base == .TOPO ? min(maxZoom, TOPO_MAX_ZOOM) : maxZoom
         let tiles: [TileId]
         if let p = painted {
-            tiles = PaintedArea.tilesOf(p)
+            tiles = PaintedArea.tilesOf(p, TileLoader.finestOf([base] + also))
             if tiles.count > TileLoader.MAX_PAINTED_TILES { throw DownloadError(description: "Too large: paint a smaller area or lower the detail.") }
         } else { tiles = try regionTiles(bounds, detail) }
         let encoded = painted.map { PaintedArea.encode($0) }
@@ -386,7 +390,7 @@ extension TileLoader {
                     for more in extras { jobs.append { try? more.save(t.z, t.x, t.y) } }
                     if overlays && t.z >= 7 && t.z <= 15 { let u = self.vectorUrl(t.z, t.x, t.y); jobs.append { _ = try? get(u) } }
                     if topoRaster && t.z <= TOPO_MAX_ZOOM { let u = topoUrl(t); jobs.append { _ = try? get(u) } }
-                    let dz = min(t.z, 18), f = 1 << (t.z - dz), n = 1 << dz
+                    let dz = min(t.z, PaintedArea.ELEVATION_ZOOM), f = 1 << (t.z - dz), n = 1 << dz
                     if base != .TOPO { for dy in -1...1 { for dx in -1...1 {
                         let d = TileId(dz, ((t.x / f + dx) % n + n) % n, (t.y / f + dy).coerceIn(0, n - 1))
                         if demDone.contains(d) || !warmedDem.insert(d).inserted { continue }
@@ -411,7 +415,7 @@ extension TileLoader {
                     for more in extras { try more.save(id.z, id.x, id.y) }
                     if overlays && id.z >= 7 && id.z <= 15 { do { _ = try get(self.vectorUrl(id.z, id.x, id.y)) } catch let e as HttpError where e.status == 404 {} }
                     if topoRaster && id.z <= TOPO_MAX_ZOOM { do { _ = try get(topoUrl(id)) } catch let e as HttpError where e.status == 404 {} }
-                    let dz = min(id.z, 18), f = 1 << (id.z - dz), n = 1 << dz
+                    let dz = min(id.z, PaintedArea.ELEVATION_ZOOM), f = 1 << (id.z - dz), n = 1 << dz
                     if base != .TOPO { for dy in -1...1 { for dx in -1...1 {
                         try dem(TileId(dz, ((id.x / f + dx) % n + n) % n, (id.y / f + dy).coerceIn(0, n - 1)))
                     } } }

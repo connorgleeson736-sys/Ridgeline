@@ -3,9 +3,11 @@ package nz.ridgeline.nativeapp
 /** A Te Araroa offline download: the map along chosen sections, as a painted
  * region (PaintedArea cells). A band [DETAIL_HALF_METERS] either side of each
  * section's line (and the bypasses beside them) at the chosen detail, and a wider
- * band [OVERVIEW_HALF_METERS] at overview detail around it, for the towns, roads
+ * band [OVERVIEW_HALF_METERS] at the coarsest detail around it, for the towns, roads
  * and side trips near the trail. Pure Kotlin, unit tested. */
 internal object TeAraroaOffline {
+    /** The details offered along the trail: without Maximum, at which one long leg is over 100,000 tiles. */
+    val CHOICES=PaintedArea.CHOICES.filter{PaintedArea.DETAILS[it]<=17}
     const val DETAIL_HALF_METERS=1_000.0
     const val OVERVIEW_HALF_METERS=4_000.0
     /** The sections chosen and the bypasses (alternatives) alongside them. */

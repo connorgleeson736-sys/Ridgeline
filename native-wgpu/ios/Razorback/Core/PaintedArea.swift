@@ -15,12 +15,23 @@ struct GeoBounds: Equatable {
 final class PaintedArea {
     static let CELL_ZOOM = 16
     static let GRID = 1 << CELL_ZOOM
-    /// Detail zooms for the four paint colours.
-    static let DETAILS = [13, 14, 15, 17]
-    static let NAMES = ["Overview", "Standard", "Detailed", "Maximum"]
+    /// Every detail a cell can have, as its imagery zoom, coarse to fine. Zooms 13 and 15 are
+    /// no longer offered: areas saved with them (1.0.4 and earlier) keep them.
+    static let DETAILS = [13, 14, 15, 16, 17, 18]
+    /// The details offered (indices in [DETAILS]): Overview, Standard, Detailed, Maximum.
+    static let CHOICES = [1, 3, 4, 5]
+    static let STANDARD = 3
+    static let NAMES = ["Overview", "Overview", "Standard", "Standard", "Detailed", "Maximum"]
     /// Red, orange, yellow, green (ARGB): as the stored-detail legend.
-    static let COLORS: [UInt32] = [0xffe0503a, 0xffef8a2b, 0xffe8c22e, 0xff3fae5a]
-    static let MAX_DETAIL_ZOOM = 17
+    static let COLORS: [UInt32] = [0xffe0503a, 0xffe0503a, 0xffef8a2b, 0xffef8a2b, 0xffe8c22e, 0xff3fae5a]
+    /// The offered detail of the same name as [d].
+    static func choice(_ d: Int) -> Int { CHOICES.first { NAMES[$0] == NAMES[d] } ?? STANDARD }
+    static let MAX_DETAIL_ZOOM = 18
+    /// The finest elevation a download keeps. Terrain is drawn from elevation one zoom coarser
+    /// than its imagery (DemSampling.terrainSourceZoom), so 17 is all that zoom-18 imagery uses.
+    static let ELEVATION_ZOOM = 17
+    /// Version 1's details (zooms 13, 14, 15, 17) in [DETAILS].
+    private static let VERSION_1 = [0, 1, 2, 4]
     /// About 100,000 km²: more than the South Island's hill country.
     static let MAX_CELLS = 400_000
     private static let MAX_DAB_CELLS = 200_000
@@ -142,10 +153,10 @@ final class PaintedArea {
 
     /// Image tiles to download: every tile from zoom 0 to each cell's detail zoom that
     /// covers a painted cell, ordered coarse to fine (then by x, then y).
-    static func tilesOf(_ cells: [Int: Int]) -> [TileId] {
+    static func tilesOf(_ cells: [Int: Int], _ finest: Int = MAX_DETAIL_ZOOM) -> [TileId] {
         var byZoom = [Set<Int64>](repeating: [], count: MAX_DETAIL_ZOOM + 1)
         for (k, d) in cells {
-            let x = k & 0xffff, y = k >> 16, dz = DETAILS[d]
+            let x = k & 0xffff, y = k >> 16, dz = min(DETAILS[d], finest)
             for z in 0...min(dz, CELL_ZOOM) { byZoom[z].insert(pack(x >> (CELL_ZOOM - z), y >> (CELL_ZOOM - z))) }
             if dz > CELL_ZOOM { for z in (CELL_ZOOM + 1)...dz {
                 let f = 1 << (z - CELL_ZOOM)
@@ -227,11 +238,11 @@ final class PaintedArea {
     private static func pack(_ x: Int, _ y: Int) -> Int64 { Int64(x) << 32 | (Int64(y) & 0xffffffff) }
     static func metersToMercator(_ meters: Double, _ latitude: Double) -> Double { meters / (40_075_016.686 * cos(latitude * .pi / 180)) }
     /// Paint colour index for a stored imagery zoom, or -1 (below Overview).
-    static func detailForZoom(_ z: Int) -> Int { z >= 17 ? 3 : z >= 15 ? 2 : z >= 14 ? 1 : z >= 13 ? 0 : -1 }
+    static func detailForZoom(_ z: Int) -> Int { DETAILS.lastIndex { $0 <= z } ?? -1 }
     /// Compact text form: per detail, the count and sorted key deltas as varints; gzip;
     /// Base64 (no wraps).
     static func encode(_ cells: [Int: Int]) -> String {
-        var raw: [UInt8] = [1]
+        var raw: [UInt8] = [2]
         func varint(_ value: Int64) { var v = UInt64(bitPattern: value); while v >= 0x80 { raw.append(UInt8(v & 0x7f | 0x80)); v >>= 7 }; raw.append(UInt8(v)) }
         for d in DETAILS.indices {
             let keys = cells.filter { $0.value == d }.keys.map { Int64($0) & 0xffffffff }.sorted()
@@ -255,10 +266,10 @@ final class PaintedArea {
             }
             return nil
         }
-        guard !bytes.isEmpty, bytes[0] == 1 else { return nil }
+        guard !bytes.isEmpty, bytes[0] == 1 || bytes[0] == 2 else { return nil }
         at = 1
         var out: [Int: Int] = [:]
-        for d in DETAILS.indices {
+        for d in bytes[0] == 1 ? VERSION_1 : Array(DETAILS.indices) {
             guard let n = varint(), n >= 0, n <= Int64(MAX_CELLS) else { return nil }
             var k: Int64 = 0
             for _ in 0..<Int(n) { guard let step = varint() else { return nil }; k += step; out[Int(k & 0xffffffff)] = d }
@@ -365,6 +376,8 @@ final class CacheCoverage {
 /// (and the bypasses beside them) at the chosen detail, and a wider band
 /// [OVERVIEW_HALF_METERS] at overview detail around it.
 enum TeAraroaOffline {
+    /// The details offered along the trail: without Maximum, at which one long leg is over 100,000 tiles.
+    static let CHOICES = PaintedArea.CHOICES.filter { PaintedArea.DETAILS[$0] <= 17 }
     static let DETAIL_HALF_METERS = 1_000.0
     static let OVERVIEW_HALF_METERS = 4_000.0
     /// The sections chosen and the bypasses (alternatives) alongside them.

@@ -26,13 +26,16 @@ class PaintedAreaTest {
         a.begin();a.dab(mx,my,cell*.01,2);a.end();assertEquals(1,a.size)
     }
     @Test fun tilesCoverEveryPaintedCellDownToItsDetail(){
-        val a=PaintedArea();a.begin();a.dab(mx,my,cell*.01,3);a.end()  // one cell at Maximum (z17)
+        val a=PaintedArea();a.begin();a.dab(mx,my,cell*.01,5);a.end()  // one cell at Maximum (z18)
         val tiles=a.tiles()
-        // Zooms 0..16 one tile each, then the cell's four z17 children.
-        assertEquals(17+4,tiles.size);assertEquals((0..17).toList(),tiles.map{it.z}.distinct())
+        // Zooms 0..16 one tile each, then the cell's four z17 and sixteen z18 children.
+        assertEquals(17+4+16,tiles.size);assertEquals((0..18).toList(),tiles.map{it.z}.distinct())
         val c=tiles.single{it.z==16}
         assertEquals(setOf(c.x*2 to c.y*2,c.x*2+1 to c.y*2,c.x*2 to c.y*2+1,c.x*2+1 to c.y*2+1),tiles.filter{it.z==17}.map{it.x to it.y}.toSet())
-        val b=PaintedArea();b.begin();b.dab(mx,my,cell*3,0);b.end()  // Overview (z13) only
+        val b=PaintedArea();b.begin();b.dab(mx,my,cell*3,0);b.end()  // z13 only
+        // NZ Topo alone has nothing finer than 17.
+        assertEquals(17+4,PaintedArea.tilesOf(a.snapshot(),TileLoader.finestOf(listOf(MapSettings.Base.TOPO))).size)
+        assertEquals(37,PaintedArea.tilesOf(a.snapshot(),TileLoader.finestOf(listOf(MapSettings.Base.TOPO,MapSettings.Base.LINZ))).size)
         assertTrue(b.tiles().all{it.z<=13});assertTrue(b.tiles().count{it.z==13}<=4)
     }
     @Test fun encodeRoundTripsAndRejectsGarbage(){
@@ -52,7 +55,19 @@ class PaintedAreaTest {
     }
     @Test fun storedZoomsMapToTheSamePaintColours(){
         assertEquals(-1,PaintedArea.detailForZoom(12));assertEquals(0,PaintedArea.detailForZoom(13))
-        assertEquals(1,PaintedArea.detailForZoom(14));assertEquals(2,PaintedArea.detailForZoom(16));assertEquals(3,PaintedArea.detailForZoom(18))
+        for(z in 13..18)assertEquals(z,PaintedArea.DETAILS[PaintedArea.detailForZoom(z)])
+        assertEquals(5,PaintedArea.detailForZoom(19))
+    }
+    @Test fun fourDetailsAreOfferedAndOlderOnesTakeTheirNames(){
+        assertEquals(listOf("Overview" to 14,"Standard" to 16,"Detailed" to 17,"Maximum" to 18),PaintedArea.CHOICES.map{PaintedArea.NAMES[it] to PaintedArea.DETAILS[it]})
+        assertEquals(listOf(1,1,3,3,4,5),PaintedArea.DETAILS.indices.map{PaintedArea.choice(it)})
+        assertEquals("Standard",PaintedArea.NAMES[PaintedArea.STANDARD]);assertTrue(PaintedArea.STANDARD in PaintedArea.CHOICES)
+    }
+    /** Areas saved by 1.0.4 and earlier (version 1: zooms 13, 14, 15, 17) keep exactly the zooms they were saved at. */
+    @Test fun anAreaSavedBeforeKeepsItsZooms(){
+        val old=PaintedArea.decode("H4sIAAAAAAAC/2Nk5GJcw8T4YRELEysjAObPCzsNAAAA")!!
+        assertEquals(mapOf(10 to 13,300 to 14,70000 to 15,5 to 17,6 to 17),old.mapValues{PaintedArea.DETAILS[it.value]})
+        assertEquals(old,PaintedArea.decode(PaintedArea.encode(old)))
     }
     @Test fun aRoutePaintedAgainTakesTheNewColour(){
         val line=listOf(Coordinate(170.10,-43.73),Coordinate(170.13,-43.71))

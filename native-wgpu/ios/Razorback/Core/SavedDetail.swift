@@ -50,7 +50,7 @@ struct SavedDetail {
         // Esri's satellite map left the apps: those regions' photos are not the aerial map's.
         if set.contains("LINZ") { zooms[.aerial] = zoom }
         if set.contains("TOPO") || photo && (topo ?? overlays) { zooms[.topo] = min(zoom, TOPO_MAX_ZOOM) }
-        if photo { zooms[.elevation] = min(zoom, 18) + 1 }
+        if photo { zooms[.elevation] = min(zoom, PaintedArea.ELEVATION_ZOOM) + 1 }
         if zooms.isEmpty { return nil }
         if let c = cells, let decoded = PaintedArea.decode(c) { return Area(box: nil, cells: decoded, zooms: zooms) }
         func my(_ lat: Double) -> Double { (1 - asinh(tan(lat * .pi / 180)) / .pi) / 2 }

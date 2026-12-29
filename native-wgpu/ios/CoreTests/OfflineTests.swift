@@ -32,11 +32,11 @@ final class OfflineTests: XCTestCase {
         a.begin(); a.dab(mx, my, cell * 0.01, 2); a.end(); XCTAssertEqual(1, a.size)
     }
     func testTilesCoverEveryPaintedCellDownToItsDetail() {
-        let a = PaintedArea(); a.begin(); a.dab(mx, my, cell * 0.01, 3); a.end()
+        let a = PaintedArea(); a.begin(); a.dab(mx, my, cell * 0.01, 5); a.end()
         let tiles = a.tiles()
-        XCTAssertEqual(17 + 4, tiles.count)
+        XCTAssertEqual(17 + 4 + 16, tiles.count)
         var zooms: [Int] = []; for t in tiles where !zooms.contains(t.z) { zooms.append(t.z) }
-        XCTAssertEqual(Array(0...17), zooms)
+        XCTAssertEqual(Array(0...18), zooms)
         let c = tiles.first { $0.z == 16 }!
         XCTAssertEqual(Set([[c.x * 2, c.y * 2], [c.x * 2 + 1, c.y * 2], [c.x * 2, c.y * 2 + 1], [c.x * 2 + 1, c.y * 2 + 1]]), Set(tiles.filter { $0.z == 17 }.map { [$0.x, $0.y] }))
         let b = PaintedArea(); b.begin(); b.dab(mx, my, cell * 3, 0); b.end()
@@ -88,7 +88,19 @@ final class OfflineTests: XCTestCase {
     }
     func testStoredZoomsMapToTheSamePaintColours() {
         XCTAssertEqual(-1, PaintedArea.detailForZoom(12)); XCTAssertEqual(0, PaintedArea.detailForZoom(13))
-        XCTAssertEqual(1, PaintedArea.detailForZoom(14)); XCTAssertEqual(2, PaintedArea.detailForZoom(16)); XCTAssertEqual(3, PaintedArea.detailForZoom(18))
+        for z in 13...18 { XCTAssertEqual(z, PaintedArea.DETAILS[PaintedArea.detailForZoom(z)]) }
+        XCTAssertEqual(5, PaintedArea.detailForZoom(19))
+    }
+    func testFourDetailsAreOfferedAndOlderOnesTakeTheirNames() {
+        XCTAssertEqual(["Overview", "Standard", "Detailed", "Maximum"], PaintedArea.CHOICES.map { PaintedArea.NAMES[$0] })
+        XCTAssertEqual([14, 16, 17, 18], PaintedArea.CHOICES.map { PaintedArea.DETAILS[$0] })
+        XCTAssertEqual([1, 1, 3, 3, 4, 5], PaintedArea.DETAILS.indices.map { PaintedArea.choice($0) })
+    }
+    /// Areas saved by 1.0.4 and earlier (version 1: zooms 13, 14, 15, 17) keep exactly the zooms they were saved at.
+    func testAnAreaSavedBeforeKeepsItsZooms() {
+        let old = PaintedArea.decode("H4sIAAAAAAAC/2Nk5GJcw8T4YRELEysjAObPCzsNAAAA")
+        XCTAssertEqual([10: 13, 300: 14, 70000: 15, 5: 17, 6: 17], old?.mapValues { PaintedArea.DETAILS[$0] })
+        XCTAssertEqual(old, old.flatMap { PaintedArea.decode(PaintedArea.encode($0)) })
     }
 
     func testParsesCachedImageryUrls() {
@@ -141,8 +153,8 @@ final class OfflineTests: XCTestCase {
         let d = OfflineTests.d
         for island in ["NI", "SI"] {
             let sections = TeAraroaOffline.withBypasses(d, TeAraroaOffline.island(d, island))
-            let tiles = PaintedArea.tilesOf(TeAraroaOffline.cells(d, sections, 2)).count
-            XCTAssertTrue(tiles <= 30_000, "\(island): \(tiles) tiles")
+            let tiles = PaintedArea.tilesOf(TeAraroaOffline.cells(d, sections, 1)).count
+            XCTAssertTrue(tiles <= 60_000, "\(island): \(tiles) tiles")
         }
     }
     /// TeAraroaOfflineTest.theTrailAsLegsBetweenFoodStops, ported.
@@ -156,13 +168,13 @@ final class OfflineTests: XCTestCase {
         let short = legs.filter { $0.days.1 <= TeAraroaOffline.SHORT_LEG_DAYS }
         XCTAssertTrue(short.count <= 2, "short legs: \(short.map { $0.from + " → " + $0.to })")
         for l in legs {
-            XCTAssertTrue(TeAraroaOffline.legTiles(d, [l], 3) <= 30_000)
+            XCTAssertTrue(TeAraroaOffline.legTiles(d, [l], TeAraroaOffline.CHOICES.last!) <= 60_000)
             XCTAssertTrue(TeAraroaOffline.legLine(d, l).count >= 2)
         }
         let si = legs.filter { $0.island == "SI" }
-        let parts = TeAraroaOffline.legParts(d, si, 3, 30_000)
+        let parts = TeAraroaOffline.legParts(d, si, 4, 60_000)
         XCTAssertEqual(si.map { $0.key }, parts.flatMap { $0 }.map { $0.key })
-        for part in parts { XCTAssertTrue(TeAraroaOffline.legTiles(d, part, 3) <= 30_000) }
+        for part in parts { XCTAssertTrue(TeAraroaOffline.legTiles(d, part, 4) <= 60_000) }
     }
     func testA4PortraitAndLandscapeHaveThePaperShape() {
         let ratio = 210.0 / 297.0
