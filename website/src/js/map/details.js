@@ -4,6 +4,7 @@
 import { el, icon, distance, height, escape, offlineInApp, flyoverButton } from './ui.js';
 import { compareButton } from './compare.js';
 import { Chart, stats } from './chart.js';
+import { steepSwitch } from './steep.js';
 import { foodBadge } from './food.js';
 import { route as docRoute, stated } from '../core/docroute.js';
 import { matchHut, guidOf, walkHuts } from '../core/walks.js';
@@ -111,16 +112,17 @@ function alertsBox(guid, page) {
 export function profileBlock(ctx, line, alive, { onReady } = {}) {
   const grid = el('div', { class: 'stats' }, statBox('Distance', distance(length(line))), statBox('Ascent', '…'), statBox('Descent', '…'), statBox('Highest', '…'));
   const canvas = el('canvas', { class: 'chart' });
-  const chart = new Chart(canvas, chartEvents(ctx, () => chart));
+  const chart = new Chart(canvas, chartEvents(ctx, () => chart)), steep = steepSwitch(ctx, chart);
   worker.call({ type: 'profile', points: line, max: 700 }).then((samples) => {
     if (!alive() || !samples) return;
     chart.set(samples, chart.markers);
+    steep.load(line, samples);
     const s = stats(samples);
     whole = [length(line), s.ascent, s.descent, s.high];
     node.setStats();
     onReady?.(samples, s);
   }).catch(() => { if (alive()) chart.set([{ d: 0, h: null, p: line[0] }]); });
-  const node = el('div', { class: 'profile' }, grid, el('div', { class: 'chart-wrap' }, canvas));
+  const node = el('div', { class: 'profile' }, grid, el('div', { class: 'chart-wrap' }, canvas), steep);
   node.chart = chart;
   let whole = null;
   /** Stats for a part (or, with no arguments, the whole line). */
@@ -139,7 +141,7 @@ export function chartEvents(ctx, chart) {
       ctx.marker(null);
       const [lo, hi] = [Math.min(...r), Math.max(...r)];
       const part = [a, ...chart().samples.filter((s) => s.d > lo && s.d < hi), b].sort((x, y) => x.d - y.d).map((s) => s.p);
-      ctx.range({ a: a.p, b: b.p, part });
+      ctx.range({ a: a.p, b: b.p, part, span: [lo, hi] });
     },
   };
 }
@@ -281,7 +283,7 @@ export function openWalk(ctx, guid, { push = false } = {}) {
           profile.setStats(b - a, st?.complete ? st.ascent : null, st?.complete ? st.descent : null, st?.high);
           ctx.sheet.setTitle(null, [p.time, p.km != null && `${p.km} km`].filter(Boolean).join(' · ') || subtitle);
           const piece = slice(line, a, b);
-          ctx.part(piece); ctx.fit(piece);
+          ctx.part(piece, p.span); ctx.fit(piece);
           partText.replaceChildren(el('h3', {}, p.title), el('p', { class: 'muted' }, [p.time, p.km != null && `${p.km} km`].filter(Boolean).join(' · ')));
           fill(partText, p.blocks);
           partText.hidden = false; if (intro) intro.hidden = true;

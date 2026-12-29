@@ -6,6 +6,7 @@
 import { el, icon, distance, height, store, toast, metresPerPixel, ago, ask, confirmPopup, showText, menu, download } from './ui.js';
 import { Chart, stats } from './chart.js';
 import { chartEvents } from './details.js';
+import { steepSwitch } from './steep.js';
 import { compareButton } from './compare.js';
 import { meters, length, nearestOn, bounds } from '../core/geo.js';
 import { encodeRoute, decodeRoute } from '../core/share.js';
@@ -49,7 +50,7 @@ export function attach(ctx) {
   // Taps still being worked out (their track looked up), in order; Undo takes the last off.
   let waiting = [];
   let drag = null; // the route point being dragged
-  let profileTimer = 0, chart = null, statsBox = null, profileToken = 0;
+  let profileTimer = 0, chart = null, steep = null, statsBox = null, profileToken = 0;
 
   const saved = () => store.get('routes', []);
   let full = false;
@@ -82,6 +83,8 @@ export function attach(ctx) {
     const lines = [];
     if (legs.length >= 2) lines.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: points } });
     if (pendingLine) lines.push({ type: 'Feature', properties: { pending: true }, geometry: { type: 'LineString', coordinates: pendingLine } });
+    // The line has moved on from the one coloured: plain until its new heights are in.
+    if (route && !ctx.steep.is(points)) ctx.steep.set(null);
     map.getSource('route')?.setData({ type: 'FeatureCollection', features: lines });
     // Not while a point is dragged: the other routes stay as they are, and reading every saved one back at each move is slow.
     const rows = drag ? null : saved();
@@ -275,11 +278,12 @@ export function attach(ctx) {
   async function updateProfile() {
     if (!chart || !route) return;
     const token = ++profileToken;
-    if (route.legs.length < 2) { chart.set([]); return; }
+    if (route.legs.length < 2) { chart.set([]); steep?.load(null); return; }
     const { points } = flatten(route.legs);
     const samples = await worker.call({ type: 'profile', points, max: 700 }).catch(() => null);
     if (token !== profileToken || !samples || !chart) return;
     chart.set(samples);
+    steep?.load(points, samples);
     // Saved waypoints within 50 m of the route, on the profile as their badges.
     chart.setPins(ctx.field?.near(points) || []);
     // Huts on the route (at its start or end, or passed on the way): marked on the profile.
@@ -313,7 +317,7 @@ export function attach(ctx) {
         statsBox = el('div', { class: 'stats', 'data-drag': '' }, stat('Distance', 'distance'), stat('Ascent', 'ascent'), stat('Descent', 'descent'), stat('Highest', 'high'));
         const canvas = el('canvas', { class: 'chart', role: 'img', 'aria-label': 'Elevation profile' });
         const view = new Chart(canvas, chartEvents(ctx, () => view));
-        chart = view;
+        chart = view; steep = steepSwitch(ctx, view);
         // Drawing: Done (black), Undo, Share, Delete point. Looking at the route: Edit, Compare,
         // + Waypoint (the next map tap, anywhere, as the app's; Save or Cancel comes back to the
         // route), Share and Flyover.
@@ -331,11 +335,11 @@ export function attach(ctx) {
             el('button', { class: 'btn', type: 'button', onclick: share, disabled: !many }, 'Share'),
             el('button', { class: 'btn', type: 'button', 'aria-label': 'Export GPX', title: 'Export GPX', disabled: !many, onclick: () => exportGpx(route.name, flatten(route.legs).points) }, el('span', { class: 'wide-only' }, 'Export'), 'GPX'),
             el('button', { class: 'btn', type: 'button', disabled: !many, onclick: () => { if (route?.legs.length >= 2) import('./flyover.js').then((m) => m.openFlyover(ctx, { name: route.name || 'Route', line: flatten(route.legs).points })); } }, 'Flyover'));
-        body.append(name, statsBox, el('div', { class: 'chart-wrap grow' }, canvas), tools);
+        body.append(name, statsBox, el('div', { class: 'chart-wrap grow' }, canvas), steep, tools);
         if (!drawing) body.append(el('div', { class: 'app-cta route-extra' }, el('p', {}, 'Take your routes offline with the Razorback Maps app.'), el('a', { class: 'btn', href: '/about/#app' }, 'Get the app')));
         updateStats();
         updateProfile();
-        return () => { chart = null; statsBox = null; ctx.marker(null); ctx.range(null); };
+        return () => { chart = null; steep = null; statsBox = null; ctx.steep.set(null); ctx.marker(null); ctx.range(null); };
       },
     });
   }

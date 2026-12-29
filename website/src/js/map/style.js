@@ -1,6 +1,7 @@
 // The map's style: LINZ aerial photography (with the app's overview imagery
 // for zooms 5–12), LINZ Topo50, LINZ elevation in 3D, and the app's topographic
 // layers over them (LINZ topographic-v2 vector tiles).
+import { COLOURS as STEEP_COLOURS } from '../core/steepness.js';
 import { hutLayer } from './huts.js';
 import config from './config.js';
 
@@ -168,6 +169,7 @@ function buildStyle({ topography, settings, dark, topoSize = 256, topoSwitch = 1
       hunting: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0.6, buffer: 16 },
       'routes-open': { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0.3, buffer: 32, maxzoom: 18 },
       route: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0, buffer: 32, maxzoom: 18 },
+      steepness: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0.2, buffer: 32, maxzoom: 18 },
       waypoints: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0, maxzoom: 18 },
       selection: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0.3, buffer: 32, maxzoom: 18 },
       marker: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
@@ -214,6 +216,9 @@ function buildStyle({ topography, settings, dark, topoSize = 256, topoSwitch = 1
       { id: 'routes-open-line', type: 'line', source: 'routes-open', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': 'rgba(81,137,153,0.9)', 'line-width': 3 } },
       { id: 'route-halo', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 6, 'line-opacity': 0.85 } },
       { id: 'route-line', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': 'rgb(232,121,68)', 'line-width': 3 } },
+      // The opened line by its steepness (steep.js), when switched on: over its own colour, with a dark edge that yellow shows against.
+      { id: 'steepness-halo', type: 'line', source: 'steepness', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#24180c', 'line-width': 7, 'line-opacity': ['case', ['get', 'dim'], 0.35, 0.85] } },
+      { id: 'steepness-line', type: 'line', source: 'steepness', layout: { 'line-join': 'round', 'line-cap': 'round', 'line-sort-key': ['case', ['get', 'dim'], 0, 1] }, paint: { 'line-color': ['match', ['get', 'k'], 0, STEEP_COLOURS[0], 1, STEEP_COLOURS[1], STEEP_COLOURS[2]], 'line-width': 4, 'line-opacity': ['case', ['get', 'dim'], 0.45, 1] } },
       ...symbols,
       { id: 'doc-walk-names', type: 'symbol', source: 'doc-walks', minzoom: 11, filter: ['all', ['==', ['get', 'large'], true], ['<', ['zoom'], 12]], layout: { visibility: visible(shown('doc-walks', settings)), 'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport', 'text-field': ['get', 'name'], 'text-font': ['Open Sans Regular'], 'text-size': 12, 'text-max-angle': 180, 'text-padding': 8, 'symbol-sort-key': 5 }, paint: { 'text-color': '#f6db94', 'text-halo-color': 'rgba(15,30,31,.9)', 'text-halo-width': 1.6 } },
       // "Te Araroa" along the trail when zoomed out.

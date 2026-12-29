@@ -31,6 +31,7 @@ import { openWalk, openTrack, openHut, openHunting, openTeAraroa, openTeAraroaPl
 import * as teAraroa from './te-araroa.js';
 import { attach as attachField } from './field.js';
 import { addFoodImages } from './food.js';
+import { attach as attachSteep } from './steep.js';
 import { addHutImages, HUT_ICONS, hutKeys } from './huts.js';
 import { walkFor } from '../core/walks.js';
 import { el, icon, store, toast } from './ui.js';
@@ -262,10 +263,12 @@ async function main() {
     if (part) features.push({ type: 'Feature', properties: { dim: false }, geometry: { type: 'LineString', coordinates: part } });
     geo('selection', { type: 'FeatureCollection', features });
   }
-  function select(lines) { selected = lines; part = null; drawSelection(); range(null); }
+  const steep = attachSteep(map);
+  function select(lines) { selected = lines; part = null; steep.set(null); drawSelection(); range(null); }
   /** A section measured on the profile: A and B on the map, the rest of the line dimmed. */
   function range(r) {
     part = r?.part?.length > 1 ? r.part : null;
+    steep.span(part ? r.span : null);
     drawSelection();
     geo('range', { type: 'FeatureCollection', features: r ? [['A', A_COLOUR, r.a], ['B', B_COLOUR, r.b]].map(([label, color, p]) => ({ type: 'Feature', properties: { label, color }, geometry: { type: 'Point', coordinates: p } })) : [] });
   }
@@ -297,9 +300,9 @@ async function main() {
     side,
     map, sheet, select, fit, fitBox,
     marker: (p, fly) => marker(p),
-    range,
+    range, steep,
     /** A leg of a walk: brighter, the rest dimmed (no A and B). */
-    part: (pts) => { part = pts?.length > 1 ? pts : null; drawSelection(); geo('range', { type: 'FeatureCollection', features: [] }); },
+    part: (pts, span = null) => { part = pts?.length > 1 ? pts : null; steep.span(part ? span : null); drawSelection(); geo('range', { type: 'FeatureCollection', features: [] }); },
     flyTo: (p, zoom) => { follow(); const pad = extraPadding(); map.flyTo({ center: p, zoom, pitch: settings.threeD ? Math.max(map.getPitch(), 45) : 0, offset: [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2], duration: reducedMotion ? 0 : 1600, essential: true }); },
     openWalk: (guid) => openWalk(ctx, guid),
     openHut: (name, p) => openHut(ctx, name, p),
