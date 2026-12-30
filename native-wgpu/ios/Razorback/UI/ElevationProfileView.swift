@@ -403,11 +403,13 @@ final class ElevationProfileView: UIView {
     private func inPlot(_ px: CGFloat) -> CGFloat { min(right, max(left, px)) }
     override func touchesBegan(_ set: Set<UITouch>, with event: UIEvent?) {
         if samples.count < 2 || bounds.width == 0 || !measured { return }
+        // Before the first finger, or before two that land together (one call for both).
+        if touches.isEmpty { kept = range }
         for t in set where !touches.contains(where: { $0 === t }) { touches.append(t) }
         hold(true)
         if touches.count == 1 {
             let e = touches[0].location(in: self)
-            pinching = false; grabEnd = -1; kept = range
+            pinching = false; grabEnd = -1
             if let r = range {
                 func away(_ d: Double) -> CGFloat { let px = x(d); return inView(px) ? abs(px - e.x) : .greatestFiniteMagnitude }
                 let da = away(r.0), db = away(r.1)

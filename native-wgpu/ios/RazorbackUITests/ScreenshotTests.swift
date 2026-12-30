@@ -193,6 +193,16 @@ final class ScreenshotTests: XCTestCase {
         } }
         XCTAssertTrue(close.exists, "a printed track or hut opened")
         sleep(12); keep("84-topo-tapped", app)
+        // A track on NZ Topo, right of the hut: its own page, not the hut's.
+        if close.exists { close.tap(); sleep(3) }
+        var track = false
+        lines: for y in [0.5, 0.46, 0.54, 0.42] { for x in stride(from: 0.62, to: 0.8, by: 0.03) {
+            map.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+            guard close.waitForExistence(timeout: 1.5) else { continue }
+            if !app.staticTexts["Liverpool Hut"].exists { track = true; break lines }
+            close.tap(); sleep(2)
+        } }
+        XCTAssertTrue(track, "a printed track opened"); sleep(12); keep("85-topo-track-tapped", app)
     }
     /// More pages, on a fresh launch: the route sheet and its chart (A and B), the Region page's
     /// pickers, size card, keyboard and a started download, a hut, then the same in dark.
@@ -550,11 +560,13 @@ final class ScreenshotTests: XCTestCase {
         if before > 0 {
             // By its own name: a download that finishes meanwhile gets a menu too (a ring until then).
             let gone = menus.element(boundBy: before - 1).label
+            // Two areas made in the same minute share a name: one fewer of it is what to look for.
+            let named = app.buttons.matching(NSPredicate(format: "label == %@", gone)), had = named.count
             menus.element(boundBy: before - 1).tap(); sleep(1)
             app.buttons["Delete"].firstMatch.tap(); sleep(1)
             app.buttons["Delete"].firstMatch.tap(); sleep(1)
             keep("46-area-deleted", app)
-            XCTAssertFalse(app.buttons[gone].exists, "The deleted area is still listed: \(gone)")
+            XCTAssertLessThan(named.count, had, "The deleted area is still listed: \(gone)")
         }
         XCTAssertEqual(app.state, .runningForeground)
     }
