@@ -276,13 +276,14 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         moveTo(view,min(width/pixelScale,visibleHeight()/pixelScale)*.65,true)
     }
     /** A tapped hut to the middle of the map above its page: the same zoom, tilt and bearing. [height]:
-     * the ground's there (as pick gives it), so the hut does not shift once the map has arrived.
+     * the ground's there (as pick gives it), so the hut does not shift once the map has arrived
+     * (in 3D: the flat map lies at no height, and raising the camera would zoom it out).
      * Nothing when it is there already, or a finger is moving the map. */
     fun slideTo(point:Coordinate,height:Double?=null){
         if(gestureActive)return
         val pose=cameraPose
         if(CameraMath.apart(pose,point.longitude,point.latitude)<CameraMath.CENTRED)return
-        val target=pose.copy(longitude=point.longitude,latitude=point.latitude,elevation=height?.takeIf{it.isFinite()}?.toFloat()?:pose.elevation)
+        val target=pose.copy(longitude=point.longitude,latitude=point.latitude,elevation=height?.takeIf{threeDNow&&it.isFinite()}?.toFloat()?:pose.elevation)
         focusAnimation?.let{focusAnimation=null;it.removeAllListeners();it.cancel()}
         aim(target)
         if(width==0||!active){cameraPose=target;changed();return}

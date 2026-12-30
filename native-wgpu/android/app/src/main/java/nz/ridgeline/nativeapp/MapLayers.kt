@@ -198,7 +198,8 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         if(closed||!placementQueued.compareAndSet(false,true))return
         // Power saving: labels placed at most every 200 ms instead of every frame.
         val wait=if(view.powerSaving)(POWER_PLACEMENT_MILLIS-(android.os.SystemClock.uptimeMillis()-lastPlacementAt)).coerceIn(0,POWER_PLACEMENT_MILLIS)else 0L
-        runCatching{worker.schedule({
+        // Not on the cartography thread: a tap's ring waited there behind tiles being decoded.
+        runCatching{spriteWorker.schedule({
             try{lastPlacementAt=android.os.SystemClock.uptimeMillis()
                 val next=projection.getAndSet(null)
                 if(next!=null&&!closed&&active){val start=System.nanoTime();val selection=NativeLabels.place(next.atlas,next.positions,next.width,next.height,next.scale)
@@ -741,7 +742,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         // behind tile downloads, decoding and the full rebuild on the cartography thread.
         if(spritesPending.compareAndSet(false,true))runCatching{spriteWorker.execute{spritesPending.set(false);runCatching{publishSprites()}}}
     }
-    private val spriteWorker=Executors.newSingleThreadExecutor{Thread(it,"RidgelineMapPictures").apply{isDaemon=true}}
+    private val spriteWorker=Executors.newSingleThreadScheduledExecutor{Thread(it,"RidgelineMapPictures").apply{isDaemon=true}}
     private val spritesPending=java.util.concurrent.atomic.AtomicBoolean(false)
     /** The names of the last full publication (before the pictures), and its line groups. */
     @Volatile private var baseLabels=emptyList<TopographyStyle.Label>()
@@ -765,13 +766,13 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
     private fun publishSprites(){
         if(closed||!active)return
         val pose=view.planningPose
-        val batch=synchronized(labelLock){
+        synchronized(labelLock){
             val chosen=TopographyStyle.candidates(withPictures(baseLabels,pose),pose,view.width,view.height,view.pixelScale)
             if(chosen==lastLabels)return
             atlas=NativeLabels.atlas(chosen,view.context.assets);lastLabels=chosen
-            NativeLayerBatch(lastGroups,atlas)
+            // Handed over under the lock: the newer of the two publications arrives last.
+            val batch=NativeLayerBatch(lastGroups,atlas);main.post{if(!closed)view.mapLayers(batch)}
         }
-        main.post{if(!closed)view.mapLayers(batch)}
     }
     private val taGroups=HashMap<GpuUploadQueue.Id,LineGroup>()
     /** The trail's lines in Mercator (main or option), simplified for a tile zoom. */
@@ -1017,15 +1018,14 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         // A camera-dependent atlas order repainted/reuploaded the same strings on pans.
         // Fixed priority/key order keeps atlas slots stable; screen placement still follows camera.
         baseLabels=labels.toList()
-        val batch=synchronized(labelLock){
+        synchronized(labelLock){
             val chosen=TopographyStyle.candidates(withPictures(labels,pose),pose,view.width,view.height,view.pixelScale)
             if(groups.size!=lastGroups.size||groups.indices.any{groups[it]!==lastGroups[it]})lastGroups=groups
             lastBuildMs=(System.nanoTime()-start)/1_000_000
             if(chosen!=lastLabels){val a=System.nanoTime();atlas=NativeLabels.atlas(chosen,view.context.assets);lastLabels=chosen;lastAtlasMs=(System.nanoTime()-a)/1_000_000}
-            NativeLayerBatch(lastGroups,atlas)
+            val batch=NativeLayerBatch(lastGroups,atlas);main.post{if(!closed)view.mapLayers(batch)}
         }
         diagnostics="Topography tiles: ${tiles.size} prepared (${current.count{it in tiles}}/${current.size} in view) · downloading ${leases.size}/$PARALLEL_TILES · oldest ${leaseStarted.values.minOrNull()?.let{(System.currentTimeMillis()-it)/1000}?:0} s · stale releases $staleReleases · refused $refused · decoded $decoded · hunting ${huntingTiles.size}/${huntingWanted.size} tiles, ${huntingLeases.size} loading, $huntingFailures failed\nVector decode: $lastDecodeMs ms · layer build: $lastBuildMs ms · font atlas: $lastAtlasMs ms\nLine groups: ${groups.size} · lines ${groups.sumOf{it.lines}} · label candidates ${atlas.labels.size} · atlas ${atlas.width}×${atlas.height}"
-        main.post{if(!closed)view.mapLayers(batch)}
     }
     /** Reads the layers of [tile] now wanted that were not when it was decoded. */
     private fun complete(id:GpuUploadQueue.Id,tile:Tile,enabled:Set<String>){

@@ -216,11 +216,12 @@ final class TerrainView: UIView {
         move(to: view, size: min(Double(w) / pixelScale, visible / pixelScale) * 0.65, glide: true)
     }
     /// A tapped hut to the middle of the map above its page: the same zoom, tilt and bearing. [height]:
-    /// the ground's there (as pick gives it), so the hut does not shift once the map has arrived.
+    /// the ground's there (as pick gives it), so the hut does not shift once the map has arrived
+    /// (in 3D: the flat map lies at no height, and raising the camera would zoom it out).
     /// Nothing when it is there already, or a finger is moving the map.
     func slide(to point: Coordinate, height: Double? = nil) {
         if gestures.active || CameraMath.apart(pose, point.longitude, point.latitude) < CameraMath.CENTRED { return }
-        let ground = height.flatMap { $0.isFinite ? Float($0) : nil } ?? pose.elevation
+        let ground = height.flatMap { loader.settings.threeD && $0.isFinite ? Float($0) : nil } ?? pose.elevation
         let target = pose.copy(longitude: point.longitude, latitude: point.latitude, elevation: ground)
         focusAnimation?.invalidate(); focusAnimation = nil
         aim(at: target)
