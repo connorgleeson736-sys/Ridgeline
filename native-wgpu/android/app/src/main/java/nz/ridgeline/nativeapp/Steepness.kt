@@ -12,7 +12,7 @@ internal object Steepness{
     const val FULL=30.0
     /** Colours the map draws between the two ends: too close together to tell apart. */
     const val LEVELS=48
-    private const val WINDOW=200.0;private const val SMOOTH=100.0
+    private const val WINDOW=100.0;private const val SMOOTH=50.0
     /** What a dimmed part of the line is mixed half with. */
     private val DIM=intArrayOf(0x6f,0x67,0x5c)
     class At(val d:Double,val g:Double)

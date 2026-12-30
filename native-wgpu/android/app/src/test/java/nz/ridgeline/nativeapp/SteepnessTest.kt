@@ -12,11 +12,11 @@ class SteepnessTest{
     @Test fun gradesAndRunsAreTheWebsites(){
         val g=Steepness.grades(samples)
         assertEquals(listOf(50,30),g.map{it.size})
-        assertEquals(34.31027220068464,g[0][0].g,1e-9);assertEquals(-15.79874919863089,g[0][20].g,1e-9);assertEquals(44.54205397997872,g[1][10].g,1e-9)
+        assertEquals(35.38220330561793,g[0][0].g,1e-9);assertEquals(-16.493184589444734,g[0][20].g,1e-9);assertEquals(45.55012705963463,g[1][10].g,1e-9)
         val r=Steepness.runs(g)
-        assertEquals(232,r.size);assertEquals(5044,r.sumOf{it.level})
-        assertEquals(133.42274807695637,r[0].to,1e-9);assertEquals(47,r[0].level)
-        assertEquals(1983.842262355997,r.last().from,1e-9);assertEquals(8,r.last().level)
+        assertEquals(247,r.size);assertEquals(5514,r.sumOf{it.level})
+        assertEquals(145.799266361481,r[0].to,1e-9);assertEquals(47,r[0].level)
+        assertEquals(1999.5680816912177,r.last().from,1e-9);assertEquals(14,r.last().level)
     }
     @Test fun coloursAreTheWebsites(){
         fun rgb(r:Int,g:Int,b:Int)=(255 shl 24)or(r shl 16)or(g shl 8)or b

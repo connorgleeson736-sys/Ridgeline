@@ -16,11 +16,11 @@ final class SteepnessTests: XCTestCase {
     func testGradesAndRunsAreTheWebsites() {
         let g = Steepness.grades(samples)
         XCTAssertEqual(g.map { $0.count }, [50, 30])
-        XCTAssertEqual(g[0][0].g, 34.31027220068464, accuracy: 1e-9); XCTAssertEqual(g[0][20].g, -15.79874919863089, accuracy: 1e-9); XCTAssertEqual(g[1][10].g, 44.54205397997872, accuracy: 1e-9)
+        XCTAssertEqual(g[0][0].g, 35.38220330561793, accuracy: 1e-9); XCTAssertEqual(g[0][20].g, -16.493184589444734, accuracy: 1e-9); XCTAssertEqual(g[1][10].g, 45.55012705963463, accuracy: 1e-9)
         let r = Steepness.runs(g)
-        XCTAssertEqual(r.count, 232); XCTAssertEqual(r.reduce(0) { $0 + $1.level }, 5044)
-        XCTAssertEqual(r[0].to, 133.42274807695637, accuracy: 1e-9); XCTAssertEqual(r[0].level, 47)
-        XCTAssertEqual(r.last!.from, 1983.842262355997, accuracy: 1e-9); XCTAssertEqual(r.last!.level, 8)
+        XCTAssertEqual(r.count, 247); XCTAssertEqual(r.reduce(0) { $0 + $1.level }, 5514)
+        XCTAssertEqual(r[0].to, 145.799266361481, accuracy: 1e-9); XCTAssertEqual(r[0].level, 47)
+        XCTAssertEqual(r.last!.from, 1999.5680816912177, accuracy: 1e-9); XCTAssertEqual(r.last!.level, 14)
     }
     func testColoursAreTheWebsites() {
         func rgb(_ r: UInt32, _ g: UInt32, _ b: UInt32) -> UInt32 { 255 << 24 | r << 16 | g << 8 | b }

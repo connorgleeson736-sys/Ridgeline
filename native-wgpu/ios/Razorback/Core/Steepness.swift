@@ -10,7 +10,7 @@ enum Steepness {
     static let FULL = 30.0
     /// Colours the map draws between the two ends: too close together to tell apart.
     static let LEVELS = 48
-    private static let WINDOW = 200.0, SMOOTH = 100.0
+    private static let WINDOW = 100.0, SMOOTH = 50.0
     /// What a dimmed part of the line is mixed half with.
     private static let DIM = [0x6f, 0x67, 0x5c]
     struct At { let d: Double; let g: Double }
