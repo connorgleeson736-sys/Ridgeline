@@ -329,6 +329,20 @@ async function main() {
     map.easeTo({ center: [(b[0] + b[2]) / 2, midLat], offset, zoom: Math.max(5, cam.zoom - (pitch ? 0.35 : 0)), bearing: map.getBearing(), pitch, duration: reducedMotion ? 0 : 900 });
   }
   function fit(line) { let w = 180, s = 0, e = 0, n = -90; for (const [x, y] of line) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); } fitBox([w, s, e, n]); }
+  /** The offset that puts [p] itself at [offset] from the middle. Beside a panel the map's centre is
+   * other ground: a hut on a ridge would sit above its place by how much higher it stands. */
+  function onItsGround(p, [x, y]) {
+    const pitch = map.getPitch() * Math.PI / 180, turn = map.getBearing() * Math.PI / 180, height = (q) => map.queryTerrainElevation(q) ?? NaN;
+    const world = 512 * 2 ** map.getZoom(), lat = p[1] * Math.PI / 180, perMetre = world / 40030228.88 / Math.cos(lat), here = height(p);
+    let down = y;
+    for (let i = 0; i < 4; i++) {
+      const dx = -x, dy = -down / Math.cos(pitch), east = dx * Math.cos(turn) - dy * Math.sin(turn), south = dx * Math.sin(turn) + dy * Math.cos(turn);
+      const up = here - height([p[0] + east / world * 360, p[1] - south / world * 360 * Math.cos(lat)]);
+      if (!Number.isFinite(up)) return [x, y];
+      down = y + up * perMetre * Math.sin(pitch);
+    }
+    return [x, down];
+  }
   const ctx = {
     side,
     map, sheet, select, fit, fitBox,
@@ -346,6 +360,18 @@ async function main() {
       follow();
       const pad = extraPadding();
       map.flyTo({ center: p, zoom, pitch: settings.threeD ? Math.max(map.getPitch(), 45) : 0, offset: [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2], duration: reducedMotion ? 0 : 1600, essential: true });
+      flying = map.isMoving();
+    },
+    /** A tapped hut, slid to the middle of the map its page leaves uncovered: the same zoom, tilt and
+     * bearing. Left alone when it is there already, or the map is moved before the page is up. */
+    centre: function centre(p, wait = true) {
+      clearTimeout(flight);
+      if (wait || sheet.motion) { flight = setTimeout(() => centre(p, false), wait ? 0 : 60); return; }
+      if (!sheet.isOpen || map.isMoving()) return;
+      follow();
+      const pad = extraPadding(), offset = [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2], c = map.project(map.getCenter()), q = map.project(p);
+      if (Math.hypot(q.x - c.x - offset[0], q.y - c.y - offset[1]) < 12) return;
+      map.easeTo({ center: p, offset: onItsGround(p, offset), duration: reducedMotion ? 0 : 650 });
       flying = map.isMoving();
     },
     openWalk: (guid) => openWalk(ctx, guid),
@@ -689,11 +715,11 @@ async function main() {
     const onTopo = settings.base === 'topo';
     if (onTopo || shown('nz-huts-dot', settings)) {
       const hut = nearestFeature(point, onTopo ? ['topo-huts'] : ['nz-huts-dot', 'nz-huts-label'], onTopo ? 14 : 24);
-      if (hut) { openHut(ctx, hut.properties.name || '', hut.geometry.type === 'Point' ? hut.geometry.coordinates : lngLat, { push }); return; }
+      if (hut) { const at = hut.geometry.type === 'Point' ? hut.geometry.coordinates : lngLat; openHut(ctx, hut.properties.name || '', at, { push }); ctx.centre(at); return; }
     }
     // A printed name opens its hut, or the track beside it.
     const printed = printedAt(lngLat);
-    if (printed?.hut) { openHut(ctx, printed.hut, printed.at, { push }); return; }
+    if (printed?.hut) { openHut(ctx, printed.hut, printed.at, { push }); ctx.centre(printed.at); return; }
     if (printed) { lngLat = printed.at; point = map.project(lngLat); }
     if (shown('te-araroa', settings) && teAraroa.loaded()) {
       const d = teAraroa.loaded();

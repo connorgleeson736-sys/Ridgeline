@@ -526,15 +526,20 @@ final class MapViewController: UIViewController {
         let ta: String? = label.flatMap { $0.key.hasPrefix("te-araroa") ? $0.key : nil }
         let taIndex = ta.flatMap { Int($0.components(separatedBy: ":").last ?? "") }
         let sheet = trackSheet!
+        // A tapped hut opens, and slides to the middle of the map above its page.
+        func openHut(_ name: String, _ at: Coordinate) {
+            let ground = terrain.pickHeight(x, y)
+            sheet.showHut(name, at); terrain.slide(to: at, height: ground)
+        }
         if let t = ta, t.hasPrefix(MapLayerRules.TA_NAME + ":") { sheet.showTeAraroa(); return }
         if let t = ta, let i = taIndex {
             if t.hasPrefix(MapLayerRules.TA_STOP) { sheet.showTaStop(i); return }
             if t.hasPrefix(MapLayerRules.TA_SHOP) { sheet.showTaShop(i); return }
             if t.hasPrefix(MapLayerRules.TA_PLACE) { sheet.showTaPlace(i); return }
         }
-        if let h = hut { sheet.showHut(h.0, h.1); return }
+        if let h = hut { openHut(h.0, h.1); return }
         if let l = label, let at = at {
-            if l.key.hasPrefix(TopographyStyle.HUT_LABELS + ":") { sheet.showHut(l.text, at); return }
+            if l.key.hasPrefix(TopographyStyle.HUT_LABELS + ":") { openHut(l.text, at); return }
             if !l.ref.isEmpty && !l.section { sheet.showWalk(l.ref, l.text, at); return }
             let name = l.text.hasSuffix(" (mapped closed)") ? String(l.text.dropLast(16)) : l.text
             sheet.show(name, at, l.section ? l.ref : nil); return

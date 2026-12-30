@@ -61,4 +61,13 @@ class CameraMathTest {
         assertNull(CameraMath.settled(hut.copy(longitude=170.001),170.0,-43.7,1811f))
         assertNull(CameraMath.settled(hut,170.0,-43.7,Float.NaN))
     }
+    @Test fun howFarATappedHutIsFromTheMiddle(){
+        val pose=CameraPose(longitude=170.0,latitude=-43.7,zoom=14.0,pitch=45f,elevation=900f)
+        assertEquals(0.0,CameraMath.apart(pose,170.0,-43.7),1e-9)
+        // 100 dp east, then 100 dp north, at this zoom.
+        val world=512*Math.pow(2.0,14.0)
+        assertEquals(100.0,CameraMath.apart(pose,170.0+100/world*360,-43.7),1e-6)
+        assertEquals(100.0,CameraMath.apart(pose,170.0,CameraMath.latitude(CameraMath.mercatorY(-43.7)-100/world)),1e-6)
+        assertTrue(CameraMath.apart(pose,170.0+8/world*360,-43.7)<CameraMath.CENTRED)
+    }
 }

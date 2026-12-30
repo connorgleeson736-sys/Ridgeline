@@ -138,6 +138,8 @@ if [[ " ${SCREENS:-} " == *" gradient "* ]]; then
   sleep 8; shot gradient-5c-topo-name-tapped; [ -z "$hit" ] && echo "the printed hut name was not hit"
   tapon eq "Close track summary"; sleep 2
   basemap "LINZ aerial"; findplace "Mueller Hut" ends 40; shot gradient-5d-aerial-hut-ring; tapon eq "Close track summary"; sleep 5; shot gradient-6-aerial-huts
+  # The hut dragged low and left, then tapped: it slides to the middle above its page.
+  adb shell input swipe $(at 50 50) $(at 28 68) 2500; sleep 6; shot gradient-6b-hut-low; adb shell input tap $(at 28 68); sleep 8; shot gradient-6c-hut-slid-to-middle; tapon eq "Close track summary"; sleep 3
   findplace "Hooker Valley Track" starts 45; shot gradient-7-track-aerial
   exit 0
 fi

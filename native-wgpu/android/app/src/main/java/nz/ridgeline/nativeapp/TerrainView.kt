@@ -275,14 +275,27 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
         if(width==0||!active){cameraPose=view;changed();return}
         moveTo(view,min(width/pixelScale,visibleHeight()/pixelScale)*.65,true)
     }
-    private fun moveTo(target:CameraPose,size:Double,glide:Boolean){
+    /** A tapped hut to the middle of the map above its page: the same zoom, tilt and bearing. [height]:
+     * the ground's there (as pick gives it), so the hut does not shift once the map has arrived.
+     * Nothing when it is there already, or a finger is moving the map. */
+    fun slideTo(point:Coordinate,height:Double?=null){
+        if(gestureActive)return
+        val pose=cameraPose
+        if(CameraMath.apart(pose,point.longitude,point.latitude)<CameraMath.CENTRED)return
+        val target=pose.copy(longitude=point.longitude,latitude=point.latitude,elevation=height?.takeIf{it.isFinite()}?.toFloat()?:pose.elevation)
+        focusAnimation?.let{focusAnimation=null;it.removeAllListeners();it.cancel()}
+        aim(target)
+        if(width==0||!active){cameraPose=target;changed();return}
+        moveTo(target,0.0,glide=true,dips=false,raises=true)
+    }
+    private fun moveTo(target:CameraPose,size:Double,glide:Boolean,dips:Boolean=glide,raises:Boolean=false){
         val from=cameraPose
         stopMotion()
         // Centre in Mercator, zoom and tilt eased together (MapLibre's ease curve).
         val fx=(from.longitude+180)/360;val tx=(target.longitude+180)/360;val fy=CameraMath.mercatorY(from.latitude);val ty=CameraMath.mercatorY(target.latitude)
         // Gliding: the zoom that shows both ends at once; below the lower of the two ends'
         // zooms, the path dips to it at the middle (a sine), so both stay in sight.
-        val dip=if(glide){val apart=max(abs(tx-fx),abs(ty-fy));if(apart>0){val both=ln(size*.9/(512*apart))/ln(2.0);(min(from.zoom,target.zoom)-both).coerceIn(0.0,6.0)}else 0.0}else 0.0
+        val dip=if(dips){val apart=max(abs(tx-fx),abs(ty-fy));if(apart>0){val both=ln(size*.9/(512*apart))/ln(2.0);(min(from.zoom,target.zoom)-both).coerceIn(0.0,6.0)}else 0.0}else 0.0
         // The bearing turns the short way round (unchanged for a focus).
         val turn=((target.bearing-from.bearing)%360f+540f)%360f-180f
         focusAnimation=android.animation.ValueAnimator.ofFloat(0f,1f).apply{
@@ -290,7 +303,7 @@ class TerrainView(context:Context):SurfaceView(context),SurfaceHolder.Callback {
             addUpdateListener{if(focusAnimation!==it)return@addUpdateListener
                 val t=(it.animatedValue as Float).toDouble()
                 val z=from.zoom+(target.zoom-from.zoom)*t-dip*sin(PI*t)
-                cameraPose=cameraPose.copy(longitude=(fx+(tx-fx)*t)*360-180,latitude=CameraMath.latitude(fy+(ty-fy)*t),zoom=z.coerceIn(4.0,maxZoom),pitch=(from.pitch+(target.pitch-from.pitch)*t).toFloat(),bearing=from.bearing+turn*t.toFloat());changed()}
+                cameraPose=cameraPose.copy(longitude=(fx+(tx-fx)*t)*360-180,latitude=CameraMath.latitude(fy+(ty-fy)*t),zoom=z.coerceIn(4.0,maxZoom),pitch=(from.pitch+(target.pitch-from.pitch)*t).toFloat(),bearing=from.bearing+turn*t.toFloat(),elevation=if(raises)from.elevation+(target.elevation-from.elevation)*t.toFloat() else cameraPose.elevation);changed()}
             addListener(object:android.animation.AnimatorListenerAdapter(){override fun onAnimationEnd(animation:android.animation.Animator){if(focusAnimation===animation){focusAnimation=null;recenterPending=true;changed()}}})
             start()
         }

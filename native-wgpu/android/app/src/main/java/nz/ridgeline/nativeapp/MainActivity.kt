@@ -237,6 +237,8 @@ class MainActivity:Activity(){
         planner.hutAt={x,y->mapLayers.hutAt(x,y)}
         // Another open route (drawn blue) tapped: it becomes the route shown.
         planner.onIdleTap=onIdleTap@{x,y->
+          // A tapped hut opens, and slides to the middle of the map above its page.
+          fun openHut(name:String,at:Coordinate){trackSheet.showHut(name,at);terrain.pick(x,y){ground->terrain.slideTo(at,ground?.get(2))}}
           fun idleTap(){
             val label=mapLayers.labelAt(x,y)
             val at=label?.let{Coordinate(it.point.x*360-180,CameraMath.latitude(it.point.y))}
@@ -252,8 +254,8 @@ class MainActivity:Activity(){
                 ta!=null&&ta.startsWith(MapLayers.TA_STOP)&&taIndex!=null->trackSheet.showTaStop(taIndex)
                 ta!=null&&ta.startsWith(MapLayers.TA_SHOP)&&taIndex!=null->trackSheet.showTaShop(taIndex)
                 ta!=null&&ta.startsWith(MapLayers.TA_PLACE)&&taIndex!=null->trackSheet.showTaPlace(taIndex)
-                hut!=null->trackSheet.showHut(hut.first,hut.second)
-                label!=null&&at!=null&&label.key.startsWith(TopographyStyle.HUT_LABELS+":")->trackSheet.showHut(label.text,at)
+                hut!=null->openHut(hut.first,hut.second)
+                label!=null&&at!=null&&label.key.startsWith(TopographyStyle.HUT_LABELS+":")->openHut(label.text,at)
                 label!=null&&at!=null&&label.ref.isNotEmpty()&&!label.section->trackSheet.showWalk(label.ref,label.text,at)
                 // A section under its own name: in the walk the map gives it.
                 label!=null&&at!=null->trackSheet.show(label.text.removeSuffix(" (mapped closed)"),at,label.ref.takeIf{label.section})

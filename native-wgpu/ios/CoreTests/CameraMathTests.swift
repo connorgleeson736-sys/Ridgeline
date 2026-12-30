@@ -64,4 +64,13 @@ final class CameraMathTests: XCTestCase {
         XCTAssertNil(CameraMath.settled(hut.copy(longitude: 170.001), 170.0, -43.7, 1811))
         XCTAssertNil(CameraMath.settled(hut, 170.0, -43.7, .nan))
     }
+    func testHowFarATappedHutIsFromTheMiddle() {
+        let pose = CameraPose().copy(longitude: 170.0, latitude: -43.7, zoom: 14.0, pitch: 45, elevation: 900)
+        XCTAssertEqual(0.0, CameraMath.apart(pose, 170.0, -43.7), accuracy: 1e-9)
+        // 100 points east, then 100 points north, at this zoom.
+        let world = 512 * pow(2.0, 14.0)
+        XCTAssertEqual(100.0, CameraMath.apart(pose, 170.0 + 100 / world * 360, -43.7), accuracy: 1e-6)
+        XCTAssertEqual(100.0, CameraMath.apart(pose, 170.0, CameraMath.latitude(CameraMath.mercatorY(-43.7) - 100 / world)), accuracy: 1e-6)
+        XCTAssertLessThan(CameraMath.apart(pose, 170.0 + 8 / world * 360, -43.7), CameraMath.CENTRED)
+    }
 }

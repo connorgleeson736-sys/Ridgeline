@@ -171,6 +171,11 @@ final class ScreenshotTests: XCTestCase {
         if close.exists { close.tap(); sleep(2) }
         open("Mueller Hut"); sleep(25); keep("83a-hut-ring", app); if close.exists { close.tap(); sleep(10) }
         keep("83-hut-symbols", app)
+        // The hut dragged low and left, then tapped: it slides to the middle above its page.
+        let low = map.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.68))
+        map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: low, withVelocity: .slow, thenHoldForDuration: 0.5)
+        sleep(6); keep("83d-hut-low", app); low.tap(); sleep(8); keep("83e-hut-slid-to-middle", app)
+        if close.exists { close.tap(); sleep(3) }
         layers(["NZ Topo · 2D"]); sleep(12)
         // The hut's place is in the middle: its printed square, tapped.
         open("Liverpool Hut"); sleep(12); keep("83b-topo-hut-ring", app); if close.exists { close.tap(); sleep(3) }

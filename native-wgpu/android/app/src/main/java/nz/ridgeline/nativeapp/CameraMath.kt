@@ -36,6 +36,13 @@ object CameraMath {
         }
         return result
     }
+    /** Nearer the middle than this (dp), a tapped hut is there already. */
+    const val CENTRED=12.0
+    /** How far a place is from the middle of the map, in dp on a level map. */
+    fun apart(pose:CameraPose,longitude:Double,latitude:Double):Double{
+        val world=512*2.0.pow(pose.zoom)
+        return hypot((longitude-pose.longitude)/360*world,(mercatorY(latitude)-mercatorY(pose.latitude))*world)
+    }
     data class Eye(val mx:Double,val my:Double,val altitude:Double)
     fun eye(pose:CameraPose,height:Int,scale:Double):Eye{
         val distance=height*1.5;val world=world(pose,scale)

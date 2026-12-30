@@ -176,6 +176,8 @@ final class TerrainView: UIView {
     private var focusFrom = CameraPose(), focusTo = CameraPose(), focusStart = 0.0
     private var focusDuration = 0.9, focusDip = 0.0
     private var focusTurn: Float = 0
+    /// The ground's height eased too (slide(to:)).
+    private var focusRaises = false
     /// Frames [points] (TerrainView.focus): sized to the map above a sheet; [animate]:
     /// eased there over 900 ms (MapLibre's ease curve), a touch stops it.
     /// [glide]: quicker (0.65 s), and when the target is far off the map zooms out on the way so
@@ -213,14 +215,27 @@ final class TerrainView: UIView {
         let visible = Double(max(h - bottomInset, h / 3))
         move(to: view, size: min(Double(w) / pixelScale, visible / pixelScale) * 0.65, glide: true)
     }
-    private func move(to target: CameraPose, size: Double, glide: Bool) {
+    /// A tapped hut to the middle of the map above its page: the same zoom, tilt and bearing. [height]:
+    /// the ground's there (as pick gives it), so the hut does not shift once the map has arrived.
+    /// Nothing when it is there already, or a finger is moving the map.
+    func slide(to point: Coordinate, height: Double? = nil) {
+        if gestures.active || CameraMath.apart(pose, point.longitude, point.latitude) < CameraMath.CENTRED { return }
+        let ground = height.flatMap { $0.isFinite ? Float($0) : nil } ?? pose.elevation
+        let target = pose.copy(longitude: point.longitude, latitude: point.latitude, elevation: ground)
+        focusAnimation?.invalidate(); focusAnimation = nil
+        aim(at: target)
+        if pixelDimensions.0 == 0 { pose = target; return }
+        move(to: target, size: 0, glide: true, dips: false, raises: true)
+    }
+    private func move(to target: CameraPose, size: Double, glide: Bool, dips: Bool = true, raises: Bool = false) {
+        focusRaises = raises
         focusFrom = pose; focusTo = target; focusStart = CACurrentMediaTime()
         // The bearing turns the short way round (unchanged for a focus).
         focusTurn = Float((Double(target.bearing - pose.bearing).truncatingRemainder(dividingBy: 360) + 540).truncatingRemainder(dividingBy: 360) - 180)
         // Gliding: the zoom that shows both ends at once; below the lower of the two ends'
         // zooms, the path dips to it at the middle (a sine), so both stay in sight.
         focusDuration = glide ? 0.65 : 0.9; focusDip = 0
-        if glide {
+        if glide && dips {
             let apart = max(abs((target.longitude - pose.longitude) / 360), abs(CameraMath.mercatorY(target.latitude) - CameraMath.mercatorY(pose.latitude)))
             if apart > 0 { focusDip = (min(pose.zoom, target.zoom) - log(size * 0.9 / (512 * apart)) / log(2.0)).coerceIn(0, 6) }
         }
@@ -232,6 +247,7 @@ final class TerrainView: UIView {
         let fx = (focusFrom.longitude + 180) / 360, tx = (focusTo.longitude + 180) / 360, fy = CameraMath.mercatorY(focusFrom.latitude), ty = CameraMath.mercatorY(focusTo.latitude)
         pose = pose.copy(longitude: (fx + (tx - fx) * t) * 360 - 180, latitude: CameraMath.latitude(fy + (ty - fy) * t),
                          zoom: (focusFrom.zoom + (focusTo.zoom - focusFrom.zoom) * t - focusDip * sin(.pi * t)).coerceIn(4, gestures.maxZoom), bearing: focusFrom.bearing + focusTurn * Float(t), pitch: focusFrom.pitch + (focusTo.pitch - focusFrom.pitch) * Float(t))
+        if focusRaises { pose = pose.copy(elevation: focusFrom.elevation + (focusTo.elevation - focusFrom.elevation) * Float(t)) }
         if f >= 1 { focusAnimation?.invalidate(); focusAnimation = nil; recenterPending = true; requestFrame() }
     }
     // ---- Terrain tint (stored detail, painted areas) ----

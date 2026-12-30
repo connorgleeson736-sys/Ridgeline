@@ -27,6 +27,13 @@ enum CameraMath {
         set { lock.lock(); shiftValue = newValue; lock.unlock() }
     }
     /// The screen point where the camera's centre appears (x, y in pixels).
+    /// Nearer the middle than this (points), a tapped hut is there already.
+    static let CENTRED = 12.0
+    /// How far a place is from the middle of the map, in points on a level map.
+    static func apart(_ pose: CameraPose, _ longitude: Double, _ latitude: Double) -> Double {
+        let world = 512 * pow(2.0, pose.zoom)
+        return hypot((longitude - pose.longitude) / 360 * world, (mercatorY(latitude) - mercatorY(pose.latitude)) * world)
+    }
     static func centre(_ width: Int, _ height: Int) -> (Double, Double) { (Double(width) * 0.5, Double(height) * 0.5 * (1 - shift)) }
     static func offset(_ width: Int, _ height: Int, _ bearing: Float, _ pitch: Float, _ x: Double, _ y: Double, _ planeZ: Double = 0.0) -> (Double, Double)? {
         if width <= 0 || height <= 0 { return nil }
