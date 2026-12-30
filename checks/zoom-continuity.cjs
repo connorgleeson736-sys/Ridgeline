@@ -53,5 +53,5 @@ global.RidgeTerrainStreaming=S;
  assert.equal(S.partitionCover(parent,entries,{maxTiles:4}),null);assert.equal(S.partitionCover(parent,entries,{maxDepth:1}),null);m.terrain.destroy();
  const preload=require('../public/imagery-preload.js');const parents=preload.plan({hit:{x:.9726,y:.635},zoom:15,previousZoom:16,baseZoom:17});assert.deepEqual(parents.map(q=>q.z),[16,15]);assert.equal(preload.plan({hit:null,zoom:15,previousZoom:16,baseZoom:17}).length,0);
  const result={engine:'MapLibre 6.14.0',scenes:results,mixedResolutionPartition:true,wrapPreserved:true,boundedTransitionWork:true,zoomOutPrefetchAncestors:parents.map(q=>q.z),caveat:'Native CPU lifecycle and exact texture identities with controlled readiness/GPU. Not browser pixels, latency or FPS.'};
- fs.writeFileSync('ZOOM_CONTINUITY_VALIDATION.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));
+ fs.writeFileSync('docs/history/ZOOM_CONTINUITY_VALIDATION.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));
 })().catch(e=>{console.error(e);process.exitCode=1});

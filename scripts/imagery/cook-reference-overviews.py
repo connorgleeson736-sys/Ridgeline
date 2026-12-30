@@ -7,7 +7,7 @@ from PIL import Image
 from io import BytesIO
 import numpy as np,json,hashlib,urllib.request,re,sys,termios,concurrent.futures,os,threading
 ROOT=Path(__file__).resolve().parents[2];QA=ROOT/'qa/zoom-colour-2026-10-19';CACHE=QA/'source';ASSETS=ROOT/'public/assets/cook-reference-v1';ASSETS.mkdir(parents=True,exist_ok=True)
-INDEX=json.loads(re.search(r'const data=(.*);if\(typeof module',(ROOT/'public/south-overviews.js').read_text())[1]);FOOT=json.loads((ROOT/'WEST_COAST_SURVEY_FOOTPRINTS.json').read_text());GAP=Image.open(ROOT/'public/assets/west-coast-mask.png').getchannel('A')
+INDEX=json.loads(re.search(r'const data=(.*);if\(typeof module',(ROOT/'public/south-overviews.js').read_text())[1]);FOOT=json.loads((ROOT/'docs/history/WEST_COAST_SURVEY_FOOTPRINTS.json').read_text());GAP=Image.open(ROOT/'public/assets/west-coast-mask.png').getchannel('A')
 API=re.search(r"const linzApiKey='([^']+)'",(ROOT/'public/app.js').read_text()).group(1)
 def sha(b):return hashlib.sha256(b).hexdigest()
 def atomic(p,b):

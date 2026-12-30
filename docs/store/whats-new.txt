@@ -1,0 +1,6 @@
+• Sharper offline aerial photos: every detail level is raised, and Maximum is twice as sharp
+• Offline maps download much faster, and deleting one is instant
+• New Track gradient in Map layers: colours tracks, routes and their graphs by how steep they are
+• Tap tracks and huts on NZ Topo, or their names, to open their pages; the open hut is ringed
+• New hut and bivouac symbols
+• The elevation graph keeps your A to B section when you zoom

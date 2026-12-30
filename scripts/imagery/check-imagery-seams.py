@@ -9,7 +9,7 @@ from shapely.ops import transform
 from pyproj import Transformer
 ROOT=Path(__file__).resolve().parents[2]
 p=argparse.ArgumentParser();p.add_argument('--work',type=Path,required=True);p.add_argument('--cache',type=Path,required=True);a=p.parse_args()
-atlas=json.loads(re.search(r'const data=(.*);if\(typeof module',(ROOT/'public/gap-imagery-atlas.js').read_text())[1]);report=json.loads((ROOT/'OFFICIAL_IMAGERY_VALIDATION.json').read_text());assert atlas['version']=='gap-v4';assert report['finePixelsReplaced']==0
+atlas=json.loads(re.search(r'const data=(.*);if\(typeof module',(ROOT/'public/gap-imagery-atlas.js').read_text())[1]);report=json.loads((ROOT/'docs/history/OFFICIAL_IMAGERY_VALIDATION.json').read_text());assert atlas['version']=='gap-v4';assert report['finePixelsReplaced']==0
 geo=shape(json.loads((a.work/'official-gaps.geojson').read_text()));merc=Transformer.from_crs(4326,3857,always_xy=True).transform;C=40075016.68557849;pix=lambda x,y,z=None:((np.asarray(x)+C/2)/C*8192,(C/2-np.asarray(y))/C*8192);g=transform(pix,transform(merc,geo));prepare(g);prepare(geo)
 fineByTile={}
 for name in report['sources']:

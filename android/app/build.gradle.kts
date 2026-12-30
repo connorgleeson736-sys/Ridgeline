@@ -3,6 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+// The LINZ Basemaps key, from the build environment (LINZ_API_KEY) or a Gradle
+// property (-PlinzApiKey=...), compiled into BuildConfig: never committed.
+val linzApiKey = providers.environmentVariable("LINZ_API_KEY").orElse(providers.gradleProperty("linzApiKey")).getOrElse("").trim()
+require(Regex("[A-Za-z0-9_-]*").matches(linzApiKey)) { "LINZ_API_KEY has unexpected characters" }
 android {
     namespace = "nz.ridgeline.app"
     compileSdk = 36
@@ -13,8 +17,9 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "LINZ_API_KEY", "\"$linzApiKey\"")
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     splits {
         abi {
             isEnable = true
@@ -64,3 +69,6 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+// Release-style APKs without a LINZ key would show no map: stop the build.
+tasks.configureEach { if (name == "preReleaseBuild" || name == "prePreviewBuild") doFirst { require(linzApiKey.isNotEmpty()) { "Set LINZ_API_KEY (or -PlinzApiKey) to build $name" } } }

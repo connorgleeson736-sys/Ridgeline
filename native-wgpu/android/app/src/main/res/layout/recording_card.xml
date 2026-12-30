@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The recording's notification, opened out (RecordingNotice): on the lock screen, what is
+     left of the route, the walk's elevation and its figures. Android's own text colours, so it
+     reads on a light or a dark notification. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <TextView android:id="@+id/card_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end" android:fontFamily="sans-serif-medium" android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"/>
+    <TextView android:id="@+id/card_note" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end" android:textAppearance="@android:style/TextAppearance.Material.Notification"/>
+    <TextView android:id="@+id/card_missing" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end" android:text="No NZ Topo map saved here" android:textAppearance="@android:style/TextAppearance.Material.Notification" android:textSize="12sp" android:visibility="gone"/>
+    <ImageView android:id="@+id/card_graph" android:layout_width="match_parent" android:layout_height="46dp" android:layout_marginTop="4dp" android:scaleType="fitCenter"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:orientation="horizontal" android:baselineAligned="false">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="Time" android:textAppearance="@android:style/TextAppearance.Material.Notification" android:textSize="11.5sp"/>
+            <Chronometer android:id="@+id/card_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:fontFamily="sans-serif-medium" android:fontFeatureSettings="tnum" android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" android:textSize="15sp"/>
+        </LinearLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="Distance" android:textAppearance="@android:style/TextAppearance.Material.Notification" android:textSize="11.5sp"/>
+            <TextView android:id="@+id/card_distance" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:fontFamily="sans-serif-medium" android:fontFeatureSettings="tnum" android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" android:textSize="15sp"/>
+        </LinearLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="Climbed" android:textAppearance="@android:style/TextAppearance.Material.Notification" android:textSize="11.5sp"/>
+            <TextView android:id="@+id/card_climbed" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:fontFamily="sans-serif-medium" android:fontFeatureSettings="tnum" android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" android:textSize="15sp"/>
+        </LinearLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="Height" android:textAppearance="@android:style/TextAppearance.Material.Notification" android:textSize="11.5sp"/>
+            <TextView android:id="@+id/card_height" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:fontFamily="sans-serif-medium" android:fontFeatureSettings="tnum" android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" android:textSize="15sp"/>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

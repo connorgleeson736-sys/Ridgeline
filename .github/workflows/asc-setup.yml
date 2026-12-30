@@ -1,0 +1,134 @@
+# App Store Connect: the app's setup besides the listing: age rating (no objectionable
+# content), categories (Navigation, Travel), third-party content rights (LINZ and DOC open
+# data), copyright, manual release, free price in every territory, and TestFlight text.
+name: App Store setup
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths: [.github/workflows/asc-setup.yml, docs/store/review-notes.md]
+permissions: {contents: read}
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      BUNDLE: nz.razorbackmaps.app
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q "pyjwt[crypto]" requests
+      - shell: python
+        run: |
+          import os, sys, time, json, glob, hashlib, jwt, requests
+          kid = os.environ["ASC_KEY_ID"].strip(); iss = os.environ["ASC_ISSUER_ID"].strip(); pem = os.environ["ASC_PRIVATE_KEY"]
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": iss, "iat": now, "exp": now + 1100, "aud": "appstoreconnect-v1"}, pem, algorithm="ES256", headers={"kid": kid, "typ": "JWT"})
+          API = "https://api.appstoreconnect.apple.com"
+          def call(method, path, body=None, label=None):
+              r = requests.request(method, API + path, headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"}, data=json.dumps(body) if body else None)
+              if r.status_code >= 400:
+                  try: errs = "; ".join(f"{e.get('title','')}: {e.get('detail','')}" for e in r.json().get("errors", []))
+                  except Exception: errs = r.text[:300]
+                  print(f"{label or method + ' ' + path.split('?')[0]}: HTTP {r.status_code} {errs}"); return None
+              if label: print(f"{label}: HTTP {r.status_code}")
+              return r.json() if r.content else {}
+          def call2(method, path, body):
+              """Like call, but returns (json, errors) so a refused attribute can be dropped."""
+              r = requests.request(method, API + path, headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"}, data=json.dumps(body))
+              if r.status_code < 400: return (r.json() if r.content else {}), []
+              try: return None, r.json().get("errors", [])
+              except Exception: return None, [{"detail": r.text[:300]}]
+          app = call("GET", f"/v1/apps?filter[bundleId]={os.environ['BUNDLE']}")["data"][0]; app_id = app["id"]
+
+          # Content rights: LINZ maps and DOC data, used under their open licences.
+          call("PATCH", f"/v1/apps/{app_id}", {"data": {"type": "apps", "id": app_id, "attributes": {"contentRightsDeclaration": "USES_THIRD_PARTY_CONTENT"}}}, label="content rights")
+
+          # Categories and age rating (on the editable app information).
+          infos = call("GET", f"/v1/apps/{app_id}/appInfos")["data"]
+          info = next((i for i in infos if i["attributes"].get("appStoreState") in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED")), infos[0])
+          call("PATCH", f"/v1/appInfos/{info['id']}", {"data": {"type": "appInfos", "id": info["id"], "relationships": {
+              "primaryCategory": {"data": {"type": "appCategories", "id": "NAVIGATION"}},
+              "secondaryCategory": {"data": {"type": "appCategories", "id": "TRAVEL"}}}}}, label="categories: Navigation, Travel")
+          decl = call("GET", f"/v1/appInfos/{info['id']}/ageRatingDeclaration")
+          if decl and decl.get("data"):
+              d = decl["data"]; a = d["attributes"]
+              freq = {"alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated", "gunsOrOtherWeapons", "horrorOrFearThemes",
+                      "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "profanityOrCrudeHumor", "sexualContentGraphicAndNudity",
+                      "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic", "violenceRealisticProlongedGraphicOrSadistic"}
+              flags = {"gambling", "unrestrictedWebAccess", "lootBox", "advertising", "ageAssurance", "messagingAndChat", "parentalControls",
+                       "userGeneratedContent", "healthOrWellnessTopics", "seventeenPlus"}
+              patch = {k: "NONE" for k in a if k in freq}
+              patch.update({k: False for k in a if k in flags})
+              for _ in range(25):
+                  ok, errs = call2("PATCH", f"/v1/ageRatingDeclarations/{d['id']}", {"data": {"type": "ageRatingDeclarations", "id": d["id"], "attributes": patch}})
+                  if ok is not None: print("age rating: none of the listed content;", len(patch), "answers"); break
+                  import re
+                  print("age rating refused:", "; ".join(e.get("detail", "") for e in errs)[:400])
+                  changed = False
+                  for e in errs:
+                      det = e.get("detail", ""); ptr = e.get("source", {}).get("pointer", "").rsplit("/", 1)[-1]
+                      m = re.search(r"attribute '(\w+)'", det)
+                      if "must provide a value" in det and m and m.group(1) not in patch: patch[m.group(1)] = False; changed = True
+                      elif ptr in patch and patch[ptr] is False: patch[ptr] = "NONE"; changed = True
+                      elif ptr in patch: patch.pop(ptr); changed = True
+                  if not changed: break
+              print("attributes now:", {k: v for k, v in (call("GET", f"/v1/appInfos/{info['id']}/ageRatingDeclaration") or {}).get("data", {}).get("attributes", {}).items() if v not in (None,)})
+          print("age rating (computed):", {k: v for k, v in info["attributes"].items() if "ge" in k.lower() and "Rating" in k})
+
+          # The version: copyright and a manual release (you choose the day).
+          vs = call("GET", f"/v1/apps/{app_id}/appStoreVersions?filter[platform]=IOS&limit=20")["data"]
+          ver = next(v for v in vs if v["attributes"]["appStoreState"] in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"))
+          call("PATCH", f"/v1/appStoreVersions/{ver['id']}", {"data": {"type": "appStoreVersions", "id": ver["id"], "attributes": {"copyright": "2026 Razorback Maps", "releaseType": "MANUAL"}}}, label="copyright, manual release")
+
+          # App Review notes (docs/store/review-notes.md); the contact is added in App Store Connect.
+          md = open("docs/store/review-notes.md").read()
+          notes = md.split("<!-- app-store -->")[1].split("<!-- /app-store -->")[0].strip()
+          print("review notes:", len(notes), "characters")
+          rd = call("GET", f"/v1/appStoreVersions/{ver['id']}/appStoreReviewDetail")
+          ra = {"notes": notes, "demoAccountRequired": False}
+          if rd and rd.get("data"): call("PATCH", f"/v1/appStoreReviewDetails/{rd['data']['id']}", {"data": {"type": "appStoreReviewDetails", "id": rd["data"]["id"], "attributes": ra}}, label="review notes")
+          else: call("POST", "/v1/appStoreReviewDetails", {"data": {"type": "appStoreReviewDetails", "attributes": ra,
+                     "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": ver["id"]}}}}}, label="review notes")
+
+          # Price: free (the subscription is the paid part), base territory New Zealand.
+          have = call("GET", f"/v1/apps/{app_id}/appPriceSchedule?include=manualPrices", label="current price schedule")
+          pts = call("GET", f"/v1/apps/{app_id}/appPricePoints?filter[territory]=NZL&limit=200")["data"]
+          free = next((p for p in pts if float(p["attributes"]["customerPrice"]) == 0), None)
+          if free and not (have and have.get("data")):
+              call("POST", "/v1/appPriceSchedules", {"data": {"type": "appPriceSchedules", "relationships": {
+                  "app": {"data": {"type": "apps", "id": app_id}},
+                  "baseTerritory": {"data": {"type": "territories", "id": "NZL"}},
+                  "manualPrices": {"data": [{"type": "appPrices", "id": "${free}"}]}}},
+                  "included": [{"type": "appPrices", "id": "${free}", "attributes": {"startDate": None},
+                                "relationships": {"appPricePoint": {"data": {"type": "appPricePoints", "id": free["id"]}}}}]}, label="price: free")
+          else: print("price: already set" if free else "no free price point found")
+
+          # Availability: every territory, and new ones as Apple adds them.
+          cur = call("GET", f"/v1/apps/{app_id}/appAvailabilityV2", label="current availability")
+          terr = call("GET", "/v1/territories?limit=200")["data"]
+          if not (cur and cur.get("data")):
+              call("POST", "/v2/appAvailabilities", {"data": {"type": "appAvailabilities", "attributes": {"availableInNewTerritories": True},
+                  "relationships": {"app": {"data": {"type": "apps", "id": app_id}},
+                                    "territoryAvailabilities": {"data": [{"type": "territoryAvailabilities", "id": "${" + t["id"] + "}"} for t in terr]}}},
+                  "included": [{"type": "territoryAvailabilities", "id": "${" + t["id"] + "}", "attributes": {"available": True},
+                                "relationships": {"territory": {"data": {"type": "territories", "id": t["id"]}}}} for t in terr]},
+                  label=f"availability: {len(terr)} territories")
+          else: print("availability already set:", cur["data"]["attributes"])
+
+          # TestFlight: what the app is, and what to test in the latest build.
+          beta = "3D topographic maps of all of New Zealand: LINZ Topo50 and aerial imagery on real terrain, every DOC track, hut and route, offline maps, GPS recording, mountain weather and avalanche advisories."
+          bl = call("GET", f"/v1/apps/{app_id}/betaAppLocalizations")["data"]
+          if bl: call("PATCH", f"/v1/betaAppLocalizations/{bl[0]['id']}", {"data": {"type": "betaAppLocalizations", "id": bl[0]["id"], "attributes": {"description": beta}}}, label="TestFlight description")
+          else: call("POST", "/v1/betaAppLocalizations", {"data": {"type": "betaAppLocalizations", "attributes": {"locale": "en-AU", "description": beta},
+                     "relationships": {"app": {"data": {"type": "apps", "id": app_id}}}}}, label="TestFlight description")
+          builds = call("GET", f"/v1/builds?filter[app]={app_id}&sort=-uploadedDate&limit=1")["data"]
+          if builds:
+              b = builds[0]; print("latest build:", b["attributes"]["version"], b["attributes"]["processingState"])
+              what = "Try: the Layers thumbnails and the Subscription section, recording a walk with GPS (distance and climb), offline maps, and switching between NZ Topo and aerial."
+              ex = call("GET", f"/v1/builds/{b['id']}/betaBuildLocalizations")["data"]
+              if ex: call("PATCH", f"/v1/betaBuildLocalizations/{ex[0]['id']}", {"data": {"type": "betaBuildLocalizations", "id": ex[0]["id"], "attributes": {"whatsNew": what}}}, label="What to Test")
+              else: call("POST", "/v1/betaBuildLocalizations", {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": "en-AU", "whatsNew": what},
+                         "relationships": {"build": {"data": {"type": "builds", "id": b["id"]}}}}}, label="What to Test")

@@ -15,7 +15,7 @@ CONFIG_PATH = Path(__file__).with_name('overview-config.json')
 CONFIG = json.loads(CONFIG_PATH.read_text())
 QA = REPO / 'qa/alpine-overviews-2026-10-18'
 SOURCE = QA / 'source'
-PROGRESS = REPO / 'ALPINE_OVERVIEW_PROGRESS.json'
+PROGRESS = REPO / 'docs/history/ALPINE_OVERVIEW_PROGRESS.json'
 ASSETS = REPO / 'public/assets' / CONFIG['version']
 Z = CONFIG['sourceZoom']
 X0, Y0, X1, Y1 = CONFIG['sourceTileBounds']
@@ -72,8 +72,8 @@ def parent_keys():
         result[z] = sorted(current)
     return result
 
-MASK_META = json.loads((REPO/'WEST_COAST_REGIONAL_VALIDATION.json').read_text())
-FOOTPRINT = json.loads((REPO/'WEST_COAST_SURVEY_FOOTPRINTS.json').read_text())
+MASK_META = json.loads((REPO/'docs/history/WEST_COAST_REGIONAL_VALIDATION.json').read_text())
+FOOTPRINT = json.loads((REPO/'docs/history/WEST_COAST_SURVEY_FOOTPRINTS.json').read_text())
 assert FOOTPRINT['z'] == Z
 MASK = Image.open(REPO/'public/assets/west-coast-mask.png').getchannel('A')
 
@@ -101,7 +101,7 @@ def valid_image(data):
         if im.size != (256, 256):
             raise ValueError('Unexpected source image dimensions')
     # Known HTTP-200 Esri no-data response from the inspected high-zoom samples.
-    no_data = json.loads((REPO/'REGIONAL_ESRI_ZOOM_VALIDATION.json').read_text())['inspectedPlaceholderSHA256']
+    no_data = json.loads((REPO/'docs/history/REGIONAL_ESRI_ZOOM_VALIDATION.json').read_text())['inspectedPlaceholderSHA256']
     if sha(data) == no_data:
         raise ValueError('Provider no-data placeholder')
 
@@ -254,7 +254,7 @@ def build():
             log(stage='build', variant=variant, z=z, tiles=len(next_level))
     public = {'version': CONFIG['version'], 'sourceZoom': Z, 'minimumZoom': CONFIG['minimumZoom'],
               'maximumZoom': CONFIG['maximumZoom'], 'sourceTileBounds': CONFIG['sourceTileBounds'], 'tiles': mappings}
-    script = '/* Generated precomputed Cook overview routing. See ALPINE_OVERVIEW_STATUS.md. */\n(function(r){const data='+json.dumps(public, separators=(',', ':'))+';if(typeof module!=="undefined")module.exports=data;else r.RidgeAlpineOverviews=data;})(globalThis);\n'
+    script = '/* Generated precomputed Cook overview routing. See docs/history/ALPINE_OVERVIEW_STATUS.md. */\n(function(r){const data='+json.dumps(public, separators=(',', ':'))+';if(typeof module!=="undefined")module.exports=data;else r.RidgeAlpineOverviews=data;})(globalThis);\n'
     atomic(REPO/'public/alpine-overviews.js', script.encode())
     files = {row['url']: row for row in STATE['outputs'].values()}
     report = {'version': CONFIG['version'], 'sourceZoom': Z, 'levels': list(range(13)),
@@ -266,7 +266,7 @@ def build():
               'inwardFeatherTiles': CONFIG['inwardFeatherTiles'], 'pillow': pillow_version,
               'quality': quality, 'fineImageryUnchanged': 'Runtime replacement is restricted to z0–12; original z13+ requests are untouched.',
               'caveat': 'Source-pixel, area-filter, asset and routing validation. No live browser or FPS measurement; survey edges/coverage differences inside the original z13 imagery remain.'}
-    save_json(REPO/'ALPINE_OVERVIEW_VALIDATION.json', report)
+    save_json(REPO/'docs/history/ALPINE_OVERVIEW_VALIDATION.json', report)
     # Remove only unreferenced build outputs within this explicitly versioned directory.
     used = {Path(url).name for url in files}
     for p in ASSETS.glob('*.webp'):

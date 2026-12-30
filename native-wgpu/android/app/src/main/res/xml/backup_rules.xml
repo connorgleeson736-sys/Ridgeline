@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Android's own backup keeps: saved routes, waypoints and map choices. Not offline maps
+     (too large), and not the subscription (Google Play knows it). -->
+<full-backup-content>
+  <include domain="database" path="routes-v1.sqlite"/>
+  <include domain="database" path="routes-v1.sqlite-wal"/>
+  <include domain="sharedpref" path="waypoints.xml"/>
+  <include domain="sharedpref" path="map-layers.xml"/>
+  <include domain="sharedpref" path="planner.xml"/>
+</full-backup-content>

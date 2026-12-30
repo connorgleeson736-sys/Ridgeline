@@ -1,0 +1,90 @@
+# App Store Connect, the app's versions and builds, what each review submission
+# held, the subscriptions' states and what signs the app. Prints no key, and changes nothing
+# unless `register` is ticked (the Lock Screen card's App ID and App Groups).
+name: App Store status
+on:
+  workflow_dispatch:
+    inputs:
+      register: {description: 'Register the Lock Screen card with Apple, and App Groups for it and the app', type: boolean, default: false}
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths: [.github/workflows/asc-status.yml]
+permissions: {contents: read}
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      BUNDLE: nz.razorbackmaps.app
+      REGISTER: ${{ inputs.register }}
+    steps:
+      - run: pip install -q "pyjwt[crypto]" requests
+      - shell: python
+        run: |
+          import os, time, json, jwt, requests
+          kid = os.environ["ASC_KEY_ID"].strip(); iss = os.environ["ASC_ISSUER_ID"].strip(); pem = os.environ["ASC_PRIVATE_KEY"]
+          now = int(time.time())
+          tok = jwt.encode({"iss": iss, "iat": now, "exp": now + 1100, "aud": "appstoreconnect-v1"}, pem, algorithm="ES256", headers={"kid": kid, "typ": "JWT"})
+          def get(path):
+              r = requests.get("https://api.appstoreconnect.apple.com" + path, headers={"Authorization": f"Bearer {tok}"})
+              if not r.ok: print("  !", path.split("?")[0], r.status_code, "; ".join(e.get("detail", "") for e in r.json().get("errors", [])))
+              return r.json() if r.ok else {}
+          def rows(path): return get(path).get("data") or []
+          app = rows(f"/v1/apps?filter[bundleId]={os.environ['BUNDLE']}")[0]["id"]
+          print("== versions")
+          for v in rows(f"/v1/apps/{app}/appStoreVersions?limit=20"):
+              a = v["attributes"]; b = get(f"/v1/appStoreVersions/{v['id']}/build").get("data") or {}
+              print(a["versionString"], a.get("appStoreState"), a.get("appVersionState"), "release:", a.get("releaseType"), "build:", (b.get("attributes") or {}).get("version"), a["createdDate"])
+              for l in rows(f"/v1/appStoreVersions/{v['id']}/appStoreVersionLocalizations"):
+                  la = l["attributes"]; print("   ", la["locale"], "whatsNew:", la.get("whatsNew"), "| description:", len(la.get("description") or ""))
+              d = (get(f"/v1/appStoreVersions/{v['id']}/appStoreReviewDetail").get("data") or {}).get("attributes") or {}
+              print("    review contact set:", all(d.get(k) for k in ("contactFirstName", "contactLastName", "contactPhone", "contactEmail")), "| notes:", len(d.get("notes") or ""))
+          print("== builds")
+          for b in rows(f"/v1/builds?filter[app]={app}&sort=-uploadedDate&limit=6"):
+              a = b["attributes"]; print(a["version"], a["processingState"], "expired" if a["expired"] else "", "encryption:", a.get("usesNonExemptEncryption"), a["uploadedDate"])
+          print("== review submissions")
+          for s in rows(f"/v1/reviewSubmissions?filter[app]={app}&limit=20"):
+              print(s["attributes"])
+              j = get(f"/v1/reviewSubmissions/{s['id']}/items?limit=50")
+              for i in j.get("data") or []:
+                  print("   item", i["attributes"], {k: (v.get("data") or {}).get("type") for k, v in (i.get("relationships") or {}).items() if v.get("data")}, "possible:", sorted((i.get("relationships") or {}).keys()))
+          print("== subscriptions")
+          for g in rows(f"/v1/apps/{app}/subscriptionGroups"):
+              print(g["attributes"], [l["attributes"].get("state") for l in rows(f"/v1/subscriptionGroups/{g['id']}/subscriptionGroupLocalizations")])
+              for s in rows(f"/v1/subscriptionGroups/{g['id']}/subscriptions"):
+                  a = s["attributes"]; print(" ", a["productId"], a.get("state"), "group level", a.get("groupLevel"), "relationships:", sorted((s.get("relationships") or {}).keys()))
+                  for l in rows(f"/v1/subscriptions/{s['id']}/subscriptionLocalizations"): print("    ", l["attributes"])
+                  p = (get(f"/v1/subscriptions/{s['id']}/appStoreReviewScreenshot").get("data") or {}).get("attributes") or {}
+                  print("     review screenshot:", (p.get("assetDeliveryState") or {}).get("state"))
+                  # Offer codes: what each offer gives and its batches (never the codes themselves).
+                  for o in rows(f"/v1/subscriptions/{s['id']}/offerCodes?limit=50"):
+                      print("     offer codes:", o["attributes"])
+                      for c in rows(f"/v1/subscriptionOfferCodes/{o['id']}/oneTimeUseCodes?limit=50"): print("       one-time batch:", c["id"], c["attributes"])
+                      for c in rows(f"/v1/subscriptionOfferCodes/{o['id']}/customCodes?limit=50"): print("       custom codes:", {k: v for k, v in c["attributes"].items() if k != "customCode"})
+                      ts = [t["id"] for t in get(f"/v1/subscriptionOfferCodes/{o['id']}/prices?limit=200&include=territory").get("included") or [] if t["type"] == "territories"]
+                      print("       countries:", len(ts), "| New Zealand:", "NZL" in ts, "| Australia:", "AUS" in ts)
+          # Signing: the App IDs (the app and its Lock Screen card), what they may do, and what signs them.
+          print("== signing")
+          def look(path):
+              r = requests.get("https://api.appstoreconnect.apple.com" + path, headers={"Authorization": f"Bearer {jwt.encode({'iss': os.environ['ASC_ISSUER_ID'].strip(), 'iat': int(time.time()), 'exp': int(time.time()) + 600, 'aud': 'appstoreconnect-v1'}, os.environ['ASC_PRIVATE_KEY'], algorithm='ES256', headers={'kid': os.environ['ASC_KEY_ID'].strip(), 'typ': 'JWT'})}"})
+              if r.status_code >= 400: print(path.split("?")[0], "HTTP", r.status_code, "; ".join(str(e.get("detail", ""))[:300] for e in r.json().get("errors", []))); return []
+              return r.json().get("data", [])
+          if os.environ.get("REGISTER") == "true":
+              def send(path, data):
+                  r = requests.post("https://api.appstoreconnect.apple.com" + path, headers={"Authorization": f"Bearer {tok}"}, json={"data": data})
+                  print("register", data["attributes"], "HTTP", r.status_code, "; ".join(str(e.get("detail", ""))[:300] for e in r.json().get("errors", [])) if r.status_code >= 400 else "")
+              have = {b["attributes"]["identifier"]: b["id"] for b in look("/v1/bundleIds?limit=200")}
+              app_id = os.environ["BUNDLE"]; card = app_id + ".card"
+              if app_id in have and card not in have:
+                  send("/v1/bundleIds", {"type": "bundleIds", "attributes": {"identifier": card, "name": "Razorback Maps recording card", "platform": "IOS"}})
+                  have = {b["attributes"]["identifier"]: b["id"] for b in look("/v1/bundleIds?limit=200")}
+              for name in (app_id, card):
+                  if name not in have or any(c["attributes"]["capabilityType"] == "APP_GROUPS" for c in look(f"/v1/bundleIds/{have[name]}/bundleIdCapabilities")): continue
+                  send("/v1/bundleIdCapabilities", {"type": "bundleIdCapabilities", "attributes": {"capabilityType": "APP_GROUPS"}, "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": have[name]}}}})
+          for b in look("/v1/bundleIds?limit=200"):
+              if not b["attributes"]["identifier"].startswith("nz."): continue
+              print(b["attributes"]["identifier"], b["attributes"]["platform"], [(c["attributes"]["capabilityType"], c["attributes"].get("settings")) for c in look(f"/v1/bundleIds/{b['id']}/bundleIdCapabilities")])
+          for c in look("/v1/certificates?limit=50"): print("certificate", c["attributes"]["certificateType"], c["attributes"]["expirationDate"])
+          for p in look("/v1/profiles?limit=50"): print("profile", p["attributes"]["name"], p["attributes"]["profileType"], p["attributes"]["profileState"])

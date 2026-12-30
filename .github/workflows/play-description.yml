@@ -1,0 +1,51 @@
+# Google Play: small changes to the en-AU store listing, leaving the rest as it is: one line of
+# the full description, the video link and the banner (docs/store/google-play/feature-graphic-1024x500.jpg).
+# If anything does not go as expected, nothing is committed.
+name: Play description line
+on:
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency: {group: play-upload, cancel-in-progress: false}
+jobs:
+  edit:
+    runs-on: ubuntu-latest
+    env:
+      PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      PKG: nz.co.razorbackmaps
+      LANG_TAG: en-AU
+      OLD: "NZ$39.99 a year or NZ$6.99 a month"
+      NEW: "NZ$19.99 a year or NZ$3.49 a month"
+      VIDEO: "https://www.youtube.com/watch?v=H-InaDOE4Dc"
+      BANNER: docs/store/google-play/feature-graphic-1024x500.jpg
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: docs/store/google-play}
+      - run: pip install -q google-auth requests
+      - shell: python
+        run: |
+          import hashlib, json, os, sys, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+          creds = service_account.Credentials.from_service_account_info(json.loads(os.environ["PLAY_JSON"]), scopes=["https://www.googleapis.com/auth/androidpublisher"])
+          creds.refresh(Request()); H = {"Authorization": f"Bearer {creds.token}"}
+          path = f"androidpublisher/v3/applications/{os.environ['PKG']}/edits"
+          api, up = f"https://androidpublisher.googleapis.com/{path}", f"https://androidpublisher.googleapis.com/upload/{path}"
+          def ok(r, what):
+              if not r.ok: sys.exit(f"{what}: HTTP {r.status_code} {r.text[:500]}")
+              print(f"{what}: HTTP {r.status_code}"); return r.json() if r.content else {}
+          lang, old, new, video = (os.environ[k] for k in ("LANG_TAG", "OLD", "NEW", "VIDEO"))
+          data = open(os.environ["BANNER"], "rb").read()
+          edit = ok(requests.post(api, headers=H), "open edit")["id"]; at = f"{api}/{edit}/listings/{lang}"
+          was = ok(requests.get(at, headers=H), "read listing"); d = was["fullDescription"]
+          if d.count(old) == 1: d = d.replace(old, new)
+          elif new not in d: sys.exit("the line to change is not in the description; nothing changed")
+          ok(requests.patch(at, headers=H, json={"fullDescription": d, "video": video}), "description and video")
+          ok(requests.delete(f"{at}/featureGraphic", headers=H), "clear the old banner")
+          ok(requests.post(f"{up}/{edit}/listings/{lang}/featureGraphic?uploadType=media", headers={**H, "Content-Type": "image/jpeg"}, data=data, timeout=120), "banner")
+          now = ok(requests.get(at, headers=H), "read back")
+          got = [i.get("sha256") for i in ok(requests.get(f"{at}/featureGraphic", headers=H), "read banner").get("images", [])]
+          shots = len(ok(requests.get(f"{at}/phoneScreenshots", headers=H), "read pictures").get("images", []))
+          if now["fullDescription"].strip() != d.strip() or got != [hashlib.sha256(data).hexdigest()] or any(now.get(k) != was.get(k) for k in ("title", "shortDescription")):
+              sys.exit("read back differs; not committed")
+          ok(requests.post(f"{api}/{edit}:commit", headers=H), "commit")
+          print("title:", now["title"], "| video:", now.get("video"), "| phone pictures:", shots, "| new line in:", new in now["fullDescription"])

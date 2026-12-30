@@ -1,0 +1,49 @@
+# Google Play: replaces the store listing's phone screenshots with docs/store/google-play/framed,
+# in name order. Nothing else of the listing changes. If any upload fails, nothing is committed.
+name: Play phone pictures
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/youthful-hypatia-lrzouw]
+    paths: [.github/workflows/play-images.yml]
+permissions: {contents: read}
+concurrency: {group: play-upload, cancel-in-progress: false}
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    env:
+      PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      PKG: nz.co.razorbackmaps
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: docs/store/google-play/framed}
+      - run: pip install -q google-auth requests
+      - shell: python
+        run: |
+          import glob, hashlib, json, os, sys, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+          files = sorted(glob.glob("docs/store/google-play/framed/screenshot-*.jpg"))
+          if not 2 <= len(files) <= 8: sys.exit(f"expected 2 to 8 pictures, found {len(files)}")
+          creds = service_account.Credentials.from_service_account_info(json.loads(os.environ["PLAY_JSON"]), scopes=["https://www.googleapis.com/auth/androidpublisher"])
+          creds.refresh(Request()); H = {"Authorization": f"Bearer {creds.token}"}
+          path = f"androidpublisher/v3/applications/{os.environ['PKG']}/edits"
+          api, up = f"https://androidpublisher.googleapis.com/{path}", f"https://androidpublisher.googleapis.com/upload/{path}"
+          def ok(r, what):
+              if not r.ok: sys.exit(f"{what}: HTTP {r.status_code} {r.text[:500]}")
+              print(f"{what}: HTTP {r.status_code}"); return r.json() if r.content else {}
+          sums = [hashlib.sha256(open(f, "rb").read()).hexdigest() for f in files]
+          edit = ok(requests.post(api, headers=H), "open edit")["id"]
+          have = {}
+          for l in ok(requests.get(f"{api}/{edit}/listings", headers=H), "listings").get("listings", []):
+              lang = l["language"]; have[lang] = len(ok(requests.get(f"{api}/{edit}/listings/{lang}/phoneScreenshots", headers=H), f"{lang} pictures").get("images", []))
+              print("  ", lang, repr(l.get("title")), "phone pictures:", have[lang])
+          lang = ok(requests.get(f"{api}/{edit}/details", headers=H), "details")["defaultLanguage"]
+          at = f"listings/{lang}/phoneScreenshots"
+          ok(requests.delete(f"{api}/{edit}/{at}", headers=H), "clear the old pictures")
+          for f in files:
+              with open(f, "rb") as d: ok(requests.post(f"{up}/{edit}/{at}?uploadType=media", headers={**H, "Content-Type": "image/jpeg"}, data=d, timeout=120), os.path.basename(f))
+          now = [i.get("sha256") for i in ok(requests.get(f"{api}/{edit}/{at}", headers=H), "read back").get("images", [])]
+          if now != sums: sys.exit(f"the pictures read back differ in number or order ({len(now)} of {len(sums)}); not committed")
+          ok(requests.post(f"{api}/{edit}:commit", headers=H), "commit")
+          print(f"{len(files)} phone pictures on the {lang} listing, in order.")
