@@ -222,6 +222,9 @@ final class ScreenshotTests: XCTestCase {
                 chart.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
                     .press(forDuration: 0.05, thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)))
                 sleep(3); keep("16-chart-section", app)
+                // Zoomed in on the graph, the section stays.
+                chart.pinch(withScale: 1.8, velocity: 1.5); sleep(2); keep("16b-chart-section-zoomed", app)
+                chart.pinch(withScale: 0.4, velocity: -1.5); sleep(2); keep("16c-chart-section-back", app)
                 chart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); sleep(3)
                 keep("17-chart-cleared", app)
             }

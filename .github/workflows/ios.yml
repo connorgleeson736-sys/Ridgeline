@@ -18,7 +18,8 @@ on:
       model: {description: 'Simulator model, e.g. iPhone 17 Pro Max (store screenshots)', default: 'iPhone 17 Pro'}
       ui_tests: {description: 'UI tests to run (several with spaces between), e.g. RazorbackUITests/ScreenshotTests/testPaywall', default: 'RazorbackUITests'}
 concurrency:
-  group: ios-${{ github.ref }}
+  # Runs of different UI tests go side by side; the same ones again replace the run before.
+  group: ios-${{ github.ref }}-${{ inputs.ui_tests }}
   cancel-in-progress: true
 jobs:
   app:
