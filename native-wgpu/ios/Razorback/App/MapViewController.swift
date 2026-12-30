@@ -471,7 +471,8 @@ final class MapViewController: UIViewController {
         let label = layers.labelAt(x, y)
         let at = label.map { MapLayerRules.lonLat($0.point) }
         if let l = label, l.key.hasPrefix("te-araroa") || l.key.hasPrefix(TopographyStyle.HUT_LABELS + ":") { return false }
-        if label == nil && layers.hutAt(x, y) != nil { return false }
+        let printed = label == nil ? layers.printedNameAt(x, y) : nil
+        if label == nil && layers.hutAt(x, y) != nil || printed?.hut != nil { return false }
         let plain = { (n: String) in n.hasSuffix(" (mapped closed)") ? String(n.dropLast(16)) : n }
         func quietly(_ name: String, _ open: () -> Void) {
             var token = 0
@@ -493,7 +494,7 @@ final class MapViewController: UIViewController {
             else { quietly(l.text) { sheet.show(plain(l.text), at, l.section ? l.ref : nil) } }
             return true
         }
-        guard let hit = terrain.pick(x, y) else { return true }
+        guard let hit = printed.map({ ($0.at.longitude, $0.at.latitude) }) ?? terrain.pick(x, y).map({ ($0.0, $0.1) }) else { return true }
         let tapped = Coordinate(hit.0, hit.1), zoom = terrain.pose.zoom
         layers.trackAt(hit.0, hit.1, zoom) { [weak self] track in
             if let t = track {
@@ -517,7 +518,10 @@ final class MapViewController: UIViewController {
         layersUi.dismiss()
         let label = layers.labelAt(x, y)
         let at = label.map { MapLayerRules.lonLat($0.point) }
-        let hut = label == nil ? layers.hutAt(x, y) : nil
+        // On NZ Topo, a printed name opens its hut, or the track beside it.
+        let printed = label == nil ? layers.printedNameAt(x, y) : nil
+        var hut = label == nil ? layers.hutAt(x, y) : nil
+        if hut == nil, let p = printed, let name = p.hut { hut = (name, p.at) }
         let ta: String? = label.flatMap { $0.key.hasPrefix("te-araroa") ? $0.key : nil }
         let taIndex = ta.flatMap { Int($0.components(separatedBy: ":").last ?? "") }
         let sheet = trackSheet!
@@ -534,7 +538,7 @@ final class MapViewController: UIViewController {
             let name = l.text.hasSuffix(" (mapped closed)") ? String(l.text.dropLast(16)) : l.text
             sheet.show(name, at, l.section ? l.ref : nil); return
         }
-        guard let hit = terrain.pick(x, y) else { return }
+        guard let hit = printed.map({ ($0.at.longitude, $0.at.latitude) }) ?? terrain.pick(x, y).map({ ($0.0, $0.1) }) else { return }
         let tapped = Coordinate(hit.0, hit.1), zoom = terrain.pose.zoom
         // The painted "Te Araroa" along the trail: the trail's page.
         if layers.teAraroaNameAt(hit.0, hit.1) { sheet.showTeAraroa(); return }

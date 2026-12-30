@@ -251,6 +251,16 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         val hit=printedHuts.minByOrNull{hypot(it.point.x-at.mx,it.point.y-at.my)}?.takeIf{hypot(it.point.x-at.mx,it.point.y-at.my)<=reach}?:return null
         return hit.name to Coordinate(hit.point.x*360-180,CameraMath.latitude(hit.point.y))
     }
+    /** The names NZ Topo prints, once read (MainActivity reads them off the main thread). */
+    @Volatile var printedNames:PrintedNames?=null
+    /** The hut or track name of NZ Topo's picture under a tap, while its Topo50 is the map shown. */
+    fun printedNameAt(x:Double,y:Double):PrintedNames.Name?{
+        val state=loader.mapSettings.state;if(state.base!=MapSettings.Base.TOPO)return null
+        val pose=view.cameraPose;val from=if(state.topoSwitch.isFinite())state.topoSwitch else TopoLayers.defaultSwitch(view.pixelScale)
+        if(pose.zoom<maxOf(PrintedNames.MIN_ZOOM,from.toDouble()))return null
+        val at=CameraMath.anchor(pose,view.width,view.height,view.pixelScale,x,y)?:return null
+        return printedNames?.at(at.mx,at.my,pose.zoom,PrintedNames.TAP_DP)
+    }
     /** The hut whose dot or name is under a tap (within a finger's [HUT_TAP_DP]),
      * nearest dot first: its name and exact place. */
     fun hutAt(x:Double,y:Double):Pair<String,Coordinate>?{

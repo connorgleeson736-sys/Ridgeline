@@ -27,6 +27,7 @@ import { showNear } from './near.js';
 import { SidePanel } from './side.js';
 import { walkLineOf } from './details.js';
 import { chain } from '../core/geo.js';
+import { parse as parseNames, nameAt, MIN_ZOOM as NAMES_ZOOM } from '../core/printed-names.js';
 import { openWalk, openTrack, openHut, openHunting, openTeAraroa, openTeAraroaPlace, openTeAraroaStop, openTeAraroaShop, pickOnTeAraroa } from './details.js';
 import * as teAraroa from './te-araroa.js';
 import { attach as attachField } from './field.js';
@@ -243,10 +244,15 @@ async function main() {
   // The gradient colours' key, across from it, rides with it.
   const gradientKey = steepKey();
   scaleBox?.after(gradientKey);
+  let flying = false, flight = 0;
   const follow = () => {
     if (document.body.classList.contains('promo')) return;
     const raw = covered(), h = coverOf(), own = map.getPadding();
-    if (Math.abs(h - own.bottom) >= 1) map.setPadding({ ...own, bottom: h });
+    // Setting the padding would stop a flight part way (a hut left off centre): once it lands, gently.
+    if (Math.abs(h - own.bottom) >= 1 && !(flying && map.isMoving())) {
+      if (flying) { flying = false; map.easeTo({ padding: { ...own, bottom: h }, duration: 200 }); return; }
+      map.setPadding({ ...own, bottom: h });
+    } else if (!map.isMoving()) flying = false;
     if (scaleBox) {
       scaleBox.style.transform = raw ? `translateY(${-Math.round(raw)}px)` : '';
       scaleBox.classList.toggle('scale-hidden', raw > innerHeight * 0.7);
@@ -283,6 +289,7 @@ async function main() {
    * around a half-screen sheet would zoom far out). */
   let fitting = 0;
   function fitBox(b) {
+    clearTimeout(flight);
     // While the panel slides in, the map's centre moves with it, which would stop this move
     // part way (a route opened on a phone was left half framed): framed once it is up.
     clearTimeout(fitting);
@@ -310,7 +317,15 @@ async function main() {
     hutsShown: () => settings.base !== 'aerial' || settings.huts,
     /** A leg of a walk: brighter, the rest dimmed (no A and B). */
     part: (pts, span = null) => { part = pts?.length > 1 ? pts : null; steep.span(part ? span : null); drawSelection(); geo('range', { type: 'FeatureCollection', features: [] }); },
-    flyTo: (p, zoom) => { follow(); const pad = extraPadding(); map.flyTo({ center: p, zoom, pitch: settings.threeD ? Math.max(map.getPitch(), 45) : 0, offset: [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2], duration: reducedMotion ? 0 : 1600, essential: true }); },
+    flyTo: function fly(p, zoom, wait = true) {
+      // The panel it is for opens first and slides up (as fitBox, below).
+      clearTimeout(flight);
+      if (wait || sheet.motion) { flight = setTimeout(() => fly(p, zoom, false), wait ? 0 : 60); return; }
+      follow();
+      const pad = extraPadding();
+      map.flyTo({ center: p, zoom, pitch: settings.threeD ? Math.max(map.getPitch(), 45) : 0, offset: [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2], duration: reducedMotion ? 0 : 1600, essential: true });
+      flying = map.isMoving();
+    },
     openWalk: (guid) => openWalk(ctx, guid),
     openHut: (name, p) => openHut(ctx, name, p),
     openTeAraroa: (slug = null, options) => openTeAraroa(ctx, slug, options),
@@ -626,8 +641,17 @@ async function main() {
     }
     return best;
   }
+  // The names in NZ Topo's picture, read the first time it is shown.
+  let printedNames = null;
+  function readNames() {
+    if (printedNames || settings.base !== 'topo') return;
+    printedNames = [];
+    fetch(dataUrl('/data/printed-names.txt')).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((t) => { printedNames = parseNames(t); }).catch(() => { printedNames = null; });
+  }
+  map.on('idle', readNames);
+  const printedAt = (l) => (settings.base === 'topo' && printedNames?.length && map.getZoom() >= Math.max(NAMES_ZOOM, topoSwitch()) ? nameAt(printedNames, l, map.getZoom()) : null);
   function identify(e) {
-    const point = e.point, lngLat = [e.lngLat.lng, e.lngLat.lat];
+    let point = e.point, lngLat = [e.lngLat.lng, e.lngLat.lat];
     // On the compare page, a track, walk or Te Araroa section tapped on the map joins the
     // comparison (the page stays); anything else opens as usual.
     const comparing = sheet.isOpen && sheet.current?.kind === 'compare';
@@ -645,6 +669,10 @@ async function main() {
       const hut = nearestFeature(point, onTopo ? ['topo-huts'] : ['nz-huts-dot', 'nz-huts-label'], onTopo ? 14 : 24);
       if (hut) { openHut(ctx, hut.properties.name || '', hut.geometry.type === 'Point' ? hut.geometry.coordinates : lngLat, { push }); return; }
     }
+    // A printed name opens its hut, or the track beside it.
+    const printed = printedAt(lngLat);
+    if (printed?.hut) { openHut(ctx, printed.hut, printed.at, { push }); return; }
+    if (printed) { lngLat = printed.at; point = map.project(lngLat); }
     if (shown('te-araroa', settings) && teAraroa.loaded()) {
       const d = teAraroa.loaded();
       // The "Te Araroa" label: its page.

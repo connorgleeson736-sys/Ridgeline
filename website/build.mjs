@@ -100,6 +100,8 @@ writeFileSync(join(data, 'topography-style.json'), JSON.stringify(style));
 // Place search (LINZ Gazetteer, DOC huts, campsites and walks), as the app searches.
 // DOC page links shortened to their id (the search adds DOC's address back).
 writeFileSync(join(data, 'places.tsv'), readFileSync(join(appAssets, 'search/places.tsv'), 'utf8').replace(/https:\/\/www\.doc\.govt\.nz\/link\/([0-9a-f]{32})\.aspx/g, '$1'));
+// The hut and track names NZ Topo prints, and where (core/printed-names.js).
+writeFileSync(join(data, 'printed-names.txt'), readFileSync(join(appAssets, 'search/printed-names.txt')));
 // DOC's stated distance and time per walk (from the walks' DOC pages, compiled for the app).
 // From DOC's pages (tools/walk-facts.mjs: distance, time, difficulty, dogs), with
 // the app's compiled walks' shape (loop, one way…) where it has one.

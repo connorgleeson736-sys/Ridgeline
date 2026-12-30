@@ -109,6 +109,12 @@ final class MapLayers {
         style = try TopographyStyle(String(decoding: json, as: UTF8.self))
         cachedTiles = memoryGB <= 2.2 ? 8 : memoryGB <= 3.2 ? 24 : memoryGB <= 4.2 ? 40 : 64
         displayState = deps.settings()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let data = deps.assets.data("search/printed-names.txt") else { return }
+            let names = PrintedNames(String(decoding: data, as: UTF8.self))
+            guard let self = self else { return }
+            self.placedLock.lock(); self.printedNames = names; self.placedLock.unlock()
+        }
     }
     private static func now() -> Double { ProcessInfo.processInfo.systemUptime }
     private static func millis() -> Int64 { Int64(now() * 1000) }
@@ -243,6 +249,17 @@ final class MapLayers {
         func away(_ h: PlacedHut) -> Double { hypot(h.point.x - at.mx, h.point.y - at.my) }
         guard let h = huts.minByOrNull(away), away(h) <= R.PRINTED_HUT_TAP_DP / (512.0 * pow(2.0, v.pose.zoom)) else { return nil }
         return (h.name, R.lonLat(h.point))
+    }
+    /// The names NZ Topo prints, once read.
+    private var printedNames: PrintedNames?
+    /// The hut or track name of NZ Topo's picture under a tap, while its Topo50 is the map shown.
+    func printedNameAt(_ x: Double, _ y: Double) -> PrintedNames.Name? {
+        let state = deps.settings(), v = view
+        guard state.base == .TOPO else { return nil }
+        let from = state.topoSwitch.isFinite ? state.topoSwitch : TopoLayers.defaultSwitch(v.scale)
+        guard v.pose.zoom >= max(PrintedNames.MIN_ZOOM, Double(from)), let at = CameraMath.anchor(v.pose, v.width, v.height, v.scale, x, y) else { return nil }
+        placedLock.lock(); let names = printedNames; placedLock.unlock()
+        return names?.at(at.mx, at.my, v.pose.zoom, PrintedNames.TAP_DP)
     }
     /// The hut whose dot or name is under a tap (pixels), nearest dot first: its name and place.
     func hutAt(_ x: Double, _ y: Double) -> (String, Coordinate)? {

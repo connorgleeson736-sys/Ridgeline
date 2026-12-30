@@ -148,6 +148,7 @@ class MainActivity:Activity(){
         DocSummaries.preload(applicationContext)
         Thread({runCatching{TeAraroa.parse(assets.open("te-araroa/te-araroa.json").bufferedReader().use{it.readText()})}.getOrNull()?.let{t->
             runOnUiThread{if(!isFinishing){mapLayers.teAraroa=t;teAraroaReady(t)}}}},"ridgeline-te-araroa").apply{isDaemon=true}.start()
+        Thread({runCatching{mapLayers.printedNames=PrintedNames.parse(assets.open("search/printed-names.txt").bufferedReader().use{it.readText()})}},"ridgeline-printed-names").apply{isDaemon=true}.start()
         terrain.onCamera={loader.cameraChanged();mapLayers.refresh()};terrain.onData={loader.cameraChanged();mapLayers.refresh()}
         planner=PlannerUi(this,root,terrain,loader,mapHost)
         Weather.init(this)
@@ -239,7 +240,9 @@ class MainActivity:Activity(){
             val label=mapLayers.labelAt(x,y)
             val at=label?.let{Coordinate(it.point.x*360-180,CameraMath.latitude(it.point.y))}
             // A hut's dot (not only its name) opens the hut, marked on the map.
-            val hut=if(label==null)mapLayers.hutAt(x,y)else null
+            // On NZ Topo, a printed name opens its hut, or the track beside it.
+            val printed=if(label==null)mapLayers.printedNameAt(x,y)else null
+            val hut=if(label==null)mapLayers.hutAt(x,y)?:printed?.hut?.let{it to printed.at}else null
             // Te Araroa's dots and name: its pages (an index after the key's colon).
             val ta=label?.key?.takeIf{it.startsWith("te-araroa")}
             val taIndex=ta?.substringAfterLast(':')?.toIntOrNull()
@@ -256,7 +259,7 @@ class MainActivity:Activity(){
                 // The line itself, not only its name: the track or walk nearest the tap,
                 // else Te Araroa's line (first, while one of its pages is open), else the
                 // hunting areas there.
-                else->terrain.pick(x,y){hit->if(hit==null)return@pick
+                else->terrain.pick(x,y){ground->val hit=printed?.let{doubleArrayOf(it.at.longitude,it.at.latitude)}?:ground?:return@pick
                     val tapped=Coordinate(hit[0],hit[1]);val zoom=terrain.cameraPose.zoom
                     fun tracks(orElse:()->Unit)=mapLayers.trackAt(hit[0],hit[1],zoom){track->when{
                         track!=null&&track.walk->trackSheet.showWalk(track.ref,track.name,tapped)
@@ -380,6 +383,8 @@ class MainActivity:Activity(){
             val at=label?.let{Coordinate(it.point.x*360-180,CameraMath.latitude(it.point.y))}
             val ta=label?.key?.takeIf{it.startsWith("te-araroa")}
             if(ta!=null||(label!=null&&label.key.startsWith(TopographyStyle.HUT_LABELS+":"))||(label==null&&mapLayers.hutAt(x,y)!=null))return@compareTap false
+            val printed=if(label==null)mapLayers.printedNameAt(x,y)else null
+            if(printed?.hut!=null)return@compareTap false
             fun quietly(name:String,open:()->Unit){
                 val take:(String,String,List<Coordinate>)->Unit={n,kind,line->if(compare.showing)compare.added(CompareStore.add(this,n,kind,line,null))}
                 trackSheet.quiet=take
@@ -394,7 +399,7 @@ class MainActivity:Activity(){
             when{
                 label!=null&&at!=null&&label.ref.isNotEmpty()&&!label.section->quietly(label.text){trackSheet.showWalk(label.ref,label.text,at)}
                 label!=null&&at!=null->quietly(label.text){trackSheet.show(label.text.removeSuffix(" (mapped closed)"),at,label.ref.takeIf{label.section})}
-                else->terrain.pick(x,y){hit->if(hit==null)return@pick
+                else->terrain.pick(x,y){ground->val hit=printed?.let{doubleArrayOf(it.at.longitude,it.at.latitude)}?:ground?:return@pick
                     val tapped=Coordinate(hit[0],hit[1]);val zoom=terrain.cameraPose.zoom
                     mapLayers.trackAt(hit[0],hit[1],zoom){track->when{
                         track!=null&&track.walk->quietly(track.name){trackSheet.showWalk(track.ref,track.name,tapped)}
