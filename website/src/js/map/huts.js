@@ -29,6 +29,16 @@ export function addHutImages(map) {
     map.addImage(kind, { width, height, data: new Uint8Array(data.buffer) }, { pixelRatio: scale });
   }
 }
+/** The ring round the hut whose page is open, in an open track's yellow with the symbols' dark edge. */
+export function addHutRing(map, scale = 3) {
+  if (map.hasImage('hut-ring')) return;
+  const c = document.createElement('canvas'); c.width = c.height = 42 * scale;
+  const g = c.getContext('2d'); g.scale(scale, scale); g.arc(21, 21, 17, 0, 2 * Math.PI);
+  g.strokeStyle = '#233d34'; g.lineWidth = 6; g.stroke(); g.strokeStyle = '#ffc94a'; g.lineWidth = 3.4; g.stroke();
+  map.addImage('hut-ring', g.getImageData(0, 0, c.width, c.height), { pixelRatio: scale });
+}
+/** The hut names' distance from their symbols (ems); `ringed`, the open hut's name, clear of its ring. */
+export const nameOffset = (ringed) => (ringed ? ['case', ['==', ['get', 'name'], ringed], ['literal', [1.9, 0]], ['literal', [0.95, 0]]] : [0.95, 0]);
 /** The app's hut dot layer as these symbols: every hut shows, as its dot did. */
 export function hutLayer({ paint, ...dot }) {
   return { ...dot, type: 'symbol', layout: { ...dot.layout, 'icon-image': ['case', ['==', ['get', 'amenity'], 'bivouac'], 'bivouac', 'hut'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.85, 15, 1.1], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-padding': 0 } };

@@ -1,7 +1,7 @@
 // The map's style: LINZ aerial photography (with the app's overview imagery
 // for zooms 5–12), LINZ Topo50, LINZ elevation in 3D, and the app's topographic
 // layers over them (LINZ topographic-v2 vector tiles).
-import { hutLayer } from './huts.js';
+import { hutLayer, nameOffset } from './huts.js';
 import config from './config.js';
 
 const LINZ = 'https://basemaps.linz.govt.nz/v1';
@@ -125,7 +125,7 @@ function buildStyle({ topography, settings, dark, topoSize = 256, topoSwitch = 1
       if (l.type === 'line') layer.minzoom = 9;
     }
     if (l.id === 'nz-huts-dot') return hutLayer(layer);
-    if (l.id === 'nz-huts-label') layer.layout['text-offset'] = [0.95, 0]; // Clear of the symbol.
+    if (l.id === 'nz-huts-label') layer.layout['text-offset'] = nameOffset(); // Clear of the symbol.
     return layer;
   });
   // Names and lines go above routes' lines but labels stay on top: split the app's
@@ -181,6 +181,7 @@ function buildStyle({ topography, settings, dark, topoSize = 256, topoSwitch = 1
       steepness: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0, buffer: 32, maxzoom: 18 },
       waypoints: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0, maxzoom: 18 },
       selection: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0.3, buffer: 32, maxzoom: 18 },
+      'hut-ring': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
       marker: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
       you: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
       range: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
@@ -257,6 +258,8 @@ function buildStyle({ topography, settings, dark, topoSize = 256, topoSwitch = 1
       { id: 'range-label', type: 'symbol', source: 'range', layout: { 'text-field': ['get', 'label'], 'text-font': ['Open Sans Bold'], 'text-size': 12, 'text-allow-overlap': true, 'text-ignore-placement': true, 'text-pitch-alignment': 'viewport' }, paint: { 'text-color': '#ffffff' } },
       { id: 'you-accuracy', type: 'circle', source: 'you', paint: { 'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 8, ['/', ['get', 'accuracy'], 600], 18, ['/', ['get', 'accuracy'], 0.6]], 'circle-color': 'rgba(47,127,216,.14)', 'circle-stroke-color': 'rgba(47,127,216,.35)', 'circle-stroke-width': 1, 'circle-pitch-alignment': 'map' } },
       { id: 'you', type: 'circle', source: 'you', paint: { 'circle-radius': 7, 'circle-color': '#2f7fd8', 'circle-stroke-width': 2.5, 'circle-stroke-color': '#ffffff', 'circle-pitch-alignment': 'viewport' } },
+      // Round the hut whose page is open.
+      { id: 'hut-ring', type: 'symbol', source: 'hut-ring', layout: { 'icon-image': 'hut-ring', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport' } },
       { id: 'marker', type: 'circle', source: 'marker', paint: { 'circle-radius': 6, 'circle-color': ['coalesce', ['get', 'colour'], 'rgb(186,99,53)'], 'circle-stroke-width': 2.5, 'circle-stroke-color': '#ffffff', 'circle-pitch-alignment': 'viewport' } },
     ],
   };

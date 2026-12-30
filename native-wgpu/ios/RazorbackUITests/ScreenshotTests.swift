@@ -169,11 +169,19 @@ final class ScreenshotTests: XCTestCase {
         let grip = element(app, "BEGINSWITH", "Expand track summary")
         if grip.exists { grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))); sleep(3); keep("82-gradient-graph", app) }
         if close.exists { close.tap(); sleep(2) }
-        open("Mueller Hut"); sleep(25); if close.exists { close.tap(); sleep(10) }
+        open("Mueller Hut"); sleep(25); keep("83a-hut-ring", app); if close.exists { close.tap(); sleep(10) }
         keep("83-hut-symbols", app)
         layers(["NZ Topo · 2D"]); sleep(12)
         // The hut's place is in the middle: its printed square, tapped.
-        open("Liverpool Hut"); sleep(10); if close.exists { close.tap(); sleep(3) }
+        open("Liverpool Hut"); sleep(12); keep("83b-topo-hut-ring", app); if close.exists { close.tap(); sleep(3) }
+        // Its printed name, left of the square and well outside its reach.
+        names: for y in [0.5, 0.49, 0.48, 0.51] { for x in [0.36, 0.32, 0.28, 0.24] {
+            map.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+            if close.waitForExistence(timeout: 1.5) { break names }
+        } }
+        XCTAssertTrue(close.exists, "a printed name opened its hut")
+        sleep(8); keep("83c-topo-name-tapped", app)
+        if close.exists { close.tap(); sleep(2) }
         rows: for y in [0.35, 0.45, 0.55] { for x in stride(from: 0.1, to: 0.95, by: 0.05) {
             map.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
             if close.waitForExistence(timeout: 1.5) { break rows }

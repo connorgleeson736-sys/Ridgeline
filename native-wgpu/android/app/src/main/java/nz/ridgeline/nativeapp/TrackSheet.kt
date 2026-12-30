@@ -38,6 +38,8 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     /** The map's track pieces (name, points) along a line; see MapLayers.alongLine. */
     var alongLine:(List<List<Coordinate>>,(List<Pair<String,List<Coordinate>>>)->Unit)->Unit={_,cb->cb(emptyList())}
     var onPoint:(Coordinate?)->Unit={}
+    /** The hut whose page is open: ringed on the map. */
+    var onHut:(Coordinate?)->Unit={}
     /** A and B of a section dragged on the chart (empty: none). */
     var onRange:(List<Coordinate>)->Unit={}
     /** The map's own line for a tapped name (the geometry the map draws). */
@@ -323,7 +325,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         intro.visibility=View.GONE;intro.text="";factsScroll.visibility=View.GONE;facts.removeAllViews();huts.removeAllViews();huts.visibility=View.GONE;page.visibility=View.GONE;page.text="DOC page"
         aside.removeAllViews();taTop.removeAllViews();taTop.visibility=View.GONE;taBelow.removeAllViews();taBelow.visibility=View.GONE;docAlerts.removeAllViews();docAlerts.visibility=View.GONE;lastAlerts=null;wxNow=emptyList();weatherBox.removeAllViews();weatherBox.visibility=View.GONE
         taLink.removeAllViews();taLink.visibility=View.GONE;saveButton.visibility=View.GONE;compareButton.visibility=View.GONE;compareLine=emptyList();offlineButton.visibility=View.GONE;offlineStatus.visibility=View.GONE;fine.visibility=View.GONE;statsRow.visibility=View.VISIBLE;chart.markers=emptyList()
-        onLine(null,null);onPoint(null);onRange(emptyList());loader.cancelTrackProfile();chart.showAll();lineNow=emptyList();avalanche.update(emptyList(),null)
+        onLine(null,null);onPoint(null);onHut(null);onRange(emptyList());loader.cancelTrackProfile();chart.showAll();lineNow=emptyList();avalanche.update(emptyList(),null)
         if(quiet!=null)return id
         if(panel.visibility!=View.VISIBLE){panel.visibility=View.VISIBLE;panel.translationY=full().toFloat()}
         if(!wasVisible)onShown()
@@ -472,7 +474,7 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
     fun hide(){
         returnTo=null;stack.clear();backButton.visibility=View.GONE;spaceBack();currentTa=false;taBack=false
         if(!visible)return
-        visible=false;request++;loader.cancelTrackProfile();onLine(null,null);onPoint(null);onRange(emptyList());chart.clearInspection()
+        visible=false;request++;loader.cancelTrackProfile();onLine(null,null);onPoint(null);onHut(null);onRange(emptyList());chart.clearInspection()
         if(map.layoutParams.height!=-1)map.layoutParams=map.layoutParams.apply{height=-1}
         onInset(0);onClosed();slidingTo=Float.NaN
         panel.animate().translationY(full().toFloat()).setDuration(SheetMotion.CLOSE_MS).setUpdateListener{onCover((full()-panel.translationY).toInt().coerceAtLeast(0))}.withEndAction{if(!visible)panel.visibility=View.GONE;onCover(0);onClosed()}.start()
@@ -670,9 +672,9 @@ internal class TrackSheet(private val activity:Activity,private val root:FrameLa
         val id=begin(hutName,true);fitNext=false
         // Opened from a track (its × goes back there): the track stays drawn under the hut.
         if(returnTo!=null&&trackLine.size>=2)onLine(trackLine,null)
-        // Its symbol (or NZ Topo's own) marks it; a dot only where huts are not shown.
+        // A ring marks it; a dot in it only where huts are not shown.
         val map=loader.mapSettings.state
-        onPoint(if(map.base==MapSettings.Base.TOPO||map.huts)null else at);onTeAraroa(id,at)
+        onPoint(if(map.base==MapSettings.Base.TOPO||map.huts)null else at);onHut(at);onTeAraroa(id,at)
         // DOC's summary of the hut, bundled: shown at once (and offline); its live page's lead otherwise.
         DocSummaries.hut(activity,hutName,at).takeIf{it.isNotBlank()}?.let{intro.text=it;intro.visibility=View.VISIBLE}
         loader.trackProfile(listOf(at,Coordinate(at.longitude+.00002,at.latitude))){values,_->

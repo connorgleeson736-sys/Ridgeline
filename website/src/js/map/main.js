@@ -33,7 +33,7 @@ import * as teAraroa from './te-araroa.js';
 import { attach as attachField } from './field.js';
 import { addFoodImages } from './food.js';
 import { attach as attachSteep, steepKey, steepToggle } from './steep.js';
-import { addHutImages, HUT_ICONS, hutKeys } from './huts.js';
+import { addHutImages, addHutRing, nameOffset, HUT_ICONS, hutKeys } from './huts.js';
 import { walkFor } from '../core/walks.js';
 import { el, icon, store, toast } from './ui.js';
 import { dataUrl } from './data-url.js';
@@ -196,9 +196,10 @@ async function main() {
     if (!map.hasImage('hatch')) { const h = hatch(2); map.addImage('hatch', h.image, { pixelRatio: h.pixelRatio }); }
     addFoodImages(map);
     addHutImages(map);
+    addHutRing(map);
   };
   map.on('style.load', images);
-  map.on('styleimagemissing', (e) => { if (e.id === 'hatch' || HUT_ICONS.includes(e.id) || e.id.startsWith('food-')) images(); });
+  map.on('styleimagemissing', (e) => { if (e.id === 'hatch' || HUT_ICONS.includes(e.id) || e.id === 'hut-ring' || e.id.startsWith('food-')) images(); });
   map.addControl(new ScaleControl({ maxWidth: 100, unit: 'metric' }), 'bottom-left');
   map.addControl(new AttributionControl({ compact: true, customAttribution: '<a href="/about/#credits">Data credits</a>' }), 'bottom-right');
 
@@ -283,6 +284,26 @@ async function main() {
     drawSelection();
     geo('range', { type: 'FeatureCollection', features: r ? [['A', A_COLOUR, r.a], ['B', B_COLOUR, r.b]].map(([label, color, p]) => ({ type: 'Feature', properties: { label, color }, geometry: { type: 'Point', coordinates: p } })) : [] });
   }
+  // The ring round the hut whose page is open: on the hut as the map has it, within 150 m of the
+  // page's place (LINZ's and search's differ), once its tiles are in; its name moves clear of it.
+  let ringed = null;
+  function ring(point, name = '') {
+    ringed = point;
+    drawRing();
+    if (map.getLayer('nz-huts-label')) map.setLayoutProperty('nz-huts-label', 'text-offset', nameOffset(point ? name : ''));
+  }
+  function drawRing() {
+    let at = ringed;
+    if (at) {
+      const k = Math.cos((at[1] * Math.PI) / 180), away = (c) => Math.hypot((c[0] - at[0]) * k, c[1] - at[1]) * 111320;
+      const near = map.querySourceFeatures('ridgeline-tracks', { sourceLayer: 'pois', filter: ['any', ['==', ['get', 'building'], 'hut'], ['==', ['get', 'amenity'], 'bivouac']] })
+        .filter((f) => f.geometry.type === 'Point').map((f) => f.geometry.coordinates).sort((a, b) => away(a) - away(b))[0];
+      if (near && away(near) <= 150) at = near;
+    }
+    const key = String(at);
+    if (key !== drawRing.at) { drawRing.at = key; geo('hut-ring', { type: 'FeatureCollection', features: at ? [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: at } }] : [] }); }
+  }
+  map.on('idle', () => { if (ringed) drawRing(); });
   // One point ([lon, lat]), or several as [{ p, colour }] (Compare's cursor on each line).
   function marker(p) { const list = !p ? [] : typeof p[0] === 'number' ? [{ p }] : p; geo('marker', { type: 'FeatureCollection', features: list.map(({ p, colour }) => ({ type: 'Feature', properties: colour ? { colour } : {}, geometry: { type: 'Point', coordinates: p } })) }); }
   /** Frames a box beside the panel: worked out flat, then tilted (a pitched fit
@@ -314,6 +335,7 @@ async function main() {
     marker: (p, fly) => marker(p),
     range, steep,
     waypointsShown: () => settings.waypoints,
+    ring,
     hutsShown: () => settings.base !== 'aerial' || settings.huts,
     /** A leg of a walk: brighter, the rest dimmed (no A and B). */
     part: (pts, span = null) => { part = pts?.length > 1 ? pts : null; steep.span(part ? span : null); drawSelection(); geo('range', { type: 'FeatureCollection', features: [] }); },

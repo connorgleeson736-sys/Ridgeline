@@ -90,6 +90,24 @@ final class TopographyStyle {
     static let HUT_DOTS = "nz-huts-dot"
     /// From a hut's place to its name (points): clear of its symbol.
     static let HUT_NAME_GAP: Float = 12
+    /// The same beside the ring of the hut whose page is open.
+    static let HUT_RING_GAP: Float = 24
+    /// A hut's place in LINZ's data and in search differ by up to about this (metres).
+    static let HUT_RING_REACH = 150.0
+    /// The hut the ring goes round: the one drawn nearest [at] ([drawn]), else [at] itself.
+    static func ringPlace(_ at: VectorTile.Point, _ drawn: [VectorTile.Point]) -> VectorTile.Point {
+        let reach = HUT_RING_REACH / (40_075_016.7 * cos(CameraMath.latitude(at.y) * .pi / 180))
+        func away(_ p: VectorTile.Point) -> Double { hypot(p.x - at.x, p.y - at.y) }
+        guard let near = drawn.minByOrNull(away), away(near) <= reach else { return at }
+        return near
+    }
+    /// The names with that hut's moved clear of its ring at [ring].
+    static func clearOfRing(_ labels: [Label], _ ring: VectorTile.Point) -> [Label] {
+        labels.map { l in
+            guard l.key.hasPrefix(HUT_LABELS + ":"), hypot(l.point.x - ring.x, l.point.y - ring.y) < 1e-7 else { return l }
+            var moved = l; moved.gap = HUT_RING_GAP; return moved
+        }
+    }
     /// Large DOC walks rank with the style's Great Walks.
     static let WALK_PRIORITY = 15.0
     /// At most this many candidates per track name per tile.

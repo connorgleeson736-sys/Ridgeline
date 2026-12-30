@@ -90,6 +90,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         }
         /** A tap this close (dp) to a hut's dot locks onto the hut. */
         const val HUT_TAP_DP=24.0
+        private const val HUT_RING="hut"
         /** The same on NZ Topo, where tracks are often beside the hut's small printed square. */
         const val PRINTED_HUT_TAP_DP=16.0
         /** What taps on NZ Topo need of the map's tiles: its tracks and huts. */
@@ -746,11 +747,17 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
     @Volatile private var baseLabels=emptyList<TopographyStyle.Label>()
     /** Guards the atlas (both publications build it). */
     private val labelLock=Any()
-    private fun spriteLabels(pose:CameraPose):List<TopographyStyle.Label>{
-        val out=ArrayList<TopographyStyle.Label>()
+    /** The ring round the hut whose page is open (null: none). */
+    fun hutRing(at:Coordinate?)=sprites(HUT_RING,listOfNotNull(at?.let{MapSprite(it,HutIcons.ring)}))
+    /** [names] with the pictures: the ring on the hut as drawn, whose name moves clear of it. */
+    private fun withPictures(names:List<TopographyStyle.Label>,pose:CameraPose):List<TopographyStyle.Label>{
+        fun world(p:Coordinate)=VectorTile.Point((p.longitude+180)/360,CameraMath.mercatorY(p.latitude))
+        val ring=spriteSets[HUT_RING]?.firstOrNull()?.let{r->TopographyStyle.ringPlace(world(r.point),
+            if(loader.mapSettings.state.base==MapSettings.Base.TOPO)printedHuts.map{it.point}else names.filter{it.key.startsWith(TopographyStyle.HUT_DOTS+":")}.map{it.point})}
+        val out=ArrayList(if(ring==null)names else TopographyStyle.clearOfRing(names,ring))
         for((owner,list)in spriteSets)for((i,s)in list.withIndex()){
             if(pose.zoom<s.minZoom)continue
-            out.add(TopographyStyle.Label(VectorTile.Point((s.point.longitude+180)/360,CameraMath.mercatorY(s.point.latitude)),"",0f,0,-100.0,key="sprite:$owner:$i",anchor=if(s.bottom)"bottom" else "center",sprite=s.bitmap))
+            out.add(TopographyStyle.Label(if(owner==HUT_RING&&ring!=null)ring else world(s.point),"",0f,0,-100.0,key="sprite:$owner:$i",anchor=if(s.bottom)"bottom" else "center",sprite=s.bitmap))
         }
         return out
     }
@@ -759,7 +766,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         if(closed||!active)return
         val pose=view.planningPose
         val batch=synchronized(labelLock){
-            val chosen=TopographyStyle.candidates(baseLabels+spriteLabels(pose),pose,view.width,view.height,view.pixelScale)
+            val chosen=TopographyStyle.candidates(withPictures(baseLabels,pose),pose,view.width,view.height,view.pixelScale)
             if(chosen==lastLabels)return
             atlas=NativeLabels.atlas(chosen,view.context.assets);lastLabels=chosen
             NativeLayerBatch(lastGroups,atlas)
@@ -1011,7 +1018,7 @@ internal class MapLayers(private val view:TerrainView,private val loader:TileLoa
         // Fixed priority/key order keeps atlas slots stable; screen placement still follows camera.
         baseLabels=labels.toList()
         val batch=synchronized(labelLock){
-            val chosen=TopographyStyle.candidates(labels+spriteLabels(pose),pose,view.width,view.height,view.pixelScale)
+            val chosen=TopographyStyle.candidates(withPictures(labels,pose),pose,view.width,view.height,view.pixelScale)
             if(groups.size!=lastGroups.size||groups.indices.any{groups[it]!==lastGroups[it]})lastGroups=groups
             lastBuildMs=(System.nanoTime()-start)/1_000_000
             if(chosen!=lastLabels){val a=System.nanoTime();atlas=NativeLabels.atlas(chosen,view.context.assets);lastLabels=chosen;lastAtlasMs=(System.nanoTime()-a)/1_000_000}

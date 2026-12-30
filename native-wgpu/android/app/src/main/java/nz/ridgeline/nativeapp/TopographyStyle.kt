@@ -87,6 +87,17 @@ internal class TopographyStyle(json:String){
         const val HUT_DOTS="nz-huts-dot"
         /** From a hut's place to its name (dp): clear of its symbol. */
         const val HUT_NAME_GAP=12f
+        /** The same beside the ring of the hut whose page is open. */
+        const val HUT_RING_GAP=24f
+        /** A hut's place in LINZ's data and in search differ by up to about this (metres). */
+        const val HUT_RING_REACH=150.0
+        /** The hut the ring goes round: the one drawn nearest [at] ([drawn]), else [at] itself. */
+        fun ringPlace(at:VectorTile.Point,drawn:List<VectorTile.Point>):VectorTile.Point{
+            val reach=HUT_RING_REACH/(40_075_016.7*cos(Math.toRadians(CameraMath.latitude(at.y))))
+            return drawn.minByOrNull{hypot(it.x-at.x,it.y-at.y)}?.takeIf{hypot(it.x-at.x,it.y-at.y)<=reach}?:at
+        }
+        /** The names with that hut's moved clear of its ring at [ring]. */
+        fun clearOfRing(labels:List<Label>,ring:VectorTile.Point)=labels.map{if(it.key.startsWith("$HUT_LABELS:")&&hypot(it.point.x-ring.x,it.point.y-ring.y)<1e-7)it.copy(gap=HUT_RING_GAP)else it}
         /** Large DOC walks rank with the style's Great Walks. */
         const val WALK_PRIORITY=15.0
         /** At most this many candidates per track name per tile. */

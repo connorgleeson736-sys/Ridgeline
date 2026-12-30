@@ -16,6 +16,12 @@ enum HutIcons {
         let i = MapSprites.drawn(CGSize(width: size, height: size)) { c, r in draw(c, kind, r) }
         images[key] = i; return i
     }
+    /// The ring round the hut whose page is open, in an open track's yellow with the symbols' dark edge.
+    static let ring = MapSprites.drawn(CGSize(width: 42, height: 42)) { c, r in
+        let circle = CGRect(x: r.midX - 17, y: r.midY - 17, width: 34, height: 34)
+        c.setStrokeColor(NativeUi.argb(Int32(bitPattern: 0xFF233D34)).cgColor); c.setLineWidth(6); c.strokeEllipse(in: circle)
+        c.setStrokeColor(NativeUi.argb(Int32(bitPattern: 0xFFFFC94A)).cgColor); c.setLineWidth(3.4); c.strokeEllipse(in: circle)
+    }
     /// Both, side by side, for the Layers panel.
     static let key: (CGContext, CGRect) -> Void = { c, b in
         draw(c, "hut", CGRect(x: b.minX, y: b.minY, width: b.height, height: b.height))

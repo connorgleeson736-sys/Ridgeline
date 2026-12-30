@@ -37,6 +37,11 @@ internal object HutIcons{
     @Synchronized fun bitmap(kind:String,zoom:Double):Bitmap{val dp=if(zoom<13)17 else if(zoom<14.5)19 else 22
         return bitmaps.getOrPut(kind to dp){val px=(dp*MapSprites.SCALE).toInt()
             Bitmap.createBitmap(px,px,Bitmap.Config.ARGB_8888).also{draw(Canvas(it),kind,0f,0f,px.toFloat())}}}
+    /** The ring round the hut whose page is open, in an open track's yellow with the symbols' dark edge. */
+    val ring:Bitmap by lazy{val s=MapSprites.SCALE;val c=RING/2*s
+        Bitmap.createBitmap((RING*s).toInt(),(RING*s).toInt(),Bitmap.Config.ARGB_8888).also{val p=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE}
+            p.color=EDGE;p.strokeWidth=6*s;Canvas(it).drawCircle(c,c,17*s,p);p.color=0xFFFFC94A.toInt();p.strokeWidth=3.4f*s;Canvas(it).drawCircle(c,c,17*s,p)}}
+    private const val RING=42f
     /** Both, side by side, for the Layers panel. */
     fun key():Drawable=object:Drawable(){
         override fun draw(canvas:Canvas){val s=bounds.height().toFloat();val y=bounds.top.toFloat();draw(canvas,HUT,bounds.left.toFloat(),y,s);draw(canvas,BIVOUAC,bounds.right-s,y,s)}

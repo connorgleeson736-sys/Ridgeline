@@ -432,6 +432,7 @@ final class MapViewController: UIViewController {
         let sheet = trackSheet!, terrain = self.terrain, scale = self.scale
         sheet.onLine = { [weak self] line, part in self?.highlightTrack(line, part) }
         sheet.onPoint = { terrain.inspect($0) }
+        sheet.onHut = { at in terrain.layers?.sprites(MapLayers.HUT_RING, at.map { [MapSprite(point: $0, image: HutIcons.ring)] } ?? []) }
         sheet.onRange = { terrain.rangeMarkers($0) }
         sheet.onFit = { line in DispatchQueue.main.async { terrain.focus(line, animate: true) } }
         // The scale bar, "i" and credits ride on the sheet's top edge; the map's centre

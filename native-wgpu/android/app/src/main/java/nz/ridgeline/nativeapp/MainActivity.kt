@@ -188,6 +188,7 @@ class MainActivity:Activity(){
         // Not while Compare is up: the route Compare was opened over stays put away under it.
         trackSheet.onClosed={if(comparePanel?.showing!=true&&!compareOpening)planner.returnToRoute();planner.relayout()}
         trackSheet.onPoint={terrain.inspect(it)}
+        trackSheet.onHut={mapLayers.hutRing(it)}
         trackSheet.onRange={terrain.rangeMarkers(it)}
         trackSheet.mapLine={name,at,callback->mapLayers.trackLine(name,at,callback)}
         trackSheet.walkRoute={guid,page,callback->mapLayers.walkRoute(guid,page,null,callback=callback)}

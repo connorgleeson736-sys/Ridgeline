@@ -20,6 +20,8 @@ final class TrackSheet: NSObject {
     var walkRoute: (String, String, @escaping MapLayers.RouteCallback) -> Void = { _, _, cb in cb(nil, [], [], nil) }
     var alongLine: ([[Coordinate]], @escaping ([(String, [Coordinate])]) -> Void) -> Void = { _, cb in cb([]) }
     var onPoint: (Coordinate?) -> Void = { _ in }
+    /// The hut whose page is open: ringed on the map.
+    var onHut: (Coordinate?) -> Void = { _ in }
     var onRange: ([Coordinate]) -> Void = { _ in }
     var mapLine: (String, Coordinate, @escaping ([[Coordinate]]) -> Void) -> Void = { _, _, cb in cb([]) }
     var onFit: ([Coordinate]) -> Void = { _ in }
@@ -348,7 +350,7 @@ final class TrackSheet: NSObject {
         show(intro, false); intro.text = ""; show(factsScroll, false); facts.arrangedSubviews.forEach { $0.removeFromSuperview() }; clear(huts); show(page, false); page.setTitle("DOC page", for: .normal)
         aside.subviews.forEach { $0.removeFromSuperview() }; clear(taTop); clear(taBelow); clear(docAlerts); lastAlerts = nil; wxNow = []; clear(weatherBox); clear(taLink)
         show(saveButton, false); show(compareButton, false); compareLine = []; show(offlineButton, false); show(offlineStatus, false); show(fine, false); show(statsRow, true)
-        onLine(nil, nil); onPoint(nil); onRange([]); loader.cancelTrackProfile(); chart.showAll(); lineNow = []; avalanche.update([], nil)
+        onLine(nil, nil); onPoint(nil); onHut(nil); onRange([]); loader.cancelTrackProfile(); chart.showAll(); lineNow = []; avalanche.update([], nil)
         if looking { return id }
         if panel.isHidden { panel.isHidden = false; root.layoutIfNeeded(); panel.transform = CGAffineTransform(translationX: 0, y: full()) }
         // In front of the map and its controls; behind the layers panel when it is open.
@@ -495,7 +497,7 @@ final class TrackSheet: NSObject {
     func hide() {
         returnTo = nil; stack.removeAll(); backButton.isHidden = true; spaceBack(); currentTa = false; taBack = false
         if !visible { return }
-        visible = false; request += 1; loader.cancelTrackProfile(); onLine(nil, nil); onPoint(nil); onRange([]); chart.clearInspection()
+        visible = false; request += 1; loader.cancelTrackProfile(); onLine(nil, nil); onPoint(nil); onHut(nil); onRange([]); chart.clearInspection()
         onInset(0); onClosed()
         let full = self.full()
         SheetMotion.animate(SheetMotion.closeTime, { self.panel.transform = CGAffineTransform(translationX: 0, y: full) }) { _ in
@@ -579,9 +581,9 @@ final class TrackSheet: NSObject {
         let id = begin(hutName, true); fitNext = false
         // Opened from a track (its × goes back there): the track stays drawn under the hut.
         if returnTo != nil && trackLine.count >= 2 { onLine(trackLine, nil) }
-        // Its symbol (or NZ Topo's own) marks it; a dot only where huts are not shown.
+        // A ring marks it; a dot in it only where huts are not shown.
         let map = loader.mapSettings.state
-        onPoint(map.base == .TOPO || map.huts ? nil : at); onTeAraroa(id, at)
+        onPoint(map.base == .TOPO || map.huts ? nil : at); onHut(at); onTeAraroa(id, at)
         // DOC's summary of the hut, bundled: shown at once (and offline); its live page's lead otherwise.
         let bundled = DocSummaries.get(loader.assets).hut(hutName, at)
         if !bundled.isBlank { intro.text = bundled; show(intro, true) }

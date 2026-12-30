@@ -133,7 +133,11 @@ if [[ " ${SCREENS:-} " == *" gradient "* ]]; then
   sleep 12; shot gradient-4-topo-track-tapped; [ -z "$hit" ] && echo "no printed track was hit"
   tapon eq "Close track summary"; sleep 2
   findplace "Liverpool Hut" ends 15; shot gradient-5-topo-hut; tapon eq "Close track summary"; sleep 3; shot gradient-5b-topo-hut-closed
-  basemap "LINZ aerial"; findplace "Mueller Hut" ends 40; tapon eq "Close track summary"; sleep 5; shot gradient-6-aerial-huts
+  # Its printed name, left of its square in the middle: well outside the square's reach.
+  hit=; for row in 50 49 48 51; do for c in 36 32 28 24; do adb shell input tap $(at $c $row); sleep 2; [ -n "$(find ends "Liverpool Hut")" ] && { hit=1; break 2; }; [ -n "$(find eq "Close track summary")" ] && { tapon eq "Close track summary"; sleep 2; }; done; done
+  sleep 8; shot gradient-5c-topo-name-tapped; [ -z "$hit" ] && echo "the printed hut name was not hit"
+  tapon eq "Close track summary"; sleep 2
+  basemap "LINZ aerial"; findplace "Mueller Hut" ends 40; shot gradient-5d-aerial-hut-ring; tapon eq "Close track summary"; sleep 5; shot gradient-6-aerial-huts
   findplace "Hooker Valley Track" starts 45; shot gradient-7-track-aerial
   exit 0
 fi

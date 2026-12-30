@@ -871,10 +871,23 @@ final class MapLayers {
         if schedule { spriteQueue.async { [weak self] in self?.publishSprites() } }
     }
     /// The pictures as labels at this camera (call with labelLock held).
-    private func spriteLabels(_ pose: CameraPose) -> [TopographyStyle.Label] {
+    /// [names] with the pictures: the ring on the hut as drawn, whose name moves clear of it.
+    private func withPictures(_ names: [TopographyStyle.Label], _ pose: CameraPose) -> [TopographyStyle.Label] {
+        var ring: VectorTile.Point?
+        if let r = spriteSets[MapLayers.HUT_RING]?.first {
+            var drawn: [VectorTile.Point]
+            if deps.settings().base == .TOPO { placedLock.lock(); drawn = printedHuts.map { $0.point }; placedLock.unlock() }
+            else { drawn = names.filter { $0.key.hasPrefix(TopographyStyle.HUT_DOTS + ":") }.map { $0.point } }
+            ring = TopographyStyle.ringPlace(R.mercator(r.point), drawn)
+        }
+        return (ring.map { TopographyStyle.clearOfRing(names, $0) } ?? names) + spriteLabels(pose, ring)
+    }
+    static let HUT_RING = "hut"
+    private func spriteLabels(_ pose: CameraPose, _ ring: VectorTile.Point?) -> [TopographyStyle.Label] {
         var out: [TopographyStyle.Label] = []
         for (owner, list) in spriteSets { for (i, s) in list.enumerated() where pose.zoom >= s.minZoom {
-            var l = TopographyStyle.Label(point: VectorTile.Point((s.point.longitude + 180) / 360, CameraMath.mercatorY(s.point.latitude)), text: "", size: 0, color: 0, priority: -100)
+            let place = owner == MapLayers.HUT_RING ? ring : nil
+            var l = TopographyStyle.Label(point: place ?? R.mercator(s.point), text: "", size: 0, color: 0, priority: -100)
             l.key = "sprite:\(owner):\(i)"; l.anchor = s.bottom ? "bottom" : "center"; l.sprite = s.image
             out.append(l)
         } }
@@ -886,7 +899,7 @@ final class MapLayers {
         spritesPending = false
         if closed || !active { labelLock.unlock(); return }
         let v = view, pose = v.pose
-        let chosen = TopographyStyle.candidates(baseLabels + spriteLabels(pose), pose, v.width, v.height, v.scale)
+        let chosen = TopographyStyle.candidates(withPictures(baseLabels, pose), pose, v.width, v.height, v.scale)
         if chosen == lastLabels { labelLock.unlock(); return }
         atlas = deps.atlas(chosen); lastLabels = chosen
         let batch = Batch(lastGroups, atlas)
@@ -1169,7 +1182,7 @@ final class MapLayers {
         // Nearest the camera first when there are more than the renderer takes (TopographyStyle.candidates).
         labelLock.lock()
         baseLabels = labels
-        let chosen = TopographyStyle.candidates(labels + spriteLabels(pose), pose, v.width, v.height, v.scale)
+        let chosen = TopographyStyle.candidates(withPictures(labels, pose), pose, v.width, v.height, v.scale)
         if groups.count != lastGroups.count || zip(groups, lastGroups).contains(where: { $0 !== $1 }) { lastGroups = groups }
         if chosen != lastLabels { atlas = deps.atlas(chosen); lastLabels = chosen }
         let batch = Batch(lastGroups, atlas)

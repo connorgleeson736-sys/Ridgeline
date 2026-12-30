@@ -744,8 +744,9 @@ export function openHut(ctx, name, point, { push = false } = {}) {
     kind: 'hut', title: name || 'Hut', subtitle: 'Hut', 
     render(body, alive) {
       const controller = new AbortController();
-      // Its symbol (or NZ Topo's own) marks it; a dot only where huts are not shown.
+      // A ring marks it; a dot in it only where huts are not shown.
       ctx.marker(ctx.hutsShown() ? null : point);
+      ctx.ring(point, name);
       body.append(busy());
       doc.hutDetails(point[0], point[1], controller.signal).then(({ assets, pages }) => {
         if (!alive()) return;
@@ -774,7 +775,7 @@ export function openHut(ctx, name, point, { push = false } = {}) {
           docLink(page?.page, page?.bookable ? 'Book on DOC ↗' : 'DOC page ↗')));
         body.append(el('p', { class: 'fine' }, 'Hut information from the Department of Conservation.'));
       }).catch(() => { if (alive()) body.replaceChildren(failed('DOC’s hut information could not be loaded.')); });
-      return () => { controller.abort(); ctx.marker(null); };
+      return () => { controller.abort(); ctx.marker(null); ctx.ring(null); };
     },
   }, { push });
 }
