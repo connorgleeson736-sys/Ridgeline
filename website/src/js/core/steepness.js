@@ -9,7 +9,7 @@ export const STOPS = [[0, [64, 214, 84]], [10, [255, 220, 50]], [20, [255, 138, 
 export const FULL = STOPS[STOPS.length - 1][0];
 /** Colours the map draws between the two ends: too close together to tell apart. */
 export const LEVELS = 48;
-const WINDOW = 200, SMOOTH = 100;
+const WINDOW = 100, SMOOTH = 50;
 
 export function colour(grade) {
   const g = Math.min(FULL, Math.abs(grade));
